@@ -781,7 +781,7 @@ export class Hud {
     this.hotIdle.set(this.hotShow <= 0 && !s.preview && !(s.gadget && s.gadget.reload > 0) && !(s.gadget && !s.hands && (s.gadget.kind === 'bat' || s.gadget.kind === 'noodle') && s.gadget.ammo <= 2));
     this.gearKey.set(f.glyph('gear'));
     const pad = f.device === 'pad', touch = f.touch;
-    for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D←' : '') : String(i + 1));
+    for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D◀' : '') : String(i + 1));
     void w;
   }
   // number key / tap on a slot → the action that selects it (null when there is nothing to do)

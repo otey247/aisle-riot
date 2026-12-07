@@ -45,6 +45,8 @@ function boot() {
   let watch = 0;
   let paused = false;
   let acc = 0;
+  let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a heavy hit on or by the player
+  const HIT_STOP_MAX = 0.12;
   let lastReq: MatchRequest = { mode: 'toyrun', minutes: settings.minutes, difficulty: settings.difficulty };
   let endT = 0;
   let introCut = false;
@@ -385,18 +387,30 @@ function boot() {
       if (state === 'play' && !paused) {
         if (input.pressed('pause') && !skipPause) pause();
         else {
+          // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
-          acc += dt;
-          let n = 0;
-          while (acc >= TICK && n < 5) {
-            const s = w.shoppers[me];
-            if (pending.length) { s.cmd.actions.push(...pending); pending.length = 0; }
-            view.interp.pre(w); w.step(); stepped = true;
-            for (const ev of w.events) dispatch(ev);
-            acc -= TICK; n++;
+          const fxg = view.fx;
+          view.hold = hitFreeze > 0;
+          if (hitFreeze > 0) hitFreeze -= dt;
+          else {
+            acc += dt;
+            let n = 0;
+            while (acc >= TICK && n < 5) {
+              const s = w.shoppers[me];
+              if (pending.length) { s.cmd.actions.push(...pending); pending.length = 0; }
+              view.interp.pre(w); w.step(); stepped = true;
+              for (const ev of w.events) dispatch(ev);
+              acc -= TICK; n++;
+              if (fxg && fxg.hitStop > 0) {
+                // the impact tick is the frame that holds: stop stepping here and drop the catch-up
+                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, fxg.hitStop); acc = Math.min(acc, TICK * 0.5); }
+                fxg.hitStop = 0;
+                if (hitFreeze > 0) break;
+              }
+            }
+            if (n === 5) acc = 0;
+            if (stepped) for (const k in latch) latch[k as Action] = false;
           }
-          if (n === 5) acc = 0;
-          if (stepped) for (const k in latch) latch[k as Action] = false;
         }
       } else if (state === 'ending' || state === 'results') {
         // keep the floor alive for the celebration
@@ -406,6 +420,7 @@ function boot() {
         if (n === 3) acc = 0;
       }
       view.interp.blend(w, paused ? 1 : acc / TICK);
+      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; if (view.fx) view.fx.hitStop = 0; }
 
       // camera direction through the match phases
       const ms = w.ms;

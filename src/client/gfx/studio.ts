@@ -80,7 +80,7 @@ export class StudioGfx {
   private crowd: THREE.InstancedMesh | null = null;
   private crowdRows: number[] = []; // instances per quality tier: all rows, two rows, one row
   private uTime = { value: 0 }; private uPop = { value: 0 };
-  private beams: THREE.Mesh; private beamOp = { value: 0.6 };
+  private beams: THREE.Mesh; private beamOp = { value: 0.2 };
   private applauseMat: THREE.MeshBasicMaterial; private onAirMat: THREE.MeshBasicMaterial;
   private board = new Scoreboard(); private boardT = 0;
   private jib = new THREE.Group();
@@ -433,7 +433,7 @@ export class StudioGfx {
     this.applauseMat.color.setScalar(this.applause > 0 ? (on ? 1.8 : 0.7) : 0.16);
     const live = !!w && (w.ms.phase === 'play' || w.ms.phase === 'countdown' || w.ms.phase === 'intro');
     this.onAirMat.color.setScalar(live ? 1.35 + 0.25 * Math.sin(time * 2.4) : 0.2);
-    this.beamOp.value = 0.5 + 0.1 * Math.sin(time * 0.7) + 0.5 * this.uPop.value;
+    this.beamOp.value = 0.2 + 0.03 * Math.sin(time * 0.7) + 0.16 * this.uPop.value;
     this.jib.children[0].rotation.y = Math.sin(time * 0.21) * 0.4;
     // tank level: every knockout draws it down, the pumps top it back up
     this.levelTo = Math.min(0.82, this.levelTo + dt * 0.012);

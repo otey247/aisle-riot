@@ -1,6 +1,6 @@
 # Aisle Riot
 
-A third-person action game set in a televised shopping spree in one oversized toy store. Sixteen shoppers; steal, fight, build.
+A third-person slapstick brawler dressed as an early-1990s kids' TV game show, made for the adults who grew up watching them. Sixteen kid contestants are let loose in one oversized toy store, taped before a live studio audience: grab boxes, steal carts, jab, tackle and ram each other, arm up from the toy aisle, and try not to end up under the gunk tank. A dry, slightly weary host calls the action, the sponsors are all invented, and every prize is period-accurate and useless. The show, its host, its sponsors and its products are original to this game.
 
 - **Toy Run** — most sealed boxes in your tote, tagged cart and display bin at the buzzer. Knocked-out shoppers return.
 - **Last Shopper Standing** — one life; departments close in pairs until a final shrinking red carpet.

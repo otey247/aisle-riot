@@ -595,7 +595,7 @@ export class Commentary {
       case 'jabHit':
         if ((ev.n ?? 1) < 3 || !A || !B) break;
         if (mine) this.say('me_haymaker', 2, { b: nb }); else if (onMe) this.say('you_haymaker', 2, { a: na });
-        else if (this.chance(0.3)) this.say('haymaker', 1, { a: na, b: nb });
+        else if (this.chance(0.35)) this.say('haymaker', 1, { a: na, b: nb });
         break;
       case 'dropItem': if (ev.x !== undefined) { this.shook = a; this.shookAt = this.now; } break; // only knockdown spills carry a position
       case 'gadgetBreak': {
@@ -621,28 +621,28 @@ export class Commentary {
         if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker') break; // those have their own lines
         if (a === me) this.say('you_knockdown', 2, { a: by ? by.name : 'somebody' });
         else if (b === me && me >= 0) { if (this.chance(0.6)) this.say('me_knockdown', 2, { b: vict.name }); }
-        else if (this.chance(0.18)) this.say('knockdown', 1, { a: by ? by.name : 'Somebody', b: vict.name });
+        else if (this.chance(0.25)) this.say('knockdown', 1, { a: by ? by.name : 'Somebody', b: vict.name });
         break;
       }
       case 'guardBreak':
         if (!A || !B) break;
         if (mine) this.say('me_guardBreak', 2, { b: nb }); else if (onMe) this.say('you_guardBreak', 2, { a: na });
-        else if (this.chance(0.3)) this.say('guardBreak', 1, { a: na, b: nb });
+        else if (this.chance(0.65)) this.say('guardBreak', 1, { a: na, b: nb });
         break;
       case 'tackleHit':
         if (!A || !B) break;
         if (mine) this.say('me_tackleHit', 2, { b: nb }); else if (onMe) this.say('you_tackle', 2, { a: na });
-        else if (this.chance(0.4)) this.say('tackleHit', 1, { a: na, b: nb });
+        else if (this.chance(0.6)) this.say('tackleHit', 1, { a: na, b: nb });
         break;
       case 'tackleMiss':
         if (!A) break;
-        if (mine) this.say('me_tackleMiss', 2); else if (this.chance(0.45)) this.say('tackleMiss', 1, { a: na });
+        if (mine) this.say('me_tackleMiss', 2); else if (this.chance(0.85)) this.say('tackleMiss', 1, { a: na });
         break;
       case 'ram': {
         if (!A || !B) break;
         const big = (ev.n ?? 0) >= 100;
         if (mine) this.say(big ? 'me_ramBig' : 'me_ram', 2, { b: nb }); else if (onMe) this.say(big ? 'you_ramBig' : 'you_ram', 2, { a: na });
-        else if (this.chance(big ? 0.6 : 0.25)) this.say(big ? 'ramBig' : 'ram', 1, { a: na, b: nb });
+        else if (this.chance(big ? 0.9 : 0.45)) this.say(big ? 'ramBig' : 'ram', 1, { a: na, b: nb });
         break;
       }
       case 'slip': {
@@ -651,7 +651,7 @@ export class Commentary {
         const marbles = ev.k === 'marbles';
         if (a === me) this.say(marbles ? 'you_slipMarbles' : 'you_slipGunk', 2);
         else if (b === me && me >= 0) this.say('me_trap', 2, { b: na });
-        else if (this.chance(0.45)) this.say(marbles ? 'slipMarbles' : 'slipGunk', 1, { a: na });
+        else if (this.chance(0.85)) this.say(marbles ? 'slipMarbles' : 'slipGunk', 1, { a: na });
         break;
       }
       case 'gunked': {
@@ -659,12 +659,12 @@ export class Commentary {
         if (!A) break;
         if (a === me) this.say('you_gunked', 2, { a: B ? B.name : 'somebody' });
         else if (b === me && me >= 0) this.say('me_gunkHit', 2, { b: na });
-        else if (this.chance(0.4)) this.say('gunked', 1, { a: B ? B.name : 'Somebody', b: na });
+        else if (this.chance(0.65)) this.say('gunked', 1, { a: B ? B.name : 'Somebody', b: na });
         break;
       }
       case 'taunt':
         if (!A) break;
-        if (mine) { if (this.chance(0.7)) this.say('me_taunt', 1); } else if (this.chance(0.25)) this.say('taunt', 1, { a: na });
+        if (mine) { if (this.chance(0.7)) this.say('me_taunt', 1); } else if (this.chance(0.5)) this.say('taunt', 1, { a: na });
         break;
       case 'hurt':
         // caught mid-taunt
@@ -679,7 +679,7 @@ export class Commentary {
         const self = !A || a === b, cart = CART_CAUSES.has(ev.k ?? '');
         if (onMe) this.say(self ? 'you_koSelf' : 'you_ko', 3, { a: na }, 5);
         else if (mine) this.say('me_ko', 3, { b: nb }, 5);
-        else if (w.mode !== 'lss' && this.chance(0.55)) this.say(self ? 'koSelf' : cart ? 'koCart' : 'ko', 2, { a: na, b: nb });
+        else if (w.mode !== 'lss' && this.chance(0.8)) this.say(self ? 'koSelf' : cart ? 'koCart' : 'ko', 2, { a: na, b: nb });
         break;
       }
       case 'respawn':
@@ -778,17 +778,17 @@ export class Commentary {
 
     if (this.pend && this.pend.until <= this.now) this.pend = null;
     if (this.pend && this.now >= this.free && !(hold && this.pend.pri < 3)) {
-      const gap = this.pend.pri >= 3 ? 1.2 : this.pend.pri === 2 ? 4.2 : 6.5;
+      const gap = this.pend.pri >= 3 ? 1.2 : this.pend.pri === 2 ? 4.2 : 5.5;
       if (this.now - this.last >= gap) {
         this.lastKey = (this.pend as Offer & { key?: string }).key ?? '';
         this.emit(this.pend.text); this.pend = null;
-        this.idleAt = this.now + 17 + Math.random() * 9;
+        this.idleAt = this.now + 13 + Math.random() * 7;
         return;
       }
     }
     // a quiet stretch: a word from the sponsors, a disclaimer, or the host talking to himself
     if (!this.pend && !hold && this.now >= this.idleAt && this.now >= this.free && w.time > 12 && (w.mode !== 'toyrun' || ms.duration - w.time > 20)) {
-      this.idleAt = this.now + 19 + Math.random() * 10;
+      this.idleAt = this.now + 16 + Math.random() * 9;
       this.emit(this.filler());
     }
   }

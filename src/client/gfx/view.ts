@@ -103,6 +103,9 @@ export class View implements ViewApi {
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
   fx: FxGfx | null = null;
+  /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
+  hold = false;
+  private heldT = 0; // animation time lost to hit-stops, so poses resume where they froze
   interp = new Interp();
   private mirror = new FloorMirror(4, 4);
   quality: Quality = 'high';
@@ -477,9 +480,12 @@ export class View implements ViewApi {
     this.store.update(w, time, dt);
     this.studio.update(w, time, paused ? 0 : dt, cam);
     if (w) {
-      this.actors?.update(w, this.interp, time, paused ? 0 : dt, cam, me, watch);
-      this.items?.update(w, this.interp, this.actors!, time);
-      this.fx?.update(w, this.interp, time, paused ? 0 : dt, cam, me);
+      const still = paused || this.hold;
+      if (this.hold && !paused) this.heldT += dt;
+      const at = time - this.heldT, adt = still ? 0 : dt;
+      this.actors?.update(w, this.interp, at, adt, cam, me, watch);
+      this.items?.update(w, this.interp, this.actors!, at);
+      this.fx?.update(w, this.interp, at, adt, cam, me);
     }
 
     // screen feedback

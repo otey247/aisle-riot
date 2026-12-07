@@ -65,5 +65,5 @@ export function keyLabel(code: string): string {
   };
   return m[code] ?? code.toUpperCase();
 }
-const PAD = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'L3', 'R3', 'D↑', 'D↓', 'D←', 'D→', 'HOME'];
+const PAD = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'L3', 'R3', 'D▲', 'D▼', 'D◀', 'D▶', 'HOME'];
 export function padLabel(i: number): string { return i < 0 ? '—' : PAD[i] ?? 'B' + i; }
