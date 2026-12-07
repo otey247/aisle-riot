@@ -2,6 +2,7 @@
 // between simulation, renderer, interface and audio.
 import { World } from '../sim/world';
 import { initBot } from '../sim/bots';
+import { Commentary } from './commentary';
 import { TICK, CONTESTANTS, Mode } from '../sim/defs';
 import { emptyCmd, WheelAction } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
@@ -79,6 +80,8 @@ function boot() {
     padConnected: () => input.padConnected(),
   };
   const ui: Ui = createUi(uiRoot, host);
+  const commentary = new Commentary();
+  commentary.onLine = (text, kind) => ui.caption(text, kind);
 
   const frameInfo: FrameInfo = {
     w: null as unknown as World, me: 0, watch: 0, view, dt: 0, device: 'kbm', touch: false,
@@ -113,7 +116,7 @@ function boot() {
     });
     me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
-    view.setWorld(w, me, profile);
+    view.setWorld(w, me, profile); commentary.reset(w, me);
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
     // flyover: start high over the Demo Court, then swoop to the contestant door
@@ -253,6 +256,7 @@ function boot() {
     cmd.attack = L('attack') && !wheelOpen && !preview;
     cmd.brace = input.down('brace') && !wheelOpen && !preview;
     cmd.dodge = L('dodge');
+    cmd.taunt = L('taunt');
     cmd.release = L('release');
     cmd.dismantle = input.down('dismantle') && !wheelOpen;
     cmd.target = null;
@@ -345,6 +349,7 @@ function boot() {
       const lp = view.interp.shoppers[Math.max(0, watch)];
       audio.setListener(lp.x, lp.y, view.camYaw);
       audio.frame(w, me, dt, paused || state !== 'play');
+      if (state === 'play' && !paused) commentary.frame(w, me, dt);
     } else ui.frame(frameInfo);
 
     // automatic quality: step down when frames run long
@@ -362,6 +367,7 @@ function boot() {
     view.event(ev, w, me);
     audio.event(ev, w, me);
     ui.event(ev, frameInfo);
+    commentary.event(ev, w, me);
     if (ev.type === 'pa' && ev.s) ui.caption(ev.s, ev.k ?? 'host');
     else if (ev.type === 'hurt' && ev.b === me) input.rumble(0.7, 0.4, 160);
     else if (ev.type === 'ko' && ev.b === me) input.rumble(1, 1, 420);

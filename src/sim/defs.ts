@@ -56,6 +56,24 @@ export const T = {
   impactPush: 14,
   forcedRelease: 1.0,
 
+  // brawling — bare hands
+  jabDmg: 6, jab2Dmg: 7, haymakerDmg: 12,
+  jabWind: 0.09, jabRecover: 0.26, haymakerWind: 0.2, haymakerRecover: 0.42,
+  jabRange: 1.5, jabArc: 0.95, jabPush: 3.2, haymakerPush: 10,
+  comboWindow: 0.55, comboCd: 0.5,
+  chargeMin: 0.35, chargeMax: 0.9, chargeDmg: 14, chargePush: 13, chargeRange: 1.7, guardBreakStun: 0.75,
+  tackleMinSpeed: 6.2, tackleSpeed: 11, tackleTime: 0.34, tackleDmg: 12, tackleCd: 2.2, tackleHitProne: 0.45, tackleMissProne: 0.85,
+  downTime: 0.9, downImmune: 2.0, downDmgScale: 0.5,
+  tauntTime: 1.1, tauntHeal: 10, tauntCd: 12, tauntVuln: 1.5,
+  // gadgets
+  homerMin: 0.4, homerDmg: 35, homerPush: 12,
+  noodleDmg: 9, noodleRange: 2.5, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.34, noodleTrip: 3, noodleTripDown: 0.6,
+  gunkCount: 3, gunkDmg: 8, gunkWind: 0.3, gunkCd: 0.8, gunkSpeed: 15, gunkLob: 5.5, gunkTime: 4, gunkSlow: 0.7,
+  gunkRadius: 2.2, gunkLife: 10, gunkCartGrip: 0.25, slipSpeed: 5.6, slipDown: 0.8, slipImmune: 2.5,
+  marblesCount: 2, marblesWind: 0.2, marblesCd: 0.6, marblesRadius: 1.5, marblesLife: 14, marblesUses: 3, marblesSpeed: 4, marblesDmg: 5, marblesDown: 1.0, marblesCartSpeed: 5,
+  // ramming
+  ramDmgPerSpeed: 4, ramDmgMax: 30, ramDown: 1.0, boostSpeed: 4.5, boostCd: 3,
+
   toteCap: 4,
   cartCap: 16,
   binCap: 8,
@@ -101,9 +119,9 @@ export const T = {
 
 export type ItemKind =
   | 'game' | 'surprise' | 'costume'
-  | 'plush' | 'pillow' | 'blaster' | 'bat' | 'balls' | 'bricks' | 'track' | 'tent'
+  | 'plush' | 'pillow' | 'blaster' | 'bat' | 'balls' | 'noodle' | 'gunk' | 'marbles' | 'bricks' | 'track' | 'tent'
   | 'dollhouse' | 'playhouse';
-export type GadgetKind = 'bat' | 'blaster' | 'balls';
+export type GadgetKind = 'bat' | 'blaster' | 'balls' | 'noodle' | 'gunk' | 'marbles';
 export type PieceKind = 'wall' | 'ramp' | 'screen' | 'bin';
 
 export interface ItemDef {
@@ -126,6 +144,9 @@ export const ITEMS: Record<ItemKind, ItemDef> = {
   blaster: { kind: 'blaster', name: 'Foam Blaster', bulk: 2, size: [0.7, 0.34, 0.12], gadget: 'blaster', hue: 18, cap: 3 },
   bat: { kind: 'bat', name: 'Foam Bat', bulk: 2, size: [0.24, 0.86, 0.2], gadget: 'bat', hue: 96, cap: 3 },
   balls: { kind: 'balls', name: 'Dodgeball Pack', bulk: 2, size: [0.46, 0.34, 0.44], gadget: 'balls', hue: 356, cap: 3 },
+  noodle: { kind: 'noodle', name: 'Mega Noodle', bulk: 2, size: [0.2, 0.9, 0.2], gadget: 'noodle', hue: 300, cap: 3 },
+  gunk: { kind: 'gunk', name: 'Gunk Balloons', bulk: 2, size: [0.4, 0.36, 0.3], gadget: 'gunk', hue: 128, cap: 3 },
+  marbles: { kind: 'marbles', name: 'Bag of Marbles', bulk: 1, size: [0.26, 0.3, 0.16], gadget: 'marbles', hue: 196, cap: 4 },
   bricks: { kind: 'bricks', name: 'Brick Tub', bulk: 2, size: [0.42, 0.42, 0.42], build: 'wall', hue: 48, cap: 4 },
   track: { kind: 'track', name: 'Track Kit', bulk: 2, size: [0.68, 0.44, 0.15], build: 'ramp', hue: 232, cap: 4 },
   tent: { kind: 'tent', name: 'Pop-Up Tent Kit', bulk: 2, size: [0.26, 0.74, 0.26], build: 'bin', hue: 142, cap: 3 },

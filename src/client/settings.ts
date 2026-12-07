@@ -6,7 +6,7 @@ import { ITEMS } from '../sim/defs';
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
   | 'sprint' | 'dodge' | 'interact' | 'attack' | 'brace' | 'release'
-  | 'gear' | 'rotate' | 'dismantle' | 'reload' | 'hands' | 'shoulder' | 'map' | 'scores' | 'pause';
+  | 'gear' | 'rotate' | 'dismantle' | 'reload' | 'hands' | 'taunt' | 'shoulder' | 'map' | 'scores' | 'pause';
 
 export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Fight' | 'Build' | 'View' }[] = [
   { id: 'forward', label: 'Move forward', group: 'Move' },
@@ -22,6 +22,7 @@ export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Figh
   { id: 'brace', label: 'Brace / aim', group: 'Fight' },
   { id: 'reload', label: 'Reload blaster', group: 'Fight' },
   { id: 'hands', label: 'Empty hands on / off', group: 'Fight' },
+  { id: 'taunt', label: 'Taunt', group: 'Fight' },
   { id: 'rotate', label: 'Rotate build piece', group: 'Build' },
   { id: 'dismantle', label: 'Dismantle own piece (hold)', group: 'Build' },
   { id: 'shoulder', label: 'Swap camera shoulder', group: 'View' },
@@ -34,14 +35,14 @@ export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Figh
 export const DEFAULT_KEYS: Record<Action, string[]> = {
   forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   sprint: ['ShiftLeft'], dodge: ['Space'], interact: ['KeyE'], attack: ['Mouse0'], brace: ['Mouse2'], release: ['KeyF'],
-  gear: ['KeyQ'], rotate: ['KeyR'], dismantle: ['KeyX'], reload: ['KeyR'], hands: ['KeyH'], shoulder: ['KeyV'],
+  gear: ['KeyQ'], rotate: ['KeyR'], dismantle: ['KeyX'], reload: ['KeyR'], hands: ['KeyH'], taunt: ['KeyT'], shoulder: ['KeyV'],
   map: ['KeyM'], scores: ['Tab'], pause: ['Escape', 'KeyP'],
 };
 // Standard gamepad button indices. Sticks: left = move, right = look.
 export const DEFAULT_PAD: Record<Action, number> = {
   forward: -1, back: -1, left: -1, right: -1,
   sprint: 10, dodge: 0, interact: 2, attack: 7, brace: 6, release: 1,
-  gear: 4, rotate: 5, dismantle: 13, reload: 3, hands: 12, shoulder: 11, map: 8, scores: 15, pause: 9,
+  gear: 4, rotate: 5, dismantle: 13, reload: 3, hands: 12, taunt: 15, shoulder: 11, map: 8, scores: -1, pause: 9,
 };
 
 export interface Settings {
@@ -63,6 +64,9 @@ export interface Settings {
   colorAssist: boolean; // contestant patterns + high-contrast outlines instead of hue alone
   cartSteer: 'camera' | 'keys';
   minimap: boolean;
+  rumble: number; // 0..1 controller vibration strength
+  aimAssist: 0 | 1 | 2; // controller aim help: off, light, strong
+  tube: boolean; // 1990s television picture: scanlines, soft corners, colour bleed
   keys: Record<Action, string[]>;
   pad: Record<Action, number>;
   difficulty: 0 | 1 | 2;
@@ -73,7 +77,7 @@ export function defaultSettings(): Settings {
   return {
     version: 4, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
     master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
-    holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true,
+    holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true, rumble: 1, aimAssist: 1, tube: false,
     keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
   };
 }

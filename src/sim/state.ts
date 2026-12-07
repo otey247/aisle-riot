@@ -15,6 +15,12 @@ export interface Item {
   fx: number; fy: number; fz: number; // where it came from
 }
 
+// '' idle. Bare hands: jab (combo steps 1-2), haymaker (step 3, knocks down), charge (held, breaks a brace),
+// tackle (sprint + attack). shove is the legacy single push. Gadgets: bat, homer (charged bat), noodle, balls, gunk, marbles.
+export type AtkKind = '' | 'shove' | 'jab' | 'haymaker' | 'charge' | 'tackle' | 'bat' | 'homer' | 'noodle' | 'balls' | 'gunk' | 'marbles';
+// Floor hazards: a gunk puddle (slippery) or scattered marbles (trips runners, spins carts).
+export interface Hazard { id: number; kind: 'gunk' | 'marbles'; x: number; y: number; r: number; life: number; max: number; owner: number; uses: number; dead: boolean; }
+
 export interface Gadget { kind: GadgetKind; ammo: number; reload: number; }
 export interface Drop { id: number; g: Gadget; x: number; y: number; alive: boolean; }
 
@@ -53,13 +59,13 @@ export interface Cmd {
   mx: number; my: number; // on foot: desired world-space move (-1..1)
   throttle: number; steer: number; // driving
   aimYaw: number; aimX: number; aimY: number;
-  sprint: boolean; interact: boolean; attack: boolean; brace: boolean; dodge: boolean; release: boolean; dismantle: boolean;
+  sprint: boolean; interact: boolean; attack: boolean; brace: boolean; dodge: boolean; release: boolean; dismantle: boolean; taunt: boolean;
   target: Focus | null; // explicit target (bots); humans use the reticle
   buildX: number; buildY: number;
   actions: WheelAction[];
 }
 export function emptyCmd(): Cmd {
-  return { mx: 0, my: 0, throttle: 0, steer: 0, aimYaw: 0, aimX: 0, aimY: 0, sprint: false, interact: false, attack: false, brace: false, dodge: false, release: false, dismantle: false, target: null, buildX: 0, buildY: 0, actions: [] };
+  return { mx: 0, my: 0, throttle: 0, steer: 0, aimYaw: 0, aimX: 0, aimY: 0, sprint: false, interact: false, attack: false, brace: false, dodge: false, release: false, dismantle: false, taunt: false, target: null, buildX: 0, buildY: 0, actions: [] };
 }
 
 export type ShopperState = 'foot' | 'cart' | 'ride' | 'ko' | 'out';
@@ -82,7 +88,15 @@ export interface Shopper {
   hands: boolean; // Empty Hands selected
   // timers
   shoveCd: number; dodgeCd: number; dodgeT: number; ddx: number; ddy: number;
-  atkT: number; atkKind: '' | 'shove' | 'bat' | 'balls'; atkCd: number; fireCd: number;
+  atkT: number; atkKind: AtkKind; atkCd: number; fireCd: number;
+  // brawling (see the contract notes on AtkKind / Hazard below)
+  combo: number; comboT: number; // bare-hands chain: step last thrown (0..3) and seconds left to continue it
+  charge: number; // seconds the attack has been held for a charged move (0 = not charging)
+  tackleT: number; // seconds left in a flying tackle lunge
+  downT: number; downImm: number; // knocked flat for downT seconds; downImm blocks another knockdown after rising
+  gunkT: number; slipImm: number; // gunked (slowed, no sprint) for gunkT; slipImm blocks hazard slips
+  tauntT: number; tauntN: number; tauntCd: number; // taunt playing (seconds left), its variant 0..3, bonus cooldown
+  boostCd: number; // cart kick-off cooldown
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
   vaultT: number; vaultSolid: number; vaultPiece: number; pushT: number; airT: number;
@@ -97,7 +111,7 @@ export interface Shopper {
   // results
   score: number; sTote: number; sCart: number; sBin: number;
   place: number; cause: string; outAt: number;
-  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number };
+  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number };
   lastAttacker: number;
   speed: number; // for animation
   moveYaw: number;
@@ -144,7 +158,7 @@ export interface Piece {
 
 export interface Proj {
   id: number;
-  kind: 'dart' | 'ball';
+  kind: 'dart' | 'ball' | 'gunk';
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   owner: number;
@@ -158,6 +172,13 @@ export type EvType =
   | 'hurt' | 'ko' | 'respawn' | 'grip' | 'release' | 'retagStart' | 'retagCancel' | 'retagDone' | 'snatch' | 'rackCart'
   | 'open' | 'equip' | 'buildStart' | 'buildCancel' | 'buildDone' | 'pieceHit' | 'pieceBreak' | 'binLoad' | 'binTake'
   | 'vault' | 'dodge' | 'land' | 'cartCrash' | 'broadside' | 'impact' | 'rideEnter' | 'rideExit' | 'eject' | 'braceBlock'
+  // brawling: jab {a, n: step 1..3 (3 = haymaker)} · jabHit {a, b, n} · chargeStart {a} · chargeHit {a, b} · guardBreak {a: attacker, b: victim}
+  // tackle {a} · tackleHit {a, b} · tackleMiss {a} · knockdown {a: victim, b: attacker | -1, k: cause} · getUp {a}
+  // taunt {a, n: variant} · tauntDone {a} · noodleHit {a, b} · gunkSplat {a: owner, b: hazard id, x, y, z} · gunked {a: victim, b: owner}
+  // marbles {a: owner, b: hazard id, x, y} · slip {a: victim, b: hazard owner, k: 'gunk' | 'marbles', x, y} · hazardEnd {b: hazard id}
+  // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
+  | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
+  | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {

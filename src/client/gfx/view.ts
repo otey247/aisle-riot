@@ -18,6 +18,7 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { ScenePass } from './ao';
+import { StudioGfx } from './studio';
 
 export type Quality = 'low' | 'medium' | 'high';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -74,6 +75,7 @@ export class View implements ViewApi {
   private hemi: THREE.HemisphereLight;
   map: StoreMap;
   store: StoreGfx;
+  studio!: StudioGfx;
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
   fx: FxGfx | null = null;
@@ -141,6 +143,8 @@ export class View implements ViewApi {
     const maxTex = r.capabilities.maxTextureSize;
     this.store = buildStore(this.map, aniso, maxTex >= 4096 ? 4096 : 2048, this.mirror);
     this.scene.add(this.store.group);
+    this.studio = new StudioGfx(this.map, aniso);
+    this.scene.add(this.studio.group);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
 
     // image-based light from the store itself: the polished floor picks up the ceiling panels
@@ -157,6 +161,7 @@ export class View implements ViewApi {
   }
 
   setQuality(q: Quality) {
+    this.studio.setQuality(q);
     this.quality = q;
     const r = this.renderer;
     const shadows = q !== 'low';
@@ -211,6 +216,7 @@ export class View implements ViewApi {
     if (this.items) { this.scene.remove(this.items.group); this.items.dispose(); this.items = null; }
     if (this.actors) { this.scene.remove(this.actors.group); this.actors.dispose(); this.actors = null; }
     if (this.fx) { this.scene.remove(this.fx.group); this.fx.dispose(); this.fx = null; }
+    this.studio.setWorld(w, me);
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
@@ -222,6 +228,7 @@ export class View implements ViewApi {
   event(ev: SimEvent, w: World, me: number) {
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
+    this.studio.event(ev, w, me);
   }
 
   // ---------- camera control ----------
@@ -380,6 +387,7 @@ export class View implements ViewApi {
     this.rim.target.position.set(cx, 1, cz); this.rim.position.set(cx + 14, 9, cz + 11); this.rim.target.updateMatrixWorld();
 
     this.store.update(w, time, dt);
+    this.studio.update(w, time, paused ? 0 : dt, cam);
     if (w) {
       this.actors?.update(w, this.interp, time, paused ? 0 : dt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, time);

@@ -3,7 +3,7 @@
 import { T, TICK, ITEMS, ItemKind, Mode, CONTESTANTS, PIECES, DeptId, STORE } from './defs';
 import { buildMap, StoreMap, Slope, slopeHeight, deptAt, HASH_CELL, HASH_N, HASH_ORG, baySlot, Door } from './map';
 import { Rng, segAabb } from './util';
-import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Drop, SimEvent, emptyCmd, EvType } from './state';
+import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, SimEvent, emptyCmd, EvType } from './state';
 import { stepShopper, stepProjectiles, respawnTick } from './shopper';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
 import { stepInteractions } from './interact';
@@ -38,6 +38,7 @@ export class World {
   rides: Ride[] = [];
   pieces: Piece[] = [];
   projs: Proj[] = [];
+  hazards: Hazard[] = [];
   drops: Drop[] = [];
   dynSlopes: Slope[] = [];
   closed: boolean[] = new Array(9).fill(false);
@@ -87,12 +88,13 @@ export class World {
         x: sp.x, y: sp.y, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, yaw: sp.yaw, aimYaw: sp.yaw,
         comp: T.composure, lastHurt: -99, state: 'foot', cartId: i, rideId: -1, tote: [], gadget: null, hands: false,
         shoveCd: 0, dodgeCd: 0, dodgeT: 0, ddx: 0, ddy: 0, atkT: 0, atkKind: '', atkCd: 0, fireCd: 0,
+        combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: 0, tauntCd: 0, boostCd: 0,
         stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
         cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, place: 0, cause: '', outAt: -1,
-        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
+        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
       };
       s.cmd.aimYaw = sp.yaw;
       this.shoppers.push(s);
