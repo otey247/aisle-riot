@@ -19,7 +19,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
 
   const fit = () => {
     const w = root.clientWidth || window.innerWidth, h = root.clientHeight || window.innerHeight;
-    layer.style.fontSize = (16 * clamp(Math.min(w / 1600, h / 900), 0.58, 1.7)).toFixed(2) + 'px';
+    layer.style.fontSize = (16 * clamp(Math.min(w / 1600, h / 900), 0.44, 1.7)).toFixed(2) + 'px';
     layer.classList.toggle('narrow', w / h < 1.45);
   };
   fit();

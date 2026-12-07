@@ -170,7 +170,7 @@ function boot() {
     input.look(dt, lk);
     if (wheelOpen) {
       input.rawLook(lk); ui.wheelMove(lk.x, lk.y);
-      input.stick(true, lk); if (input.device === 'pad') ui.wheelAim(lk.x, lk.y);
+      input.stick(true, lk); if (input.device === 'pad' || input.touch) ui.wheelAim(lk.x, lk.y);
     } else if (view.mode === 'chase') view.look(lk.x, lk.y);
 
     // spectating after elimination

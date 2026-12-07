@@ -700,7 +700,7 @@ export class Hud {
   // markers that land on the same patch of screen stack downward instead of sitting on each other
   private placed: number[] = [];
   private settle(m: Marker, f: FrameInfo, px: number, py: number) {
-    const em = 16 * clamp(Math.min(f.view.width / 1600, f.view.height / 900), 0.58, 1.7) * this.host.settings.hudScale;
+    const em = 16 * clamp(Math.min(f.view.width / 1600, f.view.height / 900), 0.44, 1.7) * this.host.settings.hudScale;
     const pl = this.placed;
     for (let pass = 0; pass < 3; pass++) {
       let hit = false;

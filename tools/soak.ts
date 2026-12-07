@@ -33,7 +33,7 @@ interface Run {
 
 function run(mode: any, seed: number, dur: number, skill: number, o: { dbg?: boolean; refSkill?: number; shoppers?: number } = {}): Run {
   const w = new World({ mode, seed, duration: dur, shoppers: o.shoppers ?? 16, humans: [], skill, skipIntro: true });
-  if (o.refSkill !== undefined) { const b = w.shoppers[0].brain; b.skill = o.refSkill; b.persona = 'raider'; b.aggr = 0.55; b.greed = 0.7; b.wantGear = true; b.ref = true; }
+  if (o.refSkill !== undefined) { const b = w.shoppers[0].brain; b.skill = o.refSkill; b.persona = mode === 'lss' ? 'brawler' : 'raider'; b.aggr = 0.6; b.greed = 0.7; b.wantGear = true; b.ref = true; }
   const n = w.shoppers.length;
   const ev: Record<string, number> = {};
   const goalT: Record<string, number> = {};
@@ -129,7 +129,7 @@ function ref(mode: string, seed0: number, n: number) {
       places.push(r.w.shoppers[0].place); scores.push(r.w.shoppers[0].score); top.push(r.winner);
       kos.push(mode === 'lss' ? (r.ev.eliminated || 0) : (r.ev.ko || 0)); thefts.push((r.ev.retagDone || 0) + (r.ev.snatch || 0));
     }
-    console.log(`field skill ${skill.toFixed(2)}: ref place avg ${avg(places).toFixed(1)} med ${med(places)} [${places.join(',')}]  ref score ${avg(scores).toFixed(1)}  winner ${avg(top).toFixed(1)}  KOs ${avg(kos).toFixed(1)}  thefts ${avg(thefts).toFixed(1)}`);
+    console.log(`field skill ${skill.toFixed(2)}: ref place avg ${avg(places).toFixed(1)} med ${med(places)} top4 ${places.filter(p => p <= 4).length}/${n} bottom-half ${places.filter(p => p > 8).length}/${n} [${places.join(',')}]  ref score ${avg(scores).toFixed(1)}  winner ${avg(top).toFixed(1)}  KOs ${avg(kos).toFixed(1)}  thefts ${avg(thefts).toFixed(1)}`);
   }
 }
 

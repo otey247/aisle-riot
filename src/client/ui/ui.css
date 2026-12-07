@@ -486,3 +486,6 @@
 .res-foot { display: flex; justify-content: flex-end; gap: 0.4em; margin-top: 0.8em; }
 .res-foot .btn { min-width: 12em; justify-content: center; }
 .res-foot .btn.is-focus { outline-color: #fff; }
+
+/* touch: the action cluster owns the bottom-right corner; the top-left panel already carries the box counts */
+body.touch .ar-ui .br { display: none; }
