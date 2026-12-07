@@ -5,6 +5,7 @@ import { buildMap, StoreMap, Slope, slopeHeight, deptAt, HASH_CELL, HASH_N, HASH
 import { Rng, segAabb } from './util';
 import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, SimEvent, emptyCmd, EvType } from './state';
 import { stepShopper, stepProjectiles, respawnTick } from './shopper';
+import { stepHazards } from './hazards';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
 import { stepInteractions } from './interact';
 import { ModeState, initMode, stepModePre, stepModePost } from './modes';
@@ -47,6 +48,7 @@ export class World {
   events: SimEvent[] = [];
   log: string[] = [];
   private projId = 0;
+  private hazardId = 0;
   private dropId = 0;
 
   // collision scratch
@@ -81,14 +83,14 @@ export class World {
     if (opts.mode === 'practice') { bays.length = 0; bays.push(0, 1); }
     for (let i = 0; i < n; i++) {
       const sp = this.map.spawns[bays[i]];
-      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
       this.carts.push(c);
       const s: Shopper = {
         id: i, name: opts.names?.[i] ?? CONTESTANTS[i % CONTESTANTS.length].name, bot: !opts.humans.includes(i),
         x: sp.x, y: sp.y, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, yaw: sp.yaw, aimYaw: sp.yaw,
         comp: T.composure, lastHurt: -99, state: 'foot', cartId: i, rideId: -1, tote: [], gadget: null, hands: false,
         shoveCd: 0, dodgeCd: 0, dodgeT: 0, ddx: 0, ddy: 0, atkT: 0, atkKind: '', atkCd: 0, fireCd: 0,
-        combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: 0, tauntCd: 0, boostCd: 0,
+        combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: i & 3, tauntCd: 0, boostCd: 0, tackleCd: 0, holdT: 0, atkBuf: 0, prevTaunt: false,
         stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
@@ -158,10 +160,32 @@ export class World {
     this.drops.push({ id: this.dropId++, g: s.gadget, x: s.x + Math.cos(s.yaw) * 0.5, y: s.y + Math.sin(s.yaw) * 0.5, alive: true });
     s.gadget = null; s.hands = false;
   }
-  spawnProj(kind: 'dart' | 'ball', owner: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): Proj {
-    const p: Proj = { id: this.projId++, kind, x, y, z, vx, vy, vz, owner, life: kind === 'dart' ? T.dartRange / T.dartSpeed : 2.2, dead: false };
+  spawnProj(kind: Proj['kind'], owner: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): Proj {
+    const p: Proj = { id: this.projId++, kind, x, y, z, vx, vy, vz, owner, life: kind === 'dart' ? T.dartRange / T.dartSpeed : kind === 'gunk' ? 2.6 : 2.2, dead: false };
     this.projs.push(p);
     return p;
+  }
+  // ---------- floor hazards ----------
+  addHazard(kind: Hazard['kind'], owner: number, x: number, y: number): Hazard {
+    const live = this.hazards.filter(h => !h.dead);
+    // the floor only holds so much mess: the oldest patch goes first
+    if (live.length >= 18) this.endHazard(live[0]);
+    const life = kind === 'gunk' ? T.gunkLife : T.marblesLife;
+    const h: Hazard = { id: this.hazardId++, kind, x, y, r: kind === 'gunk' ? T.gunkRadius : T.marblesRadius, life, max: life, owner, uses: kind === 'gunk' ? 99 : T.marblesUses, dead: false };
+    this.hazards.push(h);
+    return h;
+  }
+  endHazard(h: Hazard) { if (h.dead) return; h.dead = true; this.emit('hazardEnd', { b: h.id, x: h.x, y: h.y, k: h.kind }); }
+  // the hazard of this kind under a point, if any (ownMarbles: skip this shopper's own marbles)
+  hazardAt(x: number, y: number, kind: Hazard['kind'], notOwner = -1): Hazard | null {
+    const hs = this.hazards;
+    for (let i = 0; i < hs.length; i++) {
+      const h = hs[i];
+      if (h.dead || h.kind !== kind || h.owner === notOwner) continue;
+      const dx = x - h.x, dy = y - h.y;
+      if (dx * dx + dy * dy <= h.r * h.r) return h;
+    }
+    return null;
   }
 
   // ---------- geometry queries ----------
@@ -351,6 +375,7 @@ export class World {
       stepProjectiles(this);
       stepFreeCarts(this);
       stepRides(this);
+      stepHazards(this);
       stepInteractions(this);
       this.stepItems();
     }
@@ -429,8 +454,8 @@ export class World {
     this.emit('pieceHit', { b: p.id, a: by, x: p.x, y: p.y, n: dmg });
     if (p.hp <= 0) {
       this.removePiece(p, 'break');
-      if (p.kind === 'bin') this.pa(`Cleanup in ${this.deptName(p.dept)}. One display bin, slightly used.`);
-      else if (p.kind === 'screen') this.pa(`Cleanup in ${this.deptName(p.dept)}. One dollhouse, slightly used.`);
+      if (p.kind === 'bin') this.pa(`Cleanup in ${this.deptName(p.dept)}. One display bin, slightly used. Gary, we are sorry.`);
+      else if (p.kind === 'screen') this.pa(`Cleanup in ${this.deptName(p.dept)}. One dollhouse, slightly used. No refunds.`);
     }
   }
   deptName(d: DeptId) { return ['Games', 'Plush', 'Wheels', 'Building', 'the Court', 'Sports', 'Dolls', 'Checkouts', 'Party'][d]; }

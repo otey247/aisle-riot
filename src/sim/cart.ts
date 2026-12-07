@@ -3,7 +3,7 @@ import { T, TICK, ITEMS, STORE } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Ride } from './state';
 import { clamp, lerp } from './util';
-import { tickTimers, releaseHandle, hurt, exitRide } from './shopper';
+import { tickTimers, releaseHandle, hurt, exitRide, knockdown } from './shopper';
 import { deptAt } from './map';
 
 const dt = TICK;
@@ -66,12 +66,23 @@ function strikeShoppers(w: World, x: number, y: number, vx: number, vy: number, 
     if (speed >= T.impactSpeed && t.impactImm <= 0 && t.protect <= 0 && t.dodgeT <= 0) {
       const side = dx * -uy + dy * ux >= 0 ? 1 : -1;
       t.impactImm = T.impactImmune;
-      hurt(w, t, T.impactDmg, by, by >= 0 && w.shoppers[by].state === 'ride' ? 'ride-on' : 'cart', ux, uy);
+      // the faster the wheels, the harder the hit; a shopper braced square-on takes half and keeps their feet
+      const braced = t.brace && t.downT <= 0 && Math.cos(t.yaw) * -ux + Math.sin(t.yaw) * -uy > 0.5;
+      const dmg = Math.min(T.ramDmgMax, T.impactDmg + (speed - T.impactSpeed) * T.ramDmgPerSpeed);
+      const cause = by >= 0 && w.shoppers[by].state === 'ride' ? 'ride-on' : 'cart';
+      hurt(w, t, braced ? dmg * 0.5 : dmg, by, cause, ux, uy);
       const px = -uy * side * 0.8 + ux * 0.6, py = ux * side * 0.8 + uy * 0.6;
-      t.kx = px * T.impactPush; t.ky = py * T.impactPush;
-      if (by >= 0) w.shoppers[by].protect = 0;
+      if (braced) { t.kx = px * T.impactPush * 0.5; t.ky = py * T.impactPush * 0.5; w.emit('braceBlock', { a: by, b: t.id }); }
+      else {
+        if ((t.state as string) === 'foot') {
+          // sent flying
+          if (knockdown(w, t, by, 'ram', T.ramDown, true, px, py)) { t.z += 0.03; t.vz = 3.2 + Math.min(2.5, (speed - T.impactSpeed) * 0.6); }
+        }
+        t.kx = px * T.impactPush; t.ky = py * T.impactPush;
+      }
+      if (by >= 0) { const d = w.shoppers[by]; d.protect = 0; d.stat.rams++; w.emit('ram', { a: by, b: t.id, n: Math.round(speed * 10), x: t.x, y: t.y }); }
       w.emit('impact', { a: by, b: t.id, x: t.x, y: t.y, n: speed });
-      slow = 0.82;
+      slow = braced ? 0.6 : 0.82;
     } else if (speed > 1) slow = Math.min(slow, 0.985);
   }
   return slow;
@@ -97,8 +108,10 @@ export function stepCart(w: World, s: Shopper) {
   const c = w.carts[s.cartId];
   s.aimYaw = cmd.aimYaw;
   if (cmd.release && !s.prevRelease) { s.prevRelease = true; releaseHandle(w, s, false); return; }
-  s.prevRelease = cmd.release; s.prevDodge = cmd.dodge;
+  s.prevRelease = cmd.release; s.prevDodge = cmd.dodge; s.prevTaunt = cmd.taunt;
   s.brace = false; s.aiming = false;
+  const boostPress = cmd.attack && !s.prevAttack;
+  s.prevAttack = cmd.attack;
 
   const load = cartLoad(w, c);
   let fx = Math.cos(c.yaw), fy = Math.sin(c.yaw);
@@ -109,7 +122,8 @@ export function stepCart(w: World, s: Shopper) {
 
   // --- steering: a full cart turns wider ---
   const maxRate = lerp(T.cartTurn, T.cartTurnFull, load);
-  const grip = lerp(T.cartGrip, T.cartGripFull, load);
+  // wheels in gunk have next to no bite
+  const grip = lerp(T.cartGrip, T.cartGripFull, load) * (w.hazards.length && w.hazardAt(c.x, c.y, 'gunk') ? T.gunkCartGrip : 1);
   const want = steer * maxRate * (0.5 + 0.5 * clamp(sp / 3, 0, 1)) * (vf < -0.3 ? -1 : 1) * stunned;
   c.yawRate += clamp(want - c.yawRate, -14 * dt, 14 * dt);
   const demand = (sp * Math.abs(c.yawRate)) / grip;
@@ -128,8 +142,15 @@ export function stepCart(w: World, s: Shopper) {
 
   // --- drive ---
   const brake = lerp(T.cartBrake, T.cartBrakeFull, load);
+  // kick-off: one big shove off the back foot, enough to turn a jog into a ram
+  if (boostPress && s.boostCd <= 0 && !c.air && s.stun <= 0 && vf > 0.5 && !cmd.dodge) {
+    vf = Math.min(T.cartDash + 1.5, vf + T.boostSpeed * (1 - 0.3 * load));
+    s.boostCd = T.boostCd; s.protect = 0;
+    w.emit('boost', { a: s.id, b: c.id });
+  }
   if (c.air) { /* no traction in the air */ }
   else if (cmd.dodge) vf -= Math.sign(vf) * Math.min(Math.abs(vf), brake * dt);
+  else if (vf > T.cartDash + 0.05) vf = Math.max(T.cartDash, vf - 2.6 * dt); // a kick-off bleeds back to dash speed
   else if (throttle > 0.05) {
     const top = T.cartPush * throttle * stunned;
     if (vf < top) vf = Math.min(top, vf + T.cartAccel * (1 - 0.35 * load) * dt);
@@ -176,6 +197,18 @@ export function stepFreeCarts(w: World) {
       } else c.skid = 0;
       c.speed = Math.hypot(c.vx, c.vy);
     }
+    // a cart left standing in a doorway rolls itself clear after a few seconds: doors are for everyone
+    if (c.driver < 0 && c.speed < 0.3 && w.ms.phase === 'play') {
+      let door = null as (typeof w.map.doors)[number] | null;
+      for (const d of w.map.doors) if (c.x > d.x0 - 0.7 && c.x < d.x1 + 0.7 && c.y > d.y0 - 0.7 && c.y < d.y1 + 0.7) { door = d; break; }
+      if (!door) c.doorT = 0;
+      else if ((c.doorT += dt) > 6) {
+        c.doorT = 3;
+        // out along the passage, to whichever side it is already nearer
+        const ax = door.axis === 0 ? (c.x >= door.cx ? 1 : -1) : 0, ay = door.axis === 0 ? 0 : (c.y >= door.cy ? 1 : -1);
+        c.vx += ax * 3.4; c.vy += ay * 3.4; c.yaw = Math.atan2(ay, ax);
+      }
+    } else c.doorT = 0;
     // carts stranded outside the playable floor return to a recovery pad with tag and cargo intact
     if (!(c.x > -6.8 && c.x < STORE + 6.8 && c.y > -6.8 && c.y < STORE + 6.8) || Number.isNaN(c.x + c.y)) recoverCart(w, c);
   }

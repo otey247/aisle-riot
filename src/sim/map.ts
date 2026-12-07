@@ -117,7 +117,7 @@ export function buildMap(): StoreMap {
       const t = (i + 0.5) / n;
       let kind = kinds[i % kinds.length];
       // small boxes are the premium stock: only some facings carry them, the rest is dressing
-      if (kind && ITEMS[kind].bulk === 1 && !o.keep && !o.feature && o.n === undefined) { smallN++; if (smallN % 5 !== 0 && smallN % 5 !== 3) kind = null; }
+      if (kind && ITEMS[kind].bulk === 1 && !ITEMS[kind].gadget && !o.keep && !o.feature && o.n === undefined) { smallN++; if (smallN % 5 !== 0 && smallN % 5 !== 3) kind = null; }
       const z = o.z ?? (s.top > 1.8 ? 0.42 : s.top), levels = o.levels ?? (s.top > 1.8 ? 2 : 1), depth = o.depth ?? 0.5;
       const bx = x0 + (x1 - x0) * t, by = y0 + (y1 - y0) * t;
       if (!kind) { dress.push({ x: bx, y: by, nx, ny, len: len / n, z, levels, depth, solid: s.id }); continue; }
@@ -128,7 +128,7 @@ export function buildMap(): StoreMap {
       };
       b.ax = b.x + nx * 0.85; b.ay = b.y + ny * 0.85;
       bays.push(b);
-      const count = o.n ?? (def.bulk === 1 ? (o.keep ? 2 : 3) : def.bulk === 2 ? 2 : 1);
+      const count = o.n ?? (def.gadget ? 2 : def.bulk === 1 ? (o.keep ? 2 : 3) : def.bulk === 2 ? 2 : 1);
       for (let k = 0; k < count; k++) startStock.push({ kind, bay: b.id });
     }
   }
@@ -282,7 +282,7 @@ export function buildMap(): StoreMap {
   wallShelf(21, 0, 25, 0.8, 1, mix('blaster', S));
   wallShelf(0, 1, 0.8, 9, 0, mix(_, G, _, G));
   wallShelf(0, 9, 0.8, 13, 0, mix(G, 'track'));
-  wallShelf(0, 21, 0.8, 25, 0, mix('bat', S));
+  wallShelf(0, 21, 0.8, 25, 0, mix('noodle', S));
   lowRack(9.5, 10.5, 15.5, 11.7, mix(G, _, S), mix(_, G, _), 'counter', 1.0);
   lowRack(20.5, 10.5, 26.5, 11.7, mix(_, G, _), mix(S, _, G), 'counter', 1.0);
   solid(10, 16, 13.2, 19.5, 0.9, 'platform', { walk: true, vault: true, tall: false });
@@ -294,7 +294,7 @@ export function buildMap(): StoreMap {
     omni(p, k, k === 'blaster' ? 1 : 4);
   }
   gondola(9.5, 23.3, 15.5, 24.5, mix(G, _, _), mix(_, S, _), { ends: ['blaster', _] });
-  gondola(21, 23.3, 26.5, 24.5, mix(_, G, _), mix(G, _, _), { ends: [_, 'bat'] });
+  gondola(21, 23.3, 26.5, 24.5, mix(_, G, _), mix(G, _, _), { ends: ['marbles', 'bat'] });
   wallShelf(11, 26.7, 27, 27.5, 3, mix(_, G, _, S, _, G, _, _));
 
   // ---------- Plush Parade (N) ----------
@@ -315,7 +315,7 @@ export function buildMap(): StoreMap {
   wallShelf(75, 0, 83, 0.8, 1, mix(_, 'track', _, G));
   wallShelf(83.2, 1, 84, 9, 2, mix('track', _, S, _));
   wallShelf(83.2, 9, 84, 13, 2, mix(S, 'bricks'));
-  wallShelf(83.2, 21, 84, 25, 2, mix('balls', G));
+  wallShelf(83.2, 21, 84, 25, 2, mix('marbles', G));
   { const isl = solid(62, 15, 70, 19, 1.1, 'island', { tall: false });
     face(isl, 62, 15, 70, 15, 3, mix('track', _, G, _), { z: 1.1, levels: 1, depth: 0.7 });
     face(isl, 62, 19, 70, 19, 1, mix(_, 'track', _, S), { z: 1.1, levels: 1, depth: 0.7 }); }
@@ -358,15 +358,15 @@ export function buildMap(): StoreMap {
     bx(34.3, 30.2, 34.55, 33.0, 2.3, 'standee');
     const tw = bx(29, 29, 30.7, 30.7, 3.0, 'tower');
     const dirX = mx ? 2 : 0, dirY = my ? 3 : 1;
-    const k: ItemKind[] = [['balls', 'tent'], ['bricks', 'plush'], ['track', 'costume'], ['pillow', 'blaster']][mx * 2 + my] as ItemKind[];
+    const k: ItemKind[] = [['balls', 'tent'], ['bricks', 'gunk'], ['track', 'noodle'], ['pillow', 'blaster']][mx * 2 + my] as ItemKind[];
     face(tw, mx ? tw.x0 : tw.x1, tw.y0, mx ? tw.x0 : tw.x1, tw.y1, dirX, [k[0]], { seg: 1.7, n: 1 });
     face(tw, tw.x0, my ? tw.y0 : tw.y1, tw.x1, my ? tw.y0 : tw.y1, dirY, [k[1]], { seg: 1.7, n: 1 });
   }
 
   // ---------- Sports & Foam (E) ----------
-  wallShelf(83.2, 29.5, 84, 39.5, 2, mix('bat', _, 'balls', _, 'blaster'));
-  wallShelf(83.2, 44.5, 84, 54.5, 2, mix('balls', _, 'blaster', _, 'bat'));
-  for (const [ry, ka, kb] of [[31, 'bat', 'balls'], [35.5, 'blaster', 'bat'], [47.5, 'balls', 'blaster'], [52, 'bat', 'balls']] as [number, ItemKind, ItemKind][]) {
+  wallShelf(83.2, 29.5, 84, 39.5, 2, mix('bat', 'noodle', 'balls', _, 'blaster'));
+  wallShelf(83.2, 44.5, 84, 54.5, 2, mix('balls', 'gunk', 'blaster', _, 'bat'));
+  for (const [ry, ka, kb] of [[31, 'bat', 'noodle'], [35.5, 'blaster', 'gunk'], [47.5, 'balls', 'marbles'], [52, 'noodle', 'balls']] as [number, ItemKind, ItemKind][]) {
     const e1 = solid(58, ry - 0.1, 59.2, ry + 1.1, 2.2, 'endcap'); face(e1, 58, ry - 0.1, 58, ry + 1.1, 2, [kb], { seg: 1.2 });
     lowRack(59.2, ry, 65, ry + 1, mix(ka, _, _), mix(_, kb, _));
     const e2 = solid(65, ry - 0.1, 66.2, ry + 1.1, 2.2, 'endcap'); face(e2, 66.2, ry - 0.1, 66.2, ry + 1.1, 0, [_], { seg: 1.2 });
@@ -376,7 +376,7 @@ export function buildMap(): StoreMap {
 
   // ---------- Dolls & Dress-Up (SW) ----------
   wallShelf(0, 59, 0.8, 63, 0, mix('costume', 'bricks'));
-  wallShelf(0, 71, 0.8, 75, 0, mix('bat', S));
+  wallShelf(0, 71, 0.8, 75, 0, mix('noodle', S));
   wallShelf(0, 75, 0.8, 83, 0, mix(_, 'costume', _, 'plush'));
   wallShelf(1, 83.2, 9, 84, 3, mix('costume', _, S, _));
   wallShelf(9, 83.2, 13, 84, 3, mix(S, 'track'));
@@ -408,12 +408,12 @@ export function buildMap(): StoreMap {
 
   // ---------- Party & Play (SE) ----------
   wallShelf(83.2, 59, 84, 63, 2, mix(S, 'tent'));
-  wallShelf(83.2, 71, 84, 75, 2, mix('balls', G));
+  wallShelf(83.2, 71, 84, 75, 2, mix('gunk', G));
   wallShelf(83.2, 75, 84, 83, 2, mix(_, 'plush', _, 'tent'));
   wallShelf(59, 83.2, 63, 84, 3, mix(G, 'bricks'));
   wallShelf(71, 83.2, 75, 84, 3, mix('blaster', S));
-  wallShelf(75, 83.2, 83, 84, 3, mix(_, 'pillow', _, 'balls'));
-  for (const [x0, y0, ka, kb] of [[59, 59, 'tent', 'plush'], [68, 59, 'balls', 'pillow'], [59, 70, 'plush', 'tent'], [68, 70, 'pillow', 'balls']] as [number, number, ItemKind, ItemKind][]) {
+  wallShelf(75, 83.2, 83, 84, 3, mix(_, 'pillow', 'marbles', 'balls'));
+  for (const [x0, y0, ka, kb] of [[59, 59, 'tent', 'plush'], [68, 59, 'gunk', 'pillow'], [59, 70, 'plush', 'tent'], [68, 70, 'pillow', 'balls']] as [number, number, ItemKind, ItemKind][]) {
     const s = solid(x0, y0, x0 + 5, y0 + 3, 1.6, 'season');
     const fo = { z: 0.45, levels: 2, depth: 0.5, seg: 2.5 };
     face(s, x0, y0, x0 + 5, y0, 3, [ka, _], fo); face(s, x0, y0 + 3, x0 + 5, y0 + 3, 1, [_, kb], fo);

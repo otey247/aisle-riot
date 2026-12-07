@@ -97,6 +97,9 @@ export interface Shopper {
   gunkT: number; slipImm: number; // gunked (slowed, no sprint) for gunkT; slipImm blocks hazard slips
   tauntT: number; tauntN: number; tauntCd: number; // taunt playing (seconds left), its variant 0..3, bonus cooldown
   boostCd: number; // cart kick-off cooldown
+  tackleCd: number; // flying tackle cooldown
+  holdT: number; atkBuf: number; // attack held since the press that began a move (<0: ignored until released); buffered press
+  prevTaunt: boolean;
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
   vaultT: number; vaultSolid: number; vaultPiece: number; pushT: number; airT: number;
@@ -130,6 +133,7 @@ export interface Cart {
   thief: number; // reserved retag attempt
   steer: number; rattle: number; skid: number; speed: number;
   home: number; // spawn bay
+  doorT: number; // seconds parked in a doorway with nobody on the handle
   air: boolean;
   lastHit: number;
 }

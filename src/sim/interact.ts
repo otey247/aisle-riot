@@ -165,7 +165,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
     }
     case 'drop': {
       const d = w.drops.find(o => o.id === f.id)!;
-      const nm = d.g.kind === 'bat' ? 'Foam Bat' : d.g.kind === 'blaster' ? 'Foam Blaster' : 'Dodgeballs';
+      const nm = d.g.kind === 'balls' ? 'Dodgeballs' : ITEMS[d.g.kind].name;
       return { tap: 'equip', label: s.gadget ? 'Swap gadget' : 'Equip', name: nm };
     }
     case 'handle': {
@@ -175,7 +175,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
         const canLoad = s.tote.length > 0 && cartFree(w, c) > 0;
         return { tap: 'grip', hold: canLoad ? 'load' : undefined, label: canLoad ? 'Grip handle · hold to load' : 'Grip handle', name: `Your cart · ${c.items.length} boxes` };
       }
-      if (c.driver >= 0) return { label: '', name: `${w.shoppers[c.owner]?.name ?? 'Rival'}'s cart`, blocked: 'Tag locked — shove from the side' };
+      if (c.driver >= 0) return { label: '', name: `${w.shoppers[c.owner]?.name ?? 'Rival'}'s cart`, blocked: 'Tag locked — hit them from the side' };
       if (c.thief >= 0 && c.thief !== s.id) return { label: '', name: 'Cart', blocked: 'Handle reserved' };
       if (c.owner < 0) return { hold: 'retag', dur: T.neutralTagTime, label: 'Tag cart', name: `Neutral cart · ${c.items.length} boxes` };
       return { hold: 'retag', dur: T.retagTime, label: 'Retag', name: `${w.shoppers[c.owner].name}'s cart · ${c.items.length} boxes` };
@@ -460,7 +460,7 @@ function complete(w: World, s: Shopper, act: Act) {
       s.act = null; s.consumed = true;
       if (s.cartId >= 0) return; // the rack checks ownership on completion
       const sp = w.map.spawns[act.a];
-      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
       // nudge clear of anything already parked in the bay
       for (const o of w.carts) if (Math.hypot(o.x - c.x, o.y - c.y) < 1) { c.x += Math.cos(sp.yaw) * 1.3; c.y += Math.sin(sp.yaw) * 1.3; }
       w.carts.push(c);
@@ -475,7 +475,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const def = ITEMS[it.kind];
       w.dropGadget(s);
       w.moveItem(it, Loc.Gone, -1); // opening consumes the sealed item
-      s.gadget = { kind: def.gadget!, ammo: def.gadget === 'blaster' ? T.dartClip : def.gadget === 'balls' ? T.ballCount : 0, reload: 0 };
+      s.gadget = { kind: def.gadget!, ammo: def.gadget === 'blaster' ? T.dartClip : def.gadget === 'balls' ? T.ballCount : def.gadget === 'gunk' ? T.gunkCount : def.gadget === 'marbles' ? T.marblesCount : 0, reload: 0 };
       s.hands = false;
       w.emit('open', { a: s.id, k: def.gadget, b: it.id });
       return;

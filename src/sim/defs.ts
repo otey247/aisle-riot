@@ -57,17 +57,17 @@ export const T = {
   forcedRelease: 1.0,
 
   // brawling — bare hands
-  jabDmg: 6, jab2Dmg: 7, haymakerDmg: 12,
+  jabDmg: 5, jab2Dmg: 6, haymakerDmg: 10,
   jabWind: 0.09, jabRecover: 0.26, haymakerWind: 0.2, haymakerRecover: 0.42,
   jabRange: 1.5, jabArc: 0.95, jabPush: 3.2, haymakerPush: 10,
-  comboWindow: 0.55, comboCd: 0.5,
+  comboWindow: 0.55, comboCd: 0.6,
   chargeMin: 0.35, chargeMax: 0.9, chargeDmg: 14, chargePush: 13, chargeRange: 1.7, guardBreakStun: 0.75,
   tackleMinSpeed: 6.2, tackleSpeed: 11, tackleTime: 0.34, tackleDmg: 12, tackleCd: 2.2, tackleHitProne: 0.45, tackleMissProne: 0.85,
   downTime: 0.9, downImmune: 2.0, downDmgScale: 0.5,
   tauntTime: 1.1, tauntHeal: 10, tauntCd: 12, tauntVuln: 1.5,
   // gadgets
   homerMin: 0.4, homerDmg: 35, homerPush: 12,
-  noodleDmg: 9, noodleRange: 2.5, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.34, noodleTrip: 3, noodleTripDown: 0.6,
+  noodleDmg: 4, noodleRange: 2.3, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.45, noodleTrip: 4, noodleTripDown: 0.6,
   gunkCount: 3, gunkDmg: 8, gunkWind: 0.3, gunkCd: 0.8, gunkSpeed: 15, gunkLob: 5.5, gunkTime: 4, gunkSlow: 0.7,
   gunkRadius: 2.2, gunkLife: 10, gunkCartGrip: 0.25, slipSpeed: 5.6, slipDown: 0.8, slipImmune: 2.5,
   marblesCount: 2, marblesWind: 0.2, marblesCd: 0.6, marblesRadius: 1.5, marblesLife: 14, marblesUses: 3, marblesSpeed: 4, marblesDmg: 5, marblesDown: 1.0, marblesCartSpeed: 5,
