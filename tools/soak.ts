@@ -169,7 +169,7 @@ function practice(seed: number) {
   const aimAt = (x: number, y: number) => { cmd.aimYaw = Math.atan2(y - me.y, x - me.x); cmd.aimX = x; cmd.aimY = y; };
   const log: string[] = [];
   while (w.ms.phase !== 'ended' && ticks < 60 * 240) {
-    cmd.mx = cmd.my = 0; cmd.sprint = cmd.interact = cmd.attack = cmd.brace = cmd.dodge = cmd.release = false; cmd.target = null;
+    cmd.mx = cmd.my = 0; cmd.sprint = cmd.interact = cmd.attack = cmd.brace = cmd.dodge = cmd.release = cmd.taunt = false; cmd.target = null;
     const tut = w.ms.tut!;
     if (w.ms.phase === 'play') {
       if (tut.step !== lastStep) { lastStep = tut.step; stepT[tut.step] = w.time; sub = 0; subT = 0; log.push(`${w.time.toFixed(1)}s step ${tut.step}`); }
@@ -219,8 +219,16 @@ function practice(seed: number) {
           }
           break;
         }
-        case 3: break;
-        case 4: if (me.state === 'cart') cmd.release = true; else go(42, 42, 3); break; // leave the cart: the stand-in walks, it does not drive
+        case 3: { // chase the practice shopper and string jabs into a haymaker
+          if (me.state === 'cart') { cmd.release = true; break; }
+          const d = Math.hypot(thief.x - me.x, thief.y - me.y);
+          if (d > 1.2) go(thief.x, thief.y, 0.9);
+          if (d <= 1.6) { aimAt(thief.x, thief.y); cmd.attack = ticks % 24 < 4; }
+          break;
+        }
+        case 4: cmd.taunt = ticks % 40 < 3; break;
+        case 5: break;
+        case 6: if (me.state === 'cart') cmd.release = true; else go(42, 42, 3); break; // leave the cart: the stand-in walks, it does not drive
         default: break;
       }
     }
@@ -229,8 +237,8 @@ function practice(seed: number) {
     if (ticks % 30 === 0) check(w);
   }
   console.log(log.join('\n'));
-  console.log(`practice seed ${seed}: phase ${w.ms.phase} at ${w.time.toFixed(1)}s, step ${w.ms.tut!.step}, steps reached at [${stepT.map(t => t?.toFixed(0)).join(', ')}], swept ${me.stat.swept} built ${me.stat.built} cart ${me.cartId} place ${me.place} ${w.ms.phase === 'ended' && w.ms.tut!.step === 5 ? 'OK' : 'FAILED'}`);
-  return w.ms.phase === 'ended' && w.ms.tut!.step === 5;
+  console.log(`practice seed ${seed}: phase ${w.ms.phase} at ${w.time.toFixed(1)}s, step ${w.ms.tut!.step}, steps reached at [${stepT.map(t => t?.toFixed(0)).join(', ')}], swept ${me.stat.swept} built ${me.stat.built} cart ${me.cartId} place ${me.place} ${w.ms.phase === 'ended' && w.ms.tut!.step === 7 ? 'OK' : 'FAILED'}`);
+  return w.ms.phase === 'ended' && w.ms.tut!.step === 7;
 }
 
 const a = process.argv.slice(2);

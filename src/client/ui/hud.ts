@@ -677,8 +677,8 @@ export class Hud {
         const st = PRACTICE_STEPS[Math.min(tut.step, PRACTICE_STEPS.length - 1)];
         this.tutStep.set(`${Math.min(tut.step + 1, PRACTICE_STEPS.length)} / ${PRACTICE_STEPS.length}`);
         this.tutTitle.set(up(st.title));
-        const tok: Record<string, string> = { E: f.glyph('interact'), Q: f.glyph('gear'), LMB: f.glyph('attack'), R: f.glyph('rotate') };
-        this.tutBody.innerHTML = esc(st.body).replace(/\[(E|Q|LMB|R)\]/g, (_m, k) => `<span class="key sm">${esc(tok[k])}</span>`);
+        const tok: Record<string, string> = { E: f.glyph('interact'), Q: f.glyph('gear'), LMB: f.glyph('attack'), R: f.glyph('rotate'), RMB: f.glyph('brace'), SHIFT: f.glyph('sprint'), T: f.glyph('taunt') };
+        this.tutBody.innerHTML = esc(st.body).replace(/\[(E|Q|LMB|R|RMB|SHIFT|T)\]/g, (_m, k) => `<span class="key sm">${esc(tok[k])}</span>`);
       }
     } else this.tut.set(false);
 
@@ -1253,7 +1253,18 @@ export class Captions {
     this.text = new Txt(span('cap-text', this.box));
     this.toastEl = div('toast off', this.wrap); this.toastVis = new Vis(this.toastEl); this.toastTxt = new Txt(this.toastEl);
   }
-  push(text: string, kind: string) { if (!text) return; if (this.queue.length > 3) this.queue.shift(); this.queue.push({ text, kind }); }
+  private showing = '';
+  // Host colour commentary (kind 'color') is filler: a real announcement cuts it off and clears any that are waiting.
+  push(text: string, kind: string) {
+    if (!text) return;
+    if (kind === 'color') { if (this.queue.length > 1 || this.queue.some(q => q.kind !== 'color')) return; }
+    else {
+      this.queue = this.queue.filter(q => q.kind !== 'color');
+      if (this.showing === 'color') this.until = 0;
+    }
+    if (this.queue.length > 3) this.queue.shift();
+    this.queue.push({ text, kind });
+  }
   toast(text: string) { this.toastTxt.set(text); this.toastVis.set(true); this.toastUntil = this.now + 3.2; }
   clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); }
   tick(dt: number) {
@@ -1263,7 +1274,8 @@ export class Captions {
     if (this.now >= this.until) {
       const n = this.queue.shift();
       if (n && set.captions) {
-        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
+        this.showing = n.kind;
+        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'color' ? 'HOST' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
         if (this.box.dataset.kind !== n.kind) this.box.dataset.kind = n.kind;
         this.text.set(n.text);
         const dur = clamp(1.6 + n.text.length * 0.055, 2.4, 6.5);

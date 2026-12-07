@@ -19,7 +19,7 @@ export interface ModeState {
   finalCalled: boolean;
   winners: number[];
   drainTick: number;
-  tut: { step: number; t: number; base: number; done: boolean } | null;
+  tut: { step: number; t: number; base: number; done: boolean; n: number } | null;
   restockIn: number; // seconds to the next announced restock, or -1
   nextClose: number; // seconds to the next closure, or -1
 }
@@ -36,7 +36,7 @@ export function initMode(w: World) {
     restocks: w.mode === 'toyrun' ? [{ at: dur * 0.4, warned: false, done: false }, { at: dur * 0.7, warned: false, done: false }] : [],
     closures: w.mode === 'lss' ? CLOSE_TIMES.map((at, i) => ({ at, depts: CLOSE_PAIRS[i], warned: false, done: false })) : [],
     leaderCalled: false, lastCount: 99, carpetOn: false, finalCalled: false, winners: [], drainTick: 0,
-    tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false } : null,
+    tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false, n: 0 } : null,
     restockIn: -1, nextClose: -1,
   };
 }
@@ -192,6 +192,8 @@ export const PRACTICE_STEPS = [
   { title: 'Sweep the shelf', body: 'Walk to the shelf beside your door. Aim at the Game Cases and hold [E] to sweep two into your tote.' },
   { title: 'Unfold a wall', body: 'Grab the Brick Tub, hold [Q] to open your tote, pick it, then hold [E] to build a half wall. [R] rotates.' },
   { title: 'Take your cart back', body: 'The practice shopper is wheeling your cart away. Catch up and jab them from the side with [LMB] (tap it: three in a row ends in a haymaker), then hold [E] on the handle to retag.' },
+  { title: 'Put them on the floor', body: 'Three taps of [LMB] end in a haymaker. Hold [LMB] to charge through a guard. Sprint with [SHIFT] and hit [LMB] for a flying tackle. Knock the practice shopper down.' },
+  { title: 'Work the crowd', body: 'Hold [RMB] to guard. Now press [T] to taunt: finish it without getting hit and the audience hands you composure back.' },
   { title: 'Buzzer', body: 'Totes, tagged carts and bins all count. Here is your receipt.' },
   { title: 'Closing time', body: 'That two-note chime means this department is closing. Follow the floor arrows to the rocket.' },
   { title: 'Practice complete', body: 'You are ready for the floor.' },
@@ -208,14 +210,17 @@ function stepPractice(w: World) {
     case 2: {
       // complete once the player holds a tagged cart again after the theft
       const thief = w.shoppers[1];
-      if (tut.t > 1 && me.cartId >= 0 && thief && thief.cartId !== me.cartId && thief.brain && thief.brain.stole) next();
+      if (tut.t > 1 && me.cartId >= 0 && thief && thief.cartId !== me.cartId && thief.brain && thief.brain.stole) { next(); tut.n = me.stat.downs; }
       break;
     }
-    case 3: if (tut.t < dt * 1.5) w.emit('buzzer'); if (tut.t > 6) { next(); const d = deptAt(me.x, me.y); if (d !== DEPT.court) { w.warn[d] = 30; tut.base = d; w.emit('closeWarn', { a: d, b: d }); w.pa(`${DEPT_SHORT[d]} is closing. Follow the arrows to the rocket.`, 'closure'); } } break;
-    case 4:
+    // brawling: a knockdown, then a taunt (both move on by themselves if the rival stays out of reach)
+    case 3: if (me.stat.downs > tut.n || tut.t > 40) { next(); tut.n = 0; } break;
+    case 4: if (me.tauntT > 0) tut.n = 1; if ((tut.n === 1 && me.tauntT <= 0 && tut.t > 1) || tut.t > 25) next(); break;
+    case 5: if (tut.t < dt * 1.5) w.emit('buzzer'); if (tut.t > 6) { next(); const d = deptAt(me.x, me.y); if (d !== DEPT.court) { w.warn[d] = 30; tut.base = d; w.emit('closeWarn', { a: d, b: d }); w.pa(`${DEPT_SHORT[d]} is closing. Follow the arrows to the rocket.`, 'closure'); } } break;
+    case 6:
       if (w.warn[tut.base] > 0) w.warn[tut.base] = Math.max(0, 30 - tut.t);
       if (Math.hypot(me.x - 42, me.y - 42) < 9) { w.warn[tut.base] = -1; next(); }
       break;
-    case 5: if (tut.t > 3 && !tut.done) { tut.done = true; w.ms.winners = [0]; me.place = 1; endMatch(w); } break;
+    case 7: if (tut.t > 3 && !tut.done) { tut.done = true; w.ms.winners = [0]; me.place = 1; endMatch(w); } break;
   }
 }

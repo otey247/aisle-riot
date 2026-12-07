@@ -480,7 +480,6 @@ function boot() {
 
   frameInfo.w = null as unknown as World;
   toTitle();
-  if (input.padStatus() === 'blocked') padBlocked();
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {

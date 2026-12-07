@@ -421,6 +421,7 @@ function attacks(w: World, s: Shopper) {
   const press = cmd.attack && !s.prevAttack;
   s.prevAttack = cmd.attack;
   if (press) s.atkBuf = 0.22;
+  else if (cmd.attack && s.atkBuf > 0) s.atkBuf = Math.max(s.atkBuf, 2 * dt); // a press that is still held waits out the recovery
   if (!cmd.attack && (s.holdT < 0 || s.charge <= 0)) s.holdT = 0;
   if (cmd.attack && s.holdT > 0) s.holdT += dt;
   if (s.tackleT > 0) return;

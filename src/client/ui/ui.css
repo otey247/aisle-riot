@@ -620,8 +620,6 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 
 /* the host speaks from a yellow plate, the store PA from a white one */
 .cap[data-kind='color'] .cap-who { background: var(--yel); color: #000; }
-.cap[data-kind='color'] .cap-who > :last-child { display: none; }
-.cap[data-kind='color'] .cap-who::after { content: 'HOST'; }
 
 /* title */
 .foot-note { max-width: 30em; }
