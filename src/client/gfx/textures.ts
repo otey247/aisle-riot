@@ -275,7 +275,9 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   map.spawns.forEach((sp, i) => {
     g.save(); g.translate(sp.x + Math.cos(sp.yaw) * 0, sp.y); g.rotate(sp.yaw - Math.PI / 2);
     g.strokeStyle = '#f5c400'; g.lineWidth = 0.1; g.strokeRect(-0.9, -1.1, 3.2, 2.6);
-    g.fillStyle = '#f5c400'; g.font = `1.1px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1).padStart(2, '0'), 0.7, 0.9);
+    // bay code (door letter + slot) so it never reads as a contestant number; faces the shopper walking out
+    g.fillStyle = '#f5c400'; g.font = `1.1px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.translate(0.7, 0.9); g.rotate(Math.PI); g.fillText('ABCDEFGH'[i >> 1] + ((i & 1) + 1), 0, 0);
     g.restore();
   });
   // recovery pads
