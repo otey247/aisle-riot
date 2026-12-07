@@ -408,6 +408,7 @@ export class StudioGfx {
       case 'ram': this.react(((ev.n ?? 0) >= 100 ? 0.95 : 0.55) * k); break;
       case 'slip': case 'gunked': this.react(0.75 * k, 0, 0.15); break;
       case 'taunt': this.react(0.35 * k); break;
+      case 'gadgetBreak': this.react(0.5 * k, 0, 0.2); break;
       case 'broadside': this.react(0.6); break;
       case 'spill': if ((ev.n ?? 0) >= 3) this.react(0.4); break;
       case 'retagDone': if ((ev.k ?? '-1') !== '-1' && (ev.n ?? 0) >= 2) this.react(0.5 * k); break;

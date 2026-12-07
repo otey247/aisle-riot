@@ -947,6 +947,20 @@ class Engine {
         else this.crowd('ooh', 0.5 * this.heed(ev.x, ev.y, local));
         break;
       }
+      case 'gadgetBreak': {
+        // worn-out foam: the bat snaps with a boing, the noodle lets its air out
+        d = at(sa, mine, 1.1, 1, 'gbrk', 0.2); if (!d) break;
+        if (ev.k === 'noodle') {
+          this.noise(d, now, false, 0.9, 0.3, 'bandpass', 2600, 500, 2.5, 0.01); this.whistle(d, now + 0.05, 0.85, 700, 150, 0.32);
+          for (let i = 0; i < 4; i++) this.tone(d, now + 0.2 + i * 0.16, 'sawtooth', 150 - i * 22, 90 - i * 14, 0.11, 0.07, 0.01);
+        } else {
+          this.clack(d, now, 1, 0.5); this.noise(d, now, false, 0.06, 0.5, 'highpass', 2200, 4200, 0.8, 0.001);
+          this.tone(d, now + 0.03, 'sine', 260, 760, 0.1, 0.26, 0.004); this.tone(d, now + 0.13, 'sine', 760, 190, 0.34, 0.2, 0.004);
+          this.tone(d, now + 0.13, 'triangle', 380, 95, 0.34, 0.12, 0.004);
+        }
+        this.crowd('laugh', 0.7 * this.heed(sa?.x, sa?.y, mine), 0.25);
+        break;
+      }
       case 'boost': {
         d = at(sa, mine, 0.6, 0.95, 'boost', 0.1); if (!d) break;
         this.noise(d, now, true, 0.16, 0.4, 'bandpass', 900, 400, 1.4, 0.004); this.whoosh(d, now + 0.04, 1, 350, 1900, 0.34);

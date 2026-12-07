@@ -64,6 +64,26 @@ const L: Record<string, string[]> = {
     'And {b} takes the long one from {a}. Somebody check the kid\'s lunch money.',
     '{a} just settled something from the bus ride over.',
   ],
+  // the foam bat and the mega noodle wear out
+  breakBat: [
+    "{a}'s foam bat has retired, effective immediately.",
+    'That bat is done. Foam: not a load-bearing material.',
+    "{a}'s bat snaps. The warranty covered thirty days or one contestant.",
+    'The bat gives out before {a} does. Remarkable, really.',
+    'Bat down. Please keep your receipt. Oh. Right.',
+  ],
+  breakNoodle: [
+    "{a}'s noodle has gone limp. We have all been there.",
+    'The mega noodle is now a regular noodle. {a} mourns.',
+    'That noodle has thwapped its last. A moment of silence. Done.',
+    "{a}'s noodle gives up. Twenty-two thwaps: the factory rating exactly.",
+  ],
+  me_break: [
+    'Your {p} just fell apart. The box did say "ages 4 and up, briefly".',
+    'That {p} is finished. Foam: not a load-bearing material.',
+    'Your {p} has expired. The warranty went about a minute ago.',
+    'And your {p} is gone. Back to fists, like our ancestors.',
+  ],
   // a hard knockdown shakes the last box out of the victim's tote
   shake: [
     '{b} goes down and the tote coughs up a box. Finders keepers.',
@@ -578,6 +598,12 @@ export class Commentary {
         else if (this.chance(0.3)) this.say('haymaker', 1, { a: na, b: nb });
         break;
       case 'dropItem': if (ev.x !== undefined) { this.shook = a; this.shookAt = this.now; } break; // only knockdown spills carry a position
+      case 'gadgetBreak': {
+        if (!A) break;
+        const noodle = ev.k === 'noodle';
+        if (mine) this.say('me_break', 2, { p: noodle ? 'noodle' : 'bat' }); else if (this.chance(0.6)) this.say(noodle ? 'breakNoodle' : 'breakBat', 2, { a: na });
+        break;
+      }
       case 'noodleHit':
         if (A && B && !mine && !onMe && this.chance(0.1)) this.say('noodle', 1, { a: na, b: nb });
         break;
