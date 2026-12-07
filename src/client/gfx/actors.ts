@@ -469,7 +469,7 @@ export class ActorsGfx {
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat
       let scale = 1;
-      if (s.state === 'out') { const gone = w.ms.t - s.outAt; scale = w.mode === 'lss' && s.outAt >= 0 ? clamp(1 - (gone - 2.2) / 0.4, 0, 1) : 1; }
+      if (s.state === 'out') { const gone = (w.tick - s.outAt) / 60; scale = w.mode === 'lss' && s.outAt >= 0 ? clamp(1 - (gone - 2.2) / 0.4, 0, 1) : 1; }
       r.root.visible = scale > 0.01;
       if (!r.root.visible) { blobAt(0, 0, -50, 0.01, 0.01, 0); continue; }
       // level of detail: a shopper two departments away is a blob shadow and nothing else

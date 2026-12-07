@@ -479,8 +479,11 @@ function decideLss(w: World, s: Shopper, b: Brain) {
       if (attackersOn(w, o.id, s) >= cap) continue; // no pile-ons
       const theirs = power(o);
       const edge = mine / Math.max(20, theirs) * (1 + (w.rng.next() - 0.5) * (1 - b.skill) * 0.9); // poor judges misread the odds
-      if (!final && edge < 1.25 - lust * 0.6) continue;
-      const sc = edge / (d + 6);
+      // difficulty is how the floor treats the player: rookies are mostly left alone, a ruthless field hunts them
+      const heat = o.bot ? 1 : lerp(0.45, 1.5, w.opts.skill);
+      if (!final && edge * (o.bot ? 1 : lerp(0.6, 1.3, w.opts.skill)) < 1.25 - lust * 0.6) continue;
+      if (!o.bot && w.opts.skill < 0.45 && attackersOn(w, o.id, s) >= 1) continue;
+      const sc = edge * heat / (d + 6);
       if (sc > bs) { bs = sc; best = o; }
     }
     if (best && (final || w.rng.chance(0.25 + lust * 0.75))) { b.goal = G('fight', best.id); return; }

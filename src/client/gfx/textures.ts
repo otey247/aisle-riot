@@ -364,7 +364,7 @@ export function muralTex(i: number): THREE.Texture {
       halftone(W * 0.5, W, 'rgba(245,196,0,0.5)');
       icon(g, 'cart', 250, H / 2, 380, WHT, INKC);
       g.fillStyle = YEL; g.textAlign = 'left'; fit('TAG YOUR CART', 980, 330); g.fillText('TAG YOUR CART', 480, H * 0.42);
-      g.fillStyle = WHT; g.font = `600 56px ${UI_FONT}`; g.fillText('EIGHT SECONDS MAKES IT THEIRS', 486, H - 96);
+      g.fillStyle = WHT; g.font = `600 56px ${UI_FONT}`; g.fillText('TWO SECONDS MAKES IT THEIRS', 486, H - 96);
       break;
     }
     case 3: {
