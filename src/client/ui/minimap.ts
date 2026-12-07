@@ -37,12 +37,13 @@ export class StoreMapView {
     c.width = c.height = this.px;
     const g = c.getContext('2d')!;
     const k = this.px / SPAN;
-    g.fillStyle = INK; g.fillRect(0, 0, this.px, this.px);
+    // the corner map is a translucent cut-out of the store; the full overlay keeps its solid sheet
+    if (this.big) { g.fillStyle = INK; g.fillRect(0, 0, this.px, this.px); }
     g.save(); g.scale(k, k); g.translate(-ORG, -ORG);
-    g.fillStyle = FLOOR;
+    g.fillStyle = this.big ? FLOOR : 'rgba(13,15,19,0.74)';
     for (const p of w.map.pads) g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
     g.fillRect(0, 0, STORE, STORE);
-    g.fillStyle = COURT; g.fillRect(D, D, D, D);
+    g.fillStyle = this.big ? COURT : 'rgba(70,76,88,0.5)'; g.fillRect(D, D, D, D);
     if (this.big) {
       // marked aisles
       g.fillStyle = '#2f343d';
@@ -52,9 +53,9 @@ export class StoreMapView {
     for (const s of w.map.solids) {
       if (s.kind === 'outer' || s.kind === 'partition') continue;
       if (!this.big && (s.x1 - s.x0) * (s.y1 - s.y0) < 5) continue;
-      g.fillStyle = this.big ? FIX : '#30353e'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
+      g.fillStyle = this.big ? FIX : 'rgba(120,128,142,0.34)'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
     }
-    g.fillStyle = WALL;
+    g.fillStyle = this.big ? WALL : '#aab1bd';
     for (const s of w.map.solids) if (s.kind === 'outer' || s.kind === 'partition') {
       const pad = this.big ? 0 : 0.25; // keep walls visible at corner-map scale
       g.fillRect(s.x0 - pad, s.y0 - pad, s.x1 - s.x0 + pad * 2, s.y1 - s.y0 + pad * 2);
@@ -75,9 +76,9 @@ export class StoreMapView {
         g.font = `700 6.4px "Barlow Condensed", sans-serif`;
         const tw = g.measureText(nm).width, fit = D - 5;
         if (tw > fit) g.font = `700 ${(6.4 * fit / tw).toFixed(2)}px "Barlow Condensed", sans-serif`;
-        g.lineWidth = 2.2; g.strokeStyle = FLOOR; g.lineJoin = 'round';
+        g.lineWidth = 2.4; g.strokeStyle = 'rgba(13,15,19,0.85)'; g.lineJoin = 'round';
         g.strokeText(nm, cx, cy + 0.4);
-        g.fillStyle = TEXT;
+        g.fillStyle = '#e4e7ec';
         g.fillText(nm, cx, cy + 0.4);
       }
     }
@@ -90,6 +91,7 @@ export class StoreMapView {
     if (!this.base || this.builtFor !== w || this.fontEpoch !== fontEpoch) this.buildBase(w);
     const g = this.g, k = this.px / SPAN;
     g.setTransform(1, 0, 0, 1, 0, 0);
+    if (!this.big) g.clearRect(0, 0, this.px, this.px);
     g.drawImage(this.base!, 0, 0);
     g.setTransform(k, 0, 0, k, -ORG * k, -ORG * k);
     const big = this.big;
@@ -98,7 +100,7 @@ export class StoreMapView {
     for (let d = 0; d < 9; d++) {
       const x0 = (d % 3) * D, y0 = Math.floor(d / 3) * D;
       if (w.closed[d]) {
-        g.fillStyle = INK; g.fillRect(x0 + 0.5, y0 + 0.5, D - 1, D - 1);
+        g.fillStyle = big ? INK : 'rgba(11,12,15,0.9)'; g.fillRect(x0 + 0.5, y0 + 0.5, D - 1, D - 1);
         g.save(); g.beginPath(); g.rect(x0 + 0.5, y0 + 0.5, D - 1, D - 1); g.clip();
         g.strokeStyle = '#3a3f49'; g.lineWidth = big ? 0.5 : 1;
         g.beginPath(); for (let t = -D; t < D; t += big ? 2.4 : 4) { g.moveTo(x0 + t, y0 + D); g.lineTo(x0 + t + D, y0); } g.stroke();

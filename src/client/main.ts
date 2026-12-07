@@ -150,6 +150,14 @@ function boot() {
     ui.nav(k);
   };
   input.onLockLost = () => { if (state === 'play' && !paused) pause(); };
+  input.onTap = (x, y) => {
+    if (state !== 'play' || paused || wheelOpen) return false;
+    const slot = ui.hotbarAt(x, y);
+    if (slot < 0) return false;
+    const pick = ui.hotbar(slot);
+    if (pick) { pending.push(pick); audio.ui('tick'); }
+    return true;
+  };
   input.onPad = (on) => ui.toast(on ? 'Controller connected' : 'Controller disconnected');
   window.addEventListener('resize', () => view.resize());
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
@@ -213,6 +221,12 @@ function boot() {
     if (wheelOpen) {
       if (input.pressed('brace')) { const a = ui.wheelAlt('move'); if (a) pending.push(a); }
       if (input.pressed('dismantle')) { const a = ui.wheelAlt('drop'); if (a) pending.push(a); }
+    }
+    // hotbar: number row picks a slot, D-pad left steps through them
+    if (live && !wheelOpen && s.state !== 'ko' && s.state !== 'out') {
+      const dg = input.digit();
+      const pick = dg ? ui.hotbar(dg - 1) : input.padFree(14) ? ui.hotbarCycle() : null;
+      if (pick) { pending.push(pick); audio.ui('tick'); } else if (dg) audio.ui('deny');
     }
     const preview = !!s.preview;
     if (preview) {

@@ -71,6 +71,10 @@ export interface Ui {
   wheelAlt(kind: 'move' | 'drop'): WheelAction | null; // act on the highlighted box without closing
   wheelClose(): WheelAction | null; // commit the highlighted slot's primary action
   readonly wheelIsOpen: boolean;
+  // --- hotbar (bottom-right): slot 0 hands, 1 gadget, 2..4 kits in reach ---
+  hotbar(slot: number): WheelAction | null; // the action that selects that slot, or null when there is nothing to do
+  hotbarCycle(): WheelAction | null; // gamepad: step to the next occupied slot
+  hotbarAt(x: number, y: number): number; // touch: slot under a client-space point, or -1
   // --- map overlay ---
   setMap(open: boolean): void;
   setScores(open: boolean): void;

@@ -98,6 +98,9 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
     wheelAlt(kind: 'move' | 'drop'): WheelAction | null { return wheel.alt(kind); },
     wheelClose(): WheelAction | null { return wheel.close(); },
     get wheelIsOpen() { return wheel.isOpen; },
+    hotbar(slot: number): WheelAction | null { return screen === 'play' ? hud.hotbar(slot) : null; },
+    hotbarCycle(): WheelAction | null { return screen === 'play' ? hud.hotbarCycle() : null; },
+    hotbarAt(x: number, y: number): number { return screen === 'play' ? hud.hotbarAt(x, y) : -1; },
     setMap(open: boolean) { if (screen === 'play') hud.setMap(open); },
     setScores(open: boolean) { if (screen === 'play') hud.setScores(open); },
   };

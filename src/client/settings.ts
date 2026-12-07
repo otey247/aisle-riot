@@ -49,7 +49,7 @@ export interface Settings {
   sens: number; // mouse sensitivity multiplier 0.2..3
   padSens: number;
   invertY: boolean;
-  fov: number; // 60..95
+  fov: number; // 55..95
   shake: number; // 0..1 camera shake scale
   quality: 'auto' | 'low' | 'medium' | 'high';
   master: number; sfx: number; music: number; voice: number; // 0..1
@@ -71,7 +71,7 @@ export interface Settings {
 
 export function defaultSettings(): Settings {
   return {
-    version: 3, sens: 1, padSens: 1, invertY: false, fov: 74, shake: 1, quality: 'auto',
+    version: 4, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
     master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
     holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true,
     keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
@@ -194,6 +194,8 @@ export function loadSettings(): Settings {
     if (raw) {
       const s = JSON.parse(raw);
       if (s && s.version === d.version) return { ...d, ...s, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
+      // v3 → v4: the camera moved over the shoulder; everything carries over except the old wide field of view
+      if (s && s.version === 3) return { ...d, ...s, version: d.version, fov: d.fov, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
     }
   } catch { /* defaults */ }
   return d;

@@ -1,7 +1,7 @@
 {
   "name": "aisle-riot",
   "version": "1.0.0",
-  "description": "Aisle Riot \u2014 a third-person toy-store shopping-spree brawler",
+  "description": "Aisle Riot — a third-person toy-store shopping-spree brawler",
   "scripts": {
     "build": "node tools/build.mjs src/client/main.ts dist/index.html",
     "dev": "node tools/build.mjs src/client/main.ts out/dev.html --dev",

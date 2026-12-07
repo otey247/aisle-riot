@@ -1,8 +1,11 @@
-// In-match HUD: a broadcast package over the 3D floor. Every write to the DOM is diffed.
+// In-match HUD: type and pictograms laid straight over the floor, anchored to the four corners, with a compass
+// strip up top. Nothing here owns a slab of the screen. Every write to the DOM is diffed.
 import type { World } from '../../sim/world';
-import type { SimEvent, Shopper } from '../../sim/state';
-import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, ItemKind } from '../../sim/defs';
+import type { SimEvent, Shopper, WheelAction, Focus } from '../../sim/state';
+import { Loc } from '../../sim/state';
+import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../sim/defs';
 import { deptAt } from '../../sim/map';
+import { usableItems, handlePos } from '../../sim/interact';
 import { PRACTICE_STEPS } from '../../sim/modes';
 import type { FrameInfo, UiHost } from '../api';
 import { MODE_INFO } from '../api';
@@ -21,12 +24,21 @@ const ACT_LABEL: Record<string, string> = {
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS' };
 const CAUSE: Record<string, string> = { shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', ball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART' };
 
+// compass geometry: em per degree, window half-width in degrees
+const CMP_EM = 0.2, CMP_HALF = 66;
+const HOT = 5; // hands, gadget, three kit slots
+
 interface Alert { key: string; text: string; tone: number; icon: string; val: string; meter: number; until: number; pri: number; }
-interface AlertEl { root: HTMLElement; vis: Vis; tone: Sty; ic: HTMLElement; icName: string; text: Txt; val: Txt; valVis: Vis; meter: Vis; segs: Flag[]; }
-interface Row { root: HTMLElement; vis: Vis; rank: Txt; chip: Sty; name: Txt; total: Txt; split: Txt; me: Flag; out: Flag; }
+interface AlertEl { root: HTMLElement; vis: Vis; ic: HTMLElement; icName: string; text: Txt; val: Txt; valVis: Vis; meter: Vis; segs: Flag[]; }
+interface Row { root: HTMLElement; vis: Vis; rank: Txt; chip: Sty; name: Txt; total: Txt; me: Flag; out: Flag; }
 interface FeedItem { html: string; until: number; }
 interface Marker { root: HTMLElement; vis: Vis; pos: Sty; arrow: HTMLElement; arrowVis: Vis; arrowRot: Sty; label: Txt; }
-interface Cell { root: HTMLElement; vis: Vis; ic: HTMLElement; kind: string; grow: Sty; }
+interface CmpMark { root: HTMLElement; vis: Vis; pos: Sty; edge: Flag; ic: HTMLElement; icName: string; dist: Txt; tone: Flag; }
+interface HotSlot {
+  root: HTMLElement; ic: HTMLElement; icName: string; sel: Flag; empty: Flag; stow: Flag; key: Txt;
+  cnt: Txt; cntVis: Vis; pipWrap: Vis; pips: { vis: Vis; on: Flag }[]; rl: Vis; rlFill: Sty;
+}
+interface HotState { icon: string; name: string; meta: string; count: number; sel: boolean; stow: boolean; pipN: number; pipOn: number; reload: number; act: WheelAction | null; }
 
 export class Hud {
   root: HTMLElement;
@@ -35,23 +47,25 @@ export class Hud {
   private w: World | null = null;
   private me = 0;
 
-  // top-left totals
-  private totLab: Txt; private totNum: Txt; private totNumEl: HTMLElement; private fly: HTMLElement;
-  private placeNum: Txt; private placeOf: Txt; private gap: Txt;
-  private sTote: Txt; private sCart: Txt; private sBin: Txt;
+  // top-left
+  private tlMode: Txt; private clockEl: HTMLElement; private clockTime: Txt; private left: Txt; private leftLab: Txt;
+  private clockSub: Txt; private clockSubVis: Vis; private clockIc: HTMLElement; private clockIcName = '';
+  private rankRow: Vis; private placeNum: Txt; private totNum: Txt; private totNumEl: HTMLElement; private totUnit: Txt; private gap: Txt; private fly: HTMLElement;
+  private splitRow: Vis; private sTote: Txt; private sCart: Txt; private sBin: Txt;
   private shown = -1; private target = 0; private stepAcc = 0;
-  // clock
-  private clockEl: HTMLElement; private clockMode: Txt; private clockTime: Txt; private clockSub: Txt; private clockSubVis: Vis;
-  private clockUrg: Sty;
+  // compass
+  private cmpTrack: Sty; private cmpMarks: CmpMark[] = []; private cmpVis: Vis;
   // standings
-  private rows: Row[] = []; private standHead: Txt; private standAcc = 1;
+  private rows: Row[] = []; private standAcc = 1; private standVis: Vis;
   private feedEls: { root: HTMLElement; vis: Vis; html: string }[] = []; private feed: FeedItem[] = []; private feedDirty = true;
   // alerts
   private alertEls: AlertEl[] = []; private timed: Alert[] = []; private alertAcc = 1; private alertList: Alert[] = [];
   // centre
-  private centre: Vis; private ret: Sty; private ring: SVGCircleElement; private ringVis: Vis; private ringLast = -1;
-  private prompt: Vis; private pKey: Txt; private pKeyVis: Vis; private pLabel: Txt; private pName: Txt; private pNameVis: Vis; private pBlock: Txt; private pBlockVis: Vis; private pAlt: Txt; private pAltVis: Vis;
-  private pv: Vis; private pvIc: HTMLElement; private pvIcName = ''; private pvName: Txt; private pvState: Txt; private pvBad: Flag; private pvHint: Txt;
+  private centre: Vis; private ret: HTMLElement; private ring: SVGCircleElement; private ringVis: Vis; private ringLast = -1;
+  private prompt: Vis; private promptPos: Sty; private pRow: Vis; private pKey: Txt; private pKeyVis: Vis; private pLabel: Txt; private pName: Txt; private pNameVis: Vis;
+  private pBlock: Txt; private pBlockVis: Vis; private pAlt: HTMLElement; private pAltVis: Vis; private pAltSig = '';
+  private ax = 0; private ay = 0; private anchored = false;
+  private pv: Vis; private pvIc: HTMLElement; private pvIcName = ''; private pvName: Txt; private pvState: Txt; private pvBad: Flag; private pvHint: HTMLElement; private pvSig = '';
   private hitmark: HTMLElement;
   private hits: { el: HTMLElement; from: number; t: number }[] = [];
   // big numerals / banners
@@ -60,19 +74,19 @@ export class Hud {
   private spec: Vis; private specName: Txt; private specChip: Sty;
   // bottom-left
   private compNum: Txt; private compFill: Sty; private compLow: Flag; private compState: Txt; private compStateVis: Vis;
-  private gadIc: HTMLElement; private gadIcName = ''; private gadName: Txt; private gadSub: Txt; private gadStow: Flag;
-  private pips: { vis: Vis; on: Flag }[] = []; private reload: Vis; private reloadFill: Sty;
-  private cdDodge: Sty; private cdShove: Sty; private cdDodgeReady: Flag; private cdShoveReady: Flag; private cdDodgeKey: Txt; private cdShoveKey: Txt;
+  private cdDodge: Sty; private cdShove: Sty; private cdDodgeReady: Flag; private cdShoveReady: Flag; private cdDodgeKey: Txt; private cdShoveKey: Txt; private cdShoveLab: Txt;
   private mini: StoreMapView; private miniWrap: Vis; private miniAcc = 1;
   // bottom-right
-  private toteCells: Cell[] = []; private toteCount: Txt; private toteFull: Flag;
-  private cartCells: Flag[] = []; private cartCount: Txt; private cartStatus: Txt; private cartBad: Flag;
-  private binWrap: Vis; private binCells: Flag[] = []; private binCount: Txt;
-  private pieceWrap: Vis; private piecePips: Flag[] = [];
+  private toteCells: { root: HTMLElement; vis: Vis; ic: HTMLElement; kind: string }[] = []; private toteCount: Txt; private toteFull: Flag;
+  private cartCount: Txt; private cartStatus: Txt; private cartBad: Flag;
+  private binWrap: Vis; private binCount: Txt;
+  private pieceWrap: Vis; private pieceCount: Txt;
+  private hot: HotSlot[] = []; private hotState: HotState[] = []; private hotKinds: (ItemKind | null)[] = [null, null, null];
+  private hotName: Txt; private hotMeta: Txt; private hotMore: Txt; private hotMoreVis: Vis; private gearKey: Txt; private hotAcc = 1;
   private stolenBy = -1; private stolenAt = -99; private elimAt = -99;
   // markers
   private mCart: Marker; private mBin: Marker; private mThief: Marker;
-  private prj = { x: 0, y: 0 };
+  private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
   // practice
   private tut: Vis; private tutStep: Txt; private tutTitle: Txt; private tutBody: HTMLElement; private tutKey = '';
   // overlays
@@ -85,27 +99,50 @@ export class Hud {
     const r = this.root = div('hud off', parent);
     this.rootVis = new Vis(r); this.rootVis.set(false);
     this.scale = new Sty(r, 'font-size'); this.paused = new Flag(r, 'is-paused');
+    div('hud-scrim', r);
 
-    // ---- totals ----
-    const tot = div('tot', r);
-    const tm = div('tot-main plate', tot);
-    this.totLab = new Txt(div('lab', tm, 'YOUR TOTAL'));
-    this.totNumEl = div('tot-num', tm, '0'); this.totNum = new Txt(this.totNumEl);
-    this.fly = div('tot-fly', tm);
-    const side = div('tot-side', tot);
-    const pl = div('tot-place plate', side);
-    this.placeNum = new Txt(span('tot-place-n', pl, '1ST')); this.placeOf = new Txt(span('tot-place-of', pl, 'OF 16'));
-    this.gap = new Txt(div('tot-gap plate', side, ''));
-    const sp = div('tot-split plate', side);
-    const mk = (icon: string, lab: string) => { const c = span('tot-sp', sp); ico(icon, '', c); span('tot-sp-l', c, lab); return new Txt(span('tot-sp-n', c, '0')); };
+    // ---- top-left: mode, clock, shoppers, rank ----
+    const tl = div('tl', r);
+    this.tlMode = new Txt(div('tl-mode', tl, 'TOY RUN'));
+    const row = div('tl-row', tl);
+    const ck = this.clockEl = span('tl-clock', row);
+    this.clockIc = ico('clock', '', ck); this.clockIcName = 'clock';
+    this.clockTime = new Txt(span('tl-time', ck, '10:00'));
+    const lf = span('tl-left', row); ico('person', '', lf);
+    this.left = new Txt(span('tl-left-n', lf, '16')); this.leftLab = new Txt(span('tl-left-l', lf, ''));
+    const cs = div('tl-sub tag-chip off', tl); this.clockSubVis = new Vis(cs); this.clockSub = new Txt(cs);
+    const rk = div('tl-rank', tl); this.rankRow = new Vis(rk);
+    this.placeNum = new Txt(span('tl-place', rk, '1ST'));
+    const tt = span('tl-tot', rk);
+    this.totNumEl = span('tl-total', tt, '0'); this.totNum = new Txt(this.totNumEl);
+    this.totUnit = new Txt(span('tl-unit', tt, 'BOXES'));
+    this.fly = span('tl-fly', tt);
+    this.gap = new Txt(span('tl-gap', rk, ''));
+    const sp = div('tl-split', tl); this.splitRow = new Vis(sp);
+    const mk = (icon: string, lab: string) => { const c = span('tl-sp', sp); ico(icon, '', c); span('tl-sp-l', c, lab); return new Txt(span('tl-sp-n', c, '0')); };
     this.sTote = mk('tote', 'TOTE'); this.sCart = mk('cart', 'CART'); this.sBin = mk('bin', 'BIN');
+    // practice card rides under the block so it never collides with it
+    const tu = div('tut off', tl); this.tut = new Vis(tu);
+    const tuh = div('tut-h', tu); span('lab', tuh, 'PRACTICE AISLE'); this.tutStep = new Txt(span('tut-step', tuh));
+    this.tutTitle = new Txt(div('tut-t', tu)); this.tutBody = div('tut-b', tu);
 
-    // ---- clock ----
-    const ck = this.clockEl = div('clock', r);
-    this.clockUrg = new Sty(ck, '--u');
-    this.clockMode = new Txt(div('clock-mode', ck, 'TOY RUN'));
-    this.clockTime = new Txt(div('clock-time', ck, '10:00'));
-    const cs = div('clock-sub', ck); this.clockSubVis = new Vis(cs); this.clockSub = new Txt(cs);
+    // ---- compass ----
+    const cmp = div('cmp', r); this.cmpVis = new Vis(cmp);
+    const win = div('cmp-win', cmp);
+    const track = div('cmp-track', win); this.cmpTrack = new Sty(track, 'transform');
+    const NAMES = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    for (let d = -180; d <= 540; d += 15) {
+      const x = ((d + 180) * CMP_EM).toFixed(2) + 'em';
+      const m = ((d % 360) + 360) % 360;
+      if (m % 45 === 0) { const l = div(m % 90 === 0 ? 'cmp-lab card' : 'cmp-lab', track, NAMES[m / 45]); l.style.left = x; }
+      else { const t = div('cmp-tick', track); t.style.left = x; }
+    }
+    div('cmp-needle', cmp);
+    const marks = div('cmp-marks', cmp);
+    for (let i = 0; i < 6; i++) {
+      const m = div('cmp-m off', marks); const ic = ico('cart', '', m); const d = span('cmp-m-d', m);
+      this.cmpMarks.push({ root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), edge: new Flag(m, 'edge'), ic, icName: 'cart', dist: new Txt(d), tone: new Flag(m, 'alarm') });
+    }
 
     // ---- alerts ----
     const al = div('alerts', r);
@@ -116,23 +153,25 @@ export class Hud {
       const meter = span('alert-m off', a); const segs: Flag[] = [];
       for (let k = 0; k < 8; k++) segs.push(new Flag(span('alert-seg', meter), 'on'));
       const val = span('alert-v off', a);
-      this.alertEls.push({ root: a, vis: new Vis(a), tone: new Sty(a, '--tone'), ic, icName: '', text: new Txt(text), val: new Txt(val), valVis: new Vis(val), meter: new Vis(meter), segs });
+      this.alertEls.push({ root: a, vis: new Vis(a), ic, icName: '', text: new Txt(text), val: new Txt(val), valVis: new Vis(val), meter: new Vis(meter), segs });
     }
 
-    // ---- standings + feed ----
-    const st = div('stand', r);
-    this.standHead = new Txt(div('stand-head lab', st, 'STANDINGS'));
-    for (let i = 0; i < 6; i++) {
-      const row = div('srow off', st);
-      const rank = span('srow-r', row); const chip = span('chip', row); const name = span('srow-n', row); const split = span('srow-s', row); const total = span('srow-t', row);
-      this.rows.push({ root: row, vis: new Vis(row), rank: new Txt(rank), chip: new Sty(chip, 'background'), name: new Txt(name), total: new Txt(total), split: new Txt(split), me: new Flag(row, 'is-me'), out: new Flag(row, 'is-out') });
+    // ---- top-right: map, standings, feed ----
+    const tr = div('tr', r);
+    const mw = div('mini', tr); this.miniWrap = new Vis(mw); this.mini = new StoreMapView(mw, false);
+    const ml = div('mini-l', mw); span('mini-name', ml, 'THE BIG BOX'); span('mini-key', ml);
+    const st = div('stand', tr); this.standVis = new Vis(st);
+    for (let i = 0; i < 4; i++) {
+      const rw = div('srow off', st);
+      const rank = span('srow-r', rw); const chip = span('chip', rw); const name = span('srow-n', rw); const total = span('srow-t', rw);
+      this.rows.push({ root: rw, vis: new Vis(rw), rank: new Txt(rank), chip: new Sty(chip, 'background'), name: new Txt(name), total: new Txt(total), me: new Flag(rw, 'is-me'), out: new Flag(rw, 'is-out') });
     }
-    const feed = div('feed', st);
-    for (let i = 0; i < 5; i++) { const f = div('feed-row off', feed); this.feedEls.push({ root: f, vis: new Vis(f), html: '' }); }
+    const feed = div('feed', tr);
+    for (let i = 0; i < 4; i++) { const f = div('feed-row off', feed); this.feedEls.push({ root: f, vis: new Vis(f), html: '' }); }
 
     // ---- centre ----
     const c = div('centre', r); this.centre = new Vis(c);
-    const ret = div('ret', c); this.ret = new Sty(ret, '--mode'); ret.dataset.mode = 'foot';
+    const ret = this.ret = div('ret', c); ret.dataset.mode = 'foot';
     div('ret-dot', ret); div('ret-t ret-t1', ret); div('ret-t ret-t2', ret); div('ret-t ret-t3', ret); div('ret-t ret-t4', ret); div('ret-ring', ret);
     this.hitmark = div('hitmark', c);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -144,66 +183,71 @@ export class Hud {
     this.ring = fg; this.ringVis = new Vis(svg as unknown as HTMLElement);
     for (let i = 0; i < 4; i++) { const h = div('hit', c); div('hit-arc', h); this.hits.push({ el: h, from: -1, t: -9 }); }
 
-    const p = div('prompt off', c); this.prompt = new Vis(p);
-    const pr = div('prompt-row plate', p);
+    // interaction prompt: key chip + verb, target name under it, pinned beside whatever is in focus
+    const p = div('prompt off', c); this.prompt = new Vis(p); this.promptPos = new Sty(p, 'transform');
+    const pr = div('prompt-row', p); this.pRow = new Vis(pr);
     const key = span('key', pr); this.pKey = new Txt(key); this.pKeyVis = new Vis(key);
     this.pLabel = new Txt(span('prompt-l', pr));
-    const pb = div('prompt-block plate off', p); this.pBlockVis = new Vis(pb); ico('cross', '', pb); this.pBlock = new Txt(span('', pb));
-    const pn = div('prompt-name plate off', p); this.pNameVis = new Vis(pn); this.pName = new Txt(pn);
-    const pa = div('prompt-alt plate off', p); this.pAltVis = new Vis(pa); this.pAlt = new Txt(pa);
+    const pb = div('prompt-block off', p); this.pBlockVis = new Vis(pb); ico('cross', '', pb); this.pBlock = new Txt(span('', pb));
+    const pn = div('prompt-name off', p); this.pNameVis = new Vis(pn); this.pName = new Txt(pn);
+    this.pAlt = div('prompt-alt off', p); this.pAltVis = new Vis(this.pAlt);
 
     const pv = div('preview off', c); this.pv = new Vis(pv);
-    const pvTop = div('preview-top plate', pv);
+    const pvTop = div('preview-top', pv);
     this.pvIc = ico('wall', '', pvTop); this.pvName = new Txt(span('preview-n', pvTop));
     const pvs = span('preview-s', pvTop); this.pvState = new Txt(pvs); this.pvBad = new Flag(pvs, 'bad');
-    this.pvHint = new Txt(div('preview-h plate', pv));
+    this.pvHint = div('preview-h', pv);
 
     // ---- big numerals, KO, spectate ----
     this.big = div('big', r); this.bigTxt = new Txt(div('big-n', this.big)); this.bigSub = new Txt(div('big-s', this.big));
     const ko = div('ko off', r); this.ko = new Vis(ko);
-    this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s plate', ko));
-    const sp2 = div('spec plate off', r); this.spec = new Vis(sp2);
+    this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko));
+    const sp2 = div('spec off', r); this.spec = new Vis(sp2);
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
 
-    // ---- bottom-left: minimap, composure, gadget ----
+    // ---- bottom-left: composure ----
     const bl = div('bl', r);
-    const mw = div('mini plate', bl); this.miniWrap = new Vis(mw); this.mini = new StoreMapView(mw, false);
-    const vit = div('vit', bl);
-    const gad = div('gad', vit);
-    const gt = div('gad-tile', gad); this.gadIc = ico('hands', '', gt); this.gadStow = new Flag(gad, 'stowed');
-    const gi = div('gad-info plate', gad);
-    this.gadName = new Txt(div('gad-n', gi));
-    const gs = div('gad-sub', gi);
-    const pp = span('pips', gs); for (let i = 0; i < 6; i++) { const e = span('pip off', pp); this.pips.push({ vis: new Vis(e), on: new Flag(e, 'on') }); }
-    const rl = span('reload off', gs); this.reload = new Vis(rl); this.reloadFill = new Sty(span('reload-f', rl), 'width');
-    this.gadSub = new Txt(span('gad-s', gs));
-    const cds = div('cds', vit);
-    const cd = (lab: string) => { const e = div('cd plate', cds); const k = span('key sm', e); span('cd-l', e, lab); const bar = span('cd-bar', e); const f = span('cd-f', bar); return { key: new Txt(k), fill: new Sty(f, 'width'), ready: new Flag(e, 'ready') }; };
+    const cds = div('cds', bl);
+    const cd = (lab: string) => { const e = div('cd', cds); const k = span('key sm', e); const l = span('cd-l', e, lab); const f = span('cd-f', e); return { key: new Txt(k), lab: new Txt(l), fill: new Sty(f, 'width'), ready: new Flag(e, 'ready') }; };
     const d1 = cd('DODGE'), d2 = cd('SHOVE');
-    this.cdDodge = d1.fill; this.cdDodgeReady = d1.ready; this.cdDodgeKey = d1.key; this.cdShove = d2.fill; this.cdShoveReady = d2.ready; this.cdShoveKey = d2.key;
-    const comp = div('comp plate', vit);
+    this.cdDodge = d1.fill; this.cdDodgeReady = d1.ready; this.cdDodgeKey = d1.key; this.cdShove = d2.fill; this.cdShoveReady = d2.ready; this.cdShoveKey = d2.key; this.cdShoveLab = d2.lab;
+    const comp = div('comp', bl);
     const cn = div('comp-head', comp);
-    this.compNum = new Txt(span('comp-n', cn, '100')); span('lab', cn, 'COMPOSURE');
+    span('comp-l', cn, 'COMPOSURE');
     const cst = span('comp-state off', cn); this.compStateVis = new Vis(cst); this.compState = new Txt(cst);
-    const bar = div('comp-bar', comp); const fill = div('comp-fill', bar); div('comp-seg', bar); div('comp-cap', bar);
+    this.compNum = new Txt(span('comp-n', cn, '100'));
+    const bar = div('comp-bar', comp); const fill = div('comp-fill', bar); div('comp-cap', bar);
     this.compFill = new Sty(fill, 'width'); this.compLow = new Flag(comp, 'low');
 
-    // ---- bottom-right: tote, cart, bin, pieces ----
+    // ---- bottom-right: counts + hotbar ----
     const br = div('br', r);
-    const pw = div('meter plate off', br); this.pieceWrap = new Vis(pw);
-    const pwh = div('meter-h', pw); ico('wall', '', pwh); span('lab', pwh, 'BUILT');
-    const ppw = div('piece-pips', pw); for (let i = 0; i < T.maxPieces; i++) this.piecePips.push(new Flag(span('ppip', ppw), 'on'));
-    const bw = div('meter plate off', br); this.binWrap = new Vis(bw);
-    const bh = div('meter-h', bw); ico('bin', '', bh); span('lab', bh, 'BIN'); this.binCount = new Txt(span('meter-c', bh, '0/8'));
-    const bc = div('cells c8', bw); for (let i = 0; i < T.binCap; i++) this.binCells.push(new Flag(span('cellb', bc), 'on'));
-    const cw = div('meter plate', br);
-    const ch = div('meter-h', cw); ico('cart', '', ch); span('lab', ch, 'CART'); this.cartCount = new Txt(span('meter-c', ch, '0/16'));
-    const cc = div('cells c16', cw); for (let i = 0; i < T.cartCap; i++) this.cartCells.push(new Flag(span('cellb', cc), 'on'));
-    const cst2 = div('meter-s', cw); this.cartStatus = new Txt(cst2); this.cartBad = new Flag(cst2, 'bad');
-    const tw = div('meter plate tote', br);
-    const th = div('meter-h', tw); ico('tote', '', th); span('lab', th, 'TOTE'); const tcn = span('meter-c', th, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
-    const tc = div('tote-cells', tw);
-    for (let i = 0; i < T.toteCap; i++) { const e = span('tcell off', tc); const ic = ico('game', '', e); this.toteCells.push({ root: e, vis: new Vis(e), ic, kind: '', grow: new Sty(e, '--b') }); }
+    const hn = div('hot-name', br);
+    this.hotName = new Txt(span('hot-name-n', hn)); this.hotMeta = new Txt(span('hot-name-m', hn));
+    const brr = div('br-row', br);
+    const cnt = div('cnt', brr);
+    const pw = div('cnt-row off', cnt); this.pieceWrap = new Vis(pw); ico('wall', '', pw); span('cnt-l', pw, 'BUILT'); this.pieceCount = new Txt(span('cnt-n', pw, '0/6'));
+    const bw = div('cnt-row off', cnt); this.binWrap = new Vis(bw); ico('bin', '', bw); span('cnt-l', bw, 'BIN'); this.binCount = new Txt(span('cnt-n', bw, '0/8'));
+    const cw = div('cnt-row', cnt); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
+    const cst2 = span('cnt-s', cw); this.cartStatus = new Txt(cst2); this.cartBad = new Flag(cst2, 'bad');
+    const tw = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
+    const tc = span('tote-cells', tw);
+    for (let i = 0; i < T.toteCap; i++) { const e = span('tcell off', tc); const ic = ico('game', '', e); this.toteCells.push({ root: e, vis: new Vis(e), ic, kind: '' }); }
+    const hb = div('hot', brr);
+    for (let i = 0; i < HOT; i++) {
+      const s = div('hot-s', hb); s.dataset.slot = String(i);
+      const tile = div('hot-t', s);
+      const ic = ico('hands', '', tile);
+      const cn2 = span('hot-c off', tile);
+      const pw2 = span('hot-pips off', tile); const pips: { vis: Vis; on: Flag }[] = [];
+      for (let k = 0; k < 6; k++) { const e = span('hot-pip off', pw2); pips.push({ vis: new Vis(e), on: new Flag(e, 'on') }); }
+      const rl = span('hot-rl off', tile); const rf = span('hot-rl-f', rl);
+      const k2 = span('hot-k', s, String(i + 1));
+      this.hot.push({ root: s, ic, icName: 'hands', sel: new Flag(s, 'on'), empty: new Flag(s, 'empty'), stow: new Flag(s, 'stow'), key: new Txt(k2), cnt: new Txt(cn2), cntVis: new Vis(cn2), pipWrap: new Vis(pw2), pips, rl: new Vis(rl), rlFill: new Sty(rf, 'width') });
+      this.hotState.push({ icon: 'hands', name: '', meta: '', count: 0, sel: false, stow: false, pipN: 0, pipOn: 0, reload: -1, act: null });
+    }
+    const gw = div('hot-gear', hb);
+    this.gearKey = new Txt(span('key sm', gw, 'Q')); span('hot-gear-l', gw, 'GEAR');
+    const hm = span('hot-more off', gw); this.hotMoreVis = new Vis(hm); this.hotMore = new Txt(hm);
 
     // ---- world markers ----
     const mkr = (cls: string, icon: string): Marker => {
@@ -212,11 +256,6 @@ export class Hud {
       return { root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), arrow, arrowVis: new Vis(arrow), arrowRot: new Sty(arrow, 'transform'), label: new Txt(lab) };
     };
     this.mCart = mkr('m-cart', 'cart'); this.mBin = mkr('m-bin', 'bin'); this.mThief = mkr('m-thief', 'hands');
-
-    // ---- practice card ----
-    const tu = div('tut off', r); this.tut = new Vis(tu);
-    const tuh = div('tut-h', tu); span('lab', tuh, 'PRACTICE AISLE'); this.tutStep = new Txt(span('tut-step', tuh));
-    this.tutTitle = new Txt(div('tut-t', tu)); this.tutBody = div('tut-b', tu);
 
     // ---- overlays ----
     const so = div('scores off', r); this.scores = new Vis(so);
@@ -233,13 +272,15 @@ export class Hud {
   reset(w: World, me: number) {
     this.w = w; this.me = me; this.now = 0;
     this.shown = -1; this.target = 0; this.timed.length = 0; this.feed.length = 0; this.feedDirty = true;
-    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = 1;
+    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
+    this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
     this.setScores(false); this.setMap(false);
-    this.clockMode.set(up(MODE_INFO[w.mode].name));
+    this.tlMode.set(up(MODE_INFO[w.mode].name));
+    this.root.dataset.mode = w.mode;
   }
   show(on: boolean) { this.rootVis.set(on); }
-  // an open panel owns the middle of the screen, so the alert stack steps aside to the right column
+  // an open panel owns the middle of the screen, so the alert stack steps aside
   setScores(open: boolean) { this.scoresOpen = open; this.scores.set(open); this.scoreAcc = 1; this.root.classList.toggle('panel-up', open || this.mapOpen); }
   setMap(open: boolean) { this.mapOpen = open; this.mapWrap.set(open); this.root.classList.toggle('panel-up', open || this.scoresOpen); }
 
@@ -255,7 +296,7 @@ export class Hud {
   }
   private pushFeed(html: string) {
     this.feed.unshift({ html, until: this.now + 5.5 });
-    if (this.feed.length > 5) this.feed.length = 5;
+    if (this.feed.length > 4) this.feed.length = 4;
     this.feedDirty = true;
   }
   private bigShow(n: string, sub = '', cls = '') {
@@ -346,8 +387,8 @@ export class Hud {
     fl.textContent = (d > 0 ? '+' : '−') + Math.abs(d);
     fl.classList.toggle('neg', d < 0);
     const rm = this.host.settings.reduceMotion;
-    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.6em)' }, { opacity: 1, transform: 'translateY(0)', offset: 0.15 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.5em)' }], { duration: 1300, fill: 'forwards' });
-    if (!rm) this.totNumEl.animate([{ transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em)' }, { opacity: 1, transform: 'translateY(0)', offset: 0.15 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
+    if (!rm) this.totNumEl.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
   }
   private hitFrom(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = w.shoppers[f.me];
@@ -378,8 +419,8 @@ export class Hud {
     const live = ms.phase === 'play';
     const lss = w.mode === 'lss';
 
-    // ---- clock ----
-    let urgency = 0;
+    // ---- clock + shoppers ----
+    let urgency = 0, clockIc = 'clock';
     if (ms.phase === 'intro' || ms.phase === 'countdown') { this.clockTime.set(w.mode === 'toyrun' ? mmss(ms.duration) : '0:00'); this.clockSubVis.set(false); }
     else if (w.mode === 'toyrun') {
       const left = ms.duration - w.time;
@@ -389,28 +430,28 @@ export class Hud {
       else this.clockSubVis.set(false);
     } else if (lss) {
       this.clockTime.set(mmssFloor(w.time));
-      const alive = w.aliveCount();
-      if (ms.carpetOn) { this.clockSub.set(`${alive} LEFT · RED CARPET ONLY`); urgency = 2; }
-      else if (ms.nextClose >= 0) { this.clockSub.set(`${alive} LEFT · NEXT CLOSE ${mmss(ms.nextClose)}`); urgency = ms.nextClose <= 30 ? 1 : 0; }
-      else this.clockSub.set(`${alive} LEFT`);
-      this.clockSubVis.set(true);
+      if (ms.carpetOn) { this.clockSub.set('RED CARPET ONLY'); urgency = 2; this.clockSubVis.set(true); }
+      else if (ms.nextClose >= 0) { this.clockSub.set('NEXT CLOSE ' + mmss(ms.nextClose)); urgency = ms.nextClose <= 30 ? 1 : 0; this.clockSubVis.set(true); clockIc = 'clock'; }
+      else this.clockSubVis.set(false);
     } else {
       this.clockTime.set(mmssFloor(w.time));
       this.clockSubVis.set(false);
     }
-    this.clockUrg.set(urgency);
-    this.clockEl.dataset.u !== String(urgency) && (this.clockEl.dataset.u = String(urgency));
+    if (clockIc !== this.clockIcName) { this.clockIcName = clockIc; setIco(this.clockIc, clockIc); }
+    if (this.clockEl.dataset.u !== String(urgency)) this.clockEl.dataset.u = String(urgency);
+    const alive = lss ? w.aliveCount() : w.shoppers.length;
+    this.left.set(alive); this.leftLab.set(lss ? 'LEFT' : '');
 
-    // ---- totals ----
-    if (lss) {
-      this.totLab.set('SHOPPERS LEFT'); this.target = w.aliveCount();
-    } else { this.totLab.set(spectating ? up(sub.name) + ' TOTAL' : 'YOUR TOTAL'); this.target = me.score; }
+    // ---- rank line ----
+    this.rankRow.set(w.mode !== 'practice' || me.score > 0);
+    this.target = me.score;
     if (this.shown < 0) this.shown = this.target;
     if (this.shown !== this.target) {
       this.stepAcc += f.dt;
       if (this.stepAcc > 0.05) { this.stepAcc = 0; this.shown += Math.sign(this.target - this.shown); }
     }
-    this.totNum.set(this.shown);
+    this.totNum.set(this.shown); this.totUnit.set(lss ? (this.shown === 1 ? 'BOX HELD' : 'BOXES HELD') : this.shown === 1 ? 'BOX' : 'BOXES');
+    this.splitRow.set(!lss);
     this.sTote.set(me.sTote); this.sCart.set(me.sCart); this.sBin.set(me.sBin);
 
     // ---- standings (5 Hz) ----
@@ -427,6 +468,10 @@ export class Hud {
     this.centre.set(active && !this.mapOpen);
     if (active) this.updateCentre(w, sub, f);
 
+    // ---- compass ----
+    this.cmpVis.set(ms.phase !== 'ended');
+    this.updateCompass(w, me, sub, f, live && !spectating);
+
     // ---- KO / spectate ----
     if (me.state === 'ko') {
       this.ko.set(true); this.koTitle.set('KNOCKED OUT');
@@ -439,7 +484,7 @@ export class Hud {
     this.spec.set(spectating && ms.phase !== 'ended');
     if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
 
-    // ---- vitals ----
+    // ---- composure ----
     const comp = Math.max(0, sub.comp);
     this.compNum.set(Math.ceil(comp));
     this.compFill.set((Math.round(comp * 2) / 2) + '%');
@@ -451,29 +496,17 @@ export class Hud {
     else if (sub.brace) state = 'BRACED';
     else if (live && w.time - sub.lastHurt > T.regenDelay && comp < T.regenCap) state = 'RECOVERING';
     this.compStateVis.set(state !== ''); if (state) this.compState.set(state);
-
-    const g = sub.gadget;
-    const gIcon = g ? (g.kind === 'balls' ? 'balls' : g.kind) : 'hands';
-    if (gIcon !== this.gadIcName) { this.gadIcName = gIcon; setIco(this.gadIc, gIcon); }
-    this.gadStow.set(!!g && sub.hands);
-    let pipN = 0, pipOn = 0, sub2 = '';
-    if (!g) { this.gadName.set('BARE HANDS'); sub2 = 'SHOVE · 5'; this.reload.set(false); }
-    else {
-      this.gadName.set(sub.hands ? GADGET_NAME[g.kind] + ' · STOWED' : GADGET_NAME[g.kind]);
-      if (g.kind === 'blaster') {
-        if (g.reload > 0) { this.reload.set(true); this.reloadFill.set(Math.round((1 - g.reload / T.dartReload) * 100) + '%'); sub2 = 'RELOADING'; }
-        else { this.reload.set(false); pipN = T.dartClip; pipOn = g.ammo; }
-      } else if (g.kind === 'balls') { this.reload.set(false); pipN = T.ballCount; pipOn = g.ammo; }
-      else { this.reload.set(false); sub2 = 'SWING · 25'; }
-    }
-    for (let i = 0; i < this.pips.length; i++) { this.pips[i].vis.set(i < pipN); this.pips[i].on.set(i < pipOn); }
-    this.gadSub.set(sub2);
     this.cdDodge.set(Math.round((1 - clamp(sub.dodgeCd / T.dodgeCd, 0, 1)) * 20) * 5 + '%'); this.cdDodgeReady.set(sub.dodgeCd <= 0);
     this.cdShove.set(Math.round((1 - clamp(sub.shoveCd / T.shoveCd, 0, 1)) * 20) * 5 + '%'); this.cdShoveReady.set(sub.shoveCd <= 0);
     this.cdDodgeKey.set(f.glyph('dodge')); this.cdShoveKey.set(f.glyph('attack'));
+    const g = sub.gadget;
+    this.cdShoveLab.set(!g || sub.hands ? 'SHOVE' : g.kind === 'bat' ? 'SWING' : g.kind === 'blaster' ? 'FIRE' : 'THROW');
 
-    // ---- meters ----
+    // ---- counts + hotbar ----
     this.updateMeters(w, sub, f.me === sub.id);
+    this.hotAcc += f.dt;
+    if (this.hotAcc >= 0.1) { this.hotAcc = 0; this.buildHot(w, sub); }
+    this.paintHot(w, sub, f);
 
     // ---- minimap (15 Hz) ----
     this.miniWrap.set(set.minimap && !this.mapOpen);
@@ -488,11 +521,11 @@ export class Hud {
     const tut = ms.tut;
     if (tut && ms.phase !== 'intro') {
       this.tut.set(true);
-      const key = tut.step + f.device;
+      const key = tut.step + f.device + f.glyph('interact');
       if (key !== this.tutKey) {
         this.tutKey = key;
         const st = PRACTICE_STEPS[Math.min(tut.step, PRACTICE_STEPS.length - 1)];
-        this.tutStep.set(`STEP ${Math.min(tut.step + 1, PRACTICE_STEPS.length)} / ${PRACTICE_STEPS.length}`);
+        this.tutStep.set(`${Math.min(tut.step + 1, PRACTICE_STEPS.length)} / ${PRACTICE_STEPS.length}`);
         this.tutTitle.set(up(st.title));
         const tok: Record<string, string> = { E: f.glyph('interact'), Q: f.glyph('gear'), LMB: f.glyph('attack'), R: f.glyph('rotate') };
         this.tutBody.innerHTML = esc(st.body).replace(/\[(E|Q|LMB|R)\]/g, (_m, k) => `<span class="key sm">${esc(tok[k])}</span>`);
@@ -503,57 +536,206 @@ export class Hud {
     if (this.scoresOpen) { this.scoreAcc += f.dt; if (this.scoreAcc >= 0.25) { this.scoreAcc = 0; this.updateScores(w, f.me); } }
   }
 
+  // ---------- hotbar ----------
+  // Slot 1 is bare hands, slot 2 the gadget in hand, slots 3–5 the kits within reach (tote, own cart, own bin).
+  // A kit keeps its slot for as long as one is in reach, so the numbers do not shuffle under the player's fingers.
+  private kitIds = new Map<ItemKind, number[]>();
+  private buildHot(w: World, s: Shopper) {
+    const hs = this.hotState;
+    const g = s.gadget, pv = s.preview;
+    const pvKind = pv ? w.items[pv.item].kind : null;
+    const noGadgetSel = !g || s.hands;
+    // 1 · hands
+    const h0 = hs[0];
+    h0.icon = 'hands'; h0.name = 'BARE HANDS'; h0.meta = 'SHOVE · BRACE'; h0.count = 0; h0.sel = noGadgetSel && !pv; h0.stow = false; h0.pipN = 0; h0.reload = -1;
+    h0.act = pv ? { a: 'cancel' } : g && !s.hands ? { a: 'hands', v: true } : null;
+    // 2 · gadget
+    const h1 = hs[1];
+    h1.count = 0; h1.pipN = 0; h1.pipOn = 0; h1.reload = -1; h1.stow = !!g && s.hands;
+    if (!g) { h1.icon = ''; h1.name = ''; h1.meta = ''; h1.sel = false; h1.act = null; }
+    else {
+      h1.icon = g.kind; h1.name = GADGET_NAME[g.kind]; h1.sel = !s.hands && !pv;
+      h1.act = s.hands ? { a: 'hands', v: false } : null;
+      if (g.kind === 'blaster') {
+        if (g.reload > 0) { h1.reload = 1 - g.reload / T.dartReload; h1.meta = 'RELOADING'; }
+        else { h1.pipN = T.dartClip; h1.pipOn = g.ammo; h1.meta = `${g.ammo}/${T.dartClip} DARTS`; }
+      } else if (g.kind === 'balls') { h1.pipN = T.ballCount; h1.pipOn = g.ammo; h1.meta = `${g.ammo} LEFT`; }
+      else h1.meta = 'SWING · ' + T.batDmg;
+    }
+    // 3–5 · kits
+    const kits = this.kitIds; kits.clear();
+    for (const id of usableItems(w, s)) {
+      const it = w.items[id], def = ITEMS[it.kind];
+      if (!def.gadget && !def.build) continue;
+      let a = kits.get(it.kind); if (!a) { a = []; kits.set(it.kind, a); }
+      // prefer the copy in the tote: it is the one already in hand
+      if (it.loc === Loc.Tote) a.unshift(id); else a.push(id);
+    }
+    const hk = this.hotKinds;
+    for (let i = 0; i < hk.length; i++) if (hk[i] && !kits.has(hk[i]!)) hk[i] = null;
+    let extra = 0;
+    for (const k of kits.keys()) {
+      if (hk.includes(k)) continue;
+      const free = hk.indexOf(null);
+      if (free >= 0) hk[free] = k; else extra += kits.get(k)!.length;
+    }
+    for (let i = 0; i < hk.length; i++) {
+      const h = hs[2 + i], k = hk[i];
+      h.pipN = 0; h.reload = -1; h.stow = false;
+      if (!k) { h.icon = ''; h.name = ''; h.meta = ''; h.count = 0; h.sel = false; h.act = null; continue; }
+      const ids = kits.get(k)!, def = ITEMS[k], item = ids[0];
+      h.icon = k; h.count = ids.length;
+      if (def.build) {
+        h.name = up(PIECES[def.build].name); h.sel = pvKind === k;
+        h.meta = h.sel ? 'PLACING' : 'BUILD KIT';
+        h.act = h.sel ? { a: 'cancel' } : { a: 'build', item };
+      } else {
+        h.name = up(def.name); h.sel = false; h.meta = 'OPEN TO EQUIP';
+        h.act = s.act ? null : { a: 'open', item };
+      }
+    }
+    this.hotMoreVis.set(extra > 0); if (extra > 0) this.hotMore.set('+' + extra);
+  }
+  private paintHot(w: World, s: Shopper, f: FrameInfo) {
+    let sel = 0;
+    for (let i = 0; i < HOT; i++) {
+      const h = this.hotState[i], e = this.hot[i];
+      const has = h.icon !== '';
+      e.empty.set(!has); e.sel.set(h.sel); e.stow.set(h.stow);
+      if (has && e.icName !== h.icon) { e.icName = h.icon; setIco(e.ic, h.icon); }
+      e.cntVis.set(h.count > 1); if (h.count > 1) e.cnt.set('×' + h.count);
+      e.pipWrap.set(h.pipN > 0 && h.reload < 0);
+      for (let k = 0; k < e.pips.length; k++) { e.pips[k].vis.set(k < h.pipN); e.pips[k].on.set(k < h.pipOn); }
+      e.rl.set(h.reload >= 0); if (h.reload >= 0) e.rlFill.set(Math.round(h.reload * 100) + '%');
+      if (h.sel) sel = i;
+    }
+    // live ammo for the gadget slot between rebuilds
+    const g = s.gadget, e1 = this.hot[1], h1 = this.hotState[1];
+    if (g && g.kind !== 'bat' && g.reload <= 0) { for (let k = 0; k < e1.pips.length; k++) e1.pips[k].on.set(k < g.ammo); h1.pipOn = g.ammo; h1.meta = g.kind === 'blaster' ? `${g.ammo}/${T.dartClip} DARTS` : `${g.ammo} LEFT`; }
+    const hs = this.hotState[sel];
+    this.hotName.set(hs.name); this.hotMeta.set(hs.meta);
+    this.gearKey.set(f.glyph('gear'));
+    const pad = f.device === 'pad', touch = f.glyph('gear') === 'GEAR';
+    for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D-LEFT' : '') : String(i + 1));
+    void w;
+  }
+  // number key / tap on a slot → the action that selects it (null when there is nothing to do)
+  hotbar(n: number): WheelAction | null {
+    if (!this.w || n < 0 || n >= HOT) return null;
+    const s = this.w.shoppers[this.me];
+    if (!s || s.state === 'ko' || s.state === 'out') return null;
+    this.buildHot(this.w, s);
+    return this.hotState[n].act;
+  }
+  // gamepad: step to the next occupied slot
+  hotbarCycle(): WheelAction | null {
+    if (!this.w) return null;
+    const s = this.w.shoppers[this.me];
+    if (!s || s.state === 'ko' || s.state === 'out') return null;
+    this.buildHot(this.w, s);
+    let cur = 0;
+    for (let i = 0; i < HOT; i++) if (this.hotState[i].sel) cur = i;
+    for (let k = 1; k <= HOT; k++) {
+      const i = (cur + k) % HOT, h = this.hotState[i];
+      if (h.icon === '') continue;
+      // a gadget kit is opened on purpose, not by cycling past it
+      if (i >= 2 && h.act && h.act.a === 'open') continue;
+      if (i === 0 && !h.act) return s.preview ? { a: 'cancel' } : null;
+      return h.act;
+    }
+    return null;
+  }
+  hotbarAt(x: number, y: number): number {
+    for (let i = 0; i < HOT; i++) { const r = this.hot[i].root.getBoundingClientRect(); if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) return i; }
+    return -1;
+  }
+
+  // ---------- compass ----------
+  private cmpLast = -999;
+  private updateCompass(w: World, me: Shopper, sub: Shopper, f: FrameInfo, on: boolean) {
+    // sim yaw 0 looks east (+x), a quarter turn looks south (+y): bearing clockwise from north
+    let brg = f.view.camYaw * 180 / Math.PI + 90;
+    brg = ((brg % 360) + 360) % 360;
+    if (Math.abs(brg - this.cmpLast) > 0.2) {
+      this.cmpLast = brg;
+      this.cmpTrack.set(`translateX(${(-(brg + 180) * CMP_EM).toFixed(2)}em)`);
+    }
+    let n = 0;
+    const put = (icon: string, x: number, y: number, alarm: boolean, showDist = true) => {
+      if (n >= this.cmpMarks.length) return;
+      const m = this.cmpMarks[n++];
+      const dx = x - sub.x, dy = y - sub.y, d = Math.hypot(dx, dy);
+      let rel = Math.atan2(dy, dx) * 180 / Math.PI + 90 - brg;
+      rel = ((rel + 540) % 360) - 180;
+      const edge = Math.abs(rel) > CMP_HALF;
+      const c = clamp(rel, -CMP_HALF, CMP_HALF);
+      m.vis.set(true); m.edge.set(edge); m.tone.set(alarm);
+      m.pos.set(`translateX(${(c * CMP_EM).toFixed(1)}em)`);
+      if (m.icName !== icon) { m.icName = icon; setIco(m.ic, icon); }
+      m.dist.set(showDist ? Math.round(d) + 'M' : '');
+    };
+    if (on && me.state !== 'out') {
+      const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
+      if (c && me.state !== 'cart' && Math.hypot(c.x - me.x, c.y - me.y) > 3) put('cart', c.x, c.y, c.thief >= 0 && c.thief !== me.id);
+      const bin = w.binOf(me.id);
+      if (bin && Math.hypot(bin.x - me.x, bin.y - me.y) > 3) put('bin', bin.x, bin.y, false);
+      const ms = w.ms, d = deptAt(me.x, me.y);
+      // the way out: the Demo Court is the last floor to stay open
+      if (ms.carpetOn || w.closed[d] || w.warn[d] > 0) put('rocket', 42, 42, true);
+      else if (ms.restockIn >= 0) put('rocket', 42, 42, false);
+      for (let i = 0; i < 9; i++) if (w.warn[i] > 0 && i !== d) put('lock', (i % 3) * D + D / 2, Math.floor(i / 3) * D + D / 2, false, false);
+    }
+    for (; n < this.cmpMarks.length; n++) this.cmpMarks[n].vis.set(false);
+  }
+
   private order: Shopper[] = [];
   private updateStandings(w: World, meId: number) {
     const lss = w.mode === 'lss';
     const n = w.shoppers.length, me = w.shoppers[meId];
     const ord = this.order; ord.length = 0;
     for (const s of w.shoppers) ord.push(s);
+    this.standVis.set(n > 2);
     if (lss) {
-      // most recent eliminations first, then the local player
+      // most recent eliminations, then the local player
       ord.sort((a, b) => (b.outAt - a.outAt) || a.id - b.id);
       const alive = w.aliveCount();
-      this.standHead.set(`${alive} OF ${n} STANDING`);
       let k = 0;
       for (const s of ord) {
-        if (s.state !== 'out' || k >= 5) continue;
+        if (s.state !== 'out' || k >= 3 || s.id === meId) continue;
         const r = this.rows[k++];
-        r.vis.set(true); r.rank.set(ordinal(s.place || alive + 1).toUpperCase()); r.chip.set(chipCss(s.id)); r.name.set(s.id === meId ? 'YOU' : up(s.name));
-        r.split.set(CAUSE[s.cause] ?? up(s.cause)); r.total.set('OUT'); r.me.set(s.id === meId); r.out.set(true);
+        r.vis.set(true); r.rank.set(ordinal(s.place || alive + 1).toUpperCase()); r.chip.set(chipCss(s.id)); r.name.set(up(s.name));
+        r.total.set('OUT'); r.me.set(false); r.out.set(true);
       }
-      if (me.state !== 'out') {
-        const r = this.rows[k++];
-        r.vis.set(true); r.rank.set('—'); r.chip.set(chipCss(meId)); r.name.set('YOU'); r.split.set(`${me.stat.kos} KO`); r.total.set('IN'); r.me.set(true); r.out.set(false);
+      {
+        const r = this.rows[k++], out = me.state === 'out';
+        r.vis.set(true); r.rank.set(out ? ordinal(me.place || alive + 1).toUpperCase() : '—'); r.chip.set(chipCss(meId)); r.name.set('YOU'); r.total.set(out ? 'OUT' : `${me.stat.kos} KO`); r.me.set(true); r.out.set(out);
       }
       for (; k < this.rows.length; k++) this.rows[k].vis.set(false);
-      this.placeNum.set(me.state === 'out' ? ordinal(me.place || alive + 1).toUpperCase() : 'ALIVE'); this.placeOf.set(me.state === 'out' ? `OF ${n}` : `${me.stat.kos} KO`);
-      this.gap.set(`${me.score} ${me.score === 1 ? 'BOX' : 'BOXES'} HELD`);
+      this.placeNum.set(me.state === 'out' ? ordinal(me.place || alive + 1).toUpperCase() : 'ALIVE');
+      this.gap.set(`${me.stat.kos} KO`);
       return;
     }
     ord.sort((a, b) => b.score - a.score || a.id - b.id);
-    this.standHead.set('STANDINGS');
     let myIdx = 0;
     for (let i = 0; i < n; i++) if (ord[i].id === meId) myIdx = i;
     let higher = 0; for (const s of ord) if (s.score > me.score) higher++;
     const place = higher + 1;
-    this.placeNum.set(ordinal(place).toUpperCase()); this.placeOf.set(`OF ${n}`);
+    this.placeNum.set(ordinal(place).toUpperCase());
     if (n < 2) this.gap.set('SOLO FLOOR');
     else if (place === 1) {
       const second = ord[0].id === meId ? ord[1] : ord[0];
       const d = me.score - second.score;
       this.gap.set(d === 0 ? `LEVEL WITH ${up(second.name)}` : `+${d} OVER ${up(second.name)}`);
     } else this.gap.set(`−${ord[0].score - me.score} TO ${up(ord[0].name)}`);
-    const top = Math.min(n, myIdx < 5 ? 5 : 5);
     let k = 0;
-    const put = (s: Shopper, idx: number) => {
+    const put = (s: Shopper) => {
       const r = this.rows[k++];
       let rank = 1; for (const o of ord) if (o.score > s.score) rank++;
       r.vis.set(true); r.rank.set(rank); r.chip.set(chipCss(s.id)); r.name.set(s.id === meId ? 'YOU' : up(s.name));
-      r.total.set(s.score); r.split.set(s.id === meId ? `${s.sTote}·${s.sCart}·${s.sBin}` : ''); r.me.set(s.id === meId); r.out.set(false);
-      void idx;
+      r.total.set(s.score); r.me.set(s.id === meId); r.out.set(false);
     };
-    for (let i = 0; i < top; i++) put(ord[i], i);
-    if (myIdx >= 5) put(ord[myIdx], myIdx);
+    for (let i = 0; i < Math.min(n, 3); i++) put(ord[i]);
+    if (myIdx >= 3) put(ord[myIdx]);
     for (; k < this.rows.length; k++) this.rows[k].vis.set(false);
   }
 
@@ -602,7 +784,7 @@ export class Hud {
       const e = this.alertEls[i], a = list[i];
       e.vis.set(!!a);
       if (!a) continue;
-      e.tone.set(a.tone); if (e.root.dataset.tone !== String(a.tone)) e.root.dataset.tone = String(a.tone);
+      if (e.root.dataset.tone !== String(a.tone)) e.root.dataset.tone = String(a.tone);
       if (e.icName !== a.icon) { e.icName = a.icon; setIco(e.ic, a.icon); }
       e.text.set(a.text);
       e.valVis.set(a.val !== ''); if (a.val) e.val.set(a.val);
@@ -612,9 +794,28 @@ export class Hud {
     void f;
   }
 
+  // where on screen the focused thing is (sim space → offset from the screen centre, px)
+  private focusPoint(w: World, s: Shopper, fo: Focus, f: FrameInfo): boolean {
+    let x = 0, y = 0, z = 0;
+    switch (fo.kind) {
+      case 'bay': { const b = w.map.bays[fo.id]; if (!b) return false; x = b.x; y = b.y; z = b.z + 0.75; break; }
+      case 'item': { const it = w.items[fo.id]; if (!it) return false; x = it.x; y = it.y; z = it.z + 0.35; break; }
+      case 'handle': { const c = w.carts[fo.id]; if (!c) return false; handlePos(c, this.hp); x = this.hp.x; y = this.hp.y; z = c.z + 1.05; break; }
+      case 'side': { const c = w.carts[fo.id]; if (!c) return false; x = c.x; y = c.y; z = c.z + 0.95; break; }
+      case 'bin': case 'piece': { const p = w.pieces[fo.id]; if (!p) return false; x = p.x; y = p.y; z = Math.min(1.2, p.top * 0.6); break; }
+      case 'rack': { const sp = w.map.spawns[fo.id]; if (!sp) return false; x = sp.rackX; y = sp.rackY; z = 1.0; break; }
+      case 'ride': { const r = w.rides[fo.id]; if (!r) return false; x = r.x; y = r.y; z = r.z + 0.8; break; }
+      case 'drop': { const d = w.drops.find(o => o.id === fo.id); if (!d) return false; x = d.x; y = d.y; z = 0.35; break; }
+      default: return false;
+    }
+    if (!f.view.project(x, y, z, this.prj)) return false;
+    void s;
+    return true;
+  }
+
   private updateCentre(w: World, s: Shopper, f: FrameInfo) {
     const mode = s.preview ? 'build' : s.state === 'cart' || s.state === 'ride' ? 'drive' : s.aiming ? 'aim' : s.brace ? 'brace' : 'foot';
-    this.ret.set(mode); if (this.ret.el.dataset.mode !== mode) this.ret.el.dataset.mode = mode;
+    if (this.ret.dataset.mode !== mode) this.ret.dataset.mode = mode;
     const act = s.act;
     // hold ring
     if (act && act.dur > 0) {
@@ -632,69 +833,92 @@ export class Hud {
       const building = !!act && act.kind === 'build';
       this.pvBad.set(!pv.ok && !building);
       this.pvState.set(building ? 'BUILDING — HOLD STILL' : pv.ok ? 'CLEAR TO BUILD' : up(pv.reason || 'BLOCKED'));
-      this.pvHint.set(building ? `${f.glyph('gear')}  CANCEL` : `${f.glyph('interact')}  BUILD     ${f.glyph('rotate')}  ROTATE     ${f.glyph('gear')}  CANCEL`);
+      const k = (a: string, l: string) => `<span><span class="key sm">${esc(f.glyph(a as any))}</span>${l}</span>`;
+      const sig = building ? k('gear', 'CANCEL') : k('interact', 'BUILD') + k('rotate', 'ROTATE') + k('gear', 'CANCEL');
+      if (sig !== this.pvSig) { this.pvSig = sig; this.pvHint.innerHTML = sig; }
+      this.anchored = false;
       return;
     }
     this.pv.set(false);
     const v = s.verb;
+    let show = true;
     if (act && act.kind !== 'build') {
-      this.prompt.set(true); this.pKeyVis.set(false);
+      this.pRow.set(true); this.pKeyVis.set(false);
       let lab = ACT_LABEL[act.kind] ?? up(act.kind);
       if (act.kind === 'retag' && w.carts[act.a] && w.carts[act.a].owner < 0) lab = 'TAGGING';
       this.pLabel.set(lab);
       this.pBlockVis.set(false); this.pAltVis.set(false);
       this.pNameVis.set(!!v && !!v.name); if (v && v.name) this.pName.set(up(v.name));
-      return;
-    }
-    if (s.state === 'ride') {
-      this.prompt.set(true); this.pKeyVis.set(true); this.pKey.set(f.glyph('release')); this.pLabel.set('CLIMB OUT');
+    } else if (s.state === 'ride') {
+      this.pRow.set(true); this.pKeyVis.set(true); this.pKey.set(f.glyph('release')); this.pLabel.set('CLIMB OUT');
       this.pBlockVis.set(false); this.pAltVis.set(false); this.pNameVis.set(false);
-      return;
+    } else if (!v) show = false;
+    else {
+      const hasLabel = !!v.label && !v.blocked;
+      this.pRow.set(hasLabel);
+      if (hasLabel) { this.pKeyVis.set(true); this.pKey.set(f.glyph('interact')); this.pLabel.set(up(v.label)); }
+      this.pBlockVis.set(!!v.blocked); if (v.blocked) this.pBlock.set(up(v.blocked));
+      this.pNameVis.set(!!v.name); if (v.name) this.pName.set(up(v.name));
+      let alt = v.alt ?? '';
+      this.pAltVis.set(!!alt);
+      if (alt) {
+        // "Q to pick a box" / "Hold X to dismantle" → key chip + words
+        let html: string;
+        const m = /^(Hold )?([A-Z])\b\s*(?:to\s+)?(.*)$/.exec(alt);
+        if (m) html = `${m[1] ? 'HOLD ' : ''}<span class="key sm">${esc(f.glyph(m[2] === 'Q' ? 'gear' : m[2] === 'X' ? 'dismantle' : 'interact'))}</span>${esc(up(m[3]))}`;
+        else html = esc(up(alt));
+        if (html !== this.pAltSig) { this.pAltSig = html; this.pAlt.innerHTML = html; }
+      }
     }
-    if (!v) { this.prompt.set(false); return; }
-    this.prompt.set(true);
-    const hasLabel = !!v.label && !v.blocked;
-    (this.pKey.el.parentElement as HTMLElement).classList.toggle('off', !hasLabel);
-    if (hasLabel) { this.pKeyVis.set(true); this.pKey.set(f.glyph('interact')); this.pLabel.set(up(v.label)); }
-    this.pBlockVis.set(!!v.blocked); if (v.blocked) this.pBlock.set(up(v.blocked));
-    this.pNameVis.set(!!v.name); if (v.name) this.pName.set(up(v.name));
-    let alt = v.alt ?? '';
-    if (alt) alt = alt.replace(/^Q\b/, f.glyph('gear')).replace(/Hold X/, 'Hold ' + f.glyph('dismantle'));
-    this.pAltVis.set(!!alt); if (alt) this.pAlt.set(up(alt));
+    this.prompt.set(show);
+    if (!show) { this.anchored = false; return; }
+    // pin beside the focus, kept inside the middle of the frame so it never drifts into a corner cluster
+    const W = f.view.width, H = f.view.height;
+    const em = 16 * clamp(Math.min(W / 1600, H / 900), 0.44, 1.7) * this.host.settings.hudScale;
+    let tx = em * 2.6, ty = -em * 0.9;
+    const fo = s.focus;
+    if (fo && s.state !== 'ride' && this.focusPoint(w, s, fo, f)) {
+      tx = clamp(this.prj.x - W / 2 + em * 2.2, -W * 0.2, W * 0.24);
+      ty = clamp(this.prj.y - H / 2 - em * 0.9, -H * 0.24, H * 0.2);
+      // stay clear of the reticle itself
+      if (Math.abs(tx) < em * 2.2 && Math.abs(ty + em * 0.9) < em * 1.6) tx = em * 2.2;
+    }
+    if (!this.anchored || this.host.settings.reduceMotion) { this.ax = tx; this.ay = ty; this.anchored = true; }
+    else { const k = 1 - Math.exp(-f.dt * 14); this.ax += (tx - this.ax) * k; this.ay += (ty - this.ay) * k; }
+    this.promptPos.set(`translate(${this.ax.toFixed(0)}px,${this.ay.toFixed(0)}px)`);
   }
 
   private updateMeters(w: World, s: Shopper, own: boolean) {
-    // tote: each box takes as many of the four slots as its bulk
+    // tote: one pictogram per box, bulk in the count
     let used = 0;
     for (let i = 0; i < this.toteCells.length; i++) {
       const c = this.toteCells[i], id = s.tote[i];
       if (id === undefined) { c.vis.set(false); continue; }
-      const kind: ItemKind = w.items[id].kind, bulk = ITEMS[kind].bulk;
-      used += bulk;
-      c.vis.set(true); c.grow.set(bulk);
+      const kind: ItemKind = w.items[id].kind;
+      used += ITEMS[kind].bulk;
+      c.vis.set(true);
       if (c.kind !== kind) { c.kind = kind; setIco(c.ic, kind); }
     }
     this.toteCount.set(`${used}/${T.toteCap}`); this.toteFull.set(used >= T.toteCap);
     // cart
     const c = s.cartId >= 0 ? w.carts[s.cartId] : null;
     const cb = c ? w.bulkOf(c.items) : 0;
-    for (let i = 0; i < this.cartCells.length; i++) this.cartCells[i].set(i < cb);
     this.cartCount.set(c ? `${cb}/${T.cartCap}` : '—');
     let status: string, bad = false;
     if (!c) {
       bad = true;
       status = own && this.stolenBy >= 0 && this.now - this.stolenAt < 20 ? `STOLEN BY ${this.name(this.stolenBy)}` : 'NO CART';
-    } else if (s.state === 'cart') status = cb >= T.cartCap ? 'IN HAND · FULL' : 'IN HAND';
+    } else if (s.state === 'cart') status = cb >= T.cartCap ? 'FULL' : 'IN HAND';
     else if (c.thief >= 0) { status = 'BEING RETAGGED'; bad = true; }
-    else status = `PARKED · ${Math.round(Math.hypot(c.x - s.x, c.y - s.y))} M`;
+    else status = `${Math.round(Math.hypot(c.x - s.x, c.y - s.y))} M`;
     this.cartStatus.set(status); this.cartBad.set(bad);
-    // bin
+    // bin + pieces
     const bin = w.binOf(s.id);
     this.binWrap.set(!!bin);
-    if (bin) { const bb = w.bulkOf(bin.items); for (let i = 0; i < this.binCells.length; i++) this.binCells[i].set(i < bb); this.binCount.set(`${bb}/${T.binCap}`); }
+    if (bin) this.binCount.set(`${w.bulkOf(bin.items)}/${T.binCap}`);
     const pc = w.pieceCount(s.id);
     this.pieceWrap.set(pc > 0);
-    for (let i = 0; i < this.piecePips.length; i++) this.piecePips[i].set(i < pc);
+    if (pc > 0) this.pieceCount.set(`${pc}/${T.maxPieces}`);
   }
 
   // markers that land on the same patch of screen stack downward instead of sitting on each other
@@ -704,7 +928,7 @@ export class Hud {
     const pl = this.placed;
     for (let pass = 0; pass < 3; pass++) {
       let hit = false;
-      for (let i = 0; i < pl.length; i += 2) if (Math.abs(pl[i] - px) < em * 6.5 && Math.abs(pl[i + 1] - py) < em * 2.1) { py = pl[i + 1] + em * 2.2; hit = true; }
+      for (let i = 0; i < pl.length; i += 2) if (Math.abs(pl[i] - px) < em * 5.5 && Math.abs(pl[i + 1] - py) < em * 1.9) { py = pl[i + 1] + em * 2; hit = true; }
       if (!hit) break;
     }
     pl.push(px, py);
@@ -713,7 +937,7 @@ export class Hud {
   private place(m: Marker, f: FrameInfo, x: number, y: number, z: number): boolean {
     const v = f.view, p = this.prj;
     const front = v.project(x, y, z, p);
-    const W = v.width, H = v.height, mx = W * 0.07, my = H * 0.12;
+    const W = v.width, H = v.height, mx = W * 0.07, my = H * 0.13;
     let px = p.x, py = p.y;
     if (front && px > mx && px < W - mx && py > my && py < H - my) { m.arrowVis.set(false); this.settle(m, f, px, py); return true; }
     // clamp to a screen-edge ellipse along the direction of the target
@@ -721,11 +945,11 @@ export class Hud {
     if (!front) { dx = -dx; dy = -dy; if (Math.abs(dx) < 1 && Math.abs(dy) < 1) dy = 1; }
     const ang = Math.atan2(dy, dx);
     const rx = W / 2 - mx, ry = H / 2 - my;
-    // an ellipse, not a box: edge markers stay out of the corner panels
+    // an ellipse, not a box: edge markers stay out of the corner clusters
     const k = 1 / Math.hypot(Math.cos(ang) / rx, Math.sin(ang) / (ry * 0.9));
     px = W / 2 + Math.cos(ang) * k; py = H / 2 + Math.sin(ang) * k;
     m.arrowVis.set(true);
-    m.arrowRot.set(`rotate(${(ang + Math.PI / 2).toFixed(2)}rad) translateY(-2.1em)`);
+    m.arrowRot.set(`rotate(${(ang + Math.PI / 2).toFixed(2)}rad) translateY(-1.7em)`);
     this.settle(m, f, px, py);
     return false;
   }
@@ -756,12 +980,11 @@ export class Hud {
     if (lss) ord.sort((a, b) => (a.state === 'out' ? a.place || 99 : 0) - (b.state === 'out' ? b.place || 99 : 0) || b.stat.kos - a.stat.kos || a.id - b.id);
     else ord.sort((a, b) => b.score - a.score || a.id - b.id);
     let html = '';
-    ord.forEach((s, i) => {
+    ord.forEach((s) => {
       let rank = 1; if (!lss) for (const o of ord) if (o.score > s.score) rank++;
       const meCls = s.id === meId ? ' is-me' : '';
       if (lss) html += `<div class="trow${meCls}${s.state === 'out' ? ' is-out' : ''}"><span class="tc r">${s.state === 'out' ? ordinal(s.place || 0).toUpperCase() : '—'}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc w">${s.state === 'out' ? esc(CAUSE[s.cause] ?? up(s.cause)) : 'STANDING'}</span><span class="tc">${s.stat.kos}</span><span class="tc t">${s.score}</span></div>`;
       else html += `<div class="trow${meCls}"><span class="tc r">${rank}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc">${s.sTote}</span><span class="tc">${s.sCart}</span><span class="tc">${s.sBin}</span><span class="tc t">${s.score}</span></div>`;
-      void i;
     });
     if (html !== this.scoreSig) {
       this.scoreSig = html; this.scoreBody.innerHTML = html;

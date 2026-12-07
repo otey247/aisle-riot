@@ -74,13 +74,17 @@ function extra(g: Ctx, kind: string) {
     case 'flag':
       g.fillRect(0.16, 0.06, 0.07, 0.9); g.beginPath(); g.moveTo(0.23, 0.1); g.lineTo(0.88, 0.1); g.lineTo(0.74, 0.3); g.lineTo(0.88, 0.5); g.lineTo(0.23, 0.5); g.closePath(); g.fill();
       break;
+    case 'person':
+      C(0.5, 0.27, 0.19);
+      g.beginPath(); g.moveTo(0.14, 0.94); g.quadraticCurveTo(0.14, 0.52, 0.5, 0.52); g.quadraticCurveTo(0.86, 0.52, 0.86, 0.94); g.closePath(); g.fill();
+      break;
     case 'speaker':
       g.beginPath(); g.moveTo(0.08, 0.38); g.lineTo(0.28, 0.38); g.lineTo(0.52, 0.16); g.lineTo(0.52, 0.84); g.lineTo(0.28, 0.62); g.lineTo(0.08, 0.62); g.closePath(); g.fill();
       g.lineWidth = 0.07; g.beginPath(); g.arc(0.56, 0.5, 0.16, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(0.56, 0.5, 0.3, -0.9, 0.9); g.stroke();
       break;
   }
 }
-const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker'];
+const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person'];
 
 function render(name: string, size: number): string {
   const c = document.createElement('canvas');

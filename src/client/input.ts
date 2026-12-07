@@ -34,6 +34,7 @@ export class Input {
   onLockLost: () => void = () => {};
   onPad: (connected: boolean, id: string) => void = () => {};
   onAnyKey: () => void = () => {};
+  onTap: (x: number, y: number) => boolean = () => false; // touch: a tap the interface may claim (hotbar slots)
   wheelSteps = 0;
 
   private keys = new Set<string>();
@@ -175,6 +176,7 @@ export class Input {
           const r = hit.el.getBoundingClientRect();
           tracks.set(t.identifier, { kind: 'btn', x: t.clientX, y: t.clientY, ox: r.left + r.width / 2, oy: r.top + r.height / 2, a: hit.a, el: hit.el });
           press(hit.a, hit.el);
+        } else if (this.onTap(t.clientX, t.clientY)) { /* claimed by the interface */
         } else if (t.clientX < window.innerWidth * 0.42 && ![...tracks.values()].some(k => k.kind === 'stick')) {
           tracks.set(t.identifier, { kind: 'stick', x: t.clientX, y: t.clientY, ox: t.clientX, oy: t.clientY });
           ring.style.display = 'block'; ring.style.left = t.clientX + 'px'; ring.style.top = t.clientY + 'px'; knob.style.transform = '';
@@ -272,6 +274,23 @@ export class Input {
     for (const c of this.settings.keys[a]) if (this.up.has(c)) return true;
     const b = this.settings.pad[a];
     return b >= 0 && !this.padNow[b] && !!this.padPrev[b];
+  }
+  // number row 1..5 pressed this frame (0 = none), unless that key is bound to an action
+  digit(): number {
+    for (let n = 1; n <= 5; n++) {
+      const code = 'Digit' + n;
+      if (!this.edge.has(code)) continue;
+      let bound = false;
+      for (const a in this.settings.keys) if (this.settings.keys[a as Action].includes(code)) bound = true;
+      if (!bound) return n;
+    }
+    return 0;
+  }
+  // a pad button no action uses, pressed this frame
+  padFree(b: number): boolean {
+    if (!this.padNow[b] || this.padPrev[b]) return false;
+    for (const a in this.settings.pad) if (this.settings.pad[a as Action] === b) return false;
+    return true;
   }
   anyPressed(): boolean { if (this.edge.size) return true; for (let i = 0; i < this.padNow.length; i++) if (this.padNow[i] && !this.padPrev[i]) return true; return false; }
   // x: strafe right, y: forward; magnitude ≤ 1

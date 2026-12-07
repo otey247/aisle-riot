@@ -1,7 +1,6 @@
 // Renderer, lighting, post chain and the camera rig.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -18,6 +17,7 @@ import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
+import { ScenePass } from './ao';
 
 export type Quality = 'low' | 'medium' | 'high';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -45,6 +45,8 @@ const FxShader = {
       col.b = mix(col.b, texture2D(tDiffuse, vUv - c * ca).b, 0.6);
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat);
+      // grade: cool shadows, warm highlights, a gentle shoulder
+      col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.05, 1.0, 0.94), smoothstep(0.05, 0.9, l));
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -56,6 +58,7 @@ const FxShader = {
     }`,
 };
 
+const HAZE = 0x9db0cc;
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
 
 export class View implements ViewApi {
@@ -64,6 +67,8 @@ export class View implements ViewApi {
   camera = new THREE.PerspectiveCamera(72, 1, 0.12, 260);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
+  private scenePass: ScenePass | null = null;
+  private rim: THREE.DirectionalLight;
   private fxPass: ShaderPass | null = null;
   private key: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
@@ -82,10 +87,10 @@ export class View implements ViewApi {
   // ----- camera state -----
   mode: CamMode = 'orbit';
   camYaw = 0; // sim yaw the camera looks along
-  camPitch = 0.3; // radians below the horizon
+  camPitch = 0.15; // radians below the horizon
   shoulder = 1;
   private shoulderK = 1;
-  private dist = 4.4;
+  private dist = 3.2;
   private pitchBoost = 0;
   private tgt = new THREE.Vector3(42, 1.5, 42);
   private fovK = 0;
@@ -110,20 +115,25 @@ export class View implements ViewApi {
     this.settings = settings;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace;
-    r.toneMapping = THREE.NeutralToneMapping;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     host.appendChild(r.domElement);
-    this.scene.background = new THREE.Color(0x0d0e11);
+    // a tall room full of air: distance fades into a cool haze
+    this.scene.background = new THREE.Color(HAZE);
+    this.scene.fog = new THREE.FogExp2(HAZE, 0.0105);
 
-    this.hemi = new THREE.HemisphereLight(0xfdfbf5, 0x8d877a, 1.55);
+    this.hemi = new THREE.HemisphereLight(0xe6eeff, 0xa39a8c, 1.5);
     this.scene.add(this.hemi);
-    const key = this.key = new THREE.DirectionalLight(0xfff4e2, 2.3);
+    const key = this.key = new THREE.DirectionalLight(0xfff0d8, 2.5);
     key.castShadow = true;
-    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035;
+    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
     this.scene.add(key, key.target);
+    // cool back light: separates shoppers and fixtures from the floor
+    const rim = this.rim = new THREE.DirectionalLight(0xb7cdff, 0.7);
+    this.scene.add(rim, rim.target);
 
     this.map = buildMap();
     const aniso = r.capabilities.getMaxAnisotropy();
@@ -157,18 +167,20 @@ export class View implements ViewApi {
     const sc = this.key.shadow.camera; sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 60; sc.updateProjectionMatrix();
     this.store.setShadows(shadows);
     this.mirror.enabled = q === 'high';
-    this.composer?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null;
+    this.composer?.dispose(); this.scenePass?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null; this.scenePass = null;
     this.resize();
   }
 
   private buildComposer() {
     const r = this.renderer;
     const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.quality === 'high' ? 4 : 2 });
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
     const c = this.composer = new EffectComposer(r, rt);
     c.setPixelRatio(1); c.setSize(w, h);
-    c.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.26, 0.6, 1.05);
+    const high = this.quality === 'high';
+    this.scenePass = new ScenePass(this.scene, this.camera, w, h, high ? 4 : 2, high ? 14 : 8);
+    c.addPass(this.scenePass);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.24, 0.6, 1.5);
     c.addPass(this.bloom);
     this.fxPass = new ShaderPass(FxShader);
     c.addPass(this.fxPass);
@@ -223,7 +235,7 @@ export class View implements ViewApi {
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
     this.mode = m;
   }
-  snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.3; }
+  snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.15; }
 
   private hardHit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
     let best = 1;
@@ -247,9 +259,10 @@ export class View implements ViewApi {
     if (Math.abs(this.tgt.x - p.x) + Math.abs(this.tgt.z - p.y) > 6) this.tgt.set(p.x, p.z + head, p.y);
     this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
-    const wantDist = (driving ? 4.3 : riding ? 4.8 : aiming ? 2.7 : 3.5) + sprintK * 0.7 + (s.state === 'ko' ? 1.2 : 0);
+    // over the shoulder: close enough that the shopper is a character, not a token
+    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0);
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
-    let so = (driving ? 0.42 : aiming ? 0.72 : 0.58) * this.shoulderK;
+    let so = (driving ? 0.62 : aiming ? 0.8 : 0.72) * this.shoulderK;
     // keep the shoulder pivot out of walls
     const ts = this.hardHit(this.tgt.x, this.tgt.z, this.tgt.y, this.tgt.x + rx * so * 1.6, this.tgt.z + rz * so * 1.6, this.tgt.y);
     if (ts < 1) so *= Math.max(0, ts * 1.6 - 0.35);
@@ -268,13 +281,14 @@ export class View implements ViewApi {
     };
     // backed against a wall: the camera slides up it and looks down rather than pressing into the shopper's back
     let want = 0;
-    if (solve(this.camPitch) < wantDist * 0.62) {
+    // (only when really squeezed: at this range pulling in close is normal and reads fine)
+    if (solve(this.camPitch) < wantDist * 0.4) {
       let bestD = 0;
-      for (let b = 0.25; b <= 1.3; b += 0.15) {
+      for (let b = 0.2; b <= 0.5; b += 0.15) {
         const p2 = Math.min(1.36, this.camPitch + b);
         const d2 = solve(p2);
         if (d2 > bestD + 0.05) { bestD = d2; want = p2 - this.camPitch; }
-        if (d2 >= wantDist * 0.8) break;
+        if (d2 >= wantDist * 0.6) break;
       }
     }
     this.pitchBoost += (want - this.pitchBoost) * Math.min(1, dt * (want > this.pitchBoost ? 7 : 3));
@@ -361,6 +375,7 @@ export class View implements ViewApi {
     const sx = Math.round(cx / texel) * texel, sz = Math.round(cz / texel) * texel;
     this.key.target.position.set(sx, 0, sz); this.key.position.set(sx - 9, 30, sz - 6.5);
     this.key.target.updateMatrixWorld();
+    this.rim.target.position.set(cx, 1, cz); this.rim.position.set(cx + 14, 9, cz + 11); this.rim.target.updateMatrixWorld();
 
     this.store.update(w, time, dt);
     if (w) {
