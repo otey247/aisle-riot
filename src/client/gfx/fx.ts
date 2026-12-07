@@ -51,6 +51,7 @@ export class FxGfx {
   private pieceMat: THREE.Material;
   private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostArrow: THREE.Mesh;
   private ring: THREE.Mesh; private frame: THREE.Mesh;
+  private steer: THREE.Mesh; private steerA = 0;
   private dials: THREE.Mesh[] = [];
   private emitT = 0;
   private disposables: { dispose(): void }[] = [];
@@ -85,6 +86,13 @@ export class FxGfx {
     this.ghost.visible = this.ghostEdge.visible = this.ghostArrow.visible = false; this.ghost.renderOrder = 8;
     // focus highlight
     this.ring = new THREE.Mesh(new THREE.RingGeometry(0.9, 1, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 0.1), transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    // steering chevron at the front casters of the cart the local shopper is driving
+    {
+      const sh = new THREE.Shape(); sh.moveTo(0.34, 0); sh.lineTo(-0.1, 0.3); sh.lineTo(-0.1, 0.13); sh.lineTo(0.12, 0); sh.lineTo(-0.1, -0.13); sh.lineTo(-0.1, -0.3); sh.closePath();
+      const g = new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2);
+      this.steer = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 0.1), transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+      this.steer.visible = false; this.steer.renderOrder = 4; this.group.add(this.steer);
+    }
     this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: bracketTex(), transparent: true, depthWrite: false, toneMapped: false, color: new THREE.Color(2.4, 1.9, 0.1), side: THREE.DoubleSide }));
     this.ring.visible = this.frame.visible = false; this.ring.renderOrder = 7; this.frame.renderOrder = 7;
     this.group.add(this.ghost, this.ghostEdge, this.ghostArrow, this.ring, this.frame);
@@ -473,6 +481,21 @@ export class FxGfx {
       (this.ring.material as THREE.MeshBasicMaterial).color.copy(col); (this.frame.material as THREE.MeshBasicMaterial).color.copy(col);
     }
     this.ring.visible = ringOn; this.frame.visible = frameOn;
+
+    // caster chevron: where the cart is being steered, not just where it points
+    {
+      const sp = me >= 0 ? w.shoppers[me] : null;
+      const c = sp && sp.state === 'cart' && sp.cartId >= 0 ? w.carts[sp.cartId] : null;
+      this.steer.visible = !!c && w.ms.phase === 'play';
+      if (c) {
+        const p = rs.carts[c.id];
+        this.steerA += (c.steer * 0.55 - this.steerA) * Math.min(1, dt * 14);
+        const a = p.yaw + this.steerA, f = 1.02;
+        this.steer.position.set(p.x + Math.cos(p.yaw) * f + Math.cos(a) * 0.32, p.z + 0.03, p.y + Math.sin(p.yaw) * f + Math.sin(a) * 0.32);
+        this.steer.rotation.y = -a;
+        (this.steer.material as THREE.MeshBasicMaterial).opacity = 0.35 + 0.55 * Math.min(1, Math.abs(c.speed) / 4 + Math.abs(c.steer));
+      }
+    }
 
     // retag dials above carts being claimed
     let dn = 0;
