@@ -616,6 +616,8 @@ export class ActorsGfx {
       if (c.id < CART_CAP) { this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm); }
       this.trims[c.id].matrix.copy(cm); this.flags[c.id].matrix.copy(cm);
       this.trims[c.id].matrixWorldNeedsUpdate = true; this.flags[c.id].matrixWorldNeedsUpdate = true;
+      // a pennant right in front of the lens would fill the frame: drop it when the camera is on top of the cart
+      { const dx = cam.position.x - p.x, dy = cam.position.y - (p.z + 1.85), dz = cam.position.z - p.y; this.flags[c.id].visible = dx * dx + dy * dy + dz * dz > 4.4; }
       this.sway[c.id] += (clamp(-c.yawRate * c.speed * 0.012, -0.12, 0.12) + rattle * 2 - this.sway[c.id]) * Math.min(1, dt * 8);
       if (this.cartOwner[c.id] !== c.owner) {
         this.cartOwner[c.id] = c.owner;
