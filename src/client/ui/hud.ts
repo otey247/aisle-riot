@@ -622,7 +622,7 @@ export class Hud {
     if (key !== this.hotKey) { this.hotKey = key; this.hotShow = 3.2; } else if (this.hotShow > 0) this.hotShow -= f.dt;
     this.hotIdle.set(this.hotShow <= 0 && !s.preview && !(s.gadget && s.gadget.reload > 0));
     this.gearKey.set(f.glyph('gear'));
-    const pad = f.device === 'pad', touch = f.glyph('gear') === 'GEAR';
+    const pad = f.device === 'pad', touch = f.touch;
     for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D-LEFT' : '') : String(i + 1));
     void w;
   }

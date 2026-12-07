@@ -80,7 +80,7 @@ function boot() {
   const ui: Ui = createUi(uiRoot, host);
 
   const frameInfo: FrameInfo = {
-    w: null as unknown as World, me: 0, watch: 0, view, dt: 0, device: 'kbm',
+    w: null as unknown as World, me: 0, watch: 0, view, dt: 0, device: 'kbm', touch: false,
     glyph: (a) => input.glyph(a), cinematic: true, paused: false, fps: 60,
   };
 
@@ -336,7 +336,7 @@ function boot() {
     // presentation
     const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && endT > 1.2;
     view.render(w, watch < 0 ? 0 : watch, me, dt, paused);
-    frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device;
+    frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
     fpsAvg += (1 / dt - fpsAvg) * 0.05; frameInfo.fps = fpsAvg;
     if (state !== 'title') {

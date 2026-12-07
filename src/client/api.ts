@@ -19,6 +19,7 @@ export interface FrameInfo {
   view: ViewApi;
   dt: number; // real seconds since the previous frame
   device: 'kbm' | 'pad';
+  touch: boolean; // on-screen touch controls are active
   glyph(a: Action): string; // short label for the current binding: 'E', 'LMB', 'SHIFT', 'A', 'RT'
   cinematic: boolean; // flyover / attract camera: hide gameplay HUD, keep captions
   paused: boolean;
