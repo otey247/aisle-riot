@@ -92,17 +92,19 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   }
   // big-format banners on the upper walls: the store reads as a broadcast set from anywhere on the floor
   {
-    const mats = [0, 1, 2, 3, 4, 5].map(i => { const t = TX.muralTex(i); t.anisotropy = maxAniso; return new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.85 }); });
+    const batches = [0, 1, 2, 3, 4, 5].map(() => new Batch());
     const spots: [number, number][] = [[6.5, 10], [28, 12], [42, 12], [56, 12], [77.5, 10]];
+    const mm = new THREE.Matrix4(), rot = new THREE.Matrix4();
     let n = 0;
     for (let side = 0; side < 4; side++) for (const [at, len] of spots) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(len, len / 3), mats[(n * 5 + side) % 6]); n++;
+      const b = batches[(n * 5 + side) % 6]; n++;
       const y = 5.2 + (CEIL - 0.9 - 5.2) / 2;
-      if (side === 0) { m.position.set(at, y, 0.03); }
-      else if (side === 1) { m.position.set(STORE - 0.03, y, at); m.rotation.y = -Math.PI / 2; }
-      else if (side === 2) { m.position.set(STORE - at, y, STORE - 0.03); m.rotation.y = Math.PI; }
-      else { m.position.set(0.03, y, STORE - at); m.rotation.y = Math.PI / 2; }
-      m.matrixAutoUpdate = false; m.updateMatrix(); texPlanes.push(m);
+      const geo = new THREE.PlaneGeometry(len, len / 3);
+      if (side === 0) mm.makeTranslation(at, y, 0.03);
+      else if (side === 1) mm.makeTranslation(STORE - 0.03, y, at).multiply(rot.makeRotationY(-Math.PI / 2));
+      else if (side === 2) mm.makeTranslation(STORE - at, y, STORE - 0.03).multiply(rot.makeRotationY(Math.PI));
+      else mm.makeTranslation(0.03, y, STORE - at).multiply(rot.makeRotationY(Math.PI / 2));
+      b.add(geo, mm, 0xffffff);
       // frame
       const hw = len / 2 + 0.12, hh = len / 6 + 0.12;
       if (side === 0) bx(wall, at - hw, 0, at + hw, 0.02, y - hh, y + hh, 0x0c0d10);
@@ -110,12 +112,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       else if (side === 2) bx(wall, STORE - at - hw, STORE - 0.02, STORE - at + hw, STORE, y - hh, y + hh, 0x0c0d10);
       else bx(wall, 0, STORE - at - hw, 0.02, STORE - at + hw, y - hh, y + hh, 0x0c0d10);
     }
+    batches.forEach((b, i) => {
+      const t = TX.muralTex(i); t.anisotropy = maxAniso;
+      const m = b.mesh(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.85 }), false);
+      texPlanes.push(m);
+    });
   }
   // department supergraphics on bare partition faces
   {
-    const geo = new THREE.PlaneGeometry(2.3, 2.3);
-    const mats = new Map<number, THREE.Material>();
-    const matFor = (d: number) => { let m = mats.get(d); if (!m) { m = new THREE.MeshStandardMaterial({ map: TX.superTex(d), transparent: true, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }); mats.set(d, m); } return m; };
+    const batches = new Map<number, Batch>();
+    const forDept = (d: number) => { let b = batches.get(d); if (!b) { b = new Batch(); batches.set(d, b); } return b; };
+    const mm = new THREE.Matrix4(), rot = new THREE.Matrix4();
     const blocked = (x: number, y: number) => {
       for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.base > 0.5) continue; if (x > o.x0 - 1.3 && x < o.x1 + 1.3 && y > o.y0 - 1.3 && y < o.y1 + 1.3) return true; }
       for (const d of map.doors) if (x > d.x0 - 2.4 && x < d.x1 + 2.4 && y > d.y0 - 2.4 && y < d.y1 + 2.4) return true;
@@ -129,11 +136,13 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const x = alongY ? off : a, y = alongY ? a : off;
         const px = alongY ? off + f * 0.7 : a, py = alongY ? a : off + f * 0.7;
         if (px < 0.5 || py < 0.5 || px > STORE - 0.5 || py > STORE - 0.5 || blocked(px, py)) continue;
-        const m = new THREE.Mesh(geo, matFor(deptAt(px, py)));
-        m.position.set(x, 1.6, y);
-        m.rotation.y = alongY ? (f > 0 ? Math.PI / 2 : -Math.PI / 2) : (f > 0 ? 0 : Math.PI);
-        m.matrixAutoUpdate = false; m.updateMatrix(); m.receiveShadow = true; texPlanes.push(m);
+        mm.makeTranslation(x, 1.6, y).multiply(rot.makeRotationY(alongY ? (f > 0 ? Math.PI / 2 : -Math.PI / 2) : (f > 0 ? 0 : Math.PI)));
+        forDept(deptAt(px, py)).add(new THREE.PlaneGeometry(2.3, 2.3), mm, 0xffffff);
       }
+    }
+    for (const [d, b] of batches) {
+      const m = b.mesh(new THREE.MeshStandardMaterial({ map: TX.superTex(d), transparent: true, depthWrite: false, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2 }), false);
+      m.receiveShadow = true; texPlanes.push(m);
     }
   }
   // ceiling deck, trusses, light panels

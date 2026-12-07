@@ -54,7 +54,9 @@ export class ItemsGfx {
       const front = mk(art.front), side = mk(art.side), top = mk(art.top);
       const geo = new THREE.BoxGeometry(def.size[0], def.size[1], def.size[2]);
       const cap = count[k] + (def.bulk === 1 ? 40 : 4);
-      const im = new THREE.InstancedMesh(geo, [side, side, top, top, front, front], cap);
+      // three draw groups instead of six: faces that share a material are adjacent in the index buffer
+      geo.clearGroups(); geo.addGroup(0, 12, 0); geo.addGroup(12, 12, 1); geo.addGroup(24, 12, 2);
+      const im = new THREE.InstancedMesh(geo, [side, top, front], cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
       for (let i = 0; i < cap; i++) im.setMatrixAt(i, ZERO);

@@ -47,6 +47,8 @@ function boot() {
   let introCut = false;
   let attractT = 0, attractId = 0;
   let quality = view.quality;
+  // phones and tablets start a tier down; the auto-scaler can still drop further
+  try { if (settings.quality === 'auto' && window.matchMedia('(pointer: coarse)').matches) { quality = 'medium'; view.setQuality('medium'); } } catch { /* no matchMedia */ }
   let slow = 0, warm = 0, fpsAvg = 60;
   let stepped = false;
   const latch: Partial<Record<Action, boolean>> = {};

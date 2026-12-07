@@ -472,6 +472,11 @@ export class ActorsGfx {
       if (s.state === 'out') { const gone = w.ms.t - s.outAt; scale = w.mode === 'lss' && s.outAt >= 0 ? clamp(1 - (gone - 2.2) / 0.4, 0, 1) : 1; }
       r.root.visible = scale > 0.01;
       if (!r.root.visible) { blobAt(0, 0, -50, 0.01, 0.01, 0); continue; }
+      // level of detail: a shopper two departments away is a blob shadow and nothing else
+      const camD = Math.hypot(cam.position.x - p.x, cam.position.z - p.y);
+      r.body.visible = camD < 48 || s.id === watch;
+      const faceOn = camD < 15;
+      r.eyeL.visible = r.eyeR.visible = r.browL.visible = r.browR.visible = faceOn;
       r.root.position.set(p.x, p.z, p.y);
       r.root.rotation.y = -p.yaw;
       r.root.scale.setScalar(scale);
@@ -479,13 +484,14 @@ export class ActorsGfx {
       r.apply();
       // face: blink, flinch, dazed, effort
       {
+        if (!faceOn) { r.mouth.visible = r.mouthO.visible = false; }
         const dazed = s.state === 'ko' || s.stun > 0, flinch = r.hurtT < 0.45;
         const effort = !!s.act || s.speed > 6.2;
         r.blink -= dt; if (r.blink < -0.11) r.blink = 1.6 + ((s.id * 37 + Math.floor(time * 3)) % 23) * 0.13;
         const lid = dazed ? 0.16 : flinch ? 0.3 : r.blink < 0 ? 0.12 : 1;
         r.eyeL.scale.set(1, lid, dazed || flinch ? 1.5 : 1); r.eyeR.scale.copy(r.eyeL.scale);
         const shock = flinch || dazed;
-        r.mouthO.visible = shock; r.mouth.visible = !shock;
+        r.mouthO.visible = shock && faceOn; r.mouth.visible = !shock && faceOn;
         if (shock) r.mouthO.scale.setScalar(dazed ? 0.8 + 0.12 * Math.sin(time * 5 + s.id) : 1.15);
         // brows: angry-determined when working or fighting, raised when hit
         const tb = shock ? -0.5 : effort || s.gadget ? 0.42 : 0.08;
@@ -496,7 +502,7 @@ export class ActorsGfx {
       }
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
-      r.body.visible = !prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3;
+      r.body.visible = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
       r.ring.visible = s.state !== 'ride';
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));

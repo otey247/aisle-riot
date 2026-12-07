@@ -1242,7 +1242,7 @@ export function botThink(w: World, s: Shopper) {
     return;
   }
   b.thinkT -= dt;
-  if (b.thinkT <= 0 || b.goal.k === 'none') { b.thinkT = lerp(0.7, 0.2, b.skill) + w.rng.next() * 0.2; decide(w, s, b); if ((globalThis as any).DBGBOT === s.id) console.log('   decide', w.time.toFixed(2), JSON.stringify(b.goal)); }
+  if (b.thinkT <= 0 || b.goal.k === 'none') { b.thinkT = lerp(0.7, 0.2, b.skill) + w.rng.next() * 0.2; decide(w, s, b); }
   // a preview left over from an abandoned build would block the reticle
   if (s.preview && b.goal.k !== 'bin' && b.goal.k !== 'wall' && b.goal.k !== 'cover') cmd.actions.push({ a: 'cancel' });
   execute(w, s, b);
