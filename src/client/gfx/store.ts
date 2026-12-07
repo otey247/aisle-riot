@@ -9,16 +9,27 @@ import type { World } from '../../sim/world';
 import * as TX from './textures';
 import type { FloorMirror } from './mirror';
 
-export const CEIL = 9.6;
+export const CEIL = 13;
 const hslc = (h: number, s: number, l: number) => new THREE.Color().setHSL(h / 360, s / 100, l / 100);
-const deptColor = (d: number, l = 46, s = 78) => (d === 4 ? hslc(0, 0, l > 40 ? 14 : 10) : hslc(DEPT_HUE[d], s, l));
+const deptColor = (d: number, l = 46, s = 70) => (d === 4 ? hslc(222, 60, l > 40 ? 40 : 28) : hslc(DEPT_HUE[d], s, l));
 
-const INK = 0x24262b, STEEL = 0x8d939c, WHITE = 0xecebe6, PANEL = 0xdcdde0, YELLOW = 0xf5c400, RED = 0xd5202c, RAIL_OFF = 0x9a9da3;
+// steel blue-grey structure, royal blue trim, yellow only as an accent
+const INK = 0x343b47, STEEL = 0x6f7b8c, STEEL_LT = 0xb7c0cb, STEEL_DK = 0x4a5463, WHITE = 0xdfe3e9, PANEL = 0xc6cdd7, YELLOW = 0xf5c400, RED = 0xc4202e, RAIL_OFF = 0x8d96a3;
+const ROYAL = 0x2452c4, ROYAL_DK = 0x1c3f9a, WALL_LO = 0xc2cad5, WALL_HI = 0xa7b2c1, WOOD = 0xb38d5e;
 
 // sim rect + height range → render-space box
-function bx(b: Batch, x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, color: THREE.ColorRepresentation, o?: { bottom?: boolean; shade?: number }) {
+function bx(b: Batch, x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, color: THREE.ColorRepresentation, o?: { bottom?: boolean; shade?: number; uvScale?: number }) {
   if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4 || z1 - z0 < 1e-4) return;
   b.box(x0, z0, y0, x1, z1, y1, color, o);
+}
+// a straight member between two render-space points
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _X = new THREE.Vector3(1, 0, 0), _qq = new THREE.Quaternion(), _one = new THREE.Vector3(1, 1, 1), _mm = new THREE.Matrix4();
+function beam(b: Batch, ax: number, ay: number, az: number, bx_: number, by: number, bz: number, t: number, color: THREE.ColorRepresentation, t2 = t) {
+  _a.set(ax, ay, az); _b.set(bx_, by, bz); _d.subVectors(_b, _a);
+  const len = _d.length(); if (len < 1e-4) return;
+  _qq.setFromUnitVectors(_X, _d.multiplyScalar(1 / len));
+  _mm.compose(_a.add(_b).multiplyScalar(0.5), _qq, _one);
+  b.add(new THREE.BoxGeometry(len, t, t2), _mm, color);
 }
 
 interface Entry { x: number; y: number; nx: number; ny: number; len: number; z: number; levels: number; depth: number; stock: boolean; }
@@ -35,20 +46,40 @@ export interface StoreGfx {
 }
 
 const STANDEE_GEO = new THREE.PlaneGeometry(1.1, 2.2);
+const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
+const TRUSS = 1.7; // truss depth below the deck
 
 export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, mirror: FloorMirror | null): StoreGfx {
   const group = new THREE.Group();
   const fix = new Batch(); // fixtures (cut-out when between camera and player)
-  const wall = new Batch(); // shell
+  const wall = new Batch(); // shell, structure
+  const clad = new Batch(); // ribbed upper walls
   const dress = new Batch(); // plain cartons
   const glow = new Batch(); // emissive panels
+  const peg = new Batch(); // pegboard back panels
+  const decor = new Batch(); // printed packs: flat facings behind live stock, boxed dressing behind retaining bars
+  const prop = new Batch(); // big toys and landmarks (smooth shaded)
+  const lane = new Batch(); // numbered checkout lights
+  const shaft = new Batch(); // light shafts under the skylights
+  const signB = new Map<number, Batch>();
+  const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
+  const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
 
-  const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0.02 }));
-  const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+  const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.12 }));
+  const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 });
+  const cladT = TX.claddingTex(); cladT.anisotropy = Math.min(8, maxAniso);
+  const cladMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: cladT, roughness: 0.78, metalness: 0.08 });
   const kraft = makeKraft();
   const dressMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, map: kraft, roughness: 0.82 }));
-  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
+  const pegT = TX.pegTex(); pegT.anisotropy = Math.min(8, maxAniso);
+  const pegMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, map: pegT, roughness: 0.7 }));
+  const decorT = TX.decorAtlas(); decorT.anisotropy = maxAniso;
+  const decorMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, map: decorT, roughness: 0.55 }));
+  const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
+  const cell = (i: number): [number, number, number, number] => { const c = i % TX.DECOR_COLS, r = Math.floor(i / TX.DECOR_COLS), e = 0.004; return [c / TX.DECOR_COLS + e, 1 - (r + 1) / TX.DECOR_ROWS + e, (c + 1) / TX.DECOR_COLS - e, 1 - r / TX.DECOR_ROWS - e]; };
+  const FLAT = cell(31);
 
   // ---------- floor ----------
   const ft = TX.floorTex(map, floorSize);
@@ -65,60 +96,87 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   for (const s of map.solids) {
     if (s.kind === 'outer') {
       bx(wall, s.x0, s.y0, s.x1, s.y1, 0, 0.32, INK);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.32, 4.3, 0xe9e6de);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 4.3, 5.2, RED);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 5.2, CEIL, 0x2b2e35);
+      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.32, 4.3, WALL_LO);
+      bx(wall, s.x0, s.y0, s.x1, s.y1, 4.3, 5.0, ROYAL_DK);
+      bx(clad, s.x0, s.y0, s.x1, s.y1, 5.0, CEIL, WALL_HI, { uvScale: 0.5 });
     } else if (s.kind === 'partition') {
       bx(wall, s.x0, s.y0, s.x1, s.y1, 0, 0.26, INK);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.26, 2.9, 0xe9e6de);
-      // fascia takes the colour of the department each face looks into
+      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.26, 2.82, 0xcbd2dc);
+      bx(wall, s.x0 - 0.02, s.y0 - 0.02, s.x1 + 0.02, s.y1 + 0.02, 2.9, 3.8, ROYAL_DK);
+      // a slim strip under the band takes the colour of the department each face looks into
       if (s.axis === 1) { // runs along y, faces ±x
         const xm = (s.x0 + s.x1) / 2, runs = splitAt(s.y0, s.y1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const ym = (runs[i] + runs[i + 1]) / 2;
-          bx(wall, s.x0 - 0.04, runs[i], xm, runs[i + 1], 2.9, 3.8, deptColor(deptAt(s.x0 - 1, ym), 42));
-          bx(wall, xm, runs[i], s.x1 + 0.04, runs[i + 1], 2.9, 3.8, deptColor(deptAt(s.x1 + 1, ym), 42));
+          bx(wall, s.x0 - 0.03, runs[i], xm, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x0 - 1, ym), 50));
+          bx(wall, xm, runs[i], s.x1 + 0.03, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x1 + 1, ym), 50));
         }
       } else {
         const ym = (s.y0 + s.y1) / 2, runs = splitAt(s.x0, s.x1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const xm = (runs[i] + runs[i + 1]) / 2;
-          bx(wall, runs[i], s.y0 - 0.04, runs[i + 1], ym, 2.9, 3.8, deptColor(deptAt(xm, s.y0 - 1), 42));
-          bx(wall, runs[i], ym, runs[i + 1], s.y1 + 0.04, 2.9, 3.8, deptColor(deptAt(xm, s.y1 + 1), 42));
+          bx(wall, runs[i], s.y0 - 0.03, runs[i + 1], ym, 2.82, 2.9, deptColor(deptAt(xm, s.y0 - 1), 50));
+          bx(wall, runs[i], ym, runs[i + 1], s.y1 + 0.03, 2.82, 2.9, deptColor(deptAt(xm, s.y1 + 1), 50));
         }
       }
-      bx(wall, s.x0 - 0.06, s.y0 - 0.06, s.x1 + 0.06, s.y1 + 0.06, 3.8, 3.9, YELLOW);
+      bx(wall, s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.8, 3.9, STEEL);
     }
   }
-  // big-format banners on the upper walls: the store reads as a broadcast set from anywhere on the floor
+  // the wall carries on above each contestant alcove
+  for (const p of map.pads) {
+    if (p.y0 < -0.5) bx(clad, p.x0, -1, p.x1, 0, 4.3, CEIL, WALL_HI, { uvScale: 0.5, bottom: true });
+    else if (p.y1 > STORE + 0.5) bx(clad, p.x0, STORE, p.x1, STORE + 1, 4.3, CEIL, WALL_HI, { uvScale: 0.5, bottom: true });
+    else if (p.x0 < -0.5) bx(clad, -1, p.y0, 0, p.y1, 4.3, CEIL, WALL_HI, { uvScale: 0.5, bottom: true });
+    else bx(clad, STORE, p.y0, STORE + 1, p.y1, 4.3, CEIL, WALL_HI, { uvScale: 0.5, bottom: true });
+  }
+
+  // structural columns: on the partition lines and in the perimeter wall, never in walkable floor
+  {
+    const col = (x: number, y: number, z0: number, w = 0.56, c: THREE.ColorRepresentation = ROYAL) => {
+      bx(wall, x - w / 2, y - w / 2, x + w / 2, y + w / 2, z0, CEIL - TRUSS + 0.1, c);
+      bx(wall, x - w / 2 - 0.08, y - w / 2 - 0.08, x + w / 2 + 0.08, y + w / 2 + 0.08, CEIL - TRUSS - 0.12, CEIL - TRUSS + 0.1, STEEL_DK, { bottom: true });
+    };
+    for (const g of [D, 2 * D]) {
+      for (const v of [14, 70]) { col(g, v, 3.9); col(v, g, 3.9); }
+      for (const v of [D, 2 * D]) if (g <= v) { col(g, v, 3.9); if (g !== v) col(v, g, 3.9); }
+      // perimeter, a hand's width proud of the wall
+      col(g, -0.22, 0); col(g, STORE + 0.22, 0); col(-0.22, g, 0); col(STORE + 0.22, g, 0);
+    }
+    for (const [x, y] of [[-0.22, -0.22], [STORE + 0.22, -0.22], [-0.22, STORE + 0.22], [STORE + 0.22, STORE + 0.22]]) col(x, y, 0);
+    // lighter wind posts between them on the upper wall
+    for (const v of [7, 35, 49, 77]) for (const [x, y] of [[v, -0.1], [v, STORE + 0.1], [-0.1, v], [STORE + 0.1, v]]) col(x, y, 5.0, 0.26, STEEL);
+  }
+
+  // big-format banners on the upper walls: two a side, the rest of the cladding stays quiet
   {
     const batches = [0, 1, 2, 3, 4, 5].map(() => new Batch());
-    const spots: [number, number][] = [[6.5, 10], [28, 12], [42, 12], [56, 12], [77.5, 10]];
+    const spots: [number, number][] = [[21, 11], [63, 11]];
     const mm = new THREE.Matrix4(), rot = new THREE.Matrix4();
     let n = 0;
     for (let side = 0; side < 4; side++) for (const [at, len] of spots) {
-      const b = batches[(n * 5 + side) % 6]; n++;
-      const y = 5.2 + (CEIL - 0.9 - 5.2) / 2;
+      const b = batches[(n * 5 + side * 2) % 6]; n++;
+      const y = 8.3;
       const geo = new THREE.PlaneGeometry(len, len / 3);
-      if (side === 0) mm.makeTranslation(at, y, 0.03);
-      else if (side === 1) mm.makeTranslation(STORE - 0.03, y, at).multiply(rot.makeRotationY(-Math.PI / 2));
-      else if (side === 2) mm.makeTranslation(STORE - at, y, STORE - 0.03).multiply(rot.makeRotationY(Math.PI));
-      else mm.makeTranslation(0.03, y, STORE - at).multiply(rot.makeRotationY(Math.PI / 2));
+      if (side === 0) mm.makeTranslation(at, y, 0.05);
+      else if (side === 1) mm.makeTranslation(STORE - 0.05, y, at).multiply(rot.makeRotationY(-Math.PI / 2));
+      else if (side === 2) mm.makeTranslation(STORE - at, y, STORE - 0.05).multiply(rot.makeRotationY(Math.PI));
+      else mm.makeTranslation(0.05, y, STORE - at).multiply(rot.makeRotationY(Math.PI / 2));
       b.add(geo, mm, 0xffffff);
       // frame
-      const hw = len / 2 + 0.12, hh = len / 6 + 0.12;
-      if (side === 0) bx(wall, at - hw, 0, at + hw, 0.02, y - hh, y + hh, 0x0c0d10);
-      else if (side === 1) bx(wall, STORE - 0.02, at - hw, STORE, at + hw, y - hh, y + hh, 0x0c0d10);
-      else if (side === 2) bx(wall, STORE - at - hw, STORE - 0.02, STORE - at + hw, STORE, y - hh, y + hh, 0x0c0d10);
-      else bx(wall, 0, STORE - at - hw, 0.02, STORE - at + hw, y - hh, y + hh, 0x0c0d10);
+      const hw = len / 2 + 0.14, hh = len / 6 + 0.14;
+      if (side === 0) bx(wall, at - hw, 0, at + hw, 0.04, y - hh, y + hh, STEEL_DK);
+      else if (side === 1) bx(wall, STORE - 0.04, at - hw, STORE, at + hw, y - hh, y + hh, STEEL_DK);
+      else if (side === 2) bx(wall, STORE - at - hw, STORE - 0.04, STORE - at + hw, STORE, y - hh, y + hh, STEEL_DK);
+      else bx(wall, 0, STORE - at - hw, 0.04, STORE - at + hw, y - hh, y + hh, STEEL_DK);
     }
     batches.forEach((b, i) => {
+      if (b.empty) return;
       const t = TX.muralTex(i); t.anisotropy = maxAniso;
-      const m = b.mesh(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.42, roughness: 0.85 }), false);
+      const m = b.mesh(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.18, roughness: 0.8 }), false);
       texPlanes.push(m);
     });
   }
-  // department supergraphics on bare partition faces
+  // department supergraphics on bare partition faces, tone on tone
   {
     const batches = new Map<number, Batch>();
     const forDept = (d: number) => { let b = batches.get(d); if (!b) { b = new Batch(); batches.set(d, b); } return b; };
@@ -136,8 +194,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const x = alongY ? off : a, y = alongY ? a : off;
         const px = alongY ? off + f * 0.7 : a, py = alongY ? a : off + f * 0.7;
         if (px < 0.5 || py < 0.5 || px > STORE - 0.5 || py > STORE - 0.5 || blocked(px, py)) continue;
-        mm.makeTranslation(x, 1.6, y).multiply(rot.makeRotationY(alongY ? (f > 0 ? Math.PI / 2 : -Math.PI / 2) : (f > 0 ? 0 : Math.PI)));
-        forDept(deptAt(px, py)).add(new THREE.PlaneGeometry(2.3, 2.3), mm, 0xffffff);
+        mm.makeTranslation(x, 1.52, y).multiply(rot.makeRotationY(alongY ? (f > 0 ? Math.PI / 2 : -Math.PI / 2) : (f > 0 ? 0 : Math.PI)));
+        forDept(deptAt(px, py)).add(new THREE.PlaneGeometry(2.1, 2.1), mm, 0xffffff);
       }
     }
     for (const [d, b] of batches) {
@@ -145,21 +203,80 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       m.receiveShadow = true; texPlanes.push(m);
     }
   }
-  // ceiling deck, trusses, light panels
+
+  // ---------- roof: corrugated deck, trusses, skylights, high-bay lamps ----------
+  const overOculus = (x: number, y: number, r = OCULUS + 0.5) => Math.abs(x - 42) < r && Math.abs(y - 42) < r;
+  let shaftMesh: THREE.Mesh | null = null;
+  const roofB = new Batch();
   {
-    const deck = new THREE.Mesh(new THREE.PlaneGeometry(104, 104), new THREE.MeshStandardMaterial({ color: 0x1a1d23, roughness: 1 }));
+    const wall = roofB; // roof steel is its own mesh so the floor mirror can skip it
+    const shape = new THREE.Shape();
+    shape.moveTo(-52, -52); shape.lineTo(52, -52); shape.lineTo(52, 52); shape.lineTo(-52, 52); shape.closePath();
+    const hole = new THREE.Path(); hole.absarc(0, 0, OCULUS, 0, Math.PI * 2, true); shape.holes.push(hole);
+    const dt = TX.deckTex(); dt.repeat.set(0.5, 0.5);
+    const deck = new THREE.Mesh(new THREE.ShapeGeometry(shape, 48), new THREE.MeshStandardMaterial({ color: 0x66717f, map: dt, roughness: 0.85, metalness: 0.1 }));
     deck.rotation.x = Math.PI / 2; deck.position.set(42, CEIL, 42); deck.matrixAutoUpdate = false; deck.updateMatrix();
     group.add(deck);
-    for (let v = 0; v <= STORE; v += 14) {
-      bx(wall, -1, v - 0.12, STORE + 1, v + 0.12, CEIL - 0.9, CEIL - 0.2, 0x3a3e46, { bottom: true });
-      bx(wall, v - 0.12, -1, v + 0.12, STORE + 1, CEIL - 0.9, CEIL - 0.2, 0x3a3e46, { bottom: true });
+    // skylight drum over the court: a lit well with a glazed top
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(OCULUS, OCULUS, 2.8, 48, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9d3df, emissive: 0x8fa6c6, emissiveIntensity: 0.55, roughness: 0.9, side: THREE.BackSide }));
+    drum.position.set(42, CEIL + 1.4, 42); drum.matrixAutoUpdate = false; drum.updateMatrix(); group.add(drum);
+    const sky = new THREE.Color(1.22, 1.4, 1.68);
+    glow.add(new THREE.CircleGeometry(OCULUS, 48).rotateX(Math.PI / 2), mA.makeTranslation(42, CEIL + 2.8, 42), sky);
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 8; beam(wall, 42 - Math.cos(a) * OCULUS, CEIL + 2.6, 42 - Math.sin(a) * OCULUS, 42 + Math.cos(a) * OCULUS, CEIL + 2.6, 42 + Math.sin(a) * OCULUS, 0.14, STEEL_DK, 0.1); }
+    wall.add(new THREE.TorusGeometry(OCULUS, 0.16, 8, 48).rotateX(Math.PI / 2), mA.makeTranslation(42, CEIL - 0.05, 42), STEEL);
+    wall.add(new THREE.TorusGeometry(3.2, 0.07, 6, 32).rotateX(Math.PI / 2), mA.makeTranslation(42, CEIL + 2.6, 42), STEEL_DK);
+
+    // trusses: top and bottom chords with a zig-zag web; main lines every 14 m, girders on the column lines
+    const yT = CEIL - 0.22, yB = CEIL - TRUSS, PAN = 3.5;
+    const truss = (alongX: boolean, at: number, heavy: boolean) => {
+      const t = heavy ? 0.2 : 0.15, c = heavy ? STEEL : 0x7a8696;
+      let k = 0;
+      for (let v = -1; v < STORE + 1 - 0.01; v += PAN, k++) {
+        const v1 = Math.min(STORE + 1, v + PAN), mid = (v + v1) / 2;
+        if (overOculus(alongX ? mid : at, alongX ? at : mid)) continue;
+        const P = (u: number, h: number): [number, number, number] => (alongX ? [u, h, at] : [at, h, u]);
+        beam(wall, ...P(v, yT), ...P(v1, yT), t, c); beam(wall, ...P(v, yB), ...P(v1, yB), t, c);
+        beam(wall, ...P(v, yB), ...P(v, yT), t * 0.7, c);
+        if (k % 2) beam(wall, ...P(v, yT), ...P(v1, yB), t * 0.6, c); else beam(wall, ...P(v, yB), ...P(v1, yT), t * 0.6, c);
+      }
+    };
+    for (let v = 0; v <= STORE; v += 14) truss(true, v, v % 28 === 0);
+    for (const v of [0, D, 2 * D, STORE]) truss(false, v, true);
+    // purlins under the deck
+    for (let v = 3.5; v < STORE; v += 3.5) {
+      if (v % 14 === 0) continue;
+      if (Math.abs(v - 42) < OCULUS + 0.6) { bx(wall, v - 0.06, -1, v + 0.06, 42 - OCULUS - 0.5, CEIL - 0.3, CEIL - 0.06, 0x7a8696, { bottom: true }); bx(wall, v - 0.06, 42 + OCULUS + 0.5, v + 0.06, STORE + 1, CEIL - 0.3, CEIL - 0.06, 0x7a8696, { bottom: true }); }
+      else bx(wall, v - 0.06, -1, v + 0.06, STORE + 1, CEIL - 0.3, CEIL - 0.06, 0x7a8696, { bottom: true });
     }
     // air ducts
-    for (const y of [21, 63]) bx(wall, -1, y - 0.5, STORE + 1, y + 0.5, CEIL - 1.9, CEIL - 0.95, 0x9aa0a8, { bottom: true });
-    const lit = new THREE.Color(2.5, 2.42, 2.25);
+    for (const y of [24.5, 59.5]) wall.add(new THREE.CylinderGeometry(0.55, 0.55, STORE + 2, 14, 1, true).rotateZ(Math.PI / 2), mA.makeTranslation(42, CEIL - TRUSS - 0.75, y), 0x9aa5b2);
+
+    // skylights between the trusses
+    const sunX = 1.6; // how far a shaft leans by the time it reaches the floor
+    let sk = 0;
+    for (let y = 7; y < STORE; y += 14) for (let x = 7; x < STORE; x += 14, sk++) {
+      if (overOculus(x, y, OCULUS + 4)) continue;
+      glow.box(x - 2.6, CEIL - 0.06, y - 1.25, x + 2.6, CEIL - 0.02, y + 1.25, sky, { bottom: true, shade: 1 });
+      bx(wall, x - 2.75, y - 1.4, x - 2.6, y + 1.4, CEIL - 0.34, CEIL - 0.04, STEEL_DK, { bottom: true }); bx(wall, x + 2.6, y - 1.4, x + 2.75, y + 1.4, CEIL - 0.34, CEIL - 0.04, STEEL_DK, { bottom: true });
+      bx(wall, x - 2.75, y - 1.4, x + 2.75, y - 1.25, CEIL - 0.34, CEIL - 0.04, STEEL_DK, { bottom: true }); bx(wall, x - 2.75, y + 1.25, x + 2.75, y + 1.4, CEIL - 0.34, CEIL - 0.04, STEEL_DK, { bottom: true });
+      bx(wall, x - 0.04, y - 1.25, x + 0.04, y + 1.25, CEIL - 0.2, CEIL - 0.08, STEEL_DK, { bottom: true });
+      if (sk % 3 === 0) {
+        const c = new THREE.Color(0.075, 0.085, 0.1);
+        shaft.plane([x - 2.6 + sunX, 0.2, y], [x + 2.6 + sunX, 0.2, y], [x + 2.6, CEIL - 0.1, y], [x - 2.6, CEIL - 0.1, y], c);
+        shaft.plane([x + sunX, 0.2, y - 1.25], [x + sunX, 0.2, y + 1.25], [x, CEIL - 0.1, y + 1.25], [x, CEIL - 0.1, y - 1.25], c);
+      }
+    }
+    shaft.add(new THREE.CylinderGeometry(OCULUS - 0.4, OCULUS + 2.4, CEIL - 0.3, 40, 1, true), mA.makeTranslation(42, (CEIL + 0.3) / 2, 42), new THREE.Color(0.06, 0.068, 0.08));
+    shaftMesh = shaft.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, map: TX.shaftTex(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }), false);
+    shaftMesh.receiveShadow = false; shaftMesh.renderOrder = 4;
+
+    // high-bay lamps on drop rods
+    const lit = new THREE.Color(1.75, 1.66, 1.48), LZ = 9.3;
     for (let y = 3.5; y < STORE; y += 7) for (let x = 7; x < STORE; x += 14) {
-      glow.box(x - 3, CEIL - 1.02, y - 0.3, x + 3, CEIL - 0.98, y + 0.3, lit, { bottom: true, shade: 1 });
-      bx(wall, x - 3.1, y - 0.4, x + 3.1, y + 0.4, CEIL - 0.98, CEIL - 0.9, 0x555a63);
+      if (overOculus(x, y, OCULUS + 1)) continue;
+      glow.box(x - 1.7, LZ - 0.03, y - 0.16, x + 1.7, LZ, y + 0.16, lit, { bottom: true, shade: 1 });
+      bx(wall, x - 1.8, y - 0.24, x + 1.8, y + 0.24, LZ, LZ + 0.14, 0x59626f);
+      for (const o of [-1.3, 1.3]) bx(wall, x + o - 0.015, y - 0.015, x + o + 0.015, y + 0.015, LZ + 0.14, CEIL - TRUSS, 0x7f8a98);
     }
     // contestant alcoves: light bar and bay plates
     map.spawns.forEach((sp, i) => {
@@ -170,7 +287,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       texPlanes.push(m);
       const ex = Math.abs(fy) * 1.3 + Math.abs(fx) * 0.05, ey = Math.abs(fx) * 1.3 + Math.abs(fy) * 0.05;
       const qx = px + fx * 0.06, qy = py + fy * 0.06;
-      glow.box(qx - ex, 4.0, qy - ey, qx + ex, 4.12, qy + ey, new THREE.Color(2.4, 2.0, 0.9), { bottom: true, shade: 1 });
+      glow.box(qx - ex, 4.0, qy - ey, qx + ex, 4.12, qy + ey, new THREE.Color(1.9, 1.7, 1.1), { bottom: true, shade: 1 });
     });
   }
 
@@ -180,7 +297,21 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   for (const b of map.bays) push(b.solid, { x: b.x, y: b.y, nx: b.nx, ny: b.ny, len: b.len, z: b.z, levels: b.levels, depth: b.depth, stock: true });
   for (const d of map.dress) push(d.solid, { x: d.x, y: d.y, nx: d.nx, ny: d.ny, len: d.len, z: d.z, levels: d.levels, depth: d.depth, stock: false });
 
-  function shelving(s: Solid, o: { body?: THREE.ColorRepresentation; header?: THREE.ColorRepresentation; headerH?: number } = {}) {
+  // a point on a shelf face: t along the face (positive = left as seen from the aisle), d into the fixture, z up → render space
+  const onFace = (e: Entry, t: number, d: number, z: number): [number, number, number] => [e.x - e.ny * t - e.nx * d, z, e.y + e.nx * t - e.ny * d];
+  const packHue = (i: number) => [208, 356, 48, 142, 28, 268, 322, 190, 18, 96, 232, 4][(i * 5 + 3) % 12];
+  // a printed face on the back panel (flat) or a boxed pack standing on the shelf
+  function pack(e: Entry, t0: number, w: number, z: number, h: number, inset: number, depth: number, ci: number, tint: number) {
+    const col = new THREE.Color(tint, tint, tint), uv = cell(ci);
+    decor.plane(onFace(e, t0 + w, inset, z), onFace(e, t0, inset, z), onFace(e, t0, inset, z + h), onFace(e, t0 + w, inset, z + h), col, uv);
+    if (depth <= 0) return;
+    const side = hslc(packHue(ci), 62, 30).multiplyScalar(tint), top = hslc(packHue(ci), 66, 40).multiplyScalar(tint);
+    decor.plane(onFace(e, t0 + w, inset, z + h), onFace(e, t0, inset, z + h), onFace(e, t0, inset + depth, z + h), onFace(e, t0 + w, inset + depth, z + h), top, FLAT);
+    decor.plane(onFace(e, t0 + w, inset + depth, z), onFace(e, t0 + w, inset, z), onFace(e, t0 + w, inset, z + h), onFace(e, t0 + w, inset + depth, z + h), side, FLAT);
+    decor.plane(onFace(e, t0, inset, z), onFace(e, t0, inset + depth, z), onFace(e, t0, inset + depth, z + h), onFace(e, t0, inset, z + h), side, FLAT);
+  }
+
+  function shelving(s: Solid, o: { body?: THREE.ColorRepresentation; header?: THREE.ColorRepresentation; headerH?: number; overstock?: boolean } = {}) {
     const list = (entries.get(s.id) ?? []).filter(e => (e.nx || e.ny) && e.z < s.top - 0.05);
     const depth = [0, 0, 0, 0];
     let zMin = 9, zTop = 0;
@@ -195,92 +326,174 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     // toe-kick plinth and core
     bx(fix, s.x0 + 0.03, s.y0 + 0.03, s.x1 - 0.03, s.y1 - 0.03, 0, zMin - 0.025, INK);
     bx(fix, cx0, cy0, cx1, cy1, zMin - 0.025, capTop - (openTop ? 0 : 0.06), o.body ?? PANEL);
-    // cap + coloured header
+    // cap + header beam
     if (!openTop && head > 0.1) {
-      bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, WHITE, { bottom: true });
+      bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, STEEL_LT, { bottom: true });
       if (o.header !== undefined) { const hh = o.headerH ?? 0.2; bx(fix, s.x0 - 0.025, s.y0 - 0.025, s.x1 + 0.025, s.y1 + 0.025, capTop - hh, capTop + 0.02, o.header, { bottom: true }); }
     } else if (openTop && o.header !== undefined) bx(fix, cx0 - 0.02, cy0 - 0.02, cx1 + 0.02, cy1 + 0.02, capTop - 0.16, capTop + 0.02, o.header);
     // end panels on faces without shelves
     const upTop = openTop ? zTop + 0.42 : capTop - 0.06;
-    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0, s.x1, s.y1, 0, upTop, WHITE);
-    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0, s.y0, s.x0 + 0.04, s.y1, 0, upTop, WHITE);
-    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0, s.y1 - 0.04, s.x1, s.y1, 0, upTop, WHITE);
-    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0, s.y0, s.x1, s.y0 + 0.04, 0, upTop, WHITE);
+    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0, s.x1, s.y1, 0, upTop, STEEL);
+    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0, s.y0, s.x0 + 0.04, s.y1, 0, upTop, STEEL);
+    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0, s.y1 - 0.04, s.x1, s.y1, 0, upTop, STEEL);
+    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0, s.y0, s.x1, s.y0 + 0.04, 0, upTop, STEEL);
     for (const e of list) {
       const tx = -e.ny, ty = e.nx, h = e.len / 2;
       const ax = e.x - tx * h, ay = e.y - ty * h, bxx = e.x + tx * h, byy = e.y + ty * h; // face segment ends
       const ix = -e.nx * e.depth, iy = -e.ny * e.depth; // inward
       const x0 = Math.min(ax, bxx, ax + ix, bxx + ix), x1 = Math.max(ax, bxx, ax + ix, bxx + ix);
       const y0 = Math.min(ay, byy, ay + iy, byy + iy), y1 = Math.max(ay, byy, ay + iy, byy + iy);
+      const r = rnd(Math.round(e.x * 131 + e.y * 977 + e.nx * 7 + e.ny * 13));
       for (let L = 0; L < e.levels; L++) {
         const z = e.z + L * 0.78;
-        bx(fix, x0, y0, x1, y1, z - 0.03, z, WHITE, { bottom: L > 0 });
-        // price rail on the front lip: yellow marks live stock, grey marks dressing
+        bx(fix, x0, y0, x1, y1, z - 0.03, z, STEEL_LT, { bottom: L > 0 });
+        // price strip on the front lip: yellow marks live stock, grey marks dressing
         const rx0 = Math.min(ax, bxx) + e.nx * 0.012 - Math.abs(e.nx) * 0.012, rx1 = Math.max(ax, bxx) + e.nx * 0.012 + Math.abs(e.nx) * 0.012;
         const ry0 = Math.min(ay, byy) + e.ny * 0.012 - Math.abs(e.ny) * 0.012, ry1 = Math.max(ay, byy) + e.ny * 0.012 + Math.abs(e.ny) * 0.012;
         bx(fix, rx0, ry0, rx1, ry1, z - 0.06, z + 0.004, e.stock ? YELLOW : RAIL_OFF, { bottom: true });
+        const room = Math.min(0.78, upTop - z) - 0.05;
+        if (room < 0.3) continue;
+        if (e.stock) {
+          // faded printed facings on the back panel: the shelf never looks bare, nothing printed looks takeable
+          const rows = room > 0.62 ? 2 : 1, rh = (room - 0.05) / rows;
+          for (let q = 0; q < rows; q++) {
+            let t = -h + 0.05;
+            while (t < h - 0.2) {
+              const w = Math.min(h - 0.04 - t, 0.25 + r() * 0.11);
+              if (w < 0.18) break;
+              const ci = (r() * 30) | 0, run = 1 + ((r() * 2.4) | 0);
+              for (let k = 0; k < run && t + w <= h - 0.03; k++) { pack(e, t, w - 0.014, z + 0.02 + q * rh, rh - 0.02, e.depth + 0.018, 0, ci, 0.46); t += w; }
+            }
+          }
+        } else {
+          // boxed dressing, set back behind a retaining bar and a shade darker than live stock
+          let t = -h + 0.06;
+          const bz = z + Math.min(0.2, room * 0.4);
+          const fa = onFace(e, -h, 0.035, bz), fb = onFace(e, h, 0.035, bz);
+          bx(fix, Math.min(fa[0], fb[0]) - 0.008, Math.min(fa[2], fb[2]) - 0.008, Math.max(fa[0], fb[0]) + 0.008, Math.max(fa[2], fb[2]) + 0.008, bz - 0.012, bz + 0.012, STEEL, { bottom: true });
+          while (t < h - 0.25) {
+            const ci = (r() * 30) | 0, run = 1 + ((r() * 3) | 0);
+            const w = 0.26 + r() * 0.2, hh = Math.min(room - 0.03, w * (0.9 + r() * 0.5)), dd = Math.min(e.depth - 0.14, 0.2 + r() * 0.12);
+            if (r() < 0.07) { t += w * 0.8; continue; }
+            for (let k = 0; k < run && t + w < h - 0.03; k++) { pack(e, t, w - 0.012, z, hh, 0.09 + r() * 0.012, dd, ci, 0.8); t += w; }
+            if (t + 0.3 > h) break;
+          }
+        }
+      }
+      // pegboard back panel
+      {
+        const d = e.depth + 0.024, z0 = e.z, z1 = upTop, k = 1 / 0.32;
+        peg.plane(onFace(e, h, d, z0), onFace(e, -h, d, z0), onFace(e, -h, d, z1), onFace(e, h, d, z1), 0xe9edf2, [0, z0 * k, e.len * k, z1 * k]);
       }
       // uprights at both ends of the segment
       for (const [ex, ey] of [[ax, ay], [bxx, byy]]) {
         const ux0 = Math.min(ex, ex + ix) - Math.abs(tx) * 0.02, ux1 = Math.max(ex, ex + ix) + Math.abs(tx) * 0.02;
         const uy0 = Math.min(ey, ey + iy) - Math.abs(ty) * 0.02, uy1 = Math.max(ey, ey + iy) + Math.abs(ty) * 0.02;
-        bx(fix, Math.max(ux0, s.x0), Math.max(uy0, s.y0), Math.min(ux1, s.x1), Math.min(uy1, s.y1), e.z - 0.03, upTop, 0x3b3e45);
+        bx(fix, Math.max(ux0, s.x0), Math.max(uy0, s.y0), Math.min(ux1, s.x1), Math.min(uy1, s.y1), e.z - 0.03, upTop, STEEL);
       }
-      if (!e.stock) cartons(e, upTop);
+    }
+    if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.6, s.id);
+  }
+  // shipping cartons live up top only: overstock above the selling height
+  function overstock(x0: number, y0: number, x1: number, y1: number, z: number, maxH: number, fill: number, seed: number) {
+    const r = rnd(seed * 7919 + 17);
+    const alongX = x1 - x0 >= y1 - y0, len = alongX ? x1 - x0 : y1 - y0, dep = alongX ? y1 - y0 : x1 - x0;
+    const tones = [0xc9a26f, 0xbd9460, 0xd3b184, 0xc4a070, 0xcfc7b6];
+    let t = 0;
+    while (t < len - 0.3) {
+      const w = Math.min(len - t, 0.42 + r() * 0.5);
+      if (w < 0.3) break;
+      if (r() > fill) { t += w; continue; }
+      const d = Math.min(dep, 0.4 + r() * 0.4), off = (dep - d) * r();
+      let zz = z;
+      const stack = r() < 0.4 ? 2 : 1;
+      for (let k = 0; k < stack; k++) {
+        const hgt = Math.min(maxH - (zz - z), 0.26 + r() * 0.3);
+        if (hgt < 0.16) break;
+        const sh = k ? 0.04 : 0;
+        if (alongX) dress.box(x0 + t + sh, zz, y0 + off + sh, x0 + t + w - 0.03 - sh, zz + hgt, y0 + off + d - sh, tones[(r() * tones.length) | 0], { shade: 0.9 });
+        else dress.box(x0 + off + sh, zz, y0 + t + sh, x0 + off + d - sh, zz + hgt, y0 + t + w - 0.03 - sh, tones[(r() * tones.length) | 0], { shade: 0.9 });
+        zz += hgt;
+      }
+      t += w;
     }
   }
-  // non-stock shelf segments carry plain shipping cartons
-  function cartons(e: Entry, ceil: number) {
-    const r = rnd(Math.round(e.x * 131 + e.y * 977 + e.nx * 7 + e.ny * 13));
-    const tx = -e.ny, ty = e.nx;
-    const tones = [0xc9a26f, 0xbd9460, 0xd3b184, 0xe6e1d6, 0xc9a26f];
-    for (let L = 0; L < e.levels; L++) {
-      const z = e.z + L * 0.78;
-      const room = (L === e.levels - 1 ? ceil - z : 0.78) - 0.06;
-      let t = -e.len / 2 + 0.08;
-      while (t < e.len / 2 - 0.2) {
-        const w = Math.min(e.len / 2 - 0.06 - t, 0.3 + r() * 0.34);
-        if (w < 0.18) break;
-        if (r() < 0.16) { t += w * 0.7; continue; } // a gap
-        const d = Math.min(e.depth - 0.06, 0.26 + r() * 0.2);
-        const stack = r() < 0.35 && room > 0.62 ? 2 : 1;
-        let zz = z;
-        for (let k = 0; k < stack; k++) {
-          const hgt = Math.min(room - (zz - z), (stack === 2 ? 0.22 : 0.26) + r() * (stack === 2 ? 0.14 : Math.min(0.36, room - 0.3)));
-          if (hgt < 0.14) break;
-          const inset = 0.04 + r() * 0.04;
-          const c0x = e.x + tx * t - e.nx * inset, c0y = e.y + ty * t - e.ny * inset;
-          const c1x = e.x + tx * (t + w - 0.025) - e.nx * (inset + d), c1y = e.y + ty * (t + w - 0.025) - e.ny * (inset + d);
-          dress.box(Math.min(c0x, c1x), zz, Math.min(c0y, c1y), Math.max(c0x, c1x), zz + hgt, Math.max(c0y, c1y), tones[(r() * tones.length) | 0], { shade: 0.9 });
-          zz += hgt;
+  // pallet racking on the upper perimeter wall, above the selling shelves
+  function racking(s: Solid) {
+    const onX = s.x1 - s.x0 >= s.y1 - s.y0; // runs along x (north / south wall)
+    const a0 = onX ? s.x0 : s.y0, a1 = onX ? s.x1 : s.y1;
+    const lo = onX ? s.y0 : s.x0, hi = onX ? s.y1 : s.x1;
+    const B = (u0: number, u1: number, z0: number, z1: number, c: number, v0 = lo, v1 = hi, o?: { bottom?: boolean }) => (onX ? bx(fix, u0, v0, u1, v1, z0, z1, c, o) : bx(fix, v0, u0, v1, u1, z0, z1, c, o));
+    const n = Math.max(1, Math.round((a1 - a0) / 2.7)), step = (a1 - a0) / n;
+    const Z2 = 3.72, TOP = 5.0;
+    for (let i = 0; i <= n; i++) {
+      const u = a0 + i * step;
+      B(u - 0.05, u + 0.05, s.top, TOP, ROYAL, lo, lo + 0.09); B(u - 0.05, u + 0.05, s.top, TOP, ROYAL, hi - 0.09, hi);
+      beamBrace(u, s.top + 0.25, Z2 - 0.2); beamBrace(u, Z2 + 0.2, TOP - 0.1);
+    }
+    function beamBrace(u: number, z0: number, z1: number) { if (onX) beam(fix, u, z0, lo + 0.05, u, z1, hi - 0.05, 0.03, ROYAL_DK); else beam(fix, lo + 0.05, z0, u, hi - 0.05, z1, u, 0.03, ROYAL_DK); }
+    for (let i = 0; i < n; i++) {
+      const u0 = a0 + i * step, u1 = u0 + step, um = (u0 + u1) / 2;
+      const skip = (onX ? Math.abs(um - 42) < 3.6 : Math.abs(um - 42) < 3.6) && (onX ? (s.y0 < 1 || s.y1 > STORE - 1) : (s.x0 < 1 || s.x1 > STORE - 1));
+      // load beams, front and back
+      for (const z of [Z2]) { B(u0, u1, z - 0.12, z, YELLOW, lo, lo + 0.05, { bottom: true }); B(u0, u1, z - 0.12, z, YELLOW, hi - 0.05, hi, { bottom: true }); }
+      if (skip) continue;
+      const r = rnd(s.id * 131 + i * 17 + 5);
+      for (const z of [s.top + 0.02, Z2]) {
+        for (let k = 0; k < 2; k++) {
+          if (r() < 0.22) continue;
+          const pw = Math.min(1.15, step / 2 - 0.12), c = u0 + step * (0.27 + k * 0.46);
+          const p0 = c - pw / 2, p1 = c + pw / 2, v0 = lo + 0.03, v1 = hi - 0.03;
+          // pallet: deck boards on three bearers
+          const PB = (u0: number, u1: number, z0: number, z1: number, col: number) => (onX ? dress.box(u0, z0, v0, u1, z1, v1, col, { bottom: true, shade: 0.9 }) : dress.box(v0, z0, u0, v1, z1, u1, col, { bottom: true, shade: 0.9 }));
+          PB(p0, p1, z + 0.1, z + 0.14, WOOD);
+          for (const q of [p0, p1 - 0.1]) PB(q, q + 0.1, z, z + 0.1, 0x9a784c);
+          const maxH = (z > 3 ? TOP + 0.55 : Z2 - 0.14) - (z + 0.14);
+          if (onX) overstock(p0 + 0.03, v0 + 0.03, p1 - 0.03, v1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0));
+          else overstock(v0 + 0.03, p0 + 0.03, v1 - 0.03, p1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0));
         }
-        t += w;
       }
     }
   }
+  const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
-  let standeeN = 0, kioskN = 0;
+  let standeeN = 0;
+  const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
   for (const s of map.solids) {
-    const dc = deptColor(s.dept, 46), dcDark = deptColor(s.dept, 30), dcLight = deptColor(s.dept, 60, 85);
+    const dc = deptColor(s.dept, 46), dcDark = deptColor(s.dept, 32), dcLight = deptColor(s.dept, 62, 80);
     switch (s.kind) {
-      case 'gondola': case 'endcap': shelving(s, { header: dc }); break;
-      case 'wallshelf': shelving(s, { header: dc, headerH: 0.26 }); break;
-      case 'tower': shelving(s, { header: YELLOW, body: 0x2b2d33, headerH: 0.3 });
-        bx(fix, s.x0 + 0.25, s.y0 + 0.25, s.x1 - 0.25, s.y1 - 0.25, s.top, s.top + 0.5, RED);
-        bx(fix, s.x0 + 0.45, s.y0 + 0.45, s.x1 - 0.45, s.y1 - 0.45, s.top + 0.5, s.top + 0.62, YELLOW);
+      case 'gondola': case 'endcap': shelving(s, { header: ROYAL, overstock: true }); break;
+      case 'wallshelf': shelving(s, { header: ROYAL, headerH: 0.26, overstock: !onPerimeter(s) }); if (onPerimeter(s)) racking(s); break;
+      case 'tower': {
+        shelving(s, { header: ROYAL, body: STEEL_DK, headerH: 0.3 });
+        const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
+        bx(fix, s.x0 + 0.25, s.y0 + 0.25, s.x1 - 0.25, s.y1 - 0.25, s.top, s.top + 0.4, ROYAL_DK);
+        bx(fix, s.x0 + 0.42, s.y0 + 0.42, s.x1 - 0.42, s.y1 - 0.42, s.top + 0.4, s.top + 0.5, YELLOW);
+        // the shelving wraps a structural column
+        bx(fix, cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3, s.top + 0.5, CEIL - TRUSS + 0.1, ROYAL);
         break;
+      }
       case 'kiosk': {
-        shelving(s, { body: 0x2f3138, header: dcDark });
-        const cx = (s.x0 + s.x1) / 2;
-        // lane light
-        bx(fix, cx - 0.04, s.y0 + 0.1, cx + 0.04, s.y0 + 0.18, s.top, 3.0, STEEL);
-        glow.box(cx - 0.28, 3.0, s.y0 - 0.02, cx + 0.28, 3.5, s.y0 + 0.3, (kioskN++ % 3) === 1 ? new THREE.Color(1.6, 0.25, 0.2) : new THREE.Color(0.5, 2.0, 0.7), { bottom: true, shade: 0.9 });
-        // screen facing the belt
-        bx(fix, cx - 0.3, s.y0 - 0.02, cx + 0.3, s.y0 + 0.02, s.top + 0.05, s.top + 0.45, 0x14161a);
+        shelving(s, { body: STEEL_DK, header: ROYAL_DK });
+        const cx = (s.x0 + s.x1) / 2, n = kiosks.indexOf(s);
+        // numbered lane light on a pole
+        bx(fix, cx - 0.035, s.y0 + 0.1, cx + 0.035, s.y0 + 0.17, s.top, 3.05, STEEL);
+        const u0 = n / 6 + 0.004, u1 = (n + 1) / 6 - 0.004, L0 = 3.05, L1 = 3.5, hw = 0.225, cy = s.y0 + 0.135;
+        const UV: [number, number, number, number] = [u0, 0.01, u1, 0.99], BLU: [number, number, number, number] = [u0 + 0.01, 0.02, u0 + 0.02, 0.04];
+        lane.plane([cx - hw, L0, cy + hw], [cx + hw, L0, cy + hw], [cx + hw, L1, cy + hw], [cx - hw, L1, cy + hw], 0xffffff, UV);
+        lane.plane([cx + hw, L0, cy - hw], [cx - hw, L0, cy - hw], [cx - hw, L1, cy - hw], [cx + hw, L1, cy - hw], 0xffffff, UV);
+        lane.plane([cx + hw, L0, cy + hw], [cx + hw, L0, cy - hw], [cx + hw, L1, cy - hw], [cx + hw, L1, cy + hw], 0xffffff, UV);
+        lane.plane([cx - hw, L0, cy - hw], [cx - hw, L0, cy + hw], [cx - hw, L1, cy + hw], [cx - hw, L1, cy - hw], 0xffffff, UV);
+        lane.plane([cx - hw, L1, cy + hw], [cx + hw, L1, cy + hw], [cx + hw, L1, cy - hw], [cx - hw, L1, cy - hw], 0xffffff, BLU);
+        lane.plane([cx - hw, L0, cy - hw], [cx + hw, L0, cy - hw], [cx + hw, L0, cy + hw], [cx - hw, L0, cy + hw], 0xffffff, BLU);
+        // screen facing the belt, card reader
+        bx(fix, cx - 0.3, s.y0 - 0.03, cx + 0.3, s.y0 + 0.02, s.top + 0.06, s.top + 0.48, 0x2a2f38);
+        glow.box(cx - 0.26, s.top + 0.1, s.y0 - 0.036, cx + 0.26, s.top + 0.44, s.y0 - 0.03, new THREE.Color(0.25, 0.42, 0.75), { shade: 1 });
+        bx(fix, cx - 0.5, s.y0 + 0.2, cx - 0.36, s.y0 + 0.34, s.top, s.top + 0.22, 0x39424f);
         break;
       }
       case 'house': {
-        shelving(s, { body: deptColor(s.dept, 80, 55), header: undefined });
+        shelving(s, { body: deptColor(s.dept, 84, 45), header: undefined });
         // gable roof and trim
         const alongX = s.x1 - s.x0 >= s.y1 - s.y0;
         fix.roof(s.x0 - 0.12, s.top, s.y0 - 0.12, s.x1 + 0.12, s.top + (alongX ? 0.55 : 0.5), s.y1 + 0.12, alongX, dcDark);
@@ -289,15 +502,23 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       }
       case 'season': {
         shelving(s, { body: dc, header: YELLOW });
-        // stepped crown
+        // stepped crown with a bunch of balloons
         bx(fix, s.x0 + 1.1, s.y0 + 0.9, s.x1 - 1.1, s.y1 - 0.9, s.top, s.top + 0.35, WHITE);
         bx(fix, s.x0 + 1.6, s.y0 + 1.15, s.x1 - 1.6, s.y1 - 1.15, s.top + 0.35, s.top + 1.0, dcDark);
+        const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2, r = rnd(s.id * 53 + 9);
+        const hues = [356, 48, 208, 142, 268, 28, 322];
+        for (let k = 0; k < 7; k++) {
+          const a = k * 0.9 + r() * 0.5, rad = k ? 0.42 + r() * 0.3 : 0, hgt = s.top + 2.3 + r() * 1.1 + (k ? 0 : 0.5);
+          const bxp = cx + Math.cos(a) * rad, byp = cy + Math.sin(a) * rad;
+          prop.add(new THREE.SphereGeometry(0.3, 14, 10), mA.makeTranslation(bxp, hgt, byp).multiply(mB.makeScale(1, 1.18, 1)), hslc(hues[(k + s.id) % 7], 82, 54));
+          beam(prop, cx, s.top + 1.0, cy, bxp, hgt - 0.34, byp, 0.012, 0xdfe3e9);
+        }
         break;
       }
-      case 'lowrack': shelving(s, { body: 0xcfd1d5 }); break;
+      case 'lowrack': shelving(s, { body: PANEL }); break;
       case 'counter':
         bx(fix, s.x0 + 0.04, s.y0 + 0.04, s.x1 - 0.04, s.y1 - 0.04, 0, 0.1, INK);
-        bx(fix, s.x0 + 0.02, s.y0 + 0.02, s.x1 - 0.02, s.y1 - 0.02, 0.1, s.top - 0.06, dcDark);
+        bx(fix, s.x0 + 0.02, s.y0 + 0.02, s.x1 - 0.02, s.y1 - 0.02, 0.1, s.top - 0.06, ROYAL_DK);
         bx(fix, s.x0 + 0.02, s.y0 + 0.02, s.x1 - 0.02, s.y1 - 0.02, s.top - 0.26, s.top - 0.2, YELLOW);
         bx(fix, s.x0 - 0.03, s.y0 - 0.03, s.x1 + 0.03, s.y1 + 0.03, s.top - 0.06, s.top, WHITE, { bottom: true });
         break;
@@ -311,10 +532,10 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         break;
       }
       case 'platform':
-        bx(fix, s.x0, s.y0, s.x1, s.y1, 0, s.top - 0.08, 0x2c2f36);
+        bx(fix, s.x0, s.y0, s.x1, s.y1, 0, s.top - 0.08, STEEL_DK);
         bx(fix, s.x0 - 0.02, s.y0 - 0.02, s.x1 + 0.02, s.y1 + 0.02, s.top - 0.08, s.top - 0.02, YELLOW);
-        bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.02, s.top, dcDark);
-        for (let x = s.x0 + 0.6; x < s.x1 - 0.3; x += 1.2) glow.box(x - 0.2, 0.28, s.y0 - 0.012, x + 0.2, 0.36, s.y1 + 0.012, new THREE.Color(1.5, 1.2, 0.3), { shade: 1 });
+        bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.02, s.top, 0x566176);
+        for (let x = s.x0 + 0.6; x < s.x1 - 0.3; x += 1.2) glow.box(x - 0.2, 0.28, s.y0 - 0.012, x + 0.2, 0.36, s.y1 + 0.012, new THREE.Color(1.3, 1.05, 0.3), { shade: 1 });
         break;
       case 'pedestal':
         bx(fix, s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, s.base, s.top - 0.08, WHITE);
@@ -323,11 +544,14 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         break;
       case 'belt': {
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0, 0.12, INK);
-        bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, s.top - 0.12, 0xd9dadd);
-        bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.12, s.top - 0.03, STEEL, { bottom: true });
-        bx(fix, s.x0 + 0.07, s.y0 + 0.1, s.x1 - 0.07, s.y1 - 0.1, s.top - 0.03, s.top, 0x17181c);
-        for (let y = s.y0 + 0.5; y < s.y1 - 0.2; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x30333a);
-        bx(fix, s.x0, s.y0 - 0.04, s.x1, s.y0, 0, s.top, deptColor(s.dept, 40));
+        bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, s.top - 0.12, ROYAL);
+        bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, 0.3, ROYAL_DK);
+        bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.12, s.top - 0.03, STEEL_LT, { bottom: true });
+        bx(fix, s.x0 + 0.07, s.y0 + 0.1, s.x1 - 0.07, s.y1 - 0.1, s.top - 0.03, s.top, 0x2a2e36);
+        for (let y = s.y0 + 0.5; y < s.y1 - 0.2; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x3d434d);
+        bx(fix, s.x0, s.y0 - 0.04, s.x1, s.y0, 0, s.top, STEEL);
+        // bagging shelf and divider rail at the far end
+        bx(fix, s.x0 - 0.02, s.y1 - 0.9, s.x1 + 0.02, s.y1, s.top - 0.03, s.top + 0.06, STEEL, { bottom: true });
         break;
       }
       case 'standee': {
@@ -348,25 +572,27 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         break;
       }
       case 'table':
-        bx(fix, s.x0 + 0.12, s.y0 + 0.12, s.x1 - 0.12, s.y1 - 0.12, 0, s.top - 0.07, 0x9d1722);
+        bx(fix, s.x0 + 0.12, s.y0 + 0.12, s.x1 - 0.12, s.y1 - 0.12, 0, s.top - 0.07, ROYAL_DK);
         bx(fix, s.x0 + 0.1, s.y0 + 0.1, s.x1 - 0.1, s.y1 - 0.1, 0, 0.1, INK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.07, s.top, WHITE, { bottom: true });
-        bx(fix, s.x0 + 0.95, s.y0 + 0.95, s.x1 - 0.95, s.y1 - 0.95, s.top, s.top + 0.5, 0x17181c);
+        bx(fix, s.x0 + 0.95, s.y0 + 0.95, s.x1 - 0.95, s.y1 - 0.95, s.top, s.top + 0.5, STEEL_DK);
         bx(fix, s.x0 + 0.9, s.y0 + 0.9, s.x1 - 0.9, s.y1 - 0.9, s.top + 0.5, s.top + 0.56, YELLOW, { bottom: true });
         break;
       case 'island': {
         bx(fix, s.x0 + 0.05, s.y0 + 0.05, s.x1 - 0.05, s.y1 - 0.05, 0, 0.12, INK);
-        bx(fix, s.x0, s.y0, s.x1, s.y1, 0.12, s.top - 0.08, 0x30333a);
+        bx(fix, s.x0, s.y0, s.x1, s.y1, 0.12, s.top - 0.08, STEEL_DK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0.5, 0.62, YELLOW);
         bx(fix, s.x0 - 0.03, s.y0 - 0.03, s.x1 + 0.03, s.y1 + 0.03, s.top - 0.08, s.top, WHITE, { bottom: true });
-        // demo track: a banked loop and a jump down the spine
-        const cy = (s.y0 + s.y1) / 2, m = new THREE.Matrix4();
-        bx(fix, s.x0 + 0.5, cy - 0.5, s.x1 - 0.5, cy + 0.5, s.top, s.top + 0.1, 0x1d1f24);
-        for (const lx of [s.x0 + 2.2, s.x1 - 2.2]) {
+        // demo track down the spine with a loop at each end, and a ride-on buggy on a turntable between them
+        const cy = (s.y0 + s.y1) / 2, cx = (s.x0 + s.x1) / 2, m = new THREE.Matrix4();
+        bx(fix, s.x0 + 0.5, cy - 0.5, s.x1 - 0.5, cy + 0.5, s.top, s.top + 0.1, 0x2c3038);
+        for (const lx of [s.x0 + 1.5, s.x1 - 1.5]) {
           fix.add(new THREE.TorusGeometry(0.7, 0.09, 8, 28), m.makeTranslation(lx, s.top + 0.8, cy), deptColor(s.dept, 48));
           fix.add(new THREE.TorusGeometry(0.7, 0.03, 6, 28), m.makeTranslation(lx, s.top + 0.8, cy + 0.11), YELLOW);
         }
-        bx(fix, (s.x0 + s.x1) / 2 - 0.6, cy - 0.3, (s.x0 + s.x1) / 2 + 0.6, cy + 0.3, s.top + 0.1, s.top + 0.5, RED);
+        fix.add(new THREE.CylinderGeometry(1.15, 1.2, 0.16, 32), m.makeTranslation(cx, s.top + 0.18, cy), STEEL_LT);
+        fix.add(new THREE.CylinderGeometry(1.2, 1.2, 0.05, 32), m.makeTranslation(cx, s.top + 0.115, cy), YELLOW);
+        buggy(cx, s.top + 0.26, cy, 0.5, 1.15, RED);
         break;
       }
       case 'rack': {
@@ -376,7 +602,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         post(s.x0 + 0.05, s.y0 + 0.05); post(s.x1 - 0.05, s.y0 + 0.05); post(s.x0 + 0.05, s.y1 - 0.05); post(s.x1 - 0.05, s.y1 - 0.05);
         if (alongX) { for (const y of [s.y0 + 0.05, s.y1 - 0.05]) for (const z of [0.55, s.top - 0.03]) bx(fix, s.x0, y - 0.03, s.x1, y + 0.03, z - 0.03, z + 0.03, STEEL, { bottom: true }); }
         else { for (const x of [s.x0 + 0.05, s.x1 - 0.05]) for (const z of [0.55, s.top - 0.03]) bx(fix, x - 0.03, s.y0, x + 0.03, s.y1, z - 0.03, z + 0.03, STEEL, { bottom: true }); }
-        bx(fix, s.x0 + 0.12, s.y0 + 0.12, s.x1 - 0.12, s.y1 - 0.12, 0.2, 0.9, 0x6d737c, { shade: 0.8 });
+        bx(fix, s.x0 + 0.12, s.y0 + 0.12, s.x1 - 0.12, s.y1 - 0.12, 0.2, 0.9, 0x7e8794, { shade: 0.8 });
         bx(fix, s.x0 + 0.1, s.y0 + 0.1, s.x1 - 0.1, s.y1 - 0.1, 0.9, 1.0, YELLOW, { bottom: true });
         break;
       }
@@ -385,37 +611,76 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // stairs
   for (const sl of map.slopes) stairs(fix, sl);
 
+  // a chunky ride-on buggy (render-space centre, facing yaw about Y)
+  function buggy(x: number, y: number, z: number, yaw: number, k: number, body: THREE.ColorRepresentation) {
+    const T = new THREE.Matrix4().makeTranslation(x, y, z).multiply(new THREE.Matrix4().makeRotationY(yaw)).multiply(new THREE.Matrix4().makeScale(k, k, k));
+    const add = (g: THREE.BufferGeometry, lx: number, ly: number, lz: number, c: THREE.ColorRepresentation, rot?: THREE.Matrix4) => { const m = T.clone().multiply(new THREE.Matrix4().makeTranslation(lx, ly, lz)); if (rot) m.multiply(rot); prop.add(g, m, c); };
+    const rx = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+    for (const [wx, wz] of [[0.55, 0.42], [-0.55, 0.42], [0.55, -0.42], [-0.55, -0.42]]) { add(new THREE.CylinderGeometry(0.26, 0.26, 0.2, 18), wx, 0.26, wz, 0x2a2e36, rx); add(new THREE.CylinderGeometry(0.12, 0.12, 0.22, 12), wx, 0.26, wz, YELLOW, rx); }
+    add(new THREE.BoxGeometry(1.5, 0.3, 0.74), 0, 0.42, 0, body);
+    add(new THREE.SphereGeometry(0.4, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0.42, 0.52, 0, body, new THREE.Matrix4().makeScale(1.1, 0.7, 0.92));
+    add(new THREE.BoxGeometry(0.5, 0.36, 0.66), -0.42, 0.66, 0, body);
+    add(new THREE.BoxGeometry(0.44, 0.1, 0.56), -0.1, 0.56, 0, 0x2a2e36);
+    add(new THREE.TorusGeometry(0.16, 0.03, 8, 16), 0.16, 0.78, 0, 0x2a2e36, new THREE.Matrix4().makeRotationY(Math.PI / 2).multiply(new THREE.Matrix4().makeRotationX(-0.5)));
+    add(new THREE.CylinderGeometry(0.025, 0.025, 0.3, 8), 0.24, 0.66, 0, 0x2a2e36, new THREE.Matrix4().makeRotationZ(-0.5));
+    add(new THREE.BoxGeometry(0.06, 0.34, 0.8), -0.72, 0.92, 0, 0x2a2e36);
+    add(new THREE.BoxGeometry(0.3, 0.05, 0.84), -0.76, 1.1, 0, YELLOW);
+    for (const wz of [0.26, -0.26]) add(new THREE.SphereGeometry(0.09, 10, 8), 0.8, 0.5, wz, 0xfff3c4);
+    add(new THREE.BoxGeometry(0.08, 0.1, 0.8), 0.8, 0.32, 0, 0xdfe3e9);
+  }
+
   // ---------- doorway headers with destination signs ----------
   const shutters: { mesh: THREE.Mesh; a: number; b: number; k: number; beacon: THREE.Mesh[] }[] = [];
-  const shutterMat = new THREE.MeshStandardMaterial({ map: shutterTex(), roughness: 0.5, metalness: 0.35 });
-  const beaconGeo = new THREE.SphereGeometry(0.16, 12, 8);
+  const shutT = shutterTex('AISLE CLOSED'); shutT.anisotropy = Math.min(8, maxAniso);
+  const shutterMat = new THREE.MeshStandardMaterial({ map: shutT, roughness: 0.45, metalness: 0.4 });
+  const beaconGeo = new THREE.SphereGeometry(0.1, 10, 6);
   const arrowT = TX.arrowTex();
   const arrows: { mesh: THREE.Mesh; from: number; to: number; tex: THREE.Texture }[] = [];
+  const bollard = (x: number, y: number, h = 1.05) => {
+    fix.add(new THREE.CylinderGeometry(0.085, 0.085, h, 8, 1, true), mA.makeTranslation(x, h / 2, y), YELLOW);
+    fix.add(new THREE.SphereGeometry(0.085, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), mA.makeTranslation(x, h, y), YELLOW);
+    fix.add(new THREE.CylinderGeometry(0.089, 0.089, 0.1, 8, 1, true), mA.makeTranslation(x, h - 0.2, y), 0x2a2e36);
+  };
   for (const d of map.doors) {
     const alongY = d.axis === 0; // partition runs along y; the door spans y
     const len = alongY ? d.y1 - d.y0 : d.x1 - d.x0;
-    bx(wall, d.x0 - (alongY ? 0.08 : 0), d.y0 - (alongY ? 0 : 0.08), d.x1 + (alongY ? 0.08 : 0), d.y1 + (alongY ? 0 : 0.08), 3.0, 4.7, 0x1c1e23, { bottom: true });
-    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), 4.7, 4.82, YELLOW);
+    bx(wall, d.x0 - (alongY ? 0.08 : 0), d.y0 - (alongY ? 0 : 0.08), d.x1 + (alongY ? 0.08 : 0), d.y1 + (alongY ? 0 : 0.08), 3.0, 4.7, ROYAL_DK, { bottom: true });
+    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), 4.7, 4.8, STEEL);
+    for (const o of [-1, 1]) {
+      if (alongY) bx(wall, d.cx + o * 0.59 - 0.02, d.y0, d.cx + o * 0.59 + 0.02, d.y1, 2.98, 3.06, YELLOW, { bottom: true });
+      else bx(wall, d.x0, d.cy + o * 0.59 - 0.02, d.x1, d.cy + o * 0.59 + 0.02, 2.98, 3.06, YELLOW, { bottom: true });
+    }
     const sw = Math.min(len - 0.6, 6.2), sh = sw / 4;
     for (const side of [0, 1]) {
       // side 0 is seen from department a and names department b
       const dept = side === 0 ? d.b : d.a;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(sw, sh), new THREE.MeshStandardMaterial({ map: TX.signTex(dept), roughness: 0.55, emissive: 0xffffff, emissiveMap: null, emissiveIntensity: 0 }));
       const off = (side === 0 ? -1 : 1) * 0.59;
-      if (alongY) { m.position.set(d.cx + off, 3.86, d.cy); m.rotation.y = side === 0 ? -Math.PI / 2 : Math.PI / 2; }
-      else { m.position.set(d.cx, 3.86, d.cy + off); m.rotation.y = side === 0 ? Math.PI : 0; }
-      m.matrixAutoUpdate = false; m.updateMatrix();
-      texPlanes.push(m);
+      if (alongY) mA.makeTranslation(d.cx + off, 3.86, d.cy).multiply(mB.makeRotationY(side === 0 ? -Math.PI / 2 : Math.PI / 2));
+      else mA.makeTranslation(d.cx, 3.86, d.cy + off).multiply(mB.makeRotationY(side === 0 ? Math.PI : 0));
+      signFor(dept).add(new THREE.PlaneGeometry(sw, sh), mA, 0xffffff);
+    }
+    // yellow guard posts tucked against each jamb
+    for (const end of [0, 1]) for (const side of [-1, 1]) {
+      if (alongY) bollard((d.x0 + d.x1) / 2 + side * 0.64, end ? d.y1 + 0.16 : d.y0 - 0.16);
+      else bollard(end ? d.x1 + 0.16 : d.x0 - 0.16, (d.y0 + d.y1) / 2 + side * 0.64);
     }
     const sm = new THREE.Mesh(new THREE.BoxGeometry(alongY ? 0.16 : len, 3.0, alongY ? len : 0.16), shutterMat);
+    { // ribs run across the opening on both faces: tile the slats along the door, once over the height
+      const uv = sm.geometry.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * Math.max(1, Math.round(len / 3)));
+    }
     sm.position.set(d.cx, 3.0, d.cy); sm.visible = false; sm.castShadow = true;
     group.add(sm);
     const beacon: THREE.Mesh[] = [];
-    for (const side of [-1, 1]) for (const end of [-1, 1]) {
-      const bm = new THREE.Mesh(beaconGeo, new THREE.MeshBasicMaterial({ color: 0x401010, toneMapped: false }));
-      const e = end * (len / 2 - 0.4);
-      bm.position.set(d.cx + (alongY ? side * 0.62 : e), 2.86, d.cy + (alongY ? e : side * 0.62));
-      bm.userData.side = side < 0 ? d.a : d.b;
+    for (const side of [-1, 1]) {
+      const bb = new Batch();
+      for (const end of [-1, 1]) {
+        const e = end * (len / 2 - 0.4);
+        bb.add(beaconGeo, mA.makeTranslation(d.cx + (alongY ? side * 0.62 : e), 2.86, d.cy + (alongY ? e : side * 0.62)), 0xffffff);
+        bx(wall, d.cx + (alongY ? side * 0.62 : e) - 0.09, d.cy + (alongY ? e : side * 0.62) - 0.09, d.cx + (alongY ? side * 0.62 : e) + 0.09, d.cy + (alongY ? e : side * 0.62) + 0.09, 2.92, 3.0, 0x39424f, { bottom: true });
+      }
+      const bm = bb.mesh(new THREE.MeshBasicMaterial({ color: 0x401010, toneMapped: false }), false);
+      bm.receiveShadow = false; bm.userData.side = side < 0 ? d.a : d.b;
       group.add(bm); beacon.push(bm);
     }
     shutters.push({ mesh: sm, a: d.a, b: d.b, k: 0, beacon });
@@ -438,58 +703,173 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   for (let dpt = 0; dpt < 9; dpt++) {
     if (dpt === 4) continue;
     const cx = (dpt % 3) * D + D / 2, cy = Math.floor(dpt / 3) * D + D / 2;
-    const t = TX.signTex(dpt);
-    const mat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5 });
-    const W = 6.4, H = 1.6, y = 6.3;
+    const W = 5.4, H = 1.35, y = 6.5;
     for (let k = 0; k < 4; k++) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
       const a = k * Math.PI / 2;
-      m.position.set(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2); m.rotation.y = a;
-      m.matrixAutoUpdate = false; m.updateMatrix(); texPlanes.push(m);
+      signFor(dpt).add(new THREE.PlaneGeometry(W, H), mA.makeTranslation(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2).multiply(mB.makeRotationY(a)), 0xffffff);
     }
-    bx(wall, cx - W / 2, cy - W / 2, cx + W / 2, cy + W / 2, y + H / 2, y + H / 2 + 0.08, 0x1c1e23, { bottom: true });
-    bx(wall, cx - W / 2, cy - W / 2, cx + W / 2, cy + W / 2, y - H / 2 - 0.08, y - H / 2, YELLOW, { bottom: true });
-    for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bx(wall, cx + ox * (W / 2 - 0.1) - 0.02, cy + oy * (W / 2 - 0.1) - 0.02, cx + ox * (W / 2 - 0.1) + 0.02, cy + oy * (W / 2 - 0.1) + 0.02, y + H / 2, CEIL, 0x70757d);
-    const lamp = new THREE.Color(1.35, 1.3, 1.2);
-    glow.box(cx - W / 2 + 0.3, y - H / 2 - 0.1, cy - W / 2 + 0.3, cx + W / 2 - 0.3, y - H / 2 - 0.085, cy + W / 2 - 0.3, lamp, { bottom: true, shade: 1 });
+    // open square frame: rails top and bottom, a dark liner inside, four rods up to the trusses
+    const q = W / 2;
+    for (const [z0, z1] of [[y + H / 2, y + H / 2 + 0.09], [y - H / 2 - 0.09, y - H / 2]]) for (const o of [-1, 1]) {
+      bx(wall, cx - q - 0.05, cy + o * q - 0.05, cx + q + 0.05, cy + o * q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
+      bx(wall, cx + o * q - 0.05, cy - q - 0.05, cx + o * q + 0.05, cy + q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
+    }
+    for (const o of [-1, 1]) {
+      wall.plane([cx - q, y - H / 2, cy + o * (q - 0.02)], [cx + q, y - H / 2, cy + o * (q - 0.02)], [cx + q, y + H / 2, cy + o * (q - 0.02)], [cx - q, y + H / 2, cy + o * (q - 0.02)], 0x16327c);
+      wall.plane([cx + q, y - H / 2, cy + o * (q - 0.02)], [cx - q, y - H / 2, cy + o * (q - 0.02)], [cx - q, y + H / 2, cy + o * (q - 0.02)], [cx + q, y + H / 2, cy + o * (q - 0.02)], 0x16327c);
+      wall.plane([cx + o * (q - 0.02), y - H / 2, cy - q], [cx + o * (q - 0.02), y - H / 2, cy + q], [cx + o * (q - 0.02), y + H / 2, cy + q], [cx + o * (q - 0.02), y + H / 2, cy - q], 0x16327c);
+      wall.plane([cx + o * (q - 0.02), y - H / 2, cy + q], [cx + o * (q - 0.02), y - H / 2, cy - q], [cx + o * (q - 0.02), y + H / 2, cy - q], [cx + o * (q - 0.02), y + H / 2, cy + q], 0x16327c);
+    }
+    for (const [ox, oy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bx(wall, cx + ox * q - 0.02, cy + oy * q - 0.02, cx + ox * q + 0.02, cy + oy * q + 0.02, y + H / 2, CEIL - TRUSS, 0x7f8a98);
+    const lamp = new THREE.Color(1.3, 1.25, 1.15);
+    for (const o of [-1, 1]) {
+      glow.box(cx - W / 2 + 0.2, y - H / 2 - 0.125, cy + o * (W / 2 - 0.02) - 0.03, cx + W / 2 - 0.2, y - H / 2 - 0.1, cy + o * (W / 2 - 0.02) + 0.03, lamp, { bottom: true, shade: 1 });
+      glow.box(cx + o * (W / 2 - 0.02) - 0.03, y - H / 2 - 0.125, cy - W / 2 + 0.2, cx + o * (W / 2 - 0.02) + 0.03, y - H / 2 - 0.1, cy + W / 2 - 0.2, lamp, { bottom: true, shade: 1 });
+    }
   }
 
   // ---------- the rocket ----------
   const rocket = new THREE.Group();
+  const ROCKET_Y = 8.7;
   {
     const body = new Batch(), m = new THREE.Matrix4();
-    const prof: [number, number][] = [[0.0, 2.9], [0.22, 2.6], [0.52, 2.0], [0.74, 1.1], [0.82, 0.2], [0.78, -0.7], [0.62, -1.5], [0.42, -1.9]];
+    const prof: [number, number][] = [[0.0, 2.9], [0.12, 2.82], [0.3, 2.5], [0.52, 2.0], [0.7, 1.3], [0.8, 0.6], [0.83, 0.0], [0.8, -0.7], [0.7, -1.3], [0.56, -1.7], [0.44, -1.9]];
     const pts = prof.map(([r, y]) => new THREE.Vector2(r, y));
-    body.add(new THREE.LatheGeometry(pts.slice(2), 28), m.identity(), 0xf2f0ea);
-    body.add(new THREE.LatheGeometry(pts.slice(0, 3), 28), m.identity(), RED);
-    body.add(new THREE.CylinderGeometry(0.84, 0.84, 0.22, 28, 1, true), m.makeTranslation(0, 0.2, 0), RED);
-    body.add(new THREE.CylinderGeometry(0.8, 0.8, 0.16, 28, 1, true), m.makeTranslation(0, -0.72, 0), YELLOW);
-    body.add(new THREE.CylinderGeometry(0.46, 0.3, 0.5, 20, 1, true), m.makeTranslation(0, -2.1, 0), 0x3a3e46);
+    body.add(new THREE.LatheGeometry(pts.slice(3), 32), m.identity(), 0xeef0f3);
+    body.add(new THREE.LatheGeometry(pts.slice(0, 4), 32), m.identity(), RED);
+    body.add(new THREE.CylinderGeometry(0.845, 0.835, 0.26, 32, 1, true), m.makeTranslation(0, 0.1, 0), ROYAL);
+    body.add(new THREE.CylinderGeometry(0.815, 0.76, 0.18, 32, 1, true), m.makeTranslation(0, -0.86, 0), YELLOW);
+    body.add(new THREE.CylinderGeometry(0.47, 0.34, 0.5, 24, 1, true), m.makeTranslation(0, -2.12, 0), 0x4a5463);
+    body.add(new THREE.TorusGeometry(0.34, 0.05, 8, 24).rotateX(Math.PI / 2), m.makeTranslation(0, -2.37, 0), 0x39424f);
     for (let k = 0; k < 3; k++) {
       const a = k * Math.PI * 2 / 3;
-      const fin = new THREE.Shape(); fin.moveTo(0.6, -0.4); fin.lineTo(1.6, -2.3); fin.lineTo(1.5, -1.3); fin.lineTo(0.72, -1.5); fin.closePath();
-      const g = new THREE.ExtrudeGeometry(fin, { depth: 0.1, bevelEnabled: false }).translate(0, 0, -0.05);
+      const fin = new THREE.Shape(); fin.moveTo(0.62, -0.3); fin.quadraticCurveTo(1.5, -1.2, 1.62, -2.4); fin.lineTo(1.42, -1.55); fin.lineTo(0.66, -1.6); fin.closePath();
+      const g = new THREE.ExtrudeGeometry(fin, { depth: 0.12, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }).translate(0, 0, -0.06);
       body.add(g, m.makeRotationY(a), RED);
       // porthole
-      const ring = new THREE.TorusGeometry(0.26, 0.06, 8, 20);
-      const pm = new THREE.Matrix4().makeRotationY(a + Math.PI / 3).multiply(new THREE.Matrix4().makeTranslation(0, 0.95, 0.76));
-      body.add(ring, pm, YELLOW);
-      body.add(new THREE.CircleGeometry(0.24, 20), pm, 0x1b2a44);
+      const pm = new THREE.Matrix4().makeRotationY(a + Math.PI / 3).multiply(new THREE.Matrix4().makeTranslation(0, 1.0, 0.73)).multiply(new THREE.Matrix4().makeRotationX(-0.1));
+      body.add(new THREE.TorusGeometry(0.27, 0.065, 10, 24), pm, YELLOW);
+      body.add(new THREE.SphereGeometry(0.25, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.35), pm, 0x35507f);
     }
-    const mesh = body.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.1 }));
+    const mesh = body.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.12 }));
     rocket.add(mesh);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.3, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.5, 0.3), toneMapped: false }));
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.3, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.2, 0.28), toneMapped: false, fog: false }));
     flame.rotation.x = Math.PI; flame.position.y = -2.95; flame.name = 'flame';
     rocket.add(flame);
-    rocket.position.set(42, 6.2, 42);
+    rocket.scale.setScalar(1.3);
+    rocket.position.set(42, ROCKET_Y, 42);
     group.add(rocket);
-    for (const [ox, oy] of [[-0.5, 0], [0.5, 0]]) bx(wall, 42 + ox - 0.015, 42 + oy - 0.015, 42 + ox + 0.015, 42 + oy + 0.015, 8.0, CEIL, 0x70757d);
-    // ring truss with spotlights over the court
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.12, 8, 64).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x33363d, roughness: 0.6, metalness: 0.5 }));
-    ring.position.set(42, 7.6, 42); ring.matrixAutoUpdate = false; ring.updateMatrix(); group.add(ring);
-    for (let k = 0; k < 12; k++) {
-      const a = k * Math.PI / 6;
-      glow.box(42 + Math.cos(a) * 9.6 - 0.16, 7.36, 42 + Math.sin(a) * 9.6 - 0.16, 42 + Math.cos(a) * 9.6 + 0.16, 7.48, 42 + Math.sin(a) * 9.6 + 0.16, k % 2 ? new THREE.Color(3, 2.4, 0.8) : new THREE.Color(3, 3, 3), { bottom: true, shade: 1 });
+    // three cables up to the hub of the skylight
+    for (let k = 0; k < 3; k++) { const a = k * Math.PI * 2 / 3 + 0.5; beam(wall, 42 + Math.cos(a) * 0.3, ROCKET_Y + 3.2, 42 + Math.sin(a) * 0.3, 42 + Math.cos(a) * 3.2, CEIL + 2.6, 42 + Math.sin(a) * 3.2, 0.03, 0x7f8a98); }
+    // ring truss with spotlights over the court, hung from the roof
+    const RR = 9.6, RY = 9.0;
+    wall.add(new THREE.TorusGeometry(RR, 0.1, 8, 64).rotateX(Math.PI / 2), mA.makeTranslation(42, RY, 42), STEEL_DK);
+    wall.add(new THREE.TorusGeometry(RR, 0.1, 8, 64).rotateX(Math.PI / 2), mA.makeTranslation(42, RY + 0.7, 42), STEEL_DK);
+    for (let k = 0; k < 24; k++) {
+      const a = k * Math.PI / 12, a2 = (k + 1) * Math.PI / 12;
+      beam(wall, 42 + Math.cos(a) * RR, RY, 42 + Math.sin(a) * RR, 42 + Math.cos(a2) * RR, RY + 0.7, 42 + Math.sin(a2) * RR, 0.05, STEEL_DK);
+      if (k % 2 === 0) glow.box(42 + Math.cos(a) * RR - 0.16, RY - 0.26, 42 + Math.sin(a) * RR - 0.16, 42 + Math.cos(a) * RR + 0.16, RY - 0.14, 42 + Math.sin(a) * RR + 0.16, k % 4 ? new THREE.Color(2.0, 1.6, 0.6) : new THREE.Color(1.9, 1.9, 1.9), { bottom: true, shade: 1 });
+      if (k % 3 === 0) bx(wall, 42 + Math.cos(a) * RR - 0.02, 42 + Math.sin(a) * RR - 0.02, 42 + Math.cos(a) * RR + 0.02, 42 + Math.sin(a) * RR + 0.02, RY + 0.7, CEIL - 0.2, 0x7f8a98);
+    }
+  }
+
+  // ---------- landmarks: one big toy per court-side department, on the far wall above the shelving ----------
+  {
+    const S = (r: number, w = 16, h = 10) => new THREE.SphereGeometry(r, w, h);
+    const ell = (x: number, y: number, z: number, sx: number, sy: number, sz: number, c: THREE.ColorRepresentation, rot?: THREE.Matrix4) => { mA.makeTranslation(x, y, z); if (rot) mA.multiply(rot); mA.multiply(mB.makeScale(sx, sy, sz)); prop.add(S(1), mA, c); };
+    const plinth = (x0: number, y0: number, x1: number, y1: number, z: number) => {
+      bx(wall, x0, y0, x1, y1, z - 0.3, z, ROYAL, { bottom: true });
+      bx(wall, x0 - 0.03, y0 - 0.03, x1 + 0.03, y1 + 0.03, z - 0.06, z + 0.02, YELLOW, { bottom: true });
+    };
+    // Plush Parade: a giant bear sitting on the north wall, looking down the stripe at the court
+    {
+      const X = 42, Z = 2.95, Y = 1.35; // render: x, height of the seat, distance out from the wall
+      plinth(X - 2.5, 0.0, X + 2.5, 2.6, Z);
+      for (const o of [-2.2, 2.2]) beam(wall, X + o, Z - 0.3, 2.5, X + o, Z - 1.6, 0.3, 0.1, ROYAL_DK);
+      const fur = 0xc98a3c, cream = 0xf0dcb4, dark = 0x3a2a1e, pad = 0xe7b98a;
+      ell(X, Z + 1.2, Y, 1.3, 1.25, 1.12, fur); ell(X, Z + 1.1, Y + 0.62, 0.86, 0.9, 0.62, cream);
+      ell(X, Z + 3.0, Y + 0.1, 1.02, 0.95, 0.95, fur);
+      for (const o of [-1, 1]) {
+        ell(X + o * 0.78, Z + 3.82, Y, 0.36, 0.36, 0.2, fur); ell(X + o * 0.78, Z + 3.82, Y + 0.1, 0.2, 0.2, 0.14, cream);
+        ell(X + o * 0.36, Z + 3.18, Y + 0.98, 0.1, 0.12, 0.06, dark); // eyes
+        ell(X + o * 1.38, Z + 1.5, Y + 0.3, 0.42, 0.78, 0.44, fur, new THREE.Matrix4().makeRotationZ(o * 0.5)); // arms
+        ell(X + o * 0.72, Z + 0.36, Y + 1.15, 0.46, 0.42, 0.78, fur, new THREE.Matrix4().makeRotationY(o * 0.22)); // legs
+        ell(X + o * 0.86, Z + 0.4, Y + 1.86, 0.32, 0.32, 0.1, pad);
+      }
+      ell(X, Z + 2.82, Y + 0.9, 0.44, 0.34, 0.36, cream); ell(X, Z + 2.96, Y + 1.2, 0.14, 0.1, 0.1, dark);
+      // scarf
+      prop.add(new THREE.TorusGeometry(0.78, 0.2, 10, 28).rotateX(Math.PI / 2), mA.makeTranslation(X, Z + 2.22, Y + 0.08), ROYAL);
+      prop.add(new THREE.BoxGeometry(0.4, 0.9, 0.12), mA.makeTranslation(X + 0.5, Z + 1.75, Y + 0.95).multiply(mB.makeRotationZ(-0.12)), ROYAL);
+    }
+    // Building Yard: a brick-built robot on the west wall
+    {
+      const X = 1.15, Y = 42, Z = 3.6;
+      plinth(0.0, Y - 2.4, 2.3, Y + 2.4, Z);
+      for (const o of [-2.1, 2.1]) beam(wall, 2.2, Z - 0.3, Y + o, 0.3, Z - 1.7, Y + o, 0.1, ROYAL_DK);
+      const brick = (x0: number, z0: number, y0: number, x1: number, z1: number, y1: number, c: number, studs = true) => {
+        prop.box(x0, z0, y0, x1, z1, y1, c, { bottom: true, shade: 0.84 });
+        if (!studs) return;
+        const nx = Math.max(1, Math.round((x1 - x0) / 0.42)), ny = Math.max(1, Math.round((y1 - y0) / 0.42));
+        for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) prop.add(new THREE.CylinderGeometry(0.12, 0.12, 0.09, 10), mA.makeTranslation(x0 + (i + 0.5) * (x1 - x0) / nx, z1 + 0.045, y0 + (j + 0.5) * (y1 - y0) / ny), c);
+      };
+      const R = 0xd3262f, B = 0x2a5fd0, Yl = 0xf2bf10, G = 0x2f9e4a, W = 0xe6e8ec;
+      for (const o of [-1, 1]) { brick(X - 0.42, Z, Y + o * 0.55 - 0.4, X + 0.42, Z + 0.42, Y + o * 0.55 + 0.4, B); brick(X - 0.42, Z + 0.42, Y + o * 0.55 - 0.4, X + 0.42, Z + 0.84, Y + o * 0.55 + 0.4, Yl, false); }
+      brick(X - 0.42, Z + 0.84, Y - 1.05, X + 0.42, Z + 1.26, Y + 1.05, R, false);
+      brick(X - 0.42, Z + 1.26, Y - 1.05, X + 0.42, Z + 1.68, Y + 1.05, Yl, false);
+      brick(X - 0.42, Z + 1.68, Y - 1.05, X + 0.42, Z + 2.1, Y + 1.05, R, false);
+      brick(X - 0.42, Z + 2.1, Y - 1.47, X + 0.42, Z + 2.52, Y + 1.47, B);
+      for (const o of [-1, 1]) { brick(X - 0.3, Z + 1.26, Y + o * 1.52 - 0.21, X + 0.3, Z + 2.1, Y + o * 1.52 + 0.21, G, false); brick(X - 0.3, Z + 0.9, Y + o * 1.52 - 0.21, X + 0.72, Z + 1.26, Y + o * 1.52 + 0.21, Yl, false); }
+      brick(X - 0.42, Z + 2.52, Y - 0.63, X + 0.42, Z + 2.94, Y + 0.63, W, false);
+      brick(X - 0.42, Z + 2.94, Y - 0.63, X + 0.42, Z + 3.36, Y + 0.63, W);
+      // face on the +x side
+      for (const o of [-1, 1]) prop.box(X + 0.42, Z + 2.9, Y + o * 0.3 - 0.13, X + 0.47, Z + 3.16, Y + o * 0.3 + 0.13, 0x202a3c, { shade: 1 });
+      prop.box(X + 0.42, Z + 2.62, Y - 0.34, X + 0.47, Z + 2.72, Y + 0.34, 0x202a3c, { shade: 1 });
+      prop.box(X + 0.42, Z + 1.3, Y - 0.5, X + 0.47, Z + 1.95, Y + 0.5, 0x202a3c, { shade: 1 });
+      glow.box(X + 0.47, Z + 1.42, Y - 0.38, X + 0.475, Z + 1.56, Y - 0.1, new THREE.Color(0.4, 1.5, 0.6), { shade: 1 });
+      glow.box(X + 0.47, Z + 1.42, Y + 0.1, X + 0.475, Z + 1.56, Y + 0.38, new THREE.Color(1.6, 1.2, 0.3), { shade: 1 });
+      prop.add(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8), mA.makeTranslation(X, Z + 3.7, Y), 0x4a5463);
+      prop.add(S(0.11, 12, 8), mA.makeTranslation(X, Z + 3.98, Y), R);
+    }
+    // Sports & Foam: a giant target with foam darts stuck in it on the east wall
+    {
+      const X = STORE - 0.12, Y = 42, Z = 6.0;
+      const rings: [number, number][] = [[2.3, 0xe6e8ec], [1.85, 0xc4202e], [1.4, 0xe6e8ec], [0.95, 0x2452c4], [0.5, 0xf5c400]];
+      rings.forEach(([r, c], i) => prop.add(new THREE.CylinderGeometry(r, r, 0.12 + i * 0.03, 40).rotateZ(Math.PI / 2), mA.makeTranslation(X - 0.06 - i * 0.015, Z, Y), c));
+      prop.add(new THREE.TorusGeometry(2.3, 0.1, 8, 40).rotateY(Math.PI / 2), mA.makeTranslation(X - 0.1, Z, Y), 0x39424f);
+      for (const [dy, dz, tilt] of [[0.25, 0.2, 0.25], [-1.1, -0.7, -0.3], [0.9, 1.25, 0.1]]) {
+        const base = new THREE.Matrix4().makeTranslation(X - 0.2, Z + dz, Y + dy).multiply(new THREE.Matrix4().makeRotationY(tilt)).multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 2 + 0.12));
+        prop.add(new THREE.CylinderGeometry(0.2, 0.26, 0.14, 14), base.clone().multiply(mB.makeTranslation(0, -0.02, 0)), 0xf07a1a);
+        prop.add(new THREE.CylinderGeometry(0.11, 0.11, 1.3, 12), base.clone().multiply(mB.makeTranslation(0, 0.7, 0)), 0x2a8fe0);
+        prop.add(new THREE.CylinderGeometry(0.13, 0.13, 0.2, 12), base.clone().multiply(mB.makeTranslation(0, 1.42, 0)), 0xf07a1a);
+      }
+    }
+    const dockT = shutterTex('STOCK ROOM'); dockT.anisotropy = Math.min(8, maxAniso);
+    const dockMat = new THREE.MeshStandardMaterial({ map: dockT, roughness: 0.45, metalness: 0.4 });
+    // loading doors on the free stretch of the west and east walls, under the landmarks
+    for (const east of [false, true]) {
+      const x = east ? STORE - 0.06 : 0.06;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.2), dockMat);
+      m.position.set(x, 1.6, 42); m.rotation.y = east ? -Math.PI / 2 : Math.PI / 2; m.matrixAutoUpdate = false; m.updateMatrix(); texPlanes.push(m);
+      const fx0 = east ? STORE - 0.14 : 0, fx1 = east ? STORE : 0.14;
+      bx(wall, fx0, 42 - 2.3, fx1, 42 - 2.1, 0, 3.4, STEEL_DK); bx(wall, fx0, 42 + 2.1, fx1, 42 + 2.3, 0, 3.4, STEEL_DK);
+      bx(wall, fx0 - (east ? 0.1 : 0), 42 - 2.3, fx1 + (east ? 0 : 0.1), 42 + 2.3, 3.2, 3.55, STEEL_DK, { bottom: true });
+      for (const o of [-2.0, -0.67, 0.67, 2.0]) bollard(east ? STORE - 0.2 : 0.2, 42 + o);
+    }
+    // Games & Gadgets: an oversized controller on the north wall
+    {
+      const X = 7, Z = 7.4, Yw = 0.5;
+      const body = 0x39424f;
+      prop.add(new THREE.BoxGeometry(3.4, 1.5, 0.5), mA.makeTranslation(X, Z, Yw), body);
+      for (const o of [-1, 1]) {
+        prop.add(new THREE.CylinderGeometry(0.95, 0.95, 0.5, 28).rotateX(Math.PI / 2), mA.makeTranslation(X + o * 1.7, Z - 0.1, Yw), body);
+        prop.add(new THREE.CylinderGeometry(0.5, 0.42, 1.1, 20), mA.makeTranslation(X + o * 2.0, Z - 0.9, Yw).multiply(mB.makeRotationZ(o * 0.3)), body);
+        prop.add(new THREE.CylinderGeometry(0.3, 0.3, 0.2, 20).rotateX(Math.PI / 2), mA.makeTranslation(X + o * 0.75, Z - 0.42, Yw + 0.3), 0x202632);
+        prop.add(S(0.24, 14, 10), mA.makeTranslation(X + o * 0.75, Z - 0.42, Yw + 0.42).multiply(mB.makeScale(1, 1, 0.5)), 0x6f7b8c);
+      }
+      prop.add(new THREE.BoxGeometry(0.9, 0.28, 0.14), mA.makeTranslation(X - 1.75, Z + 0.12, Yw + 0.3), 0xdfe3e9); prop.add(new THREE.BoxGeometry(0.28, 0.9, 0.14), mA.makeTranslation(X - 1.75, Z + 0.12, Yw + 0.3), 0xdfe3e9);
+      const bc = [0xf5c400, 0xc4202e, 0x2f9e4a, 0x2a8fe0];
+      [[0, 0.36], [0.36, 0], [0, -0.36], [-0.36, 0]].forEach(([dx, dz], i) => prop.add(new THREE.CylinderGeometry(0.19, 0.19, 0.16, 18).rotateX(Math.PI / 2), mA.makeTranslation(X + 1.75 + dx, Z + 0.12 + dz, Yw + 0.3), bc[i]));
+      glow.box(X - 0.5, Z + 0.3, Yw + 0.25, X + 0.5, Z + 0.42, Yw + 0.262, new THREE.Color(0.5, 1.2, 1.9), { shade: 1 });
     }
   }
 
@@ -510,8 +890,24 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
-  const dressMesh = dress.mesh(dressMat); group.add(dressMesh);
+  const cladMesh = clad.mesh(cladMat, false); group.add(cladMesh);
+  const roofMesh = roofB.mesh(wallMat, false); group.add(roofMesh);
+  const dressMesh = dress.mesh(dressMat, false); group.add(dressMesh);
+  const pegMesh = peg.mesh(pegMat, false); group.add(pegMesh);
+  const decorMesh = decor.mesh(decorMat, false); group.add(decorMesh);
+  const propMesh = prop.mesh(propMat); group.add(propMesh);
   const glowMesh = glow.mesh(glowMat, false); glowMesh.receiveShadow = false; group.add(glowMesh);
+  if (!lane.empty) {
+    const lt = TX.laneTex(); lt.anisotropy = Math.min(8, maxAniso);
+    const lm = lane.mesh(new THREE.MeshStandardMaterial({ map: lt, emissiveMap: lt, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.4 }), false);
+    group.add(lm);
+  }
+  for (const [d, b] of signB) {
+    const t = TX.signTex(d); t.anisotropy = maxAniso;
+    const m = b.mesh(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.22, roughness: 0.5 }), false);
+    group.add(m);
+  }
+  const shaftG = new THREE.Group(); if (shaftMesh) shaftG.add(shaftMesh); group.add(shaftG);
   for (const m of texPlanes) group.add(m);
 
   const _col = new THREE.Color();
@@ -519,7 +915,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     group,
     update(w, time) {
       rocket.rotation.y = time * 0.25;
-      rocket.position.y = 6.2 + Math.sin(time * 0.8) * 0.08;
+      rocket.position.y = ROCKET_Y + Math.sin(time * 0.8) * 0.08;
       const fl = rocket.getObjectByName('flame')!; fl.scale.set(1 + Math.sin(time * 31) * 0.12, 1 + Math.sin(time * 23) * 0.2, 1 + Math.sin(time * 31) * 0.12);
       const pulse = 0.5 + 0.5 * Math.sin(time * 9);
       for (const s of shutters) {
@@ -531,7 +927,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         for (const b of s.beacon) {
           const dp = b.userData.side as number;
           const warn = !!w && (w.warn[dp] >= 0 || w.closed[dp]);
-          (b.material as THREE.MeshBasicMaterial).color.copy(warn ? _col.setRGB(0.3 + 3.4 * pulse, 0.05, 0.03) : _col.setRGB(0.12, 0.03, 0.03));
+          (b.material as THREE.MeshBasicMaterial).color.copy(warn ? _col.setRGB(0.3 + 3.4 * pulse, 0.05, 0.03) : _col.setRGB(0.3, 0.07, 0.06));
         }
       }
       for (const a of arrows) {
@@ -552,8 +948,10 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       carpet.visible = carpetOut.visible = showCarpet;
       if (showCarpet) { carpet.scale.setScalar(cr); carpetOut.scale.setScalar(cr); (carpet.material as THREE.MeshBasicMaterial).opacity = 0.75 + 0.25 * pulse; }
     },
-    mirrorHide: [floor, carpet, carpetOut],
-    setShadows(on) { fixMesh.castShadow = on; dressMesh.castShadow = on; },
+    // the blurred floor reflection does not need roof steel, pegboard, cartons, props or shafts
+    mirrorHide: [floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, ...(shaftMesh ? [shaftMesh] : [])],
+    // shadows are off on the low tier: the light shafts go with them
+    setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; shaftG.visible = on; },
     dispose() { group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
   };
 }
@@ -569,8 +967,8 @@ function stairs(b: Batch, s: Slope) {
     else if (s.dir === 1) y0 = s.y0 + (s.y1 - s.y0) * t0;
     else y1 = s.y1 - (s.y1 - s.y0) * t0;
     const z0 = s.h0 + (h * i) / n, z1 = s.h0 + (h * (i + 1)) / n;
-    bx(b, x0, y0, x1, y1, z0, z1 - 0.03, 0x2c2f36);
-    bx(b, x0, y0, x1, y1, z1 - 0.03, z1, i === n - 1 ? 0x3a3d45 : YELLOW);
+    bx(b, x0, y0, x1, y1, z0, z1 - 0.03, STEEL_DK);
+    bx(b, x0, y0, x1, y1, z1 - 0.03, z1, i === n - 1 ? 0x566176 : YELLOW);
   }
 }
 
@@ -585,14 +983,24 @@ function makeKraft(): THREE.Texture {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
-function shutterTex(): THREE.Texture {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+function shutterTex(label: string): THREE.Texture {
+  // ribbed roller door: one tile is 3 m wide and the full 3 m height
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#8f949c'; g.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 16) { g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, y, 256, 3); g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(0, y + 3, 256, 2); }
-  for (let x = -32; x < 256; x += 48) { g.fillStyle = '#d5202c'; g.beginPath(); g.moveTo(x, 256); g.lineTo(x + 24, 256); g.lineTo(x + 48, 212); g.lineTo(x + 24, 212); g.closePath(); g.fill(); }
-  g.fillStyle = '#111'; g.font = '700 40px "Barlow Condensed", sans-serif'; g.textAlign = 'center'; g.fillText('DEPARTMENT CLOSED', 128, 120);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  g.fillStyle = '#8b96a4'; g.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 20) {
+    const gr = g.createLinearGradient(0, y, 0, y + 20);
+    gr.addColorStop(0, 'rgba(255,255,255,0.28)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.02)'); gr.addColorStop(0.8, 'rgba(0,0,0,0.26)'); gr.addColorStop(1, 'rgba(0,0,0,0.5)');
+    g.fillStyle = gr; g.fillRect(0, y, 512, 20);
+  }
+  // guide shadows at the tile edges, hazard rail at the foot
+  const eg = g.createLinearGradient(0, 0, 512, 0); eg.addColorStop(0, 'rgba(0,0,0,0.25)'); eg.addColorStop(0.04, 'rgba(0,0,0,0)'); eg.addColorStop(0.96, 'rgba(0,0,0,0)'); eg.addColorStop(1, 'rgba(0,0,0,0.25)');
+  g.fillStyle = eg; g.fillRect(0, 0, 512, 512);
+  g.fillStyle = '#f5c400'; g.fillRect(0, 462, 512, 50);
+  g.fillStyle = '#1d222b'; for (let x = -50; x < 512; x += 64) { g.beginPath(); g.moveTo(x, 512); g.lineTo(x + 32, 512); g.lineTo(x + 82, 462); g.lineTo(x + 50, 462); g.closePath(); g.fill(); }
+  g.fillStyle = '#1c3f9a'; g.fillRect(116, 200, 280, 76);
+  g.fillStyle = '#fff'; g.font = '700 50px "Barlow Condensed", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 256, 240, 250);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = THREE.RepeatWrapping;
   return t;
 }
 void ITEMS;

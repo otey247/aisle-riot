@@ -345,6 +345,11 @@ export class Menus {
         if (idx < 0 && (a.id === 'forward' || a.id === 'back' || a.id === 'left' || a.id === 'right')) { const cell = div('bind fixed', cells); span('', cell, 'LEFT STICK'); }
         else { const cell = div('bind' + (idx < 0 ? ' empty' : ''), cells); const lab = span('', cell, padLabel(idx)); this.reg(cell, { act: () => this.capturePad(a.id, cell, lab) }); }
       }
+      if (a.id === 'gear') {
+        // the hotbar is fixed: number row on keys, D-pad left steps through it on a controller
+        const hr = div('bind-row', table); div('bind-l', hr, 'HOTBAR SLOTS'); const hc = div('bind-c', hr);
+        span('', div('bind fixed', hc), this.bindDevice === 'kbm' ? '1 – 5' : 'D-PAD LEFT');
+      }
     }
     const foot = div('bind-foot', b);
     this.button(foot, 'btn', 'RESET TO DEFAULTS', () => {
@@ -472,6 +477,7 @@ export class Menus {
     key('Shove · swing · fire · throw', 'attack');
     key('Brace · aim', 'brace');
     key('Gear wheel: open kits, build, move boxes', 'gear');
+    { const r = div('how-key', right); const ks = span('how-kc', r); span('key', ks, dev === 'pad' ? 'D-LEFT' : '1 – 5'); span('how-kl', r, 'Hotbar: hands, gadget, build kits'); }
     key('Rotate a piece · reload', 'rotate');
     key('Dismantle your own piece', 'dismantle');
     key('Empty hands', 'hands');

@@ -110,7 +110,9 @@ export class StoreMapView {
         const pulse = 0.5 + 0.5 * Math.sin(now * 6);
         g.strokeStyle = RED; g.lineWidth = lw * (1.6 + pulse * 1.6);
         g.strokeRect(x0 + 1, y0 + 1, D - 2, D - 2);
-        g.fillStyle = RED; g.font = `${big ? 5 : 10}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        // corner map: a solid plate carries the countdown so it never fights the department name
+        if (!big) { g.fillStyle = '#a80e19'; g.fillRect(x0 + 1, y0 + 1, D - 2, D - 2); }
+        g.fillStyle = big ? RED : '#fff'; g.font = `${big ? 5 : 11}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
         g.fillText(String(Math.ceil(w.warn[d])), x0 + D / 2, y0 + D / 2 + 0.6);
       }
     }

@@ -78,7 +78,9 @@ export class Hud {
   private mini: StoreMapView; private miniWrap: Vis; private miniAcc = 1;
   // bottom-right
   private toteCells: { root: HTMLElement; vis: Vis; ic: HTMLElement; kind: string }[] = []; private toteCount: Txt; private toteFull: Flag;
-  private cartCount: Txt; private cartStatus: Txt; private cartBad: Flag;
+  private cartCount: Txt; private cartStatus: Txt; private cartBad: Flag; private cartFull: Flag;
+  private clockShort!: Flag; private specFlag!: Flag;
+  private hotIdle: Flag; private hotKey = ''; private hotShow = 0;
   private binWrap: Vis; private binCount: Txt;
   private pieceWrap: Vis; private pieceCount: Txt;
   private hot: HotSlot[] = []; private hotState: HotState[] = []; private hotKinds: (ItemKind | null)[] = [null, null, null];
@@ -107,7 +109,7 @@ export class Hud {
     const row = div('tl-row', tl);
     const ck = this.clockEl = span('tl-clock', row);
     this.clockIc = ico('clock', '', ck); this.clockIcName = 'clock';
-    this.clockTime = new Txt(span('tl-time', ck, '10:00'));
+    this.clockTime = new Txt(span('tl-time', ck, '10:00')); this.clockShort = new Flag(this.clockTime.el, 'short');
     const lf = span('tl-left', row); ico('person', '', lf);
     this.left = new Txt(span('tl-left-n', lf, '16')); this.leftLab = new Txt(span('tl-left-l', lf, ''));
     const cs = div('tl-sub tag-chip off', tl); this.clockSubVis = new Vis(cs); this.clockSub = new Txt(cs);
@@ -116,8 +118,8 @@ export class Hud {
     const tt = span('tl-tot', rk);
     this.totNumEl = span('tl-total', tt, '0'); this.totNum = new Txt(this.totNumEl);
     this.totUnit = new Txt(span('tl-unit', tt, 'BOXES'));
-    this.fly = span('tl-fly', tt);
     this.gap = new Txt(span('tl-gap', rk, ''));
+    this.fly = span('tl-fly', rk);
     const sp = div('tl-split', tl); this.splitRow = new Vis(sp);
     const mk = (icon: string, lab: string) => { const c = span('tl-sp', sp); ico(icon, '', c); span('tl-sp-l', c, lab); return new Txt(span('tl-sp-n', c, '0')); };
     this.sTote = mk('tote', 'TOTE'); this.sCart = mk('cart', 'CART'); this.sBin = mk('bin', 'BIN');
@@ -134,8 +136,9 @@ export class Hud {
     for (let d = -180; d <= 540; d += 15) {
       const x = ((d + 180) * CMP_EM).toFixed(2) + 'em';
       const m = ((d % 360) + 360) % 360;
-      if (m % 45 === 0) { const l = div(m % 90 === 0 ? 'cmp-lab card' : 'cmp-lab', track, NAMES[m / 45]); l.style.left = x; }
-      else { const t = div('cmp-tick', track); t.style.left = x; }
+      const slot = div('cmp-s', track); slot.style.left = x;
+      if (m % 45 === 0) div(m % 90 === 0 ? 'cmp-lab card' : 'cmp-lab', slot, NAMES[m / 45]);
+      else div('cmp-tick', slot);
     }
     div('cmp-needle', cmp);
     const marks = div('cmp-marks', cmp);
@@ -202,7 +205,7 @@ export class Hud {
     this.big = div('big', r); this.bigTxt = new Txt(div('big-n', this.big)); this.bigSub = new Txt(div('big-s', this.big));
     const ko = div('ko off', r); this.ko = new Vis(ko);
     this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko));
-    const sp2 = div('spec off', r); this.spec = new Vis(sp2);
+    const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
 
     // ---- bottom-left: composure ----
@@ -221,18 +224,17 @@ export class Hud {
 
     // ---- bottom-right: counts + hotbar ----
     const br = div('br', r);
-    const hn = div('hot-name', br);
+    const hn = div('hot-name', br); this.hotIdle = new Flag(hn, 'idle');
     this.hotName = new Txt(span('hot-name-n', hn)); this.hotMeta = new Txt(span('hot-name-m', hn));
-    const brr = div('br-row', br);
-    const cnt = div('cnt', brr);
+    const cnt = div('cnt', br);
     const pw = div('cnt-row off', cnt); this.pieceWrap = new Vis(pw); ico('wall', '', pw); span('cnt-l', pw, 'BUILT'); this.pieceCount = new Txt(span('cnt-n', pw, '0/6'));
     const bw = div('cnt-row off', cnt); this.binWrap = new Vis(bw); ico('bin', '', bw); span('cnt-l', bw, 'BIN'); this.binCount = new Txt(span('cnt-n', bw, '0/8'));
-    const cw = div('cnt-row', cnt); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
+    const cw = div('cnt-row', cnt); this.cartFull = new Flag(cw, 'full'); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
     const cst2 = span('cnt-s', cw); this.cartStatus = new Txt(cst2); this.cartBad = new Flag(cst2, 'bad');
     const tw = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
     const tc = span('tote-cells', tw);
     for (let i = 0; i < T.toteCap; i++) { const e = span('tcell off', tc); const ic = ico('game', '', e); this.toteCells.push({ root: e, vis: new Vis(e), ic, kind: '' }); }
-    const hb = div('hot', brr);
+    const hb = div('hot', br);
     for (let i = 0; i < HOT; i++) {
       const s = div('hot-s', hb); s.dataset.slot = String(i);
       const tile = div('hot-t', s);
@@ -437,6 +439,7 @@ export class Hud {
       this.clockTime.set(mmssFloor(w.time));
       this.clockSubVis.set(false);
     }
+    this.clockShort.set((this.clockTime.el.textContent || '').length < 5);
     if (clockIc !== this.clockIcName) { this.clockIcName = clockIc; setIco(this.clockIc, clockIc); }
     if (this.clockEl.dataset.u !== String(urgency)) this.clockEl.dataset.u = String(urgency);
     const alive = lss ? w.aliveCount() : w.shoppers.length;
@@ -481,7 +484,7 @@ export class Hud {
       this.koTitle.set('ELIMINATED');
       this.koSub.set(`${ordinal(me.place || w.aliveCount() + 1).toUpperCase()} OF ${w.shoppers.length}${me.cause ? ' · ' + (CAUSE[me.cause] ?? up(me.cause)) : ''}`);
     } else this.ko.set(false);
-    this.spec.set(spectating && ms.phase !== 'ended');
+    this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
     if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
 
     // ---- composure ----
@@ -614,6 +617,10 @@ export class Hud {
     if (g && g.kind !== 'bat' && g.reload <= 0) { for (let k = 0; k < e1.pips.length; k++) e1.pips[k].on.set(k < g.ammo); h1.pipOn = g.ammo; h1.meta = g.kind === 'blaster' ? `${g.ammo}/${T.dartClip} DARTS` : `${g.ammo} LEFT`; }
     const hs = this.hotState[sel];
     this.hotName.set(hs.name); this.hotMeta.set(hs.meta);
+    // the label speaks up when the selection or its state changes, then gets out of the way
+    const key = sel + hs.name + hs.meta;
+    if (key !== this.hotKey) { this.hotKey = key; this.hotShow = 3.2; } else if (this.hotShow > 0) this.hotShow -= f.dt;
+    this.hotIdle.set(this.hotShow <= 0 && !s.preview && !(s.gadget && s.gadget.reload > 0));
     this.gearKey.set(f.glyph('gear'));
     const pad = f.device === 'pad', touch = f.glyph('gear') === 'GEAR';
     for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D-LEFT' : '') : String(i + 1));
@@ -908,10 +915,9 @@ export class Hud {
     if (!c) {
       bad = true;
       status = own && this.stolenBy >= 0 && this.now - this.stolenAt < 20 ? `STOLEN BY ${this.name(this.stolenBy)}` : 'NO CART';
-    } else if (s.state === 'cart') status = cb >= T.cartCap ? 'FULL' : 'IN HAND';
-    else if (c.thief >= 0) { status = 'BEING RETAGGED'; bad = true; }
-    else status = `${Math.round(Math.hypot(c.x - s.x, c.y - s.y))} M`;
-    this.cartStatus.set(status); this.cartBad.set(bad);
+    } else if (c.thief >= 0 && c.thief !== s.id) { status = 'BEING RETAGGED'; bad = true; }
+    else status = '';
+    this.cartStatus.set(status); this.cartBad.set(bad); this.cartFull.set(!!c && cb >= T.cartCap);
     // bin + pieces
     const bin = w.binOf(s.id);
     this.binWrap.set(!!bin);

@@ -19,19 +19,19 @@
 /* ============================ HUD ============================ */
 /* Type and pictograms sit straight on the scene: a tight dark edge plus a soft drop keeps them legible over a
    pale floor or bright packaging. Small neutral chips carry anything that needs a surface. No slabs. */
-.hud { position: absolute; inset: 0; --ts: 0 0 0.09em rgba(0, 0, 0, 0.9), 0 0 0.2em rgba(0, 0, 0, 0.55), 0 0.07em 0.34em rgba(0, 0, 0, 0.6); --chip: rgba(11, 12, 15, 0.7); }
+.hud { position: absolute; inset: 0; --ts: 0 0 0.07em #000, 0 0 0.13em rgba(0, 0, 0, 0.95), 0 0 0.3em rgba(0, 0, 0, 0.7), 0 0.08em 0.5em rgba(0, 0, 0, 0.6); --chip: rgba(11, 12, 15, 0.7); }
 .hud > * { position: absolute; }
-.hud .ic { filter: drop-shadow(0 0 0.05em rgba(0, 0, 0, 0.9)) drop-shadow(0 0.05em 0.16em rgba(0, 0, 0, 0.6)); }
+.hud .ic { filter: drop-shadow(0 0 0.06em #000) drop-shadow(0 0.05em 0.2em rgba(0, 0, 0, 0.7)); }
 .hud .key .ic, .hud .hot-t .ic, .hud .alert .ic, .hud .marker-b .ic, .hud .tcell .ic, .hud .cmp-m .ic { filter: none; }
 .hud .key { box-shadow: 0 0.12em 0 rgba(0, 0, 0, 0.55); text-shadow: none; }
 .tag-chip { background: var(--chip); border-radius: 0.14em; text-shadow: none; }
 /* corner scrims: a breath of shade behind each cluster, never a panel */
 .hud-scrim { inset: 0; pointer-events: none; background:
-  radial-gradient(30em 15em at 0 0, rgba(8, 9, 12, 0.42), rgba(8, 9, 12, 0) 72%),
-  radial-gradient(22em 24em at 100% 0, rgba(8, 9, 12, 0.36), rgba(8, 9, 12, 0) 72%),
-  radial-gradient(28em 11em at 0 100%, rgba(8, 9, 12, 0.42), rgba(8, 9, 12, 0) 72%),
-  radial-gradient(40em 13em at 100% 100%, rgba(8, 9, 12, 0.42), rgba(8, 9, 12, 0) 72%),
-  radial-gradient(26em 7em at 50% 0, rgba(8, 9, 12, 0.3), rgba(8, 9, 12, 0) 72%); }
+  radial-gradient(34em 19em at 0 0, rgba(6, 7, 10, 0.52), rgba(6, 7, 10, 0) 74%),
+  radial-gradient(26em 30em at 100% 0, rgba(6, 7, 10, 0.5), rgba(6, 7, 10, 0) 74%),
+  radial-gradient(32em 14em at 0 100%, rgba(6, 7, 10, 0.52), rgba(6, 7, 10, 0) 74%),
+  radial-gradient(48em 17em at 100% 100%, rgba(6, 7, 10, 0.52), rgba(6, 7, 10, 0) 74%),
+  radial-gradient(30em 8em at 50% 0, rgba(6, 7, 10, 0.42), rgba(6, 7, 10, 0) 74%); }
 
 /* top-left: mode, clock, shoppers, rank */
 .tl { left: 1.7em; top: 1.3em; display: flex; flex-direction: column; align-items: flex-start; text-shadow: var(--ts); }
@@ -40,6 +40,7 @@
 .tl-clock { display: flex; align-items: center; gap: 0.3em; padding: 0.02em 0.3em 0 0; border-radius: 0.14em; transform-origin: 0 50%; transition: transform 0.25s; }
 .tl-clock .ic { font-size: 1.25em; }
 .tl-time { font: 400 2.9em/1 Anton, sans-serif; letter-spacing: 0.025em; min-width: 2.25em; }
+.tl-time.short { min-width: 1.82em; }
 .tl-clock[data-u='1'] { color: var(--yel); }
 .tl-clock[data-u='2'] { background: var(--redplate); color: #fff; text-shadow: none; padding: 0.02em 0.5em 0 0.4em; transform: scale(1.1); }
 .tl-clock[data-u='2'] .ic { filter: none; }
@@ -49,28 +50,29 @@
 .tl-left-l { font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; }
 .tl-left-l:empty { display: none; }
 .tl-sub { margin-top: 0.4em; padding: 0.3em 0.6em 0.24em; font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.13em; white-space: nowrap; }
-.tl-rank { display: flex; align-items: baseline; gap: 0.7em; margin-top: 0.62em; white-space: nowrap; }
+.tl-rank { position: relative; display: flex; align-items: baseline; gap: 0.7em; margin-top: 0.62em; white-space: nowrap; }
 .tl-place { font: 400 1.6em/1 Anton, sans-serif; letter-spacing: 0.02em; }
 .tl-tot { position: relative; display: flex; align-items: baseline; gap: 0.32em; }
 .tl-total { font: 400 1.6em/1 Anton, sans-serif; color: var(--yel); display: inline-block; transform-origin: 50% 70%; }
 .tl-unit { font: 700 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; }
-.tl-fly { position: absolute; left: 100%; bottom: -0.1em; margin-left: 0.5em; font: 400 1.15em/1 Anton, sans-serif; opacity: 0; background: #fff; color: #000; padding: 0.1em 0.3em 0.02em; border-radius: 0.12em; text-shadow: none; }
+.tl-fly { position: absolute; left: 100%; bottom: 0.05em; margin-left: 0.6em; font: 400 1.15em/1 Anton, sans-serif; opacity: 0; background: #fff; color: #000; padding: 0.1em 0.3em 0.02em; border-radius: 0.12em; text-shadow: none; }
 .tl-fly.neg { background: var(--redplate); color: #fff; }
-.tl-gap { font: 600 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; color: #e6e9ee; }
+.tl-gap { font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; color: #fff; }
 .tl-split { display: flex; gap: 1em; margin-top: 0.5em; }
 .tl-sp { display: flex; align-items: center; gap: 0.32em; }
 .tl-sp .ic { font-size: 1em; }
-.tl-sp-l { font: 600 0.74em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; color: #e0e3e9; }
+.tl-sp-l { font: 700 0.76em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; color: #fff; }
 .tl-sp-n { font: 400 1.02em/1 Anton, sans-serif; min-width: 0.7em; }
 
 /* compass */
 .cmp { left: 50%; top: 1.15em; width: 30em; margin-left: -15em; height: 4em; text-shadow: var(--ts); }
 .cmp-win { position: absolute; left: 0; right: 0; top: 0; height: 2.1em; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 22%, #000 78%, transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 22%, #000 78%, transparent 100%); }
 .cmp-track { position: absolute; left: 15em; top: 0; height: 100%; will-change: transform; }
-.cmp-tick { position: absolute; top: 0.62em; width: 0.1em; height: 0.56em; margin-left: -0.05em; background: #fff; box-shadow: 0 0 0 0.05em rgba(0, 0, 0, 0.6); }
-.cmp-lab { position: absolute; top: 0.34em; transform: translateX(-50%); font: 700 0.92em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.06em; color: #e6e9ee; }
+.cmp-s { position: absolute; top: 0; width: 0; height: 100%; }
+.cmp-tick { position: absolute; left: 0; top: 0.62em; width: 0.1em; height: 0.56em; margin-left: -0.05em; background: #fff; box-shadow: 0 0 0 0.05em rgba(0, 0, 0, 0.6); }
+.cmp-lab { position: absolute; left: 0; top: 0.34em; transform: translateX(-50%); font: 700 0.92em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.06em; color: #e6e9ee; }
 .cmp-lab.card { top: 0.02em; font: 400 1.55em/1 Anton, sans-serif; color: #fff; letter-spacing: 0.02em; }
-.cmp-needle { left: 50%; top: 1.72em; width: 0; height: 0; margin-left: -0.34em; border: 0.34em solid transparent; border-top: 0; border-bottom: 0.46em solid var(--yel); filter: drop-shadow(0 0 0.06em rgba(0, 0, 0, 0.9)); }
+.cmp-needle { position: absolute; left: 50%; top: 1.72em; width: 0; height: 0; margin-left: -0.34em; border: 0.34em solid transparent; border-top: 0; border-bottom: 0.46em solid var(--yel); filter: drop-shadow(0 0 0.06em rgba(0, 0, 0, 0.9)); }
 .cmp-marks { position: absolute; left: 50%; top: 2.42em; width: 0; height: 0; }
 .cmp-m { position: absolute; left: -0.95em; top: 0; width: 1.9em; display: flex; flex-direction: column; align-items: center; gap: 0.1em; }
 .cmp-m .ic { font-size: 1.05em; width: 1.5em; height: 1.5em; background: #0b0c0f; -webkit-mask: none; mask: none; border-radius: 50%; position: relative; }
@@ -108,6 +110,7 @@
 .srow-t { font: 400 1.08em/1 Anton, sans-serif; text-align: right; letter-spacing: 0.02em; }
 .srow.is-me { background: #fff; color: #000; text-shadow: none; }
 .srow.is-me .srow-r { color: #3d4048; }
+.hud[data-mode='lss'] .srow { grid-template-columns: 2.5em 0.72em 1fr auto; }
 .srow.is-out .srow-t, .hud[data-mode='lss'] .srow-t { font: 700 0.78em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; }
 .srow.is-out:not(.is-me) { color: #d3d7de; }
 .feed { margin-top: 0.7em; display: flex; flex-direction: column; gap: 0.2em; align-items: flex-end; }
@@ -151,13 +154,13 @@
 
 /* interaction prompt: key chip + verb, pinned beside the thing in focus */
 .prompt { left: 0; top: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0.28em; white-space: nowrap; text-shadow: var(--ts); will-change: transform; }
-.prompt-row { display: flex; align-items: center; gap: 0.5em; font: 700 1.3em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; }
+.prompt-row { display: flex; align-items: center; gap: 0.5em; padding: 0.22em 0.62em 0.22em 0.24em; background: rgba(11, 12, 15, 0.78); border-radius: 0.2em; text-shadow: none; font: 700 1.3em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; }
 .prompt-row .key { font-size: 0.86em; }
 .prompt-l { padding-top: 0.06em; }
-.prompt-name { font: 600 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.13em; color: #e6e9ee; }
+.prompt-name { margin-left: 0.3em; font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.13em; color: #fff; }
 .prompt-block { display: flex; align-items: center; gap: 0.42em; background: var(--chip); border-radius: 0.14em; padding: 0.34em 0.65em 0.28em 0.5em; font: 700 1.05em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; text-shadow: none; }
 .prompt-block .ic { font-size: 0.8em; color: #ff4a55; filter: none; }
-.prompt-alt { display: flex; align-items: center; gap: 0.3em; font: 700 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; }
+.prompt-alt { margin-left: 0.3em; display: flex; align-items: center; gap: 0.3em; font: 700 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; }
 .prompt-alt .key.sm { margin: 0 0.1em 0 0; }
 .preview { left: 2.6em; top: -1.6em; display: flex; flex-direction: column; align-items: flex-start; gap: 0.4em; white-space: nowrap; text-shadow: var(--ts); }
 .preview-top { display: flex; align-items: center; gap: 0.5em; font: 700 1.3em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.08em; }
@@ -180,8 +183,11 @@
 .ko { left: 50%; top: 24%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0.5em; white-space: nowrap; }
 .ko-t { background: var(--redplate); font: 400 4.6em/1 Anton, sans-serif; padding: 0.08em 0.3em 0.02em; letter-spacing: 0.02em; border-radius: 0.04em; }
 .ko-s { font: 700 1.1em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; text-shadow: var(--ts); }
-.spec { left: 50%; bottom: 8em; transform: translateX(-50%); display: flex; align-items: center; gap: 0.55em; white-space: nowrap; text-shadow: var(--ts); }
-.spec .lab { color: #e6e9ee; }
+.spec { left: 50%; bottom: 8em; transform: translateX(-50%); display: flex; align-items: center; gap: 0.55em; white-space: nowrap; background: var(--chip); border-radius: 0.2em; padding: 0.4em 0.9em 0.34em 0.75em; }
+.spec .lab { color: #fff; }
+.spec .ic { filter: none; }
+/* watching someone else: their composure stays, the controls that are not yours go */
+.hud.spectating .br, .hud.spectating .cds, .hud.spectating .cmp { display: none; }
 .spec .ic { font-size: 1.2em; }
 .spec-n { font: 400 1.5em/1 Anton, sans-serif; letter-spacing: 0.03em; }
 
@@ -206,18 +212,19 @@
 
 /* bottom-right: counts + hotbar */
 .br { right: 1.7em; bottom: 1.4em; display: flex; flex-direction: column; align-items: flex-end; gap: 0.5em; text-shadow: var(--ts); }
-.hot-name { display: flex; align-items: baseline; gap: 0.6em; white-space: nowrap; }
+.hot-name { display: flex; align-items: baseline; gap: 0.6em; white-space: nowrap; transition: opacity 0.35s; }
+.hot-name.idle { opacity: 0; }
 .hot-name-n { font: 700 1.06em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; }
 .hot-name-m { font: 600 0.84em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; color: #e0e3e9; }
-.br-row { display: flex; align-items: flex-end; gap: 1.5em; }
-.cnt { display: flex; flex-direction: column; gap: 0.36em; padding-bottom: 1.42em; }
+.cnt { display: flex; align-items: center; justify-content: flex-end; gap: 1.3em; }
 .cnt-row { display: flex; align-items: center; gap: 0.42em; white-space: nowrap; }
 .cnt-row .ic { font-size: 1.2em; }
-.cnt-l { font: 700 0.84em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; width: 2.9em; }
-.cnt-n { font: 400 1.22em/1 Anton, sans-serif; letter-spacing: 0.03em; min-width: 2.5em; }
-.cnt-s { font: 600 0.78em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; color: #e0e3e9; }
+.cnt-l { font: 700 0.84em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; }
+.cnt-n { font: 400 1.22em/1 Anton, sans-serif; letter-spacing: 0.03em; }
+.cnt-s { font: 700 0.78em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; }
+.cnt-s:empty { display: none; }
 .cnt-s.bad { background: var(--redplate); color: #fff; text-shadow: none; padding: 0.24em 0.42em 0.18em; border-radius: 0.1em; }
-.cnt-row.full .cnt-n { background: var(--yel); color: #000; text-shadow: none; padding: 0.08em 0.24em 0; border-radius: 0.1em; min-width: 0; }
+.cnt-row.full .cnt-n { background: var(--yel); color: #000; text-shadow: none; padding: 0.08em 0.24em 0; border-radius: 0.1em; }
 .tote-cells { display: flex; gap: 0.16em; }
 .tcell { display: flex; }
 .tcell .ic { font-size: 1.05em; filter: drop-shadow(0 0 0.05em rgba(0, 0, 0, 0.9)); }
@@ -530,9 +537,24 @@
 .res-foot .btn { min-width: 12em; justify-content: center; }
 .res-foot .btn.is-focus { outline-color: #fff; }
 
+/* ============================ shared surface language ============================
+   Menus, sheets, the wheel, captions and results keep their structure and take the HUD's corner scale:
+   0.2em on tiles and buttons, 0.14em on tags and small chips, 0.1em on bars. */
+.mode, .start, .btn, .tab, .bind, .confirm, .lock-card, .stat, .tile, .stampcard, .seg, .sheet, .ftable, .wheel-act, .wheel-more, .toast, .cap { border-radius: 0.2em; }
+.seg-o, .tag, .wintag, .wheel-x, .wheel-alt > span, .stampmark, .frow.is-me { border-radius: 0.14em; }
+.slider-track, .slider-fill, .foot-bar, .foot-fill, .xpbar, .xpbar-f, .p-bar { border-radius: 0.1em; }
+.sheet, .ftable, .cap { overflow: hidden; }
+.cap { background: rgba(11, 12, 15, 0.82); }
+.wheel { background: rgba(11, 12, 15, 0.36); }
+.wedge { fill: rgba(11, 12, 15, 0.9); }
+.wheel-c { background: rgba(11, 12, 15, 0.92); }
+.wheel-alt > span, .wheel-more { background: rgba(11, 12, 15, 0.82); }
+.menus .key, .results .key, .wheel .key { border-radius: 0.16em; }
+
 /* touch: the thumb cluster owns the bottom-right corner, so the hotbar moves to the bottom middle (tap a slot to
    select it) and the box counts stay in the top-left block */
 body.touch .ar-ui .cnt, body.touch .ar-ui .hot-name, body.touch .ar-ui .hot-gear, body.touch .ar-ui .cds, body.touch .ar-ui .hot-k { display: none; }
-body.touch .ar-ui .br { right: auto; left: 50%; bottom: 1em; transform: translateX(-50%); font-size: 1.5em; }
+body.touch .ar-ui .br { right: auto; left: 50%; bottom: 0.9em; transform: translateX(-50%); font-size: 1.8em; }
+body.touch .ar-ui .hot-s.empty { display: none; }
 body.touch .ar-ui .alerts { top: calc(28vmin + 1em); }
 body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }

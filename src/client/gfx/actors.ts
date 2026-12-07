@@ -6,80 +6,59 @@ import type { Shopper, SimEvent } from '../../sim/state';
 import { T, CONTESTANTS } from '../../sim/defs';
 import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Batch } from './batch';
+import { Mold, X, sph, cap, cyl, tor, rbox, buildKid, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
 import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 
-const SKIN = [0xf2c9a4, 0xd9a273, 0xb07a4e, 0x8a5a36, 0x5e3b24];
-const HAIR = [0x1c1a19, 0x4a2c17, 0x8a5a2b, 0xd8b25a, 0xb8421e, 0xe9e6df];
 const INK = 0x22252b;
 
 // joint indices
 const BY = 0, LEAN = 1, ROLL = 2, TP = 3, TW = 4, HY = 5, HP = 6, ALS = 7, ALA = 8, EL = 9, ARS = 10, ARA = 11, ER = 12, LLS = 13, KL = 14, LRS = 15, KR = 16, BX = 17, SQ = 18, NJ = 19;
 
 interface Shared {
-  torso: THREE.BufferGeometry; hips: THREE.BufferGeometry; head: THREE.BufferGeometry; upper: THREE.BufferGeometry; fore: THREE.BufferGeometry;
-  hand: THREE.BufferGeometry; thigh: THREE.BufferGeometry; shin: THREE.BufferGeometry; shoe: THREE.BufferGeometry; eye: THREE.BufferGeometry;
-  brow: THREE.BufferGeometry; smile: THREE.BufferGeometry; mouthO: THREE.BufferGeometry;
-  tote: THREE.BufferGeometry; ring: THREE.BufferGeometry; plate: THREE.BufferGeometry;
+  eyes: THREE.BufferGeometry; brow: THREE.BufferGeometry; smile: THREE.BufferGeometry; mouthO: THREE.BufferGeometry;
+  ring: THREE.BufferGeometry; bowl: THREE.BufferGeometry;
   bat: THREE.BufferGeometry; blaster: THREE.BufferGeometry; ball: THREE.BufferGeometry;
-  hair: THREE.BufferGeometry[];
-  skin: THREE.Material[]; hairM: THREE.Material[]; ink: THREE.Material; white: THREE.Material; gadget: THREE.Material; ballM: THREE.Material;
+  char: THREE.Material; gloss: THREE.Material; ink: THREE.Material; mouth: THREE.Material; glass: THREE.Material;
+  gadget: THREE.Material; ballM: THREE.Material;
 }
 
 function makeShared(): Shared {
   const std = (c: number, r = 0.6) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
-  // tote: open-topped bag, modelled once with vertex colours
-  const tb = new Batch();
-  tb.box(-0.26, 0, -0.27, -0.02, 0.03, 0.27, INK, { bottom: true });
-  tb.box(-0.28, 0, -0.27, -0.26, 0.36, 0.27, INK, { bottom: true }); tb.box(-0.02, 0, -0.27, 0, 0.3, 0.27, INK, { bottom: true });
-  tb.box(-0.28, 0, -0.29, 0, 0.36, -0.27, INK, { bottom: true }); tb.box(-0.28, 0, 0.27, 0, 0.36, 0.29, INK, { bottom: true });
-  const bat = new Batch(), m = new THREE.Matrix4();
-  bat.add(new THREE.CapsuleGeometry(0.075, 0.62, 4, 10), m.makeTranslation(0, 0.5, 0), 0x7fd13b);
-  bat.add(new THREE.CylinderGeometry(0.035, 0.035, 0.26, 8), m.makeTranslation(0, 0.04, 0), 0x1d1f24);
-  bat.add(new THREE.TorusGeometry(0.076, 0.012, 6, 14).rotateX(Math.PI / 2), m.makeTranslation(0, 0.55, 0), 0xffffff);
-  const bl = new Batch();
-  bl.box(-0.06, -0.05, -0.045, 0.34, 0.07, 0.045, 0xff6a13, { bottom: true });
-  bl.box(0.34, -0.02, -0.03, 0.5, 0.04, 0.03, 0xffffff, { bottom: true });
-  bl.box(-0.04, -0.2, -0.035, 0.05, -0.05, 0.035, 0x1d1f24, { bottom: true });
-  bl.box(0.1, -0.16, -0.04, 0.2, -0.05, 0.04, 0xf5c400, { bottom: true });
-  bl.box(-0.1, 0.07, -0.03, 0.1, 0.11, 0.03, 0x1d1f24, { bottom: true });
-  const hair: THREE.BufferGeometry[] = [];
-  { // 0 cap with brim
-    const b = new Batch();
-    b.add(new THREE.SphereGeometry(0.212, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), m.identity(), 0xffffff);
-    b.add(new THREE.CylinderGeometry(0.15, 0.15, 0.025, 14, 1, false, -Math.PI / 2 - 0.9 + Math.PI / 2, 1.8).scale(1.35, 1, 1), m.makeTranslation(0.12, 0.05, 0), 0xcccccc);
-    hair.push(b.geometry());
-  }
-  { const b = new Batch(); b.add(new THREE.SphereGeometry(0.22, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), new THREE.Matrix4().makeRotationZ(0.42), 0xffffff); hair.push(b.geometry()); }
-  { const b = new Batch(); b.add(new THREE.SphereGeometry(0.212, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), m.identity(), 0xffffff);
-    for (let i = 0; i < 5; i++) b.add(new THREE.ConeGeometry(0.06, 0.16, 6), new THREE.Matrix4().makeRotationZ(0.5 - i * 0.28).multiply(new THREE.Matrix4().makeTranslation(0, 0.25, 0)), 0xffffff);
-    hair.push(b.geometry()); }
-  { const b = new Batch(); b.add(new THREE.SphereGeometry(0.215, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.Matrix4().makeRotationZ(0.3), 0xffffff);
-    b.add(new THREE.SphereGeometry(0.1, 12, 8), m.makeTranslation(-0.06, 0.25, 0), 0xffffff); hair.push(b.geometry()); }
-  { const b = new Batch(); b.add(new THREE.SphereGeometry(0.214, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), new THREE.Matrix4().makeRotationZ(0.35), 0xffffff);
-    b.add(new THREE.CapsuleGeometry(0.055, 0.2, 3, 8), new THREE.Matrix4().makeTranslation(-0.24, -0.02, 0).multiply(new THREE.Matrix4().makeRotationZ(-0.5)), 0xffffff); hair.push(b.geometry()); }
+  const f = faceGeos();
+  // foam bat: grip at the origin, foam along +Y
+  const bat = new Mold();
+  bat.add(cap(0.082, 0.56, 14), 0x7fd13b, X(0, 0.53, 0));
+  bat.add(cyl(0.036, 0.036, 0.26, 10), 0x1d1f24, X(0, 0.05, 0));
+  bat.add(sph(0.045, 10, 8), 0x1d1f24, X(0, -0.08, 0, 0, 0, 0, 1, 0.6, 1));
+  bat.add(tor(0.083, 0.013, 6, 16), 0xffffff, X(0, 0.3, 0, Math.PI / 2, 0, 0));
+  bat.add(tor(0.083, 0.013, 6, 16), 0xffd23a, X(0, 0.76, 0, Math.PI / 2, 0, 0));
+  // toy blaster: muzzle along +X, grip down
+  const bl = new Mold();
+  bl.add(rbox(0.36, 0.115, 0.085, 0.035), 0xff6a13, X(0.13, 0.012, 0));
+  bl.add(cyl(0.032, 0.032, 0.18, 12), 0xf4f2ec, X(0.39, 0.02, 0, 0, 0, Math.PI / 2));
+  bl.add(cyl(0.04, 0.04, 0.035, 12), 0xff6a13, X(0.485, 0.02, 0, 0, 0, Math.PI / 2));
+  bl.add(rbox(0.075, 0.18, 0.062, 0.022), 0x1d1f24, X(-0.005, -0.115, 0, 0, 0, -0.18));
+  bl.add(cyl(0.062, 0.062, 0.075, 14), 0xffd23a, X(0.17, -0.07, 0, Math.PI / 2, 0, 0));
+  bl.add(rbox(0.2, 0.04, 0.05, 0.014), 0x2f7de0, X(0.06, 0.088, 0));
+  bl.add(rbox(0.09, 0.1, 0.07, 0.025), 0x2f7de0, X(-0.1, 0.02, 0));
+  bl.add(tor(0.035, 0.008, 5, 12, Math.PI), 0x1d1f24, X(0.07, -0.05, 0, 0, 0, Math.PI));
   return {
-    torso: new THREE.CapsuleGeometry(0.2, 0.26, 6, 14).scale(0.86, 1, 1.12).translate(0, 0.3, 0),
-    hips: new THREE.CapsuleGeometry(0.18, 0.08, 4, 12).scale(0.88, 1, 1.1),
-    head: new THREE.SphereGeometry(0.2, 20, 14),
-    upper: new THREE.CapsuleGeometry(0.068, 0.2, 4, 8).translate(0, -0.13, 0),
-    fore: new THREE.CapsuleGeometry(0.058, 0.18, 4, 8).translate(0, -0.12, 0),
-    hand: new THREE.SphereGeometry(0.075, 10, 8),
-    thigh: new THREE.CapsuleGeometry(0.09, 0.24, 4, 8).translate(0, -0.2, 0),
-    shin: new THREE.CapsuleGeometry(0.075, 0.24, 4, 8).translate(0, -0.19, 0),
-    shoe: new THREE.CapsuleGeometry(0.08, 0.14, 4, 8).rotateZ(Math.PI / 2).scale(1, 0.85, 1).translate(0.05, 0, 0),
-    eye: new THREE.SphereGeometry(0.027, 10, 8).scale(0.6, 1.3, 1),
-    brow: new THREE.BoxGeometry(0.016, 0.013, 0.062),
-    // the grin is a half torus wrapped onto the face, facing +X
-    smile: new THREE.TorusGeometry(0.046, 0.0085, 5, 12, Math.PI).rotateZ(Math.PI).rotateY(Math.PI / 2).translate(0, 0.02, 0),
-    mouthO: new THREE.SphereGeometry(0.03, 10, 8).scale(0.5, 1.15, 0.9),
-    tote: tb.geometry(), ring: new THREE.RingGeometry(0.4, 0.47, 32).rotateX(-Math.PI / 2), plate: new THREE.PlaneGeometry(0.3, 0.3),
-    bat: bat.geometry(), blaster: bl.geometry(), ball: new THREE.SphereGeometry(0.15, 14, 10), hair,
-    skin: SKIN.map(c => std(c, 0.62)), hairM: HAIR.map(c => std(c, 0.8)), ink: std(INK, 0.75), white: std(0xf4f2ec, 0.5),
+    eyes: f.eyes, brow: f.brow, smile: f.smile, mouthO: f.mouthO,
+    ring: new THREE.RingGeometry(0.4, 0.47, 32).rotateX(-Math.PI / 2), bowl: new THREE.SphereGeometry(0.365, 24, 16),
+    bat: bat.geometry(), blaster: bl.geometry(), ball: new THREE.SphereGeometry(0.15, 14, 10),
+    char: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 }),
+    gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22 }),
+    ink: std(INK, 0.75), mouth: std(0x4a1614, 0.6),
+    glass: new THREE.MeshStandardMaterial({ color: 0xcfe6ff, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, envMapIntensity: 2.2 }),
     gadget: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }), ballM: std(0xd5202c, 0.45),
   };
 }
+
+// The local player's headgear follows the outfit worn.
+const OUTFIT_HAT: Record<string, Hat> = { 'outfit-nightshift': 'lamp', 'outfit-mint': 'bobble', 'outfit-royal': 'crown', 'outfit-gold': 'crown' };
 
 class Rig {
   root = new THREE.Group();
@@ -89,71 +68,82 @@ class Rig {
   tote = new THREE.Group(); toteAnchor = new THREE.Group();
   ring: THREE.Mesh; tag: THREE.Sprite | null = null; bar: THREE.Group | null = null; barFill: THREE.Mesh | null = null;
   bat: THREE.Mesh; blaster: THREE.Mesh; ball: THREE.Mesh;
-  jersey: THREE.MeshStandardMaterial;
   cur = new Float32Array(NJ); tgt = new Float32Array(NJ);
   phase = 0; anim = ''; animT = 9; recoil = 0; hurtT = 9; grabT = 9; grabArm = 0; landT = 9; cheer = 0;
   vis = 1; lastState = ''; blink = 0; idleSeed: number;
-  eyeL!: THREE.Mesh; eyeR!: THREE.Mesh; browL!: THREE.Mesh; browR!: THREE.Mesh; mouth!: THREE.Mesh; mouthO!: THREE.Mesh;
+  eyes: THREE.Mesh; browL: THREE.Mesh; browR: THREE.Mesh; mouth: THREE.Mesh; mouthO: THREE.Mesh; number: THREE.Mesh;
+  prop: THREE.Mesh | null = null; tails: THREE.Mesh | null = null;
   face = 0; // -1 dazed .. 0 neutral .. 1 effort
-  mats: THREE.Material[] = [];
+  tagY = 2.2; browY = K.browY;
+  mats: { dispose(): void }[] = [];
 
-  constructor(id: number, sh: Shared, isMe: boolean) {
+  constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
     this.idleSeed = id * 1.731;
     const col = contestantColor(id);
-    const jersey = this.jersey = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 });
-    const dark = new THREE.MeshStandardMaterial({ color: col.clone().multiplyScalar(0.42), roughness: 0.7 });
-    this.mats.push(jersey, dark);
-    const skin = sh.skin[(id * 7 + 2) % sh.skin.length];
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
-      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
+    const g = buildKid(look, col);
+    this.mats.push(g.pelvis, g.thigh, g.shin, g.torso, g.upper, g.fore, g.head);
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0, shadow = true) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; parent.add(m); return m;
     };
     this.root.add(this.body);
     // hips and legs
-    add(sh.hips, dark, this.body, 0, 0.9, 0);
+    add(g.pelvis, sh.char, this.body, 0, K.pelvis, 0);
     for (const side of [-1, 1]) {
       const leg = side < 0 ? this.legL : this.legR, shin = side < 0 ? this.shinL : this.shinR;
-      leg.position.set(0, 0.86, side * 0.105); this.body.add(leg);
-      add(sh.thigh, dark, leg);
-      shin.position.set(0, -0.4, 0); leg.add(shin);
-      add(sh.shin, skin, shin);
-      add(sh.shoe, sh.white, shin, 0, -0.39, 0);
+      leg.position.set(0, K.hip, side * K.legZ); this.body.add(leg);
+      add(g.thigh, sh.char, leg);
+      shin.position.set(0, K.knee, 0); leg.add(shin);
+      add(g.shin, sh.char, shin);
     }
-    // torso
-    this.torso.position.set(0, 0.9, 0); this.body.add(this.torso);
-    add(sh.torso, jersey, this.torso);
-    this.head.position.set(0.01, 0.74, 0); this.torso.add(this.head);
-    add(sh.head, skin, this.head);
-    this.eyeL = add(sh.eye, sh.ink, this.head, 0.18, -0.018, -0.076); this.eyeR = add(sh.eye, sh.ink, this.head, 0.18, -0.018, 0.076);
-    this.eyeL.castShadow = this.eyeR.castShadow = false;
+    // torso with the backpack basket moulded in
+    this.torso.position.set(0, K.torso, 0); this.body.add(this.torso);
+    add(g.torso, sh.char, this.torso);
+    {
+      // race number: big on the backpack, small on the chest
+      const nb = new Batch(), c = CONTESTANTS[id % 16];
+      const bx = K.toteX - 0.288, y0 = K.toteY + 0.05, y1 = K.toteY + 0.27, h = 0.11;
+      nb.plane([bx, y0, -h], [bx, y0, h], [bx, y1, h], [bx, y1, -h]);
+      const cx = g.chestX, ch = 0.06;
+      nb.plane([cx + 0.008, 0.215, ch], [cx + 0.008, 0.215, -ch], [cx - 0.012, 0.335, -ch], [cx - 0.012, 0.335, ch]);
+      const tex = numberTex(id + 1, c.hue, c.sat, c.lit);
+      const nm = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+      const ng = nb.geometry();
+      this.number = add(ng, nm, this.torso, 0, 0, 0, false);
+      this.mats.push(tex, nm, ng);
+    }
+    this.head.position.set(0, K.headY, 0); this.torso.add(this.head);
+    add(g.head, sh.char, this.head);
+    const fo = g.eyeOut;
+    this.eyes = add(sh.eyes, sh.gloss, this.head, fo, K.eyeY, 0, false);
     // brows and mouth carry the expression: grin, gritted effort, shocked O
-    this.browL = add(sh.brow, sh.ink, this.head, 0.186, 0.034, -0.078); this.browR = add(sh.brow, sh.ink, this.head, 0.186, 0.034, 0.078);
-    this.mouth = add(sh.smile, sh.ink, this.head, 0.176, -0.098, 0); this.mouthO = add(sh.mouthO, sh.ink, this.head, 0.172, -0.1, 0);
-    for (const m of [this.browL, this.browR, this.mouth, this.mouthO]) m.castShadow = false;
+    const bxx = faceX(K.browY, K.eyeZ) + fo + 0.003, by = Math.atan2(K.eyeZ, bxx);
+    this.browL = add(sh.brow, sh.ink, this.head, bxx, K.browY, -K.eyeZ, false); this.browR = add(sh.brow, sh.ink, this.head, bxx, K.browY, K.eyeZ, false);
+    this.browL.rotation.y = by; this.browR.rotation.y = -by;
+    const mx = faceX(K.mouthY, 0) + fo - 0.008;
+    this.mouth = add(sh.smile, sh.mouth, this.head, mx, K.mouthY, 0, false); this.mouthO = add(sh.mouthO, sh.gloss, this.head, mx + 0.004, K.mouthY - 0.004, 0, false);
     this.mouthO.visible = false;
-    const style = isMe ? 0 : (id * 3 + 1) % sh.hair.length;
-    const hm = style === 0 ? jersey : sh.hairM[(id * 5 + 1) % sh.hairM.length];
-    add(sh.hair[style], hm, this.head, 0, 0.012, 0);
-    if (style !== 0) { const band = add(new THREE.TorusGeometry(0.203, 0.022, 6, 20).rotateX(Math.PI / 2), jersey, this.head, 0, 0.07, 0); band.castShadow = false; }
+    if (g.prop) {
+      const hold = new THREE.Group(); hold.position.copy(g.propAt); hold.rotation.z = g.propTilt; this.head.add(hold);
+      this.prop = add(g.prop, sh.char, hold); this.mats.push(g.prop);
+    }
+    if (g.tails) { this.tails = add(g.tails, sh.char, this.head, -(K.HA + 0.035), 0, 0.03); this.tails.rotation.z = 1.2; this.mats.push(g.tails); }
+    if (g.bowl) { const b = add(sh.bowl, sh.glass, this.head, 0, 0.02, 0, false); b.renderOrder = 2; }
     for (const side of [-1, 1]) {
       const arm = side < 0 ? this.armL : this.armR, fore = side < 0 ? this.foreL : this.foreR;
-      arm.position.set(0, 0.5, side * 0.255); this.torso.add(arm);
-      add(sh.upper, jersey, arm);
-      fore.position.set(0, -0.27, 0); arm.add(fore);
-      add(sh.fore, skin, fore);
-      add(sh.hand, skin, fore, 0, -0.27, 0);
+      arm.position.set(0, K.shoulderY, side * K.shoulderZ); this.torso.add(arm);
+      add(g.upper, sh.char, arm);
+      fore.position.set(0, K.elbow, 0); arm.add(fore);
+      add(g.fore, sh.char, fore);
     }
     // gadgets ride in the right hand
-    this.bat = add(sh.bat, sh.gadget, this.foreR, 0.02, -0.27, 0); this.bat.rotation.z = -Math.PI / 2 - 0.2;
-    this.blaster = add(sh.blaster, sh.gadget, this.foreR, 0.02, -0.3, 0); this.blaster.rotation.z = -Math.PI / 2;
-    this.ball = add(sh.ball, sh.ballM, this.foreR, 0.05, -0.36, 0);
+    this.bat = add(sh.bat, sh.gadget, this.foreR, 0.02, K.hand, 0); this.bat.rotation.z = -Math.PI / 2 - 0.2;
+    this.blaster = add(sh.blaster, sh.gadget, this.foreR, 0.03, K.hand - 0.03, 0); this.blaster.rotation.z = -Math.PI / 2;
+    this.ball = add(sh.ball, sh.ballM, this.foreR, 0.05, K.hand - 0.11, 0);
     this.bat.visible = this.blaster.visible = this.ball.visible = false;
-    // tote on the back
-    this.tote.position.set(-0.17, 0.08, 0); this.torso.add(this.tote);
-    add(sh.tote, sh.ink, this.tote);
-    const rim = add(new THREE.BoxGeometry(0.31, 0.035, 0.6), jersey, this.tote, -0.14, 0.36, 0); rim.castShadow = false;
-    const plate = add(sh.plate, new THREE.MeshStandardMaterial({ map: numberTex(id + 1, CONTESTANTS[id % 16].hue, CONTESTANTS[id % 16].sat, CONTESTANTS[id % 16].lit), roughness: 0.6 }), this.tote, -0.285, 0.17, 0);
-    plate.rotation.y = -Math.PI / 2; plate.castShadow = false;
+    // the haul stacks inside the backpack
+    this.tote.position.set(K.toteX, K.toteY, 0); this.torso.add(this.tote);
     this.toteAnchor.position.set(-0.02, 0.03, 0); this.tote.add(this.toteAnchor);
+    this.tagY = Math.max(2.2, K.torso + K.headY + g.hatTop + 0.3);
     // ground ring
     const ringM = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: isMe ? 0.95 : 0.7, depthWrite: false, toneMapped: false });
     this.mats.push(ringM);
@@ -163,10 +153,10 @@ class Rig {
     if (!isMe) {
       const tm = new THREE.SpriteMaterial({ map: nameTagTex(CONTESTANTS[id % 16].name, contestantCss(id)), transparent: true, depthWrite: false });
       this.mats.push(tm);
-      this.tag = new THREE.Sprite(tm); this.tag.scale.set(1.28, 0.32, 1); this.tag.position.y = 2.2; this.tag.renderOrder = 6;
+      this.tag = new THREE.Sprite(tm); this.tag.scale.set(1.28, 0.32, 1); this.tag.position.y = this.tagY; this.tag.renderOrder = 6;
       this.root.add(this.tag);
       // composure bar under the tag, shown once they have taken a hit
-      this.bar = new THREE.Group(); this.bar.position.y = 2.0;
+      this.bar = new THREE.Group(); this.bar.position.y = this.tagY - 0.2;
       const bg = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.07), new THREE.MeshBasicMaterial({ color: 0x0c0d10, depthWrite: false }));
       const fill = this.barFill = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.04).translate(0.33, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, toneMapped: false }));
       fill.position.set(-0.33, 0, 0.001); bg.renderOrder = 6; fill.renderOrder = 7;
@@ -238,46 +228,77 @@ export class ActorsGfx {
 
   constructor(w: World, me: number, settings: Settings, profile: Profile) {
     this.me = me; this.settings = settings;
-    for (const s of w.shoppers) { const r = new Rig(s.id, this.sh, s.id === me); this.rigs.push(r); this.group.add(r.root); }
+    for (const s of w.shoppers) {
+      let look = CAST[s.id % CAST.length];
+      if (s.id === me) look = { ...CAST[0], hat: OUTFIT_HAT[profile.outfit] ?? 'cap' };
+      const r = new Rig(s.id, this.sh, s.id === me, look); this.rigs.push(r); this.group.add(r.root);
+    }
 
     // ----- carts: two instanced meshes (chrome wire, plastic) + per-cart owner trim and flag -----
     const chrome = new Batch(), plastic = new Batch(), trim = new Batch(), flag = new Batch();
-    const wire = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => chrome.box(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1), Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1), 0xffffff, { bottom: true, shade: 1 });
-    const t = 0.012, X0 = -0.44, X1 = 0.48, Y0 = 0.42, Y1 = 0.94, ZR = 0.28, ZF = 0.235;
-    const zAt = (x: number) => ZR + (ZF - ZR) * ((x - X0) / (X1 - X0));
-    for (const y of [Y0, Y0 + 0.17, Y0 + 0.34, Y1]) {
-      const tt = y === Y1 ? 0.02 : t;
-      for (const side of [-1, 1]) { const n = 6; for (let i = 0; i < n; i++) { const xa = X0 + (X1 - X0) * i / n, xb = X0 + (X1 - X0) * (i + 1) / n; const z = side * (zAt(xa) + zAt(xb)) / 2; wire(xa, y - tt / 2, z - tt / 2, xb, y + tt / 2, z + tt / 2); } }
-      wire(X0 - tt / 2, y - tt / 2, -ZR, X0 + tt / 2, y + tt / 2, ZR); wire(X1 - tt / 2, y - tt / 2, -ZF, X1 + tt / 2, y + tt / 2, ZF);
-    }
-    for (let x = X0; x <= X1 + 0.001; x += (X1 - X0) / 11) for (const side of [-1, 1]) wire(x - t / 2, Y0, side * zAt(x) - t / 2, x + t / 2, Y1, side * zAt(x) + t / 2);
-    for (let i = 0; i <= 6; i++) { const zr = -ZR + (2 * ZR * i) / 6, zf = -ZF + (2 * ZF * i) / 6; wire(X0 - t / 2, Y0, zr - t / 2, X0 + t / 2, Y1, zr + t / 2); wire(X1 - t / 2, Y0, zf - t / 2, X1 + t / 2, Y1, zf + t / 2); }
-    for (let i = 0; i <= 5; i++) { const z = -0.22 + 0.44 * i / 5; wire(X0, Y0 - t / 2, z - t / 2, X1, Y0 + t / 2, z + t / 2); }
-    for (let i = 0; i <= 9; i++) { const x = X0 + (X1 - X0) * i / 9; wire(x - t / 2, Y0 - t / 2, -zAt(x), x + t / 2, Y0 + t / 2, zAt(x)); }
-    // frame
-    for (const side of [-1, 1]) {
-      wire(-0.5, 0.15, side * 0.27 - 0.016, 0.46, 0.185, side * 0.27 + 0.016);
-      wire(-0.5, 0.15, side * 0.27 - 0.016, -0.468, 1.04, side * 0.27 + 0.016);
-      wire(0.2, 0.17, side * 0.25 - 0.012, 0.224, Y0, side * 0.25 + 0.012);
-      wire(-0.62, 1.0, side * 0.27 - 0.016, -0.468, 1.032, side * 0.27 + 0.016);
-    }
-    wire(-0.5, 0.15, -0.27, -0.468, 0.185, 0.27); wire(0.43, 0.15, -0.27, 0.46, 0.185, 0.27);
-    // plastic: wheels, lower tray, child-seat flap
     const m = new THREE.Matrix4();
-    for (const [x, z] of [[-0.42, -0.25], [-0.42, 0.25], [0.4, -0.22], [0.4, 0.22]]) {
-      plastic.add(new THREE.CylinderGeometry(0.07, 0.07, 0.045, 14).rotateX(Math.PI / 2), m.makeTranslation(x, 0.07, z), 0x17181b);
-      plastic.add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 8).rotateX(Math.PI / 2), m.makeTranslation(x, 0.07, z), 0x9aa0a8);
-      plastic.box(x - 0.012, 0.07, z - 0.03, x + 0.012, 0.16, z + 0.03, 0x70757d, { bottom: true });
+    const UPV = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), mid = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), tq = new THREE.Quaternion();
+    const tube = (b: Batch, ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, col: THREE.ColorRepresentation = 0xffffff, seg = 5) => {
+      dir.set(bx - ax, by - ay, bz - az); const len = dir.length(); if (len < 1e-5) return;
+      const g = new THREE.CylinderGeometry(r, r, len, seg, 1, true);
+      tq.setFromUnitVectors(UPV, dir.multiplyScalar(1 / len)); mid.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+      b.add(g, m.compose(mid, tq, one), col); g.dispose();
+    };
+    const part = (b: Batch, g: THREE.BufferGeometry, mm: THREE.Matrix4, col: THREE.ColorRepresentation) => { b.add(g, mm, col); g.dispose(); };
+    const X0 = -0.44, X1 = 0.5, Y0 = 0.42, Y1 = 0.94, ZR = 0.28, ZF = 0.225;
+    const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+    // a point on the basket: u rear→front, v bottom→top, side -1/+1 (the basket tapers forwards and flares upwards)
+    const P = (u: number, v: number, side: number): [number, number, number] => [lerp(lerp(-0.42, -0.455, v), lerp(0.4, X1, v), u), lerp(Y0, Y1, v), side * lerp(ZR, ZF, u) * lerp(0.93, 1, v)];
+    const wire = (a: [number, number, number], b: [number, number, number], r = 0.0045, seg = 5) => tube(chrome, a[0], a[1], a[2], b[0], b[1], b[2], r, 0xffffff, seg);
+    const VS = [0, 0.2, 0.4, 0.6, 0.8];
+    for (const side of [-1, 1]) {
+      for (const v of VS) wire(P(0, v, side), P(1, v, side));
+      for (let i = 0; i <= 14; i++) wire(P(i / 14, 0, side), P(i / 14, 1, side));
+      wire(P(0, 1, side), P(1, 1, side), 0.013, 8);
     }
-    plastic.box(-0.44, 0.2, -0.24, 0.42, 0.215, 0.24, 0x2a2c31, { bottom: true });
-    plastic.box(X0 + 0.01, Y1 - 0.2, -0.2, X0 + 0.03, Y1 - 0.02, 0.2, 0xd5202c, { bottom: true });
-    plastic.box(X1 - 0.01, Y0 + 0.02, -ZF, X1 + 0.02, Y0 + 0.16, ZF, 0x2a2c31, { bottom: true });
-    // owner trim: handle grip, rear plate, corner bumpers
-    trim.add(new THREE.CylinderGeometry(0.028, 0.028, 0.5, 10).rotateX(Math.PI / 2), m.makeTranslation(-0.62, 1.016, 0), 0xffffff);
-    trim.box(X0 - 0.02, Y0 + 0.2, -0.17, X0 - 0.005, Y0 + 0.36, 0.17, 0xffffff, { bottom: true });
-    for (const side of [-1, 1]) { trim.box(X1 - 0.02, Y1 - 0.04, side * ZF - 0.03, X1 + 0.04, Y1 + 0.02, side * ZF + 0.03, 0xffffff, { bottom: true }); trim.box(X0 - 0.04, Y1 - 0.04, side * ZR - 0.03, X0 + 0.02, Y1 + 0.02, side * ZR + 0.03, 0xffffff, { bottom: true }); }
+    for (const u of [0, 1]) {
+      for (const v of VS) wire(P(u, v, -1), P(u, v, 1));
+      for (let i = 1; i < 8; i++) { const a = P(u, 0, -1), a2 = P(u, 0, 1), b = P(u, 1, -1), b2 = P(u, 1, 1), k = i / 8; wire([a[0], a[1], lerp(a[2], a2[2], k)], [b[0], b[1], lerp(b[2], b2[2], k)]); }
+      wire(P(u, 1, -1), P(u, 1, 1), 0.013, 8);
+    }
+    for (let i = 1; i < 7; i++) { const k = i / 7, a = P(0, 0, -1), a2 = P(0, 0, 1), b = P(1, 0, -1), b2 = P(1, 0, 1); wire([a[0], a[1], lerp(a[2], a2[2], k)], [b[0], b[1], lerp(b[2], b2[2], k)]); }
+    for (let i = 0; i <= 12; i++) wire(P(i / 12, 0, -1), P(i / 12, 0, 1));
+    // frame: base rails, uprights sweeping back to the handle, tray under the basket
+    const fr = 0.016;
+    for (const side of [-1, 1]) {
+      tube(chrome, -0.46, 0.17, side * 0.27, 0.44, 0.17, side * 0.2, fr, 0xffffff, 8);
+      tube(chrome, -0.46, 0.17, side * 0.27, -0.475, 0.98, side * 0.27, fr, 0xffffff, 8);
+      tube(chrome, -0.475, 0.98, side * 0.27, -0.62, 1.016, side * 0.27, fr, 0xffffff, 8);
+      tube(chrome, 0.16, 0.17, side * 0.222, 0.2, Y0, side * 0.225, 0.012, 0xffffff, 6);
+      tube(chrome, -0.44, 0.17, side * 0.268, -0.4, Y0, side * 0.262, 0.012, 0xffffff, 6);
+      part(chrome, new THREE.SphereGeometry(fr * 1.05, 8, 6), m.makeTranslation(-0.475, 0.98, side * 0.27), 0xffffff);
+    }
+    tube(chrome, -0.46, 0.17, -0.27, -0.46, 0.17, 0.27, fr, 0xffffff, 8); tube(chrome, 0.44, 0.17, -0.2, 0.44, 0.17, 0.2, fr, 0xffffff, 8);
+    for (let i = 1; i < 6; i++) { const x = lerp(-0.46, 0.44, i / 6), z = lerp(0.27, 0.2, i / 6); tube(chrome, x, 0.19, -z, x, 0.19, z, 0.005); }
+    for (const k of [-0.5, 0, 0.5]) tube(chrome, -0.46, 0.19, 0.27 * k, 0.44, 0.19, 0.2 * k, 0.005);
+    // plastic: casters, bumpers, handle end caps
+    for (const [x, z] of [[-0.44, -0.27], [-0.44, 0.27], [0.42, -0.2], [0.42, 0.2]]) {
+      part(plastic, new THREE.CylinderGeometry(0.066, 0.066, 0.036, 16).rotateX(Math.PI / 2), m.makeTranslation(x - 0.03, 0.066, z), 0x24262b);
+      part(plastic, new THREE.TorusGeometry(0.058, 0.012, 6, 16), m.makeTranslation(x - 0.03, 0.066, z), 0x17181b);
+      part(plastic, new THREE.CylinderGeometry(0.03, 0.03, 0.044, 10).rotateX(Math.PI / 2), m.makeTranslation(x - 0.03, 0.066, z), 0xb9bec6);
+      for (const s2 of [-1, 1]) plastic.box(x - 0.045, 0.06, z + s2 * 0.022 - 0.004, x - 0.008, 0.15, z + s2 * 0.022 + 0.004, 0x8d939c, { bottom: true });
+      part(plastic, new THREE.CylinderGeometry(0.022, 0.026, 0.04, 10), m.makeTranslation(x, 0.152, z), 0x70757d);
+    }
+    for (const side of [-1, 1]) {
+      part(plastic, new THREE.SphereGeometry(0.036, 10, 8), m.makeTranslation(-0.62, 1.016, side * 0.285), 0x24262b);
+      part(plastic, new THREE.SphereGeometry(0.03, 10, 8).scale(1.2, 1, 1), m.makeTranslation(X1 + 0.004, Y1, side * ZF), 0x24262b);
+    }
+    plastic.box(0.455, 0.15, -0.21, 0.475, 0.19, 0.21, 0x24262b, { bottom: true });
+    // owner trim: chunky handle bar, child-seat flap, front name strip
+    part(trim, new THREE.CapsuleGeometry(0.031, 0.5, 5, 12).rotateX(Math.PI / 2), m.makeTranslation(-0.62, 1.016, 0), 0xffffff);
+    for (const z of [-0.14, 0.14]) part(trim, new THREE.TorusGeometry(0.033, 0.008, 5, 12).rotateY(Math.PI / 2), m.makeTranslation(-0.62, 1.016, z), 0xdddddd);
+    { const g = new RoundedBoxGeometry(0.022, 0.25, 0.42, 2, 0.01); part(trim, g, new THREE.Matrix4().makeTranslation(-0.447, 0.79, 0).multiply(new THREE.Matrix4().makeRotationZ(0.067)), 0xffffff); }
+    { const g = new RoundedBoxGeometry(0.03, 0.075, 2 * ZF + 0.03, 2, 0.012); part(trim, g, m.makeTranslation(X1 + 0.006, Y1 - 0.02, 0), 0xffffff); }
+    for (const side of [-1, 1]) part(trim, new THREE.SphereGeometry(0.03, 10, 8), m.makeTranslation(-0.455, Y1, side * ZR), 0xffffff);
     // flag: pole + pennant
-    flag.box(X0 - 0.012, Y1, ZR - 0.012, X0 + 0.012, 2.02, ZR + 0.012, 0xdddddd, { bottom: true });
+    tube(flag, X0, Y1, ZR, X0, 2.03, ZR, 0.009, 0xdddddd, 6);
+    part(flag, new THREE.SphereGeometry(0.022, 8, 6), m.makeTranslation(X0, 2.04, ZR), 0xdddddd);
+    flag.uv.fill(0.02); // the pole samples the flag's plain corner
     flag.plane([X0 - 0.42, 1.72, ZR], [X0, 1.72, ZR], [X0, 2.0, ZR], [X0 - 0.42, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
     flag.plane([X0, 1.72, ZR], [X0 - 0.42, 1.72, ZR], [X0 - 0.42, 2.0, ZR], [X0, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
 
@@ -293,23 +314,37 @@ export class ActorsGfx {
 
     // ----- ride-on cars -----
     const rideCol = [0xd5202c, 0x1f6fe0, 0xf5c400, 0x2eaa55];
+    const rideMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.36, metalness: 0.04 });
+    this.disposables.push(rideMat);
     w.rides.forEach((r, i) => {
-      const b = new Batch();
-      b.box(-0.62, 0.16, -0.36, 0.66, 0.42, 0.36, rideCol[i % 4], { bottom: true });
-      b.box(0.2, 0.42, -0.33, 0.62, 0.56, 0.33, rideCol[i % 4]);
-      b.box(-0.62, 0.42, -0.36, -0.5, 0.74, 0.36, rideCol[i % 4]);
-      b.box(-0.5, 0.42, -0.3, 0.18, 0.46, 0.3, 0x1d1f24);
-      b.box(0.64, 0.22, -0.3, 0.7, 0.34, 0.3, 0xe9e6de);
-      b.box(-0.7, 0.24, -0.34, -0.62, 0.34, 0.34, 0x1d1f24);
-      for (const [x, z] of [[-0.4, -0.4], [-0.4, 0.4], [0.42, -0.4], [0.42, 0.4]]) {
-        b.add(new THREE.CylinderGeometry(0.18, 0.18, 0.14, 16).rotateX(Math.PI / 2), m.makeTranslation(x, 0.18, z), 0x17181b);
-        b.add(new THREE.CylinderGeometry(0.08, 0.08, 0.15, 10).rotateX(Math.PI / 2), m.makeTranslation(x, 0.18, z), 0xf5c400);
+      // a chunky moulded-plastic buggy: rounded tub, bonnet, fat tyres, toy steering wheel
+      const c = rideCol[i % 4], dk = 0x1d1f24, lt = 0xe9e6de, hub = c === 0xf5c400 ? lt : 0xf5c400;
+      const b = new Mold();
+      b.add(rbox(1.36, 0.27, 0.7, 0.11), c, X(0, 0.29, 0));
+      b.add(rbox(0.5, 0.22, 0.64, 0.1), c, X(0.43, 0.45, 0));
+      b.add(rbox(0.34, 0.014, 0.15, 0.006), lt, X(0.45, 0.561, 0));
+      b.add(rbox(0.22, 0.2, 0.64, 0.085), c, X(-0.57, 0.42, 0));
+      b.add(rbox(0.6, 0.03, 0.5, 0.012), dk, X(-0.15, 0.415, 0));
+      b.add(rbox(0.11, 0.028, 0.76, 0.012), dk, X(-0.67, 0.585, 0));
+      b.add(rbox(0.03, 0.14, 0.03, 0.01), dk, X(0.69, 0.4, 0, 0, 0, 0, 1, 1, 8));
+      b.add(cap(0.05, 0.58, 10), lt, X(0.69, 0.23, 0, Math.PI / 2));
+      b.add(cap(0.05, 0.58, 10), dk, X(-0.69, 0.23, 0, Math.PI / 2));
+      for (const side of [-1, 1]) {
+        b.add(rbox(0.76, 0.17, 0.1, 0.048), c, X(-0.15, 0.44, side * 0.305));
+        b.add(rbox(0.03, 0.1, 0.03, 0.01), dk, X(-0.66, 0.53, side * 0.26));
+        b.add(sph(0.07, 12, 10), 0xfff6c8, X(0.665, 0.42, side * 0.22, 0, 0, 0, 0.55, 1, 1));
+        b.add(sph(0.045, 10, 8), 0xff3b30, X(-0.675, 0.42, side * 0.24, 0, 0, 0, 0.5, 1, 1));
+        for (const x of [-0.42, 0.44]) {
+          b.add(tor(0.122, 0.078, 10, 20), 0x17181b, X(x, 0.2, side * 0.385));
+          b.add(cyl(0.09, 0.09, 0.172, 14), hub, X(x, 0.2, side * 0.385, Math.PI / 2));
+          b.add(sph(0.04, 8, 6), dk, X(x, 0.2, side * 0.47, 0, 0, 0, 1, 1, 0.5));
+        }
       }
-      b.add(new THREE.TorusGeometry(0.13, 0.025, 6, 14).rotateY(Math.PI / 2), new THREE.Matrix4().makeTranslation(0.16, 0.74, 0).multiply(new THREE.Matrix4().makeRotationZ(-0.5)), 0x1d1f24);
-      b.box(0.17, 0.5, -0.02, 0.21, 0.74, 0.02, 0x1d1f24);
-      for (const side of [-1, 1]) b.add(new THREE.SphereGeometry(0.06, 10, 8), m.makeTranslation(0.68, 0.36, side * 0.24), 0xfff6c8);
-      const mesh = b.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.05 }));
-      mesh.matrixAutoUpdate = true;
+      b.add(tor(0.125, 0.024, 8, 20), dk, X(0.275, 0.745, 0, 0, 0, -0.5).multiply(X(0, 0, 0, 0, Math.PI / 2, 0)));
+      b.add(rbox(0.03, 0.04, 0.24, 0.012), dk, X(0.275, 0.745, 0, 0, 0, -0.5));
+      b.add(cyl(0.022, 0.026, 0.27, 8), dk, X(0.34, 0.63, 0, 0, 0, 0.535));
+      const geo = b.geometry(); this.disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, rideMat); mesh.castShadow = true; mesh.receiveShadow = true;
       const g = new THREE.Group(); g.add(mesh);
       this.rides.push(g); this.group.add(g);
       void r;
@@ -361,20 +396,26 @@ export class ActorsGfx {
     const A = 0.82 * Math.min(1.15, moving);
     t[LLS] = A * sn; t[LRS] = -A * sn;
     t[KL] = 1.45 * Math.min(1, moving) * Math.max(0, cs * 0.9 + 0.1) + 0.06; t[KR] = 1.45 * Math.min(1, moving) * Math.max(0, -cs * 0.9 + 0.1) + 0.06;
-    t[BY] = -Math.cos(ph * 2) * 0.035 * Math.min(1, moving);
-    t[LEAN] = 0.05 + 0.2 * Math.min(1.3, moving);
-    t[TW] = 0.16 * sn * Math.min(1, moving);
-    t[ALS] = -0.75 * A * sn; t[ARS] = 0.75 * A * sn;
-    t[EL] = 0.25 + 1.0 * Math.min(1, moving); t[ER] = t[EL];
-    t[ALA] = 0.1; t[ARA] = 0.1;
-    // idle breathing and glances
-    const idle = 1 - Math.min(1, moving);
-    t[TP] += Math.sin(time * 1.7 + r.idleSeed) * 0.02 * idle;
-    t[ALA] += 0.06 * idle; t[ARA] += 0.06 * idle;
-    // head follows the aim
+    const mv = Math.min(1, moving);
+    t[BY] = -Math.cos(ph * 2) * 0.05 * mv;
+    t[SQ] = Math.cos(ph * 2) * 0.03 * mv; // squash on each footfall
+    t[LEAN] = 0.04 + 0.2 * Math.min(1.3, moving);
+    t[ROLL] = 0.07 * sn * mv; // waddle
+    t[TW] = 0.2 * sn * mv;
+    t[ALS] = -0.95 * A * sn; t[ARS] = 0.95 * A * sn;
+    t[EL] = 0.3 + 1.0 * mv; t[ER] = t[EL];
+    t[ALA] = 0.14; t[ARA] = 0.14;
+    // idle: breathing, a little sway, weight shifting from foot to foot
+    const idle = 1 - mv;
+    const br = Math.sin(time * 1.7 + r.idleSeed);
+    t[TP] += br * 0.025 * idle;
+    t[SQ] += br * 0.012 * idle;
+    t[ROLL] += Math.sin(time * 0.9 + r.idleSeed * 2) * 0.03 * idle;
+    t[ALA] += (0.1 + br * 0.03) * idle; t[ARA] += (0.1 + br * 0.03) * idle;
+    // head follows the aim and bobs against the stride
     const rel = wrapAngle(s.aimYaw - s.yaw);
     t[HY] = -clamp(rel, -1.1, 1.1) * 0.8;
-    t[HP] = -0.05;
+    t[HP] = -0.04 + Math.cos(ph * 2) * 0.06 * mv + Math.sin(time * 0.6 + r.idleSeed) * 0.04 * idle;
 
     if (armedKind === 'blaster') {
       const up = s.aiming || s.fireCd > 0 || s.cmd.attack ? 1 : 0.35;
@@ -386,16 +427,26 @@ export class ActorsGfx {
 
     if (s.state === 'cart') {
       // both hands on the handle, weight into the push
-      t[ALS] = t[ARS] = 0.62; t[EL] = t[ER] = 0.82; t[ALA] = t[ARA] = -0.02;
-      t[LEAN] = 0.16 + 0.26 * clamp(speed / 9, 0, 1.2); t[TW] *= 0.3;
+      t[LEAN] = 0.1 + 0.2 * clamp(speed / 9, 0, 1.2); t[TW] *= 0.25; t[SQ] *= 0.5;
       const c = w.carts[s.cartId];
-      if (c) t[ROLL] = clamp(c.yawRate * speed * 0.02, -0.25, 0.25);
+      t[ROLL] = c ? clamp(c.yawRate * speed * 0.02, -0.25, 0.25) : 0;
+      // reach for the bar: two-bone solve from the shoulder to the handle (kids are short, so it is a stretch up)
+      {
+        const ln = t[LEAN], sy = K.torso + K.shoulderY;
+        const sx = Math.sin(ln) * sy + t[BX], shy = Math.cos(ln) * sy + t[BY];
+        const dx = 0.375 - sx, dy = 1.03 - shy;
+        const a = -K.elbow, b = -K.hand - 0.02, D = Math.min(a + b - 0.004, Math.hypot(dx, dy));
+        const phi = Math.atan2(dx, -dy);
+        const A2 = Math.acos(clamp((a * a + D * D - b * b) / (2 * a * D), -1, 1));
+        const el = Math.PI - Math.acos(clamp((a * a + b * b - D * D) / (2 * a * b), -1, 1));
+        t[ALS] = t[ARS] = phi - A2 - ln; t[EL] = t[ER] = el; t[ALA] = t[ARA] = 0;
+      }
     } else if (s.state === 'ride') {
-      t[BY] = -0.42; t[BX] = -0.12; t[LLS] = t[LRS] = 1.35; t[KL] = t[KR] = 1.2; t[ALS] = t[ARS] = 1.0; t[EL] = t[ER] = 0.5; t[LEAN] = -0.05; t[TW] = 0;
+      t[BY] = -0.25; t[BX] = -0.14; t[LLS] = t[LRS] = 1.4; t[KL] = t[KR] = 1.0; t[ALS] = t[ARS] = 1.15; t[EL] = t[ER] = 0.35; t[ALA] = t[ARA] = -0.24; t[LEAN] = -0.05; t[TW] = 0; t[ROLL] = 0; t[SQ] = 0;
     }
 
     if (s.brace) {
-      t[BY] = -0.2; t[LLS] = 0.75; t[LRS] = 0.5; t[KL] = 1.35; t[KR] = 1.25; t[LEAN] = 0.34;
+      t[BY] = -0.16; t[LLS] = 0.75; t[LRS] = 0.5; t[KL] = 1.35; t[KR] = 1.25; t[LEAN] = 0.34;
       t[ALS] = t[ARS] = 1.35; t[ALA] = t[ARA] = -0.55; t[EL] = t[ER] = 1.75; t[HP] = 0.15;
     }
 
@@ -428,7 +479,7 @@ export class ActorsGfx {
         t[LEAN] = Math.max(t[LEAN], 0.18); t[TW] = r.grabArm ? 0.3 : -0.3; rate = 30;
       } else if (k === 'build' || k === 'dismantle') {
         const h = Math.sin(time * 15);
-        t[BY] = -0.24; t[LLS] = 0.9; t[KL] = 1.6; t[LRS] = -0.2; t[KR] = 1.3; t[LEAN] = 0.42;
+        t[BY] = -0.19; t[LLS] = 0.9; t[KL] = 1.6; t[LRS] = -0.2; t[KR] = 1.3; t[LEAN] = 0.42;
         t[ARS] = 1.25 + 0.5 * h; t[ER] = 0.6 - 0.3 * h; t[ALS] = 1.0; t[EL] = 0.7; rate = 32;
       } else {
         const h = Math.sin(time * 19);
@@ -440,9 +491,9 @@ export class ActorsGfx {
       rate = 34;
     }
 
-    if (s.dodgeT > 0) { t[LEAN] = 0.95; t[BY] = -0.28; t[LLS] = 1.1; t[LRS] = 0.9; t[KL] = t[KR] = 1.7; t[ALS] = t[ARS] = -0.9; t[SQ] = -0.12; rate = 55; }
+    if (s.dodgeT > 0) { t[LEAN] = 0.95; t[BY] = -0.22; t[LLS] = 1.1; t[LRS] = 0.9; t[KL] = t[KR] = 1.7; t[ALS] = t[ARS] = -0.9; t[SQ] = -0.12; rate = 55; }
     if (s.vaultT > 0) { t[LEAN] = 0.55; t[LLS] = 1.3; t[LRS] = 1.0; t[KL] = t[KR] = 1.7; t[ALS] = t[ARS] = 1.05; t[EL] = t[ER] = 0.3; rate = 34; }
-    else if (s.state === 'foot' && s.vz < -1.5) { t[ALS] = t[ARS] = 2.4; t[ALA] = t[ARA] = 0.5; t[KL] = t[KR] = 0.5; }
+    else if (s.state === 'foot' && s.vz < -1.5) { t[ALS] = t[ARS] = 2.4; t[ALA] = t[ARA] = 0.95; t[KL] = t[KR] = 0.5; }
     if (s.stun > 0 && s.state !== 'ko') {
       t[ROLL] += Math.sin(time * 11) * 0.16; t[TP] += 0.2; t[HP] = 0.35; t[HY] = Math.sin(time * 7) * 0.5;
       t[ALA] = t[ARA] = 0.5; t[ALS] = Math.sin(time * 9) * 0.3; t[ARS] = -Math.sin(time * 9) * 0.3;
@@ -452,9 +503,11 @@ export class ActorsGfx {
 
     if (s.state === 'ko' || s.state === 'out') {
       t.fill(0);
-      t[LEAN] = -Math.PI / 2 + 0.06; t[BY] = 0.16; t[BX] = -0.2;
-      t[ALA] = t[ARA] = 1.2; t[ALS] = 0.2; t[ARS] = -0.2; t[EL] = t[ER] = 0.4;
-      t[LLS] = 0.5 + Math.sin(time * 6) * 0.15; t[LRS] = 0.3 - Math.sin(time * 6) * 0.15; t[KL] = 0.7; t[KR] = 0.5; t[HP] = -0.3;
+      // flat on the backpack like an upturned beetle, legs pedalling
+      t[LEAN] = -Math.PI / 2 + 0.3; t[BY] = 0.17; t[BX] = -0.2;
+      t[ALA] = t[ARA] = 1.25; t[ALS] = 0.2 + Math.sin(time * 5) * 0.2; t[ARS] = -0.2 - Math.sin(time * 5) * 0.2; t[EL] = t[ER] = 0.4;
+      t[LLS] = 0.8 + Math.sin(time * 6) * 0.35; t[LRS] = 0.8 - Math.sin(time * 6) * 0.35; t[KL] = 0.9 + Math.cos(time * 6) * 0.4; t[KR] = 0.9 - Math.cos(time * 6) * 0.4; t[HP] = -0.25;
+      t[HY] = Math.sin(time * 2.2) * 0.3;
       rate = 12;
     } else if (ended && s.state !== 'ride') {
       const win = w.ms.winners.includes(s.id);
@@ -491,7 +544,7 @@ export class ActorsGfx {
       const camD = Math.hypot(cam.position.x - p.x, cam.position.z - p.y);
       r.body.visible = camD < 48 || s.id === watch;
       const faceOn = camD < 15;
-      r.eyeL.visible = r.eyeR.visible = r.browL.visible = r.browR.visible = faceOn;
+      r.eyes.visible = r.browL.visible = r.browR.visible = faceOn; r.number.visible = camD < 34;
       r.root.position.set(p.x, p.z, p.y);
       r.root.rotation.y = -p.yaw;
       r.root.scale.setScalar(scale);
@@ -504,7 +557,7 @@ export class ActorsGfx {
         const effort = !!s.act || s.speed > 6.2;
         r.blink -= dt; if (r.blink < -0.11) r.blink = 1.6 + ((s.id * 37 + Math.floor(time * 3)) % 23) * 0.13;
         const lid = dazed ? 0.16 : flinch ? 0.3 : r.blink < 0 ? 0.12 : 1;
-        r.eyeL.scale.set(1, lid, dazed || flinch ? 1.5 : 1); r.eyeR.scale.copy(r.eyeL.scale);
+        r.eyes.scale.set(1, lid, 1);
         const shock = flinch || dazed;
         r.mouthO.visible = shock && faceOn; r.mouth.visible = !shock && faceOn;
         if (shock) r.mouthO.scale.setScalar(dazed ? 0.8 + 0.12 * Math.sin(time * 5 + s.id) : 1.15);
@@ -512,9 +565,12 @@ export class ActorsGfx {
         const tb = shock ? -0.5 : effort || s.gadget ? 0.42 : 0.08;
         r.face += (tb - r.face) * Math.min(1, dt * 12);
         r.browL.rotation.x = -r.face; r.browR.rotation.x = r.face;
-        r.browL.position.y = r.browR.position.y = 0.034 + (shock ? 0.014 : 0) - Math.max(0, r.face) * 0.008;
+        r.browL.position.y = r.browR.position.y = K.browY + (shock ? 0.022 : 0) - Math.max(0, r.face) * 0.014;
         r.mouth.scale.set(1, effort ? 0.45 : 1, effort ? 0.8 : 1);
       }
+      // silly headgear has a life of its own
+      if (r.prop) r.prop.rotation.y += dt * (2.5 + s.speed * 4.5);
+      if (r.tails) { const k = clamp(s.speed / 6, 0, 1); r.tails.rotation.z += ((1.15 - k * 1.0 + Math.sin(time * 17 + s.id) * 0.14 * k) - r.tails.rotation.z) * Math.min(1, dt * 8); }
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
       r.body.visible = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
@@ -536,9 +592,9 @@ export class ActorsGfx {
           r.barFill!.scale.x = Math.max(0.001, f);
           (r.barFill!.material as THREE.MeshBasicMaterial).color.setRGB(1, f > 0.35 ? 1 : 0.18, f > 0.35 ? 1 : 0.15);
         }
-        r.tag.position.y = (s.state === 'ko' ? 1.0 : 2.2) + (hurtShow ? 0.08 : 0);
+        r.tag.position.y = (s.state === 'ko' ? 1.25 : r.tagY) + (hurtShow ? 0.08 : 0);
       }
-      blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.5 : 0.95, 0.95, p.yaw);
+      blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw);
       r.root.updateMatrixWorld(true);
     }
     // ----- carts -----
@@ -582,6 +638,7 @@ export class ActorsGfx {
     for (const r of this.rigs) for (const m of r.mats) m.dispose();
     for (const d of this.disposables) d.dispose();
     this.cartChrome.dispose(); this.cartPlastic.dispose(); this.blob.dispose();
+    for (const d of Object.values(this.sh)) (d as { dispose(): void }).dispose();
   }
 }
 

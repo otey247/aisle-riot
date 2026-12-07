@@ -119,47 +119,246 @@ export function icon(g: Ctx, kind: string, x: number, y: number, s: number, fill
   g.restore();
 }
 
+// ---------- illustrations (unit box 0..1, centred) ----------
+// Flat-colour toy drawings with a dark keyline: used on the sealed boxes and on the printed packs that dress the shelves.
+export interface Pal { a: string; b: string; d: string; l: string; }
+export const ILLUS = ['car', 'game', 'plush', 'blaster', 'bricks', 'drone', 'robot', 'dino', 'rocket', 'balls', 'bat', 'pillow', 'costume', 'surprise', 'track', 'tent', 'dollhouse', 'playhouse', 'duck', 'train', 'boat', 'plane', 'top', 'drum'] as const;
+export function illus(g: Ctx, kind: string, x: number, y: number, s: number, p: Pal) {
+  g.save();
+  g.translate(x, y); g.scale(s, s); g.translate(-0.5, -0.5);
+  g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = p.d; g.lineWidth = 0.028;
+  const end = (c: string, o = true) => { g.fillStyle = c; g.fill(); if (o) g.stroke(); };
+  const C = (cx: number, cy: number, r: number, c: string, o = true) => { g.beginPath(); g.arc(cx, cy, r, 0, 7); end(c, o); };
+  const E = (cx: number, cy: number, rx: number, ry: number, c: string, rot = 0, o = true) => { g.beginPath(); g.ellipse(cx, cy, rx, ry, rot, 0, 7); end(c, o); };
+  const R = (rx: number, ry: number, w: number, h: number, r: number, c: string, o = true) => { rr(g, rx, ry, w, h, r); end(c, o); };
+  const P = (c: string, pts: number[], o = true) => { g.beginPath(); for (let i = 0; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]); g.closePath(); end(c, o); };
+  const W = '#ffffff', K = p.d;
+  const wheel = (cx: number, cy: number, r: number) => { C(cx, cy, r, '#2a2d34'); C(cx, cy, r * 0.45, p.l, false); };
+  const house = (roof: string, wall: string) => {
+    R(0.16, 0.44, 0.68, 0.44, 0.02, wall);
+    P(roof, [0.5, 0.08, 0.94, 0.47, 0.06, 0.47]);
+    R(0.43, 0.6, 0.15, 0.28, 0.02, p.b); R(0.23, 0.53, 0.14, 0.14, 0.02, W); R(0.64, 0.53, 0.14, 0.14, 0.02, W);
+    C(0.5, 0.31, 0.055, W);
+  };
+  switch (kind) {
+    case 'car':
+      P(p.l, [0.26, 0.5, 0.36, 0.3, 0.64, 0.3, 0.76, 0.5]);
+      R(0.06, 0.46, 0.88, 0.24, 0.1, p.a);
+      P(W, [0.33, 0.48, 0.4, 0.35, 0.49, 0.35, 0.49, 0.48], false); P(W, [0.53, 0.48, 0.53, 0.35, 0.61, 0.35, 0.69, 0.48], false);
+      R(0.82, 0.52, 0.1, 0.07, 0.03, p.b); wheel(0.27, 0.72, 0.115); wheel(0.74, 0.72, 0.115);
+      break;
+    case 'game': case 'games':
+      C(0.24, 0.6, 0.17, p.a); C(0.76, 0.6, 0.17, p.a);
+      R(0.12, 0.3, 0.76, 0.36, 0.16, p.a);
+      g.fillStyle = K; g.fillRect(0.2, 0.44, 0.19, 0.065); g.fillRect(0.263, 0.378, 0.065, 0.19);
+      C(0.66, 0.4, 0.05, p.b); C(0.76, 0.48, 0.05, p.l); C(0.57, 0.49, 0.05, W); C(0.67, 0.57, 0.05, p.b);
+      break;
+    case 'plush':
+      C(0.24, 0.26, 0.12, p.a); C(0.76, 0.26, 0.12, p.a); C(0.24, 0.26, 0.055, p.l, false); C(0.76, 0.26, 0.055, p.l, false);
+      E(0.5, 0.8, 0.25, 0.17, p.a);
+      C(0.5, 0.47, 0.3, p.a); E(0.5, 0.57, 0.14, 0.11, p.l);
+      C(0.39, 0.42, 0.036, K, false); C(0.61, 0.42, 0.036, K, false); E(0.5, 0.53, 0.045, 0.032, K, 0, false);
+      break;
+    case 'blaster': case 'sports':
+      P(p.d, [0.22, 0.5, 0.4, 0.5, 0.33, 0.84, 0.16, 0.84]);
+      R(0.06, 0.28, 0.66, 0.26, 0.06, p.a); R(0.7, 0.33, 0.24, 0.14, 0.03, p.b);
+      R(0.42, 0.2, 0.2, 0.1, 0.03, p.l); g.fillStyle = W; g.fillRect(0.14, 0.36, 0.3, 0.05);
+      R(0.46, 0.5, 0.06, 0.12, 0.02, p.l);
+      break;
+    case 'bricks': case 'building': {
+      const br = (bx: number, by: number, w: number, c: string) => { for (let i = 0; i < Math.round(w / 0.14); i++) R(bx + 0.025 + i * 0.14, by - 0.055, 0.09, 0.07, 0.015, c); R(bx, by, w, 0.2, 0.02, c); };
+      br(0.08, 0.64, 0.42, p.a); br(0.5, 0.64, 0.42, p.b); br(0.22, 0.44, 0.56, p.l); br(0.36, 0.24, 0.28, p.a);
+      break;
+    }
+    case 'drone':
+      g.lineWidth = 0.06; g.beginPath(); g.moveTo(0.24, 0.34); g.lineTo(0.76, 0.66); g.moveTo(0.76, 0.34); g.lineTo(0.24, 0.66); g.stroke(); g.lineWidth = 0.028;
+      for (const [cx, cy] of [[0.22, 0.32], [0.78, 0.32], [0.22, 0.68], [0.78, 0.68]]) { E(cx, cy, 0.16, 0.05, p.l); C(cx, cy, 0.03, K, false); }
+      R(0.36, 0.38, 0.28, 0.24, 0.08, p.a); C(0.5, 0.54, 0.05, W);
+      break;
+    case 'robot':
+      g.beginPath(); g.moveTo(0.5, 0.2); g.lineTo(0.5, 0.08); g.stroke(); C(0.5, 0.08, 0.04, p.b);
+      R(0.12, 0.56, 0.12, 0.26, 0.05, p.l); R(0.76, 0.56, 0.12, 0.26, 0.05, p.l);
+      R(0.26, 0.5, 0.48, 0.4, 0.06, p.a); R(0.3, 0.18, 0.4, 0.3, 0.08, p.a);
+      C(0.41, 0.31, 0.055, W); C(0.59, 0.31, 0.055, W); C(0.41, 0.31, 0.022, K, false); C(0.59, 0.31, 0.022, K, false);
+      R(0.38, 0.6, 0.24, 0.14, 0.03, p.l); C(0.44, 0.67, 0.025, p.b, false); C(0.56, 0.67, 0.025, W, false);
+      break;
+    case 'dino':
+      P(p.a, [0.08, 0.74, 0.3, 0.52, 0.34, 0.7]);
+      R(0.34, 0.66, 0.1, 0.22, 0.04, p.a); R(0.56, 0.66, 0.1, 0.22, 0.04, p.a);
+      E(0.46, 0.58, 0.24, 0.17, p.a);
+      P(p.a, [0.56, 0.5, 0.64, 0.2, 0.78, 0.2, 0.72, 0.56]);
+      R(0.6, 0.12, 0.3, 0.2, 0.08, p.a);
+      for (let i = 0; i < 4; i++) P(p.b, [0.26 + i * 0.09, 0.45 - i * 0.012, 0.31 + i * 0.09, 0.33 - i * 0.02, 0.36 + i * 0.09, 0.44 - i * 0.012]);
+      C(0.76, 0.2, 0.03, W); C(0.765, 0.2, 0.012, K, false);
+      break;
+    case 'rocket': case 'court':
+      P(p.b, [0.36, 0.52, 0.16, 0.84, 0.38, 0.74]); P(p.b, [0.64, 0.52, 0.84, 0.84, 0.62, 0.74]);
+      g.beginPath(); g.moveTo(0.5, 0.04); g.quadraticCurveTo(0.76, 0.3, 0.66, 0.74); g.lineTo(0.34, 0.74); g.quadraticCurveTo(0.24, 0.3, 0.5, 0.04); end(W);
+      g.beginPath(); g.moveTo(0.5, 0.04); g.quadraticCurveTo(0.62, 0.14, 0.655, 0.26); g.lineTo(0.345, 0.26); g.quadraticCurveTo(0.38, 0.14, 0.5, 0.04); end(p.a);
+      C(0.5, 0.42, 0.085, p.l); P(p.l, [0.42, 0.76, 0.5, 0.97, 0.58, 0.76]);
+      break;
+    case 'balls':
+      C(0.3, 0.64, 0.21, p.a); C(0.7, 0.64, 0.21, p.b); C(0.5, 0.32, 0.21, p.l);
+      g.beginPath(); g.arc(0.3, 0.64, 0.21, 0.5, 2.6); g.stroke(); g.beginPath(); g.arc(0.5, 0.32, 0.21, 3.6, 5.8); g.stroke();
+      break;
+    case 'bat':
+      g.save(); g.translate(0.5, 0.5); g.rotate(-0.78);
+      R(-0.46, -0.035, 0.3, 0.07, 0.03, p.d); R(-0.2, -0.085, 0.64, 0.17, 0.085, p.a); R(-0.48, -0.06, 0.06, 0.12, 0.02, p.b);
+      g.fillStyle = W; g.fillRect(0.02, -0.085, 0.07, 0.17);
+      g.restore();
+      break;
+    case 'pillow':
+      g.beginPath(); g.moveTo(0.1, 0.18); g.quadraticCurveTo(0.5, 0.3, 0.9, 0.18); g.quadraticCurveTo(0.78, 0.5, 0.9, 0.82); g.quadraticCurveTo(0.5, 0.7, 0.1, 0.82); g.quadraticCurveTo(0.22, 0.5, 0.1, 0.18); end(p.a);
+      C(0.5, 0.5, 0.05, p.l); for (const [cx, cy] of [[0.32, 0.38], [0.68, 0.38], [0.32, 0.62], [0.68, 0.62]]) C(cx, cy, 0.03, W, false);
+      break;
+    case 'costume': case 'dolls':
+      P(p.b, [0.14, 0.36, 0.14, 0.12, 0.32, 0.26, 0.5, 0.06, 0.68, 0.26, 0.86, 0.12, 0.86, 0.36]);
+      g.beginPath(); g.moveTo(0.06, 0.52); g.quadraticCurveTo(0.5, 0.36, 0.94, 0.52); g.quadraticCurveTo(0.9, 0.84, 0.62, 0.8); g.quadraticCurveTo(0.5, 0.62, 0.38, 0.8); g.quadraticCurveTo(0.1, 0.84, 0.06, 0.52); end(p.a);
+      E(0.3, 0.62, 0.11, 0.07, W, -0.2); E(0.7, 0.62, 0.11, 0.07, W, 0.2);
+      break;
+    case 'surprise':
+      for (const [cx, cy, r] of [[0.16, 0.2, 0.06], [0.84, 0.3, 0.05], [0.8, 0.82, 0.06], [0.2, 0.76, 0.045]]) P(p.l, [cx, cy - r * 1.6, cx + r * 0.4, cy - r * 0.4, cx + r * 1.6, cy, cx + r * 0.4, cy + r * 0.4, cx, cy + r * 1.6, cx - r * 0.4, cy + r * 0.4, cx - r * 1.6, cy, cx - r * 0.4, cy - r * 0.4], false);
+      g.font = `0.86px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 0.06;
+      g.strokeText('?', 0.5, 0.55); g.fillStyle = W; g.fillText('?', 0.5, 0.55);
+      break;
+    case 'track': case 'wheels':
+      g.lineWidth = 0.15; g.strokeStyle = K; g.beginPath(); g.ellipse(0.5, 0.56, 0.36, 0.24, 0, 0, 7); g.stroke();
+      g.lineWidth = 0.1; g.strokeStyle = p.a; g.beginPath(); g.ellipse(0.5, 0.56, 0.36, 0.24, 0, 0, 7); g.stroke();
+      g.lineWidth = 0.018; g.strokeStyle = W; g.setLineDash([0.06, 0.06]); g.beginPath(); g.ellipse(0.5, 0.56, 0.36, 0.24, 0, 0, 7); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = K; g.lineWidth = 0.028; R(0.36, 0.24, 0.28, 0.12, 0.05, p.b); C(0.42, 0.37, 0.04, '#2a2d34'); C(0.58, 0.37, 0.04, '#2a2d34');
+      break;
+    case 'tent': case 'party':
+      g.beginPath(); g.moveTo(0.5, 0.2); g.lineTo(0.5, 0.06); g.stroke(); P(p.b, [0.5, 0.06, 0.66, 0.1, 0.5, 0.15]);
+      P(p.a, [0.5, 0.18, 0.94, 0.84, 0.06, 0.84]); P(p.l, [0.5, 0.18, 0.72, 0.84, 0.28, 0.84]); P(K, [0.5, 0.46, 0.62, 0.84, 0.38, 0.84], false);
+      break;
+    case 'dollhouse': house(p.b, W); break;
+    case 'playhouse': house(p.a, p.l); break;
+    case 'duck':
+      E(0.46, 0.64, 0.32, 0.2, p.a); P(p.a, [0.1, 0.56, 0.2, 0.42, 0.26, 0.6]);
+      C(0.68, 0.36, 0.17, p.a); P(p.b, [0.82, 0.34, 0.97, 0.4, 0.82, 0.45]); C(0.72, 0.32, 0.03, K, false); E(0.42, 0.66, 0.15, 0.08, p.l, -0.2);
+      break;
+    case 'train':
+      R(0.5, 0.24, 0.34, 0.42, 0.04, p.b); R(0.1, 0.42, 0.44, 0.26, 0.05, p.a); R(0.18, 0.24, 0.1, 0.2, 0.02, K); R(0.14, 0.18, 0.18, 0.08, 0.03, p.l);
+      R(0.58, 0.32, 0.18, 0.16, 0.02, W); R(0.06, 0.66, 0.84, 0.07, 0.03, p.d);
+      wheel(0.24, 0.76, 0.1); wheel(0.5, 0.76, 0.1); wheel(0.74, 0.76, 0.1);
+      break;
+    case 'boat':
+      g.beginPath(); g.moveTo(0.5, 0.66); g.lineTo(0.5, 0.1); g.stroke();
+      P(W, [0.54, 0.14, 0.86, 0.58, 0.54, 0.58]); P(p.l, [0.46, 0.22, 0.46, 0.58, 0.2, 0.58]);
+      P(p.a, [0.08, 0.64, 0.92, 0.64, 0.78, 0.86, 0.22, 0.86]); g.fillStyle = W; g.fillRect(0.2, 0.71, 0.6, 0.04);
+      break;
+    case 'plane':
+      P(p.b, [0.4, 0.5, 0.62, 0.5, 0.5, 0.86, 0.36, 0.86]); P(p.b, [0.4, 0.44, 0.62, 0.44, 0.5, 0.1, 0.36, 0.1]);
+      P(p.b, [0.1, 0.4, 0.22, 0.4, 0.26, 0.26, 0.14, 0.26]);
+      R(0.06, 0.38, 0.84, 0.2, 0.1, p.a); C(0.78, 0.46, 0.05, W); C(0.92, 0.48, 0.035, K, false);
+      break;
+    case 'top':
+      g.beginPath(); g.moveTo(0.5, 0.3); g.lineTo(0.5, 0.08); g.stroke(); C(0.5, 0.08, 0.04, p.b);
+      P(p.a, [0.12, 0.4, 0.88, 0.4, 0.5, 0.92]); E(0.5, 0.4, 0.38, 0.12, p.l); E(0.5, 0.4, 0.2, 0.06, p.b);
+      break;
+    case 'drum':
+      g.lineWidth = 0.05; g.beginPath(); g.moveTo(0.2, 0.06); g.lineTo(0.42, 0.3); g.moveTo(0.8, 0.06); g.lineTo(0.58, 0.3); g.stroke(); g.lineWidth = 0.028;
+      R(0.14, 0.34, 0.72, 0.5, 0.05, p.a);
+      g.beginPath(); for (let i = 0; i <= 6; i++) g.lineTo(0.14 + i * 0.12, i % 2 ? 0.76 : 0.44); g.stroke();
+      E(0.5, 0.34, 0.36, 0.1, W); R(0.14, 0.78, 0.72, 0.08, 0.03, p.b);
+      break;
+    default: icon(g, kind, 0.5, 0.5, 1, p.a, p.d);
+  }
+  g.restore();
+}
+
+const PACK_WORDS = ['ZOOM', 'BLOX', 'MEGA', 'SNUG', 'POW!', 'WHIZ', 'TURBO', 'ROAR', 'ZAP', 'HOP', 'GLOW', 'DASH', 'BOOP', 'JUMBO', 'ZIP', 'WOW'];
+// One printed pack face in a rect. style 0: burst, 1: window box, 2: split, 3: white box with a colour band.
+function packFace(g: Ctx, x: number, y: number, w: number, h: number, hue: number, kind: string, style: number, title: string, dim = 1) {
+  const L = (l: number) => l * dim;
+  const pal: Pal = { a: hsl(hue, 82, L(52)), b: hsl((hue + 150) % 360, 88, L(56)), d: hsl(hue, 60, L(14)), l: hsl((hue + 40) % 360, 90, L(72)) };
+  const main = hsl(hue, 78, L(46)), deep = hsl(hue, 74, L(28)), pop = hsl((hue + 180) % 360, 92, L(58)), paper = hsl(hue, 30, L(93));
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  const s = Math.min(w, h * 0.74);
+  const ty = y + h * 0.8, th = h * 0.2;
+  if (style === 1) {
+    g.fillStyle = main; g.fillRect(x, y, w, h);
+    const gr = g.createLinearGradient(0, y, 0, y + h * 0.76); gr.addColorStop(0, hsl(hue, 45, L(88))); gr.addColorStop(1, hsl(hue, 55, L(70)));
+    g.fillStyle = deep; rr(g, x + w * 0.07, y + h * 0.06, w * 0.86, h * 0.7, s * 0.07); g.fill();
+    g.fillStyle = gr; rr(g, x + w * 0.09, y + h * 0.075, w * 0.82, h * 0.67, s * 0.055); g.fill();
+    illus(g, kind, x + w / 2, y + h * 0.41, s * 0.78, pal);
+    // gloss on the window
+    g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.moveTo(x + w * 0.12, y + h * 0.1); g.lineTo(x + w * 0.42, y + h * 0.1); g.lineTo(x + w * 0.2, y + h * 0.5); g.lineTo(x + w * 0.12, y + h * 0.5); g.closePath(); g.fill();
+  } else if (style === 2) {
+    g.fillStyle = main; g.fillRect(x, y, w, h);
+    g.fillStyle = pop; g.beginPath(); g.moveTo(x, y + h * 0.5); g.lineTo(x + w, y + h * 0.12); g.lineTo(x + w, y); g.lineTo(x, y); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.16)'; for (let i = 0; i < 5; i++) { g.beginPath(); g.arc(x + w * 0.5, y + h * 0.42, s * (0.5 - i * 0.09), 0, 7); g.fill(); }
+    illus(g, kind, x + w / 2, y + h * 0.42, s * 0.84, pal);
+  } else if (style === 3) {
+    g.fillStyle = paper; g.fillRect(x, y, w, h);
+    g.fillStyle = main; g.fillRect(x, y, w, h * 0.14);
+    g.fillStyle = pop; g.beginPath(); g.arc(x + w / 2, y + h * 0.46, s * 0.42, 0, 7); g.fill();
+    illus(g, kind, x + w / 2, y + h * 0.46, s * 0.8, pal);
+  } else {
+    g.fillStyle = main; g.fillRect(x, y, w, h);
+    g.fillStyle = deep; g.beginPath();
+    for (let k = 0; k < 28; k++) { const a = (k / 28) * Math.PI * 2, r = s * (k & 1 ? 0.5 : 0.4); g.lineTo(x + w / 2 + Math.cos(a) * r, y + h * 0.42 + Math.sin(a) * r); }
+    g.closePath(); g.fill();
+    illus(g, kind, x + w / 2, y + h * 0.42, s * 0.8, pal);
+  }
+  // title plate
+  g.fillStyle = style === 3 ? main : hsl(hue, 40, L(11)); g.fillRect(x, ty, w, th);
+  g.fillStyle = pop; g.fillRect(x, ty, w, Math.max(2, h * 0.018));
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let fs = th * 0.7; g.font = `${fs}px ${DISPLAY_FONT}`;
+  while (g.measureText(title).width > w * 0.9 && fs > 6) { fs *= 0.92; g.font = `${fs}px ${DISPLAY_FONT}`; }
+  g.fillText(title, x + w / 2, ty + th * 0.56);
+  g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = Math.max(2, s * 0.02); g.strokeRect(x + g.lineWidth / 2, y + g.lineWidth / 2, w - g.lineWidth, h - g.lineWidth);
+  g.restore();
+}
+
 // ---------- box art ----------
 export interface BoxTex { front: THREE.Texture; side: THREE.Texture; top: THREE.Texture; }
 export function boxArt(kind: ItemKind): BoxTex {
   const def = ITEMS[kind];
   const [w, h] = [def.size[0], def.size[1]];
   const ar = w / h;
-  const H = 256, Wd = Math.max(96, Math.round(H * ar / 16) * 16);
+  const H = 320, Wd = Math.max(112, Math.round(H * ar / 16) * 16);
   const [c, g] = canvas(Wd, H);
   const hue = def.hue;
-  const dark = hsl(hue, 78, 22), main = hsl(hue, 86, 50), light = hsl(hue, 96, 66), pop = hsl((hue + 180) % 360, 96, 58);
-  g.fillStyle = main; g.fillRect(0, 0, Wd, H);
-  // diagonal energy band
-  g.save(); g.translate(Wd / 2, H / 2); g.rotate(-0.42); g.fillStyle = dark; g.fillRect(-Wd * 2, -H * 0.2, Wd * 4, H * 0.5); g.fillStyle = light; g.fillRect(-Wd * 2, H * 0.3, Wd * 4, H * 0.045); g.restore();
-  // halftone
-  g.fillStyle = 'rgba(255,255,255,0.13)';
-  for (let y = 0; y < H; y += 12) for (let x = (y / 12) % 2 ? 6 : 0; x < Wd; x += 12) { const r = 4 * (1 - y / H); if (r > 0.5) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } }
-  const s = Math.min(Wd, H) * 0.62;
-  icon(g, kind, Wd / 2 + 3, H * 0.44 + 4, s, 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0)');
-  icon(g, kind, Wd / 2, H * 0.44, s, '#fff', dark);
-  // title plate
-  g.fillStyle = '#111'; g.fillRect(0, H * 0.76, Wd, H * 0.24);
-  g.fillStyle = pop; g.fillRect(0, H * 0.76, Wd, 5);
-  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const title = def.name.toUpperCase();
-  let fs = 44; g.font = `${fs}px ${DISPLAY_FONT}`;
-  while (g.measureText(title).width > Wd - 14 && fs > 12) { fs -= 2; g.font = `${fs}px ${DISPLAY_FONT}`; }
-  g.fillText(title, Wd / 2, H * 0.885);
-  // corner burst
-  g.fillStyle = pop; g.beginPath(); g.arc(Wd - 26, 26, 20, 0, 7); g.fill();
-  g.fillStyle = '#111'; g.font = `22px ${DISPLAY_FONT}`; g.fillText(String(def.bulk), Wd - 26, 28);
-  g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 4; g.strokeRect(2, 2, Wd - 4, H - 4);
+  const dark = hsl(hue, 78, 22), main = hsl(hue, 84, 50), light = hsl(hue, 96, 66), pop = hsl((hue + 180) % 360, 96, 58);
+  const idx = ITEM_ORDER.indexOf(kind);
+  packFace(g, 0, 0, Wd, H, hue, kind, [1, 0, 1, 1, 2, 0, 2, 0, 1, 2, 0, 1, 1][idx % 13], def.name.toUpperCase());
+  // bulk badge: how much room it takes in a tote or cart
+  g.fillStyle = pop; g.beginPath();
+  for (let k = 0; k < 20; k++) { const a = (k / 20) * Math.PI * 2, r = k & 1 ? 30 : 24; g.lineTo(Wd - 32 + Math.cos(a) * r, 32 + Math.sin(a) * r); }
+  g.closePath(); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3; g.stroke();
+  g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `30px ${DISPLAY_FONT}`; g.fillText(String(def.bulk), Wd - 32, 35);
 
   const [sc, sg] = canvas(64, 128);
   sg.fillStyle = dark; sg.fillRect(0, 0, 64, 128);
-  sg.fillStyle = main; sg.fillRect(0, 0, 64, 34);
-  sg.fillStyle = '#fff'; for (let i = 0; i < 14; i++) sg.fillRect(10 + i * 3.2, 96, i % 3 ? 1.2 : 2.2, 22);
-  sg.fillStyle = pop; sg.fillRect(0, 34, 64, 4);
+  sg.fillStyle = main; sg.fillRect(0, 0, 64, 40);
+  sg.fillStyle = '#fff'; sg.fillRect(8, 90, 48, 30); sg.fillStyle = '#111'; for (let i = 0; i < 13; i++) sg.fillRect(11 + i * 3.3, 93, i % 3 ? 1.2 : 2.2, 22);
+  sg.fillStyle = pop; sg.fillRect(0, 40, 64, 5);
+  sg.fillStyle = light; sg.beginPath(); sg.arc(32, 66, 12, 0, 7); sg.fill();
   const [tc, tg] = canvas(64, 64);
-  tg.fillStyle = main; tg.fillRect(0, 0, 64, 64); tg.fillStyle = light; tg.fillRect(0, 26, 64, 12);
+  tg.fillStyle = main; tg.fillRect(0, 0, 64, 64); tg.fillStyle = light; tg.fillRect(0, 24, 64, 16);
+  tg.fillStyle = 'rgba(255,255,255,0.35)'; tg.fillRect(0, 30, 64, 4);
   tg.strokeStyle = 'rgba(0,0,0,0.35)'; tg.lineWidth = 3; tg.strokeRect(1.5, 1.5, 61, 61);
   return { front: tex(c), side: tex(sc), top: tex(tc) };
+}
+const ITEM_ORDER = Object.keys(ITEMS) as ItemKind[];
+
+// Printed packs for shelf dressing: 8×4 cells. Cell 31 is flat white (box sides), cell 30 is kraft (carton tops).
+export const DECOR_COLS = 8, DECOR_ROWS = 4;
+export function decorAtlas(): THREE.Texture {
+  const CW = 256, CH = 256;
+  const [c, g] = canvas(CW * DECOR_COLS, CH * DECOR_ROWS);
+  const hues = [208, 356, 48, 142, 28, 268, 322, 190, 18, 96, 232, 4];
+  for (let i = 0; i < DECOR_COLS * DECOR_ROWS; i++) {
+    const x = (i % DECOR_COLS) * CW, y = Math.floor(i / DECOR_COLS) * CH;
+    if (i === 31) { g.fillStyle = '#fff'; g.fillRect(x, y, CW, CH); continue; }
+    if (i === 30) { g.fillStyle = '#c59a66'; g.fillRect(x, y, CW, CH); g.fillStyle = 'rgba(255,240,210,0.6)'; g.fillRect(x, y + 108, CW, 40); g.strokeStyle = 'rgba(60,35,10,0.4)'; g.lineWidth = 4; g.strokeRect(x + 4, y + 4, CW - 8, CH - 8); continue; }
+    packFace(g, x + 2, y + 2, CW - 4, CH - 4, hues[(i * 5 + 3) % hues.length], ILLUS[(i * 7 + 2) % ILLUS.length], i % 4, PACK_WORDS[(i * 3) % PACK_WORDS.length], 0.92);
+    // bleed the border into the gutter so mip levels do not pick up the neighbour
+    g.drawImage(c, x + 2, y + 2, CW - 4, 1, x, y, CW, 2); g.drawImage(c, x + 2, y + CH - 3, CW - 4, 1, x, y + CH - 2, CW, 2);
+  }
+  return tex(c);
 }
 
 export function cardboardTex(): THREE.Texture {
@@ -180,8 +379,8 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   const k = size / WORLD;
   g.save(); g.scale(k, k); g.translate(-ORG, -ORG);
   // back-of-house concrete outside, sales floor inside
-  g.fillStyle = '#5d5b57'; g.fillRect(ORG, ORG, WORLD, WORLD);
-  g.fillStyle = '#e4e0d6'; g.fillRect(0, 0, STORE, STORE);
+  g.fillStyle = '#6b6d71'; g.fillRect(ORG, ORG, WORLD, WORLD);
+  g.fillStyle = '#b9b6b0'; g.fillRect(0, 0, STORE, STORE);
   // large tiles with a faint tone shift
   for (let y = 0; y < STORE; y += 2) for (let x = 0; x < STORE; x += 2) {
     const v = ((x * 7 + y * 13) % 5) / 5;
@@ -192,16 +391,17 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   for (let d = 0; d < 9; d++) {
     const cx = (d % 3) * D, cy = Math.floor(d / 3) * D;
     if (d === 4) continue;
-    g.fillStyle = hsl(DEPT_HUE[d], 70, 52, 0.12); g.fillRect(cx, cy, D, D);
+    g.fillStyle = hsl(DEPT_HUE[d], 60, 52, 0.035); g.fillRect(cx, cy, D, D);
   }
   // court medallion
-  g.fillStyle = '#23252b'; g.fillRect(28, 28, 28, 28);
-  for (let y = 28; y < 56; y += 2) for (let x = 28; x < 56; x += 2) if (((x + y) / 2) % 2) { g.fillStyle = 'rgba(255,255,255,0.045)'; g.fillRect(x, y, 2, 2); }
+  g.fillStyle = '#c4c5c7'; g.fillRect(28, 28, 28, 28);
+  for (let y = 28; y < 56; y += 2) for (let x = 28; x < 56; x += 2) if (((x + y) / 2) % 2) { g.fillStyle = 'rgba(40,52,74,0.10)'; g.fillRect(x, y, 2, 2); }
+  g.strokeStyle = '#2452c4'; g.lineWidth = 0.22; g.strokeRect(28.9, 28.9, 26.2, 26.2);
   // contestant alcoves
-  for (const p of map.pads) { g.fillStyle = '#3a3c42'; g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0); }
+  for (const p of map.pads) { g.fillStyle = '#7c8088'; g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0); }
   // wheels oval
   g.save();
-  g.fillStyle = '#3b3d43'; rr(g, 57.6, 10.4, 16.8, 13.2, 6); g.fill();
+  g.fillStyle = '#4b4f58'; rr(g, 57.6, 10.4, 16.8, 13.2, 6); g.fill();
   g.fillStyle = '#e4e0d6'; g.fillStyle = hsl(140, 40, 38); rr(g, 61.4, 14.4, 9.2, 5.2, 2.2); g.fill();
   g.strokeStyle = '#fff'; g.lineWidth = 0.12; rr(g, 57.9, 10.7, 16.2, 12.6, 5.8); g.stroke();
   g.setLineDash([0.9, 0.9]); g.lineWidth = 0.1; rr(g, 59.6, 12.4, 12.8, 9.2, 4); g.stroke(); g.setLineDash([]);
@@ -212,7 +412,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.beginPath(); for (let v = 0; v <= STORE; v += 2) { g.moveTo(v, 0); g.lineTo(v, STORE); g.moveTo(0, v); g.lineTo(STORE, v); } g.stroke();
   // main aisles: polished lane with edge lines
   const lane = (x0: number, y0: number, x1: number, y1: number) => {
-    g.fillStyle = 'rgba(40,44,52,0.16)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    g.fillStyle = 'rgba(52,62,80,0.11)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
   };
   for (const l of map.lanes) lane(l.x0, l.y0, l.x1, l.y1);
   // keep-clear centre marks
@@ -224,7 +424,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   for (const l of map.lanes) { if (l.x1 - l.x0 > l.y1 - l.y0) { g.beginPath(); g.moveTo(l.x0, l.y0); g.lineTo(l.x1, l.y0); g.moveTo(l.x0, l.y1); g.lineTo(l.x1, l.y1); g.stroke(); } else { g.beginPath(); g.moveTo(l.x0, l.y0); g.lineTo(l.x0, l.y1); g.moveTo(l.x1, l.y0); g.lineTo(l.x1, l.y1); g.stroke(); } }
   // red stripe to the Court with chevrons
   for (const s of map.stripes) {
-    g.fillStyle = '#d5202c'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
+    g.fillStyle = '#a3172a'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
     const horiz = s.x1 - s.x0 > s.y1 - s.y0;
     g.fillStyle = '#fff';
     const len = horiz ? s.x1 - s.x0 : s.y1 - s.y0;
@@ -237,12 +437,12 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   }
   // red carpet beneath the rocket
   const grad = g.createRadialGradient(42, 42, 1, 42, 42, 10);
-  grad.addColorStop(0, '#c81e2b'); grad.addColorStop(1, '#8f1220');
+  grad.addColorStop(0, '#8c1424'); grad.addColorStop(1, '#5a0c18');
   g.fillStyle = grad; g.beginPath(); g.arc(42, 42, 10, 0, 7); g.fill();
-  g.strokeStyle = '#f5c400'; g.lineWidth = 0.3; g.beginPath(); g.arc(42, 42, 9.7, 0, 7); g.stroke();
+  g.strokeStyle = '#d9ad1c'; g.lineWidth = 0.3; g.beginPath(); g.arc(42, 42, 9.7, 0, 7); g.stroke();
   g.lineWidth = 0.08; g.beginPath(); g.arc(42, 42, 9.2, 0, 7); g.stroke();
-  icon(g, 'star', 42, 42, 5.2, 'rgba(245,196,0,0.9)', '#000');
-  icon(g, 'rocket', 42, 42, 2.6, '#8f1220', '#f5c400');
+  icon(g, 'star', 42, 42, 5.2, 'rgba(217,173,28,0.9)', '#000');
+  icon(g, 'rocket', 42, 42, 2.6, '#5a0c18', '#d9ad1c');
   // contact shadows: fixtures and walls ground themselves on the floor
   g.save();
   g.shadowColor = 'rgba(20,14,6,0.55)'; g.shadowBlur = 0.55 * k; g.fillStyle = 'rgba(30,24,16,0.22)';
@@ -254,7 +454,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.restore();
   // door thresholds + names
   for (const d of map.doors) {
-    g.fillStyle = '#16181c'; g.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+    g.fillStyle = '#4a515c'; g.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     g.fillStyle = '#f5c400';
     const n = Math.floor((d.axis === 0 ? d.y1 - d.y0 : d.x1 - d.x0) / 0.8);
     for (let i = 0; i < n; i += 2) { if (d.axis === 0) g.fillRect(d.x0 + 0.38, d.y0 + i * 0.8 + 0.2, 0.24, 0.8); else g.fillRect(d.x0 + i * 0.8 + 0.2, d.y0 + 0.38, 0.8, 0.24); }
@@ -265,7 +465,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
       g.save();
       g.translate(d.cx + (d.axis === 0 ? off * 2.6 : 0), d.cy + (d.axis === 1 ? off * 2.6 : 0));
       g.rotate(d.axis === 0 ? (side ? Math.PI / 2 : -Math.PI / 2) : (side ? Math.PI : 0));
-      g.fillStyle = hsl(DEPT_HUE[dept], dept === 4 ? 0 : 80, dept === 4 ? 95 : 36, 0.85);
+      g.fillStyle = dept === 4 ? 'rgba(36,82,196,0.75)' : hsl(DEPT_HUE[dept], 70, 34, 0.7);
       g.font = `1.5px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(DEPT_SHORT[dept].toUpperCase(), 0, 0);
       g.restore();
@@ -308,18 +508,23 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
 }
 
 // ---------- signage ----------
+export const ROYAL = '#2452c4', ROYAL_DEEP = '#193a94';
 export function signTex(dept: number): THREE.Texture {
   const [c, g] = canvas(1024, 256);
-  const hue = DEPT_HUE[dept];
-  g.fillStyle = dept === 4 ? '#111' : hsl(hue, 82, 44); g.fillRect(0, 0, 1024, 256);
-  g.fillStyle = dept === 4 ? '#d5202c' : hsl(hue, 85, 30); g.fillRect(0, 0, 256, 256);
-  icon(g, ['games', 'plush', 'wheels', 'building', 'rocket', 'sports', 'dolls', 'checkouts', 'party'][dept], 128, 128, 190, '#fff', dept === 4 ? '#d5202c' : hsl(hue, 85, 30));
-  g.fillStyle = '#fff'; g.textBaseline = 'middle';
+  g.fillStyle = ROYAL; g.fillRect(0, 0, 1024, 256);
+  g.fillStyle = ROYAL_DEEP; g.fillRect(0, 0, 256, 256);
+  // faint sheen so the board is not a flat fill
+  const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(0.5, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.12)');
+  g.fillStyle = gr; g.fillRect(0, 0, 1024, 256);
+  icon(g, ['games', 'plush', 'wheels', 'building', 'rocket', 'sports', 'dolls', 'checkouts', 'party'][dept], 128, 128, 190, '#fff', ROYAL_DEEP);
+  g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'left';
   const name = DEPT_NAMES[dept].toUpperCase();
   let fs = 150; g.font = `${fs}px ${DISPLAY_FONT}`;
-  while (g.measureText(name).width > 720 && fs > 40) { fs -= 4; g.font = `${fs}px ${DISPLAY_FONT}`; }
-  g.fillText(name, 290, 136);
-  g.fillStyle = '#f5c400'; g.fillRect(0, 244, 1024, 12);
+  while (g.measureText(name).width > 690 && fs > 40) { fs -= 4; g.font = `${fs}px ${DISPLAY_FONT}`; }
+  g.fillText(name, 290, 134);
+  // department colour chip for wayfinding
+  g.fillStyle = dept === 4 ? '#f5c400' : hsl(DEPT_HUE[dept], 85, 55); g.fillRect(1000, 0, 24, 256);
+  g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 6; g.strokeRect(9, 9, 1006, 238);
   return tex(c);
 }
 
@@ -327,7 +532,7 @@ export function signTex(dept: number): THREE.Texture {
 export function muralTex(i: number): THREE.Texture {
   const W = 1536, H = 512;
   const [c, g] = canvas(W, H);
-  const INKC = '#14161b', YEL = '#f5c400', REDC = '#d5202c', WHT = '#f4f2ec', BLU = '#1f5fd0';
+  const INKC = '#16213a', YEL = '#f5c400', REDC = '#193a94', WHT = '#e9edf3', BLU = '#2452c4';
   const fit = (text: string, maxW: number, size: number) => { let fs = size; g.font = `${fs}px ${DISPLAY_FONT}`; while (g.measureText(text).width > maxW && fs > 40) { fs -= 6; g.font = `${fs}px ${DISPLAY_FONT}`; } return fs; };
   const halftone = (x0: number, x1: number, col: string, flip = false) => {
     g.fillStyle = col;
@@ -345,9 +550,10 @@ export function muralTex(i: number): THREE.Texture {
   g.textBaseline = 'middle';
   switch (i % 6) {
     case 0: { // title card
-      g.fillStyle = YEL; g.fillRect(0, 0, W, H);
-      halftone(W * 0.55, W, 'rgba(20,22,27,0.9)');
-      g.fillStyle = INKC; g.textAlign = 'left';
+      g.fillStyle = BLU; g.fillRect(0, 0, W, H);
+      halftone(W * 0.55, W, 'rgba(255,255,255,0.16)');
+      g.fillStyle = YEL; g.fillRect(56, H - 28, W - 112, 8);
+      g.fillStyle = WHT; g.textAlign = 'left';
       fit('AISLE RIOT', 900, 400); g.fillText('AISLE RIOT', 56, H * 0.46);
       g.font = `600 54px ${UI_FONT}`; g.fillText('LIVE FROM THE BIG BOX  ·  STORE 001', 64, H - 64);
       break;
@@ -363,16 +569,16 @@ export function muralTex(i: number): THREE.Texture {
     }
     case 2: {
       g.fillStyle = INKC; g.fillRect(0, 0, W, H);
-      halftone(W * 0.5, W, 'rgba(245,196,0,0.5)');
+      halftone(W * 0.5, W, 'rgba(255,255,255,0.10)');
       icon(g, 'cart', 250, H / 2, 380, WHT, INKC);
-      g.fillStyle = YEL; g.textAlign = 'left'; fit('TAG YOUR CART', 980, 330); g.fillText('TAG YOUR CART', 480, H * 0.42);
-      g.fillStyle = WHT; g.font = `600 56px ${UI_FONT}`; g.fillText('TWO SECONDS MAKES IT THEIRS', 486, H - 96);
+      g.fillStyle = WHT; g.textAlign = 'left'; fit('TAG YOUR CART', 980, 330); g.fillText('TAG YOUR CART', 480, H * 0.42);
+      g.fillStyle = YEL; g.font = `600 56px ${UI_FONT}`; g.fillText('TWO SECONDS MAKES IT THEIRS', 486, H - 96);
       break;
     }
     case 3: {
-      g.fillStyle = BLU; g.fillRect(0, 0, W, H);
-      halftone(0, W * 0.45, 'rgba(255,255,255,0.22)', true);
-      g.fillStyle = WHT; g.textAlign = 'center';
+      g.fillStyle = WHT; g.fillRect(0, 0, W, H);
+      halftone(0, W * 0.45, 'rgba(36,82,196,0.14)', true);
+      g.fillStyle = BLU; g.textAlign = 'center';
       fit('BUILD  RAID  WIN', W - 140, 360); g.fillText('BUILD  RAID  WIN', W / 2, H * 0.5);
       break;
     }
@@ -382,12 +588,12 @@ export function muralTex(i: number): THREE.Texture {
       g.fillStyle = YEL; g.fillRect(56, 96, 320, 96);
       g.fillStyle = WHT; g.textAlign = 'center'; g.font = `150px ${DISPLAY_FONT}`; g.fillText('BB', 216, 316);
       g.fillStyle = INKC; g.textAlign = 'left'; fit('THE BIG BOX', 1040, 340); g.fillText('THE BIG BOX', 430, H * 0.44);
-      g.fillStyle = REDC; g.font = `700 56px ${UI_FONT}`; g.fillText('EVERYTHING MUST GO  ·  YOU FIRST', 436, H - 92);
+      g.fillStyle = BLU; g.font = `700 56px ${UI_FONT}`; g.fillText('EVERYTHING MUST GO  ·  YOU FIRST', 436, H - 92);
       break;
     }
     default: {
       g.fillStyle = INKC; g.fillRect(0, 0, W, H);
-      g.fillStyle = REDC; g.fillRect(56, 150, 420, 212);
+      g.fillStyle = '#c4202e'; g.fillRect(56, 150, 420, 212);
       g.fillStyle = WHT; g.textAlign = 'center'; g.font = `170px ${DISPLAY_FONT}`; g.fillText('LIVE', 266, 262);
       g.textAlign = 'left'; fit('NOBODY PAYS', 940, 300); g.fillText('NOBODY PAYS', 540, H * 0.36);
       g.fillStyle = YEL; fit('EVERYBODY RUNS', 940, 200); g.fillText('EVERYBODY RUNS', 540, H * 0.74);
@@ -401,7 +607,7 @@ export function muralTex(i: number): THREE.Texture {
 export function superTex(dept: number): THREE.Texture {
   const [c, g] = canvas(256, 256);
   g.clearRect(0, 0, 256, 256);
-  const col = dept === 4 ? 'rgba(30,30,34,0.5)' : hsl(DEPT_HUE[dept], 70, 42, 0.62);
+  const col = 'rgba(52,74,118,0.30)';
   icon(g, ['games', 'plush', 'wheels', 'building', 'rocket', 'sports', 'dolls', 'checkouts', 'party'][dept], 128, 128, 236, col, 'rgba(0,0,0,0)');
   return tex(c);
 }
@@ -498,3 +704,52 @@ export function shelfBackTex(hue: number): THREE.Texture {
 
 export function contestantColor(i: number) { const c = CONTESTANTS[i % CONTESTANTS.length]; return new THREE.Color().setHSL(c.hue / 360, c.sat / 100, c.lit / 100); }
 export function contestantCss(i: number) { const c = CONTESTANTS[i % CONTESTANTS.length]; return hsl(c.hue, c.sat, c.lit); }
+
+// ---------- warehouse shell tiles ----------
+function tile(c: HTMLCanvasElement, aniso = 8) { const t = tex(c, true, aniso); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
+// ribbed wall cladding, 2 m per tile, near-white so the vertex colour carries the paint
+export function claddingTex(): THREE.Texture {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = '#f1f1f1'; g.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 32) { g.fillStyle = 'rgba(0,0,0,0.13)'; g.fillRect(x, 0, 3, 256); g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x + 3, 0, 3, 256); g.fillStyle = 'rgba(0,0,0,0.04)'; g.fillRect(x + 14, 0, 10, 256); }
+  g.fillStyle = 'rgba(0,0,0,0.10)'; g.fillRect(0, 0, 256, 2);
+  for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.03})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 10 + Math.random() * 40); }
+  return tile(c);
+}
+// corrugated roof deck seen from below
+export function deckTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = '#c9c9c9'; g.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 16) { const gr = g.createLinearGradient(x, 0, x + 16, 0); gr.addColorStop(0, 'rgba(0,0,0,0.42)'); gr.addColorStop(0.35, 'rgba(0,0,0,0)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(0,0,0,0.28)'); g.fillStyle = gr; g.fillRect(x, 0, 16, 128); }
+  g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, 128, 2);
+  return tile(c, 4);
+}
+// pegboard, 0.32 m per tile
+export function pegTex(): THREE.Texture {
+  const [c, g] = canvas(128, 128);
+  g.fillStyle = '#eef0f3'; g.fillRect(0, 0, 128, 128);
+  for (let y = 8; y < 128; y += 16) for (let x = 8; x < 128; x += 16) { g.fillStyle = 'rgba(20,28,44,0.55)'; g.beginPath(); g.arc(x, y, 2.4, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(x + 0.8, y + 1.2, 2.4, 0.4, 2.4); g.fill(); }
+  return tile(c);
+}
+// numbered checkout lane lights: six cells in a row
+export function laneTex(): THREE.Texture {
+  const [c, g] = canvas(768, 128);
+  for (let i = 0; i < 6; i++) {
+    g.fillStyle = ROYAL; g.fillRect(i * 128, 0, 128, 128);
+    g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 6; g.strokeRect(i * 128 + 7, 7, 114, 114);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `100px ${DISPLAY_FONT}`; g.fillText(String(i + 1), i * 128 + 64, 70);
+  }
+  return tex(c);
+}
+// soft light shaft: bright at the top, gone by the floor, feathered at the sides
+export function shaftTex(): THREE.Texture {
+  const [c, g] = canvas(64, 256);
+  const img = g.createImageData(64, 256);
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 64; x++) {
+    const u = Math.abs(x / 63 - 0.5) * 2, v = y / 255;
+    const a = Math.pow(1 - u, 1.6) * Math.pow(1 - v, 1.3);
+    const i = (y * 64 + x) * 4; img.data[i] = img.data[i + 1] = img.data[i + 2] = 255 * a; img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return tex(c, true, 1);
+}
