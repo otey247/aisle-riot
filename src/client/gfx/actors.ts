@@ -7,7 +7,7 @@ import { T, CONTESTANTS } from '../../sim/defs';
 import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import { Batch } from './batch';
-import { nameTagTex, numberTex, contestantColor, contestantCss } from './textures';
+import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 
 const SKIN = [0xf2c9a4, 0xd9a273, 0xb07a4e, 0x8a5a36, 0x5e3b24];
@@ -201,11 +201,26 @@ export class ActorsGfx {
   rigs: Rig[] = [];
   private cartChrome: THREE.InstancedMesh; private cartPlastic: THREE.InstancedMesh;
   private trimGeo!: THREE.BufferGeometry; private flagGeo!: THREE.BufferGeometry; private decal!: THREE.Texture;
+  // rival flags carry the contestant number over their colour
+  private flagTexes = new Map<number, THREE.Texture>();
+  private numberFlag(owner: number): THREE.Texture {
+    let t = this.flagTexes.get(owner);
+    if (!t) {
+      const c = document.createElement('canvas'); c.width = 128; c.height = 96;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 128, 96);
+      g.fillStyle = 'rgba(8,9,12,0.82)'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `74px ${DISPLAY_FONT}`;
+      g.fillText(String(owner + 1).padStart(2, '0'), 64, 52);
+      t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+      this.flagTexes.set(owner, t); this.disposables.push(t);
+    }
+    return t;
+  }
   // fresh carts come off the racks mid-match, so cart visuals grow on demand
   private fitCarts(n: number) {
     while (this.cartMat.length < n) {
       const tm = new THREE.Mesh(this.trimGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
-      const fm = new THREE.Mesh(this.flagGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide }));
+      const fm = new THREE.Mesh(this.flagGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }));
       tm.matrixAutoUpdate = fm.matrixAutoUpdate = false; tm.castShadow = fm.castShadow = true;
       fm.userData.decal = this.decal;
       this.trims.push(tm); this.flags.push(fm); this.group.add(tm, fm);
@@ -264,7 +279,7 @@ export class ActorsGfx {
     // flag: pole + pennant
     flag.box(X0 - 0.012, Y1, ZR - 0.012, X0 + 0.012, 2.02, ZR + 0.012, 0xdddddd, { bottom: true });
     flag.plane([X0 - 0.42, 1.72, ZR], [X0, 1.72, ZR], [X0, 2.0, ZR], [X0 - 0.42, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
-    flag.plane([X0, 1.72, ZR], [X0 - 0.42, 1.72, ZR], [X0 - 0.42, 2.0, ZR], [X0, 2.0, ZR], 0xffffff, [1, 0, 0, 1]);
+    flag.plane([X0, 1.72, ZR], [X0 - 0.42, 1.72, ZR], [X0 - 0.42, 2.0, ZR], [X0, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
 
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.6 });
     const plasticMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
@@ -547,7 +562,7 @@ export class ActorsGfx {
         const col = c.owner >= 0 ? contestantColor(c.owner) : _c.set(0x8c9199);
         const tm = this.trims[c.id].material as THREE.MeshStandardMaterial, fm = this.flags[c.id].material as THREE.MeshStandardMaterial;
         tm.color.copy(col);
-        if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = null; fm.color.copy(col); }
+        if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = c.owner >= 0 ? this.numberFlag(c.owner) : null; fm.color.copy(col); }
         fm.needsUpdate = true;
       }
       blobAt(p.x, p.y, w.groundAt(c.x, c.y, c.z, true), 1.5, 1.05, p.yaw);
