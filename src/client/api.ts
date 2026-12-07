@@ -1,0 +1,103 @@
+// Contracts between the match shell (main.ts), the renderer, the DOM interface and the audio engine.
+// main.ts owns the World and the frame loop; the UI and audio only ever read the World.
+import type { World } from '../sim/world';
+import type { SimEvent, WheelAction } from '../sim/state';
+import type { Mode } from '../sim/defs';
+import type { Settings, Profile, Action, Rewards } from './settings';
+
+export interface ViewApi {
+  // Sim-space point (x east, y south, z up) → CSS pixels. Returns false when the point is behind the camera.
+  project(x: number, y: number, z: number, out: { x: number; y: number }): boolean;
+  camYaw: number; // sim-space yaw the camera looks along (0 = +x east, PI/2 = +y south)
+  width: number; height: number; // CSS pixels
+}
+
+export interface FrameInfo {
+  w: World;
+  me: number; // local shopper id
+  watch: number; // shopper the camera follows (me unless spectating after elimination)
+  view: ViewApi;
+  dt: number; // real seconds since the previous frame
+  device: 'kbm' | 'pad';
+  glyph(a: Action): string; // short label for the current binding: 'E', 'LMB', 'SHIFT', 'A', 'RT'
+  cinematic: boolean; // flyover / attract camera: hide gameplay HUD, keep captions
+  paused: boolean;
+  fps: number;
+}
+
+export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; }
+
+export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' | 'stamp' | 'level' | 'deny';
+
+// Everything the interface may ask of the shell.
+export interface UiHost {
+  settings: Settings;
+  profile: Profile;
+  applySettings(): void; // persist settings and push them to renderer / audio / input
+  saveProfile(): void;
+  startMatch(req: MatchRequest): void; // called from a click or key handler (pointer lock + audio unlock happen inside)
+  resume(): void;
+  restart(): void;
+  quitToMenu(): void;
+  sound(id: UiSound): void;
+  // Rebinding: resolves with the captured code ('KeyE', 'Mouse0') or pad button index, or null if cancelled with Escape.
+  captureKey(): Promise<string | null>;
+  captureButton(): Promise<number | null>;
+  glyphFor(a: Action, device: 'kbm' | 'pad'): string;
+  padConnected(): boolean;
+}
+
+export type Screen = 'boot' | 'title' | 'play' | 'pause' | 'results';
+export type NavKey = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'tabPrev' | 'tabNext';
+
+export interface Ui {
+  readonly screen: Screen;
+  // --- shell ---
+  showTitle(): void; // main menu over the attract camera
+  showPlay(w: World, me: number): void; // match starts: build per-match HUD state
+  showPause(): void;
+  hidePause(): void;
+  showResults(w: World, me: number, rewards: Rewards): void;
+  nav(k: NavKey): void; // gamepad / keyboard menu navigation
+  // --- per frame (play, pause, results all keep receiving frames) ---
+  frame(f: FrameInfo): void;
+  event(ev: SimEvent, f: FrameInfo): void; // every sim event, in order, before frame()
+  caption(text: string, kind: string): void; // PA line (kind: host | closure | alert | tutorial)
+  toast(text: string): void; // short system line, e.g. 'Controller connected'
+  // --- gear wheel (hold Q): radial pick of a box from tote / own cart in reach / own bin in reach ---
+  wheelOpen(f: FrameInfo): void;
+  wheelMove(dx: number, dy: number): void; // pointer-space delta (kbm) while open
+  wheelAim(x: number, y: number): void; // stick direction (pad), magnitude 0..1
+  wheelAlt(kind: 'move' | 'drop'): WheelAction | null; // act on the highlighted box without closing
+  wheelClose(): WheelAction | null; // commit the highlighted slot's primary action
+  readonly wheelIsOpen: boolean;
+  // --- map overlay ---
+  setMap(open: boolean): void;
+  setScores(open: boolean): void;
+}
+
+export interface AudioCtl {
+  unlock(): void; // call inside a user gesture
+  apply(s: Settings): void; // volumes, announcer on/off
+  setListener(x: number, y: number, yaw: number): void; // sim space, every frame
+  event(ev: SimEvent, w: World, me: number): void; // positional one-shots, stingers, PA voice
+  frame(w: World, me: number, dt: number, paused: boolean): void; // loops: cart rattle, skid, crowd bed, music intensity
+  music(track: 'menu' | 'match' | 'final' | 'results' | 'off'): void;
+  ui(id: UiSound): void;
+  stopAll(): void;
+}
+
+export const MODE_INFO: Record<Mode, { name: string; tag: string; rules: string[] }> = {
+  toyrun: {
+    name: 'Toy Run', tag: 'Most sealed boxes at the buzzer',
+    rules: ['Ten minutes on the clock. Sixteen shoppers.', 'Tote, tagged cart and display bin all count.', 'Knocked out? You are back in five seconds.', 'Restocks hit the Demo Court at 40% and 70%.'],
+  },
+  lss: {
+    name: 'Last Shopper Standing', tag: 'One composure bar. No returns.',
+    rules: ['Departments close in pairs from 3:00.', 'Closed floors drain composure fast.', 'The final red carpet shrinks under the rocket.', 'Boxes are ammunition, cover and bait.'],
+  },
+  practice: {
+    name: 'Practice Aisle', tag: 'Three minutes, one rival, every verb',
+    rules: ['Sweep a shelf.', 'Unfold a wall.', 'Take your cart back.', 'Read the receipt.'],
+  },
+};

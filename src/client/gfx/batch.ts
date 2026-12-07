@@ -1,0 +1,141 @@
+// Geometry batching: thousands of coloured boxes collapse into a handful of draw calls.
+import * as THREE from 'three';
+
+const _c = new THREE.Color();
+const _v = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _nm = new THREE.Matrix3();
+
+export class Batch {
+  pos: number[] = []; nor: number[] = []; col: number[] = []; uv: number[] = []; idx: number[] = [];
+
+  private quad(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, nx: number, ny: number, nz: number, r: number, g: number, b: number, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
+    const i = this.pos.length / 3;
+    this.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
+    this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    this.col.push(r, g, b, r, g, b, r, g, b, r, g, b);
+    this.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  }
+
+  // Axis-aligned box in render space (y up). Bottom face omitted unless asked.
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: THREE.ColorRepresentation, o: { bottom?: boolean; shade?: number; uvScale?: number } = {}) {
+    _c.set(color);
+    const r = _c.r, g = _c.g, b = _c.b;
+    const sh = o.shade ?? 0.86; // fake AO: sides slightly darker than the top
+    const us = o.uvScale ?? 0;
+    const U = (a: number, c: number) => (us ? [a * us, c * us] : [0, 1]);
+    const [ux0, ux1] = us ? [x0 * us, x1 * us] : [0, 1], [uy0, uy1] = us ? [y0 * us, y1 * us] : [0, 1], [uz0, uz1] = us ? [z0 * us, z1 * us] : [0, 1];
+    void U;
+    this.quad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0, r, g, b, ux0, uz0, ux1, uz1); // top
+    this.quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1, r * sh, g * sh, b * sh, ux0, uy0, ux1, uy1); // +z
+    this.quad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0, 0, -1, r * sh, g * sh, b * sh, ux0, uy0, ux1, uy1); // -z
+    this.quad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0, r * sh, g * sh, b * sh, uz0, uy0, uz1, uy1); // +x
+    this.quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, r * sh, g * sh, b * sh, uz0, uy0, uz1, uy1); // -x
+    if (o.bottom) this.quad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0, r * 0.6, g * 0.6, b * 0.6);
+  }
+
+  // Gable roof prism along the x axis (ridge runs in x) or z axis.
+  roof(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, alongX: boolean, color: THREE.ColorRepresentation) {
+    _c.set(color);
+    const r = _c.r, g = _c.g, b = _c.b;
+    if (alongX) {
+      const zm = (z0 + z1) / 2, h = y1 - y0, hw = (z1 - z0) / 2, l = Math.hypot(h, hw);
+      this.quad(x0, y0, z1, x1, y0, z1, x1, y1, zm, x0, y1, zm, 0, hw / l, h / l, r, g, b);
+      this.quad(x1, y0, z0, x0, y0, z0, x0, y1, zm, x1, y1, zm, 0, hw / l, -h / l, r * 0.9, g * 0.9, b * 0.9);
+      this.tri(x0, y0, z0, x0, y0, z1, x0, y1, zm, -1, 0, 0, r * 0.8, g * 0.8, b * 0.8);
+      this.tri(x1, y0, z1, x1, y0, z0, x1, y1, zm, 1, 0, 0, r * 0.8, g * 0.8, b * 0.8);
+    } else {
+      const xm = (x0 + x1) / 2, h = y1 - y0, hw = (x1 - x0) / 2, l = Math.hypot(h, hw);
+      this.quad(x1, y0, z1, x1, y0, z0, xm, y1, z0, xm, y1, z1, h / l, hw / l, 0, r, g, b);
+      this.quad(x0, y0, z0, x0, y0, z1, xm, y1, z1, xm, y1, z0, -h / l, hw / l, 0, r * 0.9, g * 0.9, b * 0.9);
+      this.tri(x0, y0, z1, x1, y0, z1, xm, y1, z1, 0, 0, 1, r * 0.8, g * 0.8, b * 0.8);
+      this.tri(x1, y0, z0, x0, y0, z0, xm, y1, z0, 0, 0, -1, r * 0.8, g * 0.8, b * 0.8);
+    }
+  }
+  private tri(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, nx: number, ny: number, nz: number, r: number, g: number, b: number) {
+    const i = this.pos.length / 3;
+    this.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    this.col.push(r, g, b, r, g, b, r, g, b);
+    this.uv.push(0, 0, 1, 0, 0.5, 1);
+    this.idx.push(i, i + 1, i + 2);
+  }
+  // Textured vertical or horizontal quad given four corners (counter-clockwise from outside).
+  plane(a: number[], b: number[], c: number[], d: number[], color: THREE.ColorRepresentation = 0xffffff, uv: [number, number, number, number] = [0, 0, 1, 1]) {
+    _c.set(color);
+    _v.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); _n.set(d[0] - a[0], d[1] - a[1], d[2] - a[2]);
+    _v.cross(_n).normalize();
+    this.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], _v.x, _v.y, _v.z, _c.r, _c.g, _c.b, uv[0], uv[1], uv[2], uv[3]);
+  }
+
+  // Append any geometry with a transform and flat colour.
+  add(geo: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.ColorRepresentation) {
+    _c.set(color);
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const p = g.getAttribute('position'), n = g.getAttribute('normal'), u = g.getAttribute('uv');
+    _nm.getNormalMatrix(m);
+    const base = this.pos.length / 3;
+    for (let i = 0; i < p.count; i++) {
+      _v.fromBufferAttribute(p, i).applyMatrix4(m);
+      this.pos.push(_v.x, _v.y, _v.z);
+      _n.fromBufferAttribute(n, i).applyMatrix3(_nm).normalize();
+      this.nor.push(_n.x, _n.y, _n.z);
+      this.col.push(_c.r, _c.g, _c.b);
+      if (u) this.uv.push(u.getX(i), u.getY(i)); else this.uv.push(0, 0);
+      this.idx.push(base + i);
+    }
+    if (g !== geo) g.dispose();
+  }
+
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setIndex(this.idx);
+    g.computeBoundingSphere();
+    return g;
+  }
+  mesh(mat: THREE.Material, shadows = true): THREE.Mesh {
+    const m = new THREE.Mesh(this.geometry(), mat);
+    m.castShadow = shadows; m.receiveShadow = true;
+    m.matrixAutoUpdate = false;
+    return m;
+  }
+  get empty() { return this.pos.length === 0; }
+}
+
+// ---------- see-through cut-out ----------
+// Fixtures between the camera and the local player dissolve in a dithered disc, so a shelf never
+// hides your own shopper while everything beyond the player stays concealed.
+export const cutUniforms = { uCutView: { value: new THREE.Vector3(0, 0, -5) }, uCutR: { value: 1.25 }, uCutOn: { value: 1 } };
+
+export function applyCutout<M extends THREE.Material>(mat: M): M {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uCutView = cutUniforms.uCutView;
+    shader.uniforms.uCutR = cutUniforms.uCutR;
+    shader.uniforms.uCutOn = cutUniforms.uCutOn;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec3 uCutView; uniform float uCutR; uniform float uCutOn;
+float bayer4(vec2 p){ vec2 a=floor(mod(p,4.0)); float i=a.x+a.y*4.0;
+  float m[16]; m[0]=0.;m[1]=8.;m[2]=2.;m[3]=10.;m[4]=12.;m[5]=4.;m[6]=14.;m[7]=6.;m[8]=3.;m[9]=11.;m[10]=1.;m[11]=9.;m[12]=15.;m[13]=7.;m[14]=13.;m[15]=5.;
+  return (m[int(i)]+0.5)/16.0; }`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+  if (uCutOn > 0.5) {
+    vec3 fp = -vViewPosition;
+    float L = length(uCutView);
+    vec3 dir = uCutView / max(L, 0.001);
+    float t = dot(fp, dir);
+    if (t < L - 0.45 && t > 0.0) {
+      float perp = length(fp - dir * t);
+      float a = smoothstep(uCutR * 0.55, uCutR, perp);
+      if (a < bayer4(gl_FragCoord.xy)) discard;
+    }
+  }`);
+  };
+  mat.customProgramCacheKey = () => 'cutout';
+  return mat;
+}

@@ -239,6 +239,17 @@ function safePoint(w: World, s: Shopper): { x: number; y: number } {
   return { x: 42 + Math.cos(a) * 7, y: 42 + Math.sin(a) * 7 };
 }
 
+function fleePoint(w: World, s: Shopper, e: Shopper): { x: number; y: number } {
+  let best = w.map.recovery[4], bs = -1e9;
+  for (let d = 0; d < 9; d++) {
+    if (w.closed[d] || (w.warn[d] >= 0 && w.warn[d] < 40)) continue;
+    const p = w.map.recovery[d];
+    const sc = Math.hypot(p.x - e.x, p.y - e.y) - Math.hypot(p.x - s.x, p.y - s.y) * 0.8;
+    if (sc > bs) { bs = sc; best = p; }
+  }
+  return best;
+}
+
 function decide(w: World, s: Shopper, b: Brain) {
   const g = b.goal;
   const c = myCart(w, s);
@@ -259,11 +270,15 @@ function decide(w: World, s: Shopper, b: Brain) {
   if (time - b.hurtT < 1.2 && b.hurtBy >= 0 && g.k !== 'fight' && g.k !== 'defend') {
     const o = w.shoppers[b.hurtBy];
     const armed = !!s.gadget;
-    const willing = lss ? armed || b.aggr > 0.4 || s.comp > 40 : (armed && b.aggr > 0.3) || b.aggr > 0.65;
+    const mine = (armed ? 1.7 : 1) * s.comp, theirs = (o.gadget ? 1.7 : 1) * o.comp;
+    const willing = lss ? mine >= theirs * 0.8 || Math.hypot(o.x - s.x, o.y - s.y) < 2.5 : (armed && b.aggr > 0.3) || b.aggr > 0.65;
     if (o.state !== 'ko' && o.state !== 'out' && willing && (s.state !== 'cart' || b.aggr > 0.6)) { b.goal = G('fight', o.id); return; }
+    if (lss && o.state !== 'out' && !willing && g.k !== 'roam') { const p = fleePoint(w, s, o); b.goal = G('roam', -1, p.x, p.y); return; }
   }
   if (g.k === 'fight' || g.k === 'defend') {
     const o = w.shoppers[g.id];
+    const losing = lss && g.k === 'fight' && o && s.comp < 32 && o.comp > s.comp + 15 && Math.hypot(o.x - s.x, o.y - s.y) > 2.5;
+    if (losing) { const p = fleePoint(w, s, o); b.goal = G('roam', -1, p.x, p.y); return; }
     const lost = !o || o.state === 'ko' || o.state === 'out' || g.t > (lss ? 14 : 7) || Math.hypot(o.x - s.x, o.y - s.y) > 30;
     if (!lost) return;
     b.goal = G('none');
@@ -289,14 +304,26 @@ function decide(w: World, s: Shopper, b: Brain) {
   }
 
   if (lss) {
-    const e = nearestEnemy(w, s, 22);
-    if (e && (s.gadget || b.aggr > 0.5 || s.comp >= e.comp)) { b.goal = G('fight', e.id); return; }
-    // hunt toward the Court side of whatever is open
+    // gear first, pick fights you can win, back off and recover when you cannot
+    const e = nearestEnemy(w, s, 20);
+    const armed = !!s.gadget;
+    if (e) {
+      const d = Math.hypot(e.x - s.x, e.y - s.y);
+      const mine = (armed ? 1.7 : 1) * s.comp, theirs = (e.gadget ? 1.7 : 1) * e.comp;
+      const early = time < 50 + b.aggr * 40;
+      if (d < 3.2 || (!early && mine >= theirs * (1.25 - b.aggr * 0.5) && (armed || b.aggr > 0.55))) { b.goal = G('fight', e.id); return; }
+      if (d < 9 && mine < theirs) { const p = fleePoint(w, s, e); b.goal = G('roam', -1, p.x, p.y); return; }
+    }
+    if (!armed && b.gearTried < 6) {
+      const bay = gadgetBay(w, s);
+      if (bay) { b.gearTried++; b.goal = G('gear', bay.id); return; }
+    }
     const open: number[] = [];
     for (let d = 0; d < 9; d++) if (!w.closed[d] && w.warn[d] < 0) open.push(d);
-    const d = open.length ? open[w.rng.int(open.length)] : DEPT.court;
-    const p = d === DEPT.court ? { x: 42 + w.rng.range(-9, 9), y: 42 + w.rng.range(-9, 9) } : w.map.recovery[d];
-    b.goal = G('roam', -1, p.x + w.rng.range(-2, 2), p.y + w.rng.range(-2, 2));
+    // drift toward the Court as the floor shrinks; hold a quiet spot otherwise
+    const d = open.length && w.rng.chance(0.7) ? open[w.rng.int(open.length)] : DEPT.court;
+    const p = d === DEPT.court ? { x: 42 + w.rng.range(-10, 10), y: 42 + w.rng.range(-10, 10) } : w.map.recovery[d];
+    b.goal = G('roam', -1, p.x + w.rng.range(-3, 3), p.y + w.rng.range(-3, 3));
     return;
   }
 

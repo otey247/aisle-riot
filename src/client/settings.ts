@@ -1,0 +1,207 @@
+// Player settings, bindings and the persistent contestant profile.
+// Storage may be unavailable inside an embedded frame: every access is guarded and falls back to memory.
+import type { World } from '../sim/world';
+import { ITEMS } from '../sim/defs';
+
+export type Action =
+  | 'forward' | 'back' | 'left' | 'right'
+  | 'sprint' | 'dodge' | 'interact' | 'attack' | 'brace' | 'release'
+  | 'gear' | 'rotate' | 'dismantle' | 'reload' | 'hands' | 'shoulder' | 'map' | 'scores' | 'pause';
+
+export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Fight' | 'Build' | 'View' }[] = [
+  { id: 'forward', label: 'Move forward', group: 'Move' },
+  { id: 'back', label: 'Move back', group: 'Move' },
+  { id: 'left', label: 'Move left', group: 'Move' },
+  { id: 'right', label: 'Move right', group: 'Move' },
+  { id: 'sprint', label: 'Sprint / cart dash', group: 'Move' },
+  { id: 'dodge', label: 'Dodge / cart brake', group: 'Move' },
+  { id: 'interact', label: 'Grab, sweep, load, tag', group: 'Act' },
+  { id: 'release', label: 'Let go of handle / exit ride', group: 'Act' },
+  { id: 'gear', label: 'Gear wheel (hold)', group: 'Act' },
+  { id: 'attack', label: 'Shove / use gadget', group: 'Fight' },
+  { id: 'brace', label: 'Brace / aim', group: 'Fight' },
+  { id: 'reload', label: 'Reload blaster', group: 'Fight' },
+  { id: 'hands', label: 'Empty hands on / off', group: 'Fight' },
+  { id: 'rotate', label: 'Rotate build piece', group: 'Build' },
+  { id: 'dismantle', label: 'Dismantle own piece (hold)', group: 'Build' },
+  { id: 'shoulder', label: 'Swap camera shoulder', group: 'View' },
+  { id: 'map', label: 'Store map', group: 'View' },
+  { id: 'scores', label: 'All totals (hold)', group: 'View' },
+  { id: 'pause', label: 'Pause', group: 'View' },
+];
+
+// Keyboard / mouse codes: KeyboardEvent.code, or Mouse0 (left), Mouse1 (middle), Mouse2 (right).
+export const DEFAULT_KEYS: Record<Action, string[]> = {
+  forward: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  sprint: ['ShiftLeft'], dodge: ['Space'], interact: ['KeyE'], attack: ['Mouse0'], brace: ['Mouse2'], release: ['KeyF'],
+  gear: ['KeyQ'], rotate: ['KeyR'], dismantle: ['KeyX'], reload: ['KeyR'], hands: ['KeyH'], shoulder: ['KeyV'],
+  map: ['KeyM'], scores: ['Tab'], pause: ['Escape', 'KeyP'],
+};
+// Standard gamepad button indices. Sticks: left = move, right = look.
+export const DEFAULT_PAD: Record<Action, number> = {
+  forward: -1, back: -1, left: -1, right: -1,
+  sprint: 10, dodge: 0, interact: 2, attack: 7, brace: 6, release: 1,
+  gear: 4, rotate: 5, dismantle: 13, reload: 3, hands: 12, shoulder: 11, map: 8, scores: 15, pause: 9,
+};
+
+export interface Settings {
+  version: number;
+  sens: number; // mouse sensitivity multiplier 0.2..3
+  padSens: number;
+  invertY: boolean;
+  fov: number; // 60..95
+  shake: number; // 0..1 camera shake scale
+  quality: 'auto' | 'low' | 'medium' | 'high';
+  master: number; sfx: number; music: number; voice: number; // 0..1
+  announcer: boolean; // spoken PA (speech synthesis) on top of captions
+  captions: boolean;
+  captionSize: 0 | 1 | 2;
+  hudScale: number; // 0.8..1.3
+  holdToggle: boolean; // long holds (sweep, retag, build) latch on one press
+  sprintToggle: boolean;
+  reduceMotion: boolean; // no shake, speed blur or flashes
+  colorAssist: boolean; // contestant patterns + high-contrast outlines instead of hue alone
+  cartSteer: 'camera' | 'keys';
+  minimap: boolean;
+  keys: Record<Action, string[]>;
+  pad: Record<Action, number>;
+  difficulty: 0 | 1 | 2;
+  minutes: number; // Toy Run length
+}
+
+export function defaultSettings(): Settings {
+  return {
+    version: 3, sens: 1, padSens: 1, invertY: false, fov: 74, shake: 1, quality: 'auto',
+    master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
+    holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true,
+    keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
+  };
+}
+
+// ---------- progression ----------
+export interface Unlock { id: string; kind: 'outfit' | 'decal' | 'stamp'; name: string; level: number; hue?: number; note: string; }
+export const UNLOCKS: Unlock[] = [
+  { id: 'outfit-floor', kind: 'outfit', name: 'Floor Yellow', level: 1, hue: 48, note: 'Standard-issue contestant jersey.' },
+  { id: 'decal-plain', kind: 'decal', name: 'Stock Cart', level: 1, note: 'Bare wire, clean flag.' },
+  { id: 'decal-checker', kind: 'decal', name: 'Checker Flag', level: 2, note: 'Race-day chequers on your cart flag.' },
+  { id: 'outfit-clearance', kind: 'outfit', name: 'Clearance Red', level: 3, hue: 356, note: 'Seen on every final markdown.' },
+  { id: 'decal-flames', kind: 'decal', name: 'Hot Wheels', level: 4, note: 'Flame licks along the basket.' },
+  { id: 'outfit-nightshift', kind: 'outfit', name: 'Night Shift', level: 5, hue: 232, note: 'Stockroom blue with reflective tape.' },
+  { id: 'decal-stars', kind: 'decal', name: 'Star Shopper', level: 6, note: 'Gold stars on the flag.' },
+  { id: 'outfit-mint', kind: 'outfit', name: 'Mint Condition', level: 7, hue: 160, note: 'Still in the box.' },
+  { id: 'decal-bolt', kind: 'decal', name: 'Express Lane', level: 8, note: 'Lightning bolt flag.' },
+  { id: 'outfit-royal', kind: 'outfit', name: 'Loyalty Purple', level: 10, hue: 280, note: 'Top-tier member colours.' },
+  { id: 'outfit-gold', kind: 'outfit', name: 'Golden Receipt', level: 12, hue: 42, note: 'For shoppers who have seen it all.' },
+];
+// Receipt stamps are match achievements: cosmetic, shown on the results receipt and the profile card.
+export const STAMPS: { id: string; name: string; note: string }[] = [
+  { id: 'first-win', name: 'First Place', note: 'Win a Toy Run.' },
+  { id: 'last-standing', name: 'Last Standing', note: 'Win Last Shopper Standing.' },
+  { id: 'full-cart', name: 'Full Cart', note: 'Finish with 16 bulk in your tagged cart.' },
+  { id: 'sticky-fingers', name: 'Sticky Fingers', note: 'Steal 8 boxes in one match.' },
+  { id: 'architect', name: 'Architect', note: 'Build 4 pieces in one match.' },
+  { id: 'untouchable', name: 'Untouchable', note: 'Finish a Toy Run without being knocked out.' },
+  { id: 'bouncer', name: 'Bouncer', note: 'Knock out 3 shoppers in one match.' },
+  { id: 'thirty', name: 'Thirty Club', note: 'Bank 30 boxes in one Toy Run.' },
+  { id: 'podium', name: 'Podium', note: 'Finish in the top three.' },
+  { id: 'graduate', name: 'Graduate', note: 'Complete the practice aisle.' },
+];
+
+export interface Profile {
+  version: number;
+  xp: number;
+  matches: number; wins: number; bestToyRun: number; bestPlace: number;
+  stamps: string[];
+  outfit: string; decal: string;
+  practiceDone: boolean;
+  seenHints: string[];
+}
+export function defaultProfile(): Profile {
+  return { version: 1, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [] };
+}
+export const XP_PER_LEVEL = 600;
+export const levelOf = (xp: number) => 1 + Math.floor(xp / XP_PER_LEVEL);
+export const levelProgress = (xp: number) => (xp % XP_PER_LEVEL) / XP_PER_LEVEL;
+export const isUnlocked = (p: Profile, u: Unlock) => levelOf(p.xp) >= u.level;
+
+export interface Rewards {
+  xp: number;
+  lines: { label: string; xp: number }[];
+  levelBefore: number; levelAfter: number;
+  newStamps: string[]; // stamp ids earned this match for the first time
+  newUnlocks: string[]; // unlock ids
+  place: number; total: number; won: boolean;
+}
+
+// Apply a finished match to the profile and describe what changed.
+export function awardMatch(p: Profile, w: World, meId: number): Rewards {
+  const me = w.shoppers[meId];
+  const lines: { label: string; xp: number }[] = [];
+  const add = (label: string, xp: number) => { if (xp > 0) lines.push({ label, xp: Math.round(xp) }); };
+  const n = w.shoppers.length;
+  const place = me.place || n;
+  const won = place === 1;
+  const practice = w.mode === 'practice';
+  if (practice) add('Practice aisle complete', p.practiceDone ? 60 : 300);
+  else {
+    add('Showed up', 100);
+    add(`Finished ${ordinal(place)} of ${n}`, Math.max(0, (n - place)) * 22);
+    if (won) add(w.mode === 'toyrun' ? 'Won the Toy Run' : 'Last Shopper Standing', 250);
+    if (w.mode === 'toyrun') add(`${me.score} boxes banked`, me.score * 6);
+    add(`${me.stat.stolen} boxes stolen`, me.stat.stolen * 8);
+    add(`${me.stat.kos} knockouts`, me.stat.kos * 30);
+    add(`${me.stat.built} pieces built`, me.stat.built * 15);
+  }
+  const xp = lines.reduce((a, l) => a + l.xp, 0);
+  const levelBefore = levelOf(p.xp);
+  const earned: string[] = [];
+  const stamp = (id: string, ok: boolean) => { if (ok && !p.stamps.includes(id)) { p.stamps.push(id); earned.push(id); } };
+  if (practice) stamp('graduate', true);
+  else {
+    const cart = me.cartId >= 0 ? w.carts[me.cartId] : null;
+    const cartBulk = cart && cart.owner === me.id ? cart.items.reduce((a, id) => a + ITEMS[w.items[id].kind].bulk, 0) : 0;
+    stamp('first-win', won && w.mode === 'toyrun');
+    stamp('last-standing', won && w.mode === 'lss');
+    stamp('full-cart', cartBulk >= 16);
+    stamp('sticky-fingers', me.stat.stolen >= 8);
+    stamp('architect', me.stat.built >= 4);
+    stamp('untouchable', w.mode === 'toyrun' && me.stat.falls === 0);
+    stamp('bouncer', me.stat.kos >= 3);
+    stamp('thirty', w.mode === 'toyrun' && me.score >= 30);
+    stamp('podium', place <= 3);
+    p.matches++;
+    if (won) p.wins++;
+    if (w.mode === 'toyrun') p.bestToyRun = Math.max(p.bestToyRun, me.score);
+    p.bestPlace = p.bestPlace ? Math.min(p.bestPlace, place) : place;
+  }
+  if (practice) p.practiceDone = true;
+  p.xp += xp;
+  const levelAfter = levelOf(p.xp);
+  const newUnlocks = UNLOCKS.filter(u => u.level > levelBefore && u.level <= levelAfter).map(u => u.id);
+  return { xp, lines, levelBefore, levelAfter, newStamps: earned, newUnlocks, place, total: me.score, won };
+}
+export function ordinal(n: number) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+
+// ---------- storage ----------
+const mem: Record<string, string> = {};
+function read(key: string): string | null { try { return window.localStorage.getItem(key); } catch { return mem[key] ?? null; } }
+function write(key: string, v: string) { mem[key] = v; try { window.localStorage.setItem(key, v); } catch { /* memory only */ } }
+
+export function loadSettings(): Settings {
+  const d = defaultSettings();
+  try {
+    const raw = read('aisle-riot.settings');
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && s.version === d.version) return { ...d, ...s, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
+    }
+  } catch { /* defaults */ }
+  return d;
+}
+export function saveSettings(s: Settings) { write('aisle-riot.settings', JSON.stringify(s)); }
+export function loadProfile(): Profile {
+  const d = defaultProfile();
+  try { const raw = read('aisle-riot.profile'); if (raw) { const p = JSON.parse(raw); if (p && p.version === d.version) return { ...d, ...p }; } } catch { /* defaults */ }
+  return d;
+}
+export function saveProfile(p: Profile) { write('aisle-riot.profile', JSON.stringify(p)); }
