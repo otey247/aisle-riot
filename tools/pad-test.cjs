@@ -346,20 +346,27 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   ok(await G(p, () => window.__game.w.shoppers.length === 16), 'toy run is live with sixteen shoppers');
   await G(p, () => { const g = window.__game, m = g.w.shoppers[g.me]; for (const s of g.w.shoppers) if (s.id !== g.me) { s.bot = false; s.x = (m.x > 42 ? 3 : 81) + s.id * 0.01; s.y = m.y > 42 ? 3 : 81; } g.view.interp.reset(g.w); });
   await frames(p, 2);
+  // face a direction where both stand-ins are in plain view (the spawn door changes with the seed)
+  await G(p, () => {
+    const g = window.__game, w = g.w, s = w.shoppers[g.me];
+    const clear = (a, d) => { for (const k of [0.5, 0.75, 1, 1.25]) if (!w.los(s.x, s.y, s.x + Math.cos(a) * d * k, s.y + Math.sin(a) * d * k)) return false; return true; };
+    for (let i = 0; i < 24; i++) { const a = g.view.camYaw + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 0.26; if (clear(a - 0.3, 5) && clear(a + 0.45, 5.5) && clear(a, 5)) { s.yaw = a; g.view.snapBehind(a); break; } }
+  });
+  await frames(p, 2);
   await place(p, 1, 5, -0.3); await place(p, 2, 5.5, 0.45);
   await set(p, BTN.LT, true); await frames(p, 3);
   const first = await G(p, () => window.__game.lockId);
   ok(first === 1, 'lock picks the rival nearest the reticle', first);
   await axes(p, [0, 0, 1, 0]); await frames(p, 2); await axes(p, [0, 0, 0, 0]); await frames(p, 2);
   const second = await G(p, () => window.__game.lockId);
-  ok(second === 2, 'a right-stick flick switches to the rival on the right', second);
+  ok(second === 2, 'a right-stick flick switches to the rival on the right', await G(p, () => { const g = window.__game, w = g.w, s = w.shoppers[g.me], t = w.shoppers[2]; return { lock: g.lockId, los2: w.los(s.x, s.y, t.x, t.y), d2: +Math.hypot(t.x - s.x, t.y - s.y).toFixed(1), dz: +(t.z - s.z).toFixed(1), st: t.state }; }));
   await axes(p, [0, 0, -1, 0]); await frames(p, 2); await axes(p, [0, 0, 0, 0]); await frames(p, 2);
   ok(await G(p, () => window.__game.lockId) === 1, 'a left flick switches back', await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me]; return { lock: g.lockId, los1: g.w.los(s.x, s.y, g.w.shoppers[1].x, g.w.shoppers[1].y), yaw1: Math.atan2(g.w.shoppers[1].y - s.y, g.w.shoppers[1].x - s.x), yaw2: Math.atan2(g.w.shoppers[2].y - s.y, g.w.shoppers[2].x - s.x) }; }));
   // KO drops the lock and picks the next rival
-  await G(p, () => { window.__game.w.shoppers[1].state = 'ko'; }); await frames(p, 3);
-  ok(await G(p, () => window.__game.lockId) === 2, 'a knocked-out target is dropped for the next rival');
+  await G(p, () => { const t = window.__game.w.shoppers[1]; t.state = 'ko'; t.koT = 8; }); await frames(p, 3);
+  ok(await G(p, () => window.__game.lockId) === 2, 'a knocked-out target is dropped for the next rival', await G(p, () => { const g = window.__game, w = g.w, s = w.shoppers[g.me], t = w.shoppers[2]; return { lock: g.lockId, st1: w.shoppers[1].state, los2: w.los(s.x, s.y, t.x, t.y), d2: +Math.hypot(t.x - s.x, t.y - s.y).toFixed(1), brace: s.cmd.brace }; }));
   await set(p, BTN.LT, false); await frames(p, 2);
-  await G(p, () => { window.__game.w.shoppers[1].state = 'foot'; });
+  await G(p, () => { const t = window.__game.w.shoppers[1]; t.state = 'foot'; t.koT = 0; });
 
   // cart: walk to the handle, grip with X, steer with the stick, boost with A
   const hasCart = await G(p, () => {
