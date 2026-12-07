@@ -245,7 +245,7 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
     }
     case 'bat': {
       // brace halves frontal damage
-      hurt(w, t, blocked ? T.batDmg / 2 : T.batDmg, a.id, 'bat', ux, uy, blocked ? 0.28 : 0.45);
+      hurt(w, t, blocked ? T.batDmg / 2 : T.batDmg, a.id, 'bat', ux, uy, blocked ? 0.2 : 0.3);
       if (blocked) w.emit('braceBlock', { a: a.id, b: t.id }); else if (live()) push(6);
       w.emit('batHit', { a: a.id, b: t.id, x: t.x, y: t.y, n: 0 });
       return true;
@@ -270,6 +270,14 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
       return true;
     }
   }
+}
+
+// Foam wears out: every swing that lands on a shopper uses up the bat or noodle, and the last one snaps it.
+function wear(w: World, s: Shopper, n: number) {
+  const g = s.gadget;
+  if (!g || (g.kind !== 'bat' && g.kind !== 'noodle')) return;
+  g.ammo -= n;
+  if (g.ammo <= 0) { s.gadget = null; s.holdT = 0; w.emit('gadgetBreak', { a: s.id, k: g.kind, x: s.x, y: s.y }); }
 }
 
 function melee(w: World, s: Shopper, kind: MeleeKind): boolean {
@@ -376,10 +384,10 @@ function resolve(w: World, s: Shopper) {
     case 'jab': melee(w, s, 'jab'); s.atkCd = T.jabRecover; s.comboT = T.jabRecover + T.comboWindow; break;
     case 'haymaker': melee(w, s, 'haymaker'); s.atkCd = T.haymakerRecover; s.shoveCd = T.haymakerRecover + T.comboCd; s.combo = 0; s.comboT = 0; break;
     case 'charge': melee(w, s, 'charge'); s.atkCd = 0.45; s.shoveCd = 0.45 + T.comboCd; s.combo = 0; s.comboT = 0; break;
-    case 'bat': melee(w, s, 'bat'); break;
-    case 'homer': melee(w, s, 'homer'); s.atkCd = Math.max(s.atkCd, 0.7); break;
+    case 'bat': if (melee(w, s, 'bat')) wear(w, s, 1); break;
+    case 'homer': if (melee(w, s, 'homer')) wear(w, s, 2); s.atkCd = Math.max(s.atkCd, 0.7); break;
     case 'noodle':
-      if (melee(w, s, 'noodle')) { s.combo = s.combo + 1 >= T.noodleTrip ? 0 : s.combo + 1; s.comboT = 1.0; } else { s.combo = 0; s.comboT = 0; }
+      if (melee(w, s, 'noodle')) { wear(w, s, 1); s.combo = s.combo + 1 >= T.noodleTrip ? 0 : s.combo + 1; s.comboT = 1.0; } else { s.combo = 0; s.comboT = 0; }
       break;
     case 'balls':
       if (s.gadget && s.gadget.kind === 'balls') {

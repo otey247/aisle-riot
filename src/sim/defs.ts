@@ -66,6 +66,7 @@ export const T = {
   downTime: 0.9, downImmune: 2.0, downDmgScale: 0.5,
   tauntTime: 1.1, tauntHeal: 10, tauntCd: 12, tauntVuln: 1.5,
   // gadgets
+  batUses: 9, noodleUses: 22, // hits before the foam gives out (a homer costs two)
   homerMin: 0.4, homerDmg: 35, homerPush: 12,
   noodleDmg: 4, noodleRange: 2.3, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.45, noodleTrip: 4, noodleTripDown: 0.6,
   gunkCount: 3, gunkDmg: 8, gunkWind: 0.3, gunkCd: 0.8, gunkSpeed: 15, gunkLob: 5.5, gunkTime: 4, gunkSlow: 0.7,

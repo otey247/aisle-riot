@@ -182,7 +182,7 @@ export type EvType =
   // marbles {a: owner, b: hazard id, x, y} · slip {a: victim, b: hazard owner, k: 'gunk' | 'marbles', x, y} · hazardEnd {b: hazard id}
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
   | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
-  | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost'
+  | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {

@@ -475,7 +475,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const def = ITEMS[it.kind];
       w.dropGadget(s);
       w.moveItem(it, Loc.Gone, -1); // opening consumes the sealed item
-      s.gadget = { kind: def.gadget!, ammo: def.gadget === 'blaster' ? T.dartClip : def.gadget === 'balls' ? T.ballCount : def.gadget === 'gunk' ? T.gunkCount : def.gadget === 'marbles' ? T.marblesCount : 0, reload: 0 };
+      s.gadget = { kind: def.gadget!, ammo: def.gadget === 'blaster' ? T.dartClip : def.gadget === 'balls' ? T.ballCount : def.gadget === 'gunk' ? T.gunkCount : def.gadget === 'marbles' ? T.marblesCount : def.gadget === 'bat' ? T.batUses : def.gadget === 'noodle' ? T.noodleUses : 0, reload: 0 };
       s.hands = false;
       w.emit('open', { a: s.id, k: def.gadget, b: it.id });
       return;

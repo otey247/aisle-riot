@@ -4,7 +4,7 @@ import { World } from '../src/sim/world';
 import { T, GadgetKind } from '../src/sim/defs';
 type Kit = GadgetKind | 'fists';
 const n = Number(process.argv[2] || 40), skill = Number(process.argv[3] || 0.7);
-const gear = (k: Kit) => k === 'fists' ? null : { kind: k, ammo: k === 'blaster' ? T.dartClip : k === 'balls' ? T.ballCount : k === 'gunk' ? T.gunkCount : k === 'marbles' ? T.marblesCount : 0, reload: 0 };
+const gear = (k: Kit) => k === 'fists' ? null : { kind: k, ammo: k === 'blaster' ? T.dartClip : k === 'balls' ? T.ballCount : k === 'gunk' ? T.gunkCount : k === 'marbles' ? T.marblesCount : k === 'bat' ? T.batUses : k === 'noodle' ? T.noodleUses : 0, reload: 0 };
 function duel(a: Kit, b: Kit) {
   let winA = 0, winB = 0, draw = 0, time = 0, floored = 0, kd = 0;
   for (let seed = 1; seed <= n; seed++) {
