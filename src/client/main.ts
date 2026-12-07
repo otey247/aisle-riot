@@ -107,7 +107,7 @@ function boot() {
     lastReq = req;
     const mode: Mode = req.mode;
     w = new World({
-      mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? req.minutes * 60 : 600,
+      mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
       shoppers: mode === 'practice' ? 2 : 16, humans: [0], skill: SKILL[req.difficulty] ?? 0.62,
     });
     me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false;
