@@ -16,13 +16,20 @@ export class Interp {
     this.pre(w); this.blend(w, 1);
   }
   // call immediately before every World.step()
+  private fit(w: World) {
+    while (this.shoppers.length < w.shoppers.length) { const s = w.shoppers[this.shoppers.length], p = mk(); p.x = p.px = s.x; p.y = p.py = s.y; p.z = p.pz = s.z; p.yaw = p.pyaw = s.yaw; this.shoppers.push(p); }
+    while (this.carts.length < w.carts.length) { const s = w.carts[this.carts.length], p = mk(); p.x = p.px = s.x; p.y = p.py = s.y; p.z = p.pz = s.z; p.yaw = p.pyaw = s.yaw; this.carts.push(p); }
+    while (this.rides.length < w.rides.length) { const s = w.rides[this.rides.length], p = mk(); p.x = p.px = s.x; p.y = p.py = s.y; p.z = p.pz = s.z; p.yaw = p.pyaw = s.yaw; this.rides.push(p); }
+  }
   pre(w: World) {
+    this.fit(w);
     for (let i = 0; i < w.shoppers.length; i++) { const s = w.shoppers[i], p = this.shoppers[i]; p.px = s.x; p.py = s.y; p.pz = s.z; p.pyaw = s.yaw; }
     for (let i = 0; i < w.carts.length; i++) { const s = w.carts[i], p = this.carts[i]; p.px = s.x; p.py = s.y; p.pz = s.z; p.pyaw = s.yaw; }
     for (let i = 0; i < w.rides.length; i++) { const s = w.rides[i], p = this.rides[i]; p.px = s.x; p.py = s.y; p.pz = s.z; p.pyaw = s.yaw; }
   }
   blend(w: World, a: number) {
     this.alpha = a;
+    this.fit(w);
     const f = (p: Pose, s: { x: number; y: number; z: number; yaw: number }) => {
       if (Math.abs(s.x - p.px) + Math.abs(s.y - p.py) > 2.5) { p.x = s.x; p.y = s.y; p.z = s.z; p.yaw = s.yaw; return; } // teleport
       p.x = p.px + (s.x - p.px) * a; p.y = p.py + (s.y - p.py) * a; p.z = p.pz + (s.z - p.pz) * a;

@@ -502,7 +502,6 @@ function bracketTex(): THREE.Texture {
   g.strokeStyle = '#fff'; g.lineWidth = 7; g.lineCap = 'square';
   const L = 30, P = 5;
   for (const [x, y, sx, sy] of [[P, P, 1, 1], [128 - P, P, -1, 1], [P, 128 - P, 1, -1], [128 - P, 128 - P, -1, -1]]) { g.beginPath(); g.moveTo(x + sx * L, y); g.lineTo(x, y); g.lineTo(x, y + sy * L); g.stroke(); }
-  g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(P, P, 128 - 2 * P, 128 - 2 * P);
   const t = new THREE.CanvasTexture(c);
   return t;
 }

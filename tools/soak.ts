@@ -70,7 +70,7 @@ function run(mode: any, seed: number, dur: number, skill: number, o: { dbg?: boo
       if (s.speed < 0.2 && !s.act && live) idle[s.id] += 1 / 60;
       // stuck = alive, not working a hold, not fighting, and not displaced 0.7 m from where the stretch began
       const a = anchor[s.id];
-      const busy = !live || !!s.act || s.atkT > 0 || s.fireCd > 0 || s.brain.persona === 'dummy' || s.cmd.interact;
+      const busy = !live || !!s.act || s.atkT > 0 || s.fireCd > 0 || s.brain.persona === 'dummy' || s.cmd.interact || (g === 'guard' && mode === 'toyrun' && w.ms.duration - w.time < 40); // holding the handle for the buzzer is deliberate
       if (busy || Math.hypot(s.x - a.x, s.y - a.y) > 0.7) { a.x = s.x; a.y = s.y; a.t = 0; }
       else { a.t += 1 / 60; if (a.t > maxStuck) { maxStuck = a.t; stuckWho = `${s.id}[${s.brain.persona[0]}] ${g}#${s.brain.goal.id} @${w.time.toFixed(0)}s (${s.x.toFixed(1)},${s.y.toFixed(1)}) ${s.state}`; } }
     }

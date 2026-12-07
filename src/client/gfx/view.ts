@@ -86,6 +86,7 @@ export class View implements ViewApi {
   shoulder = 1;
   private shoulderK = 1;
   private dist = 4.4;
+  private pitchBoost = 0;
   private tgt = new THREE.Vector3(42, 1.5, 42);
   private fovK = 0;
   private trauma = 0;
@@ -96,7 +97,8 @@ export class View implements ViewApi {
   private blendT = 0; private blendDur = 0;
   private fromPos = new THREE.Vector3(); private fromLook = new THREE.Vector3(); private fromFov = 72;
   private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
-  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58 };
+  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false };
+  private orbitK = 1;
   still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
   idleLook = 0;
   // aim solution for the local player (sim space)
@@ -246,20 +248,37 @@ export class View implements ViewApi {
     this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
     const wantDist = (driving ? 4.3 : riding ? 4.8 : aiming ? 2.7 : 3.5) + sprintK * 0.7 + (s.state === 'ko' ? 1.2 : 0);
-    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
-    const fx = Math.cos(this.camYaw) * cp, fz = Math.sin(this.camYaw) * cp, fy = -sp;
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
     let so = (driving ? 0.42 : aiming ? 0.72 : 0.58) * this.shoulderK;
     // keep the shoulder pivot out of walls
     const ts = this.hardHit(this.tgt.x, this.tgt.z, this.tgt.y, this.tgt.x + rx * so * 1.6, this.tgt.z + rz * so * 1.6, this.tgt.y);
     if (ts < 1) so *= Math.max(0, ts * 1.6 - 0.35);
     const px = this.tgt.x + rx * so, pz = this.tgt.z + rz * so, py = this.tgt.y + 0.22;
-    let d = wantDist;
-    const t = this.hardHit(px, pz, py, px - fx * (d + 0.4), pz - fz * (d + 0.4), py - fy * (d + 0.4));
-    if (t < 1) d = Math.max(0.7, t * (d + 0.4) - 0.4);
-    // floor and ceiling
-    if (py - fy * d > CEIL - 1.6) d = Math.min(d, (CEIL - 1.6 - py) / Math.max(1e-3, -fy));
-    if (py - fy * d < 0.35) d = Math.min(d, (py - 0.35) / Math.max(1e-3, fy));
+    let fx = 0, fy = 0, fz = 0;
+    const solve = (pitch: number): number => {
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      fx = Math.cos(this.camYaw) * cp; fz = Math.sin(this.camYaw) * cp; fy = -sp;
+      let d = wantDist;
+      const t = this.hardHit(px, pz, py, px - fx * (d + 0.4), pz - fz * (d + 0.4), py - fy * (d + 0.4));
+      if (t < 1) d = Math.max(0.7, t * (d + 0.4) - 0.4);
+      // floor and ceiling
+      if (py - fy * d > CEIL - 1.6) d = Math.min(d, (CEIL - 1.6 - py) / Math.max(1e-3, -fy));
+      if (py - fy * d < 0.35) d = Math.min(d, (py - 0.35) / Math.max(1e-3, fy));
+      return d;
+    };
+    // backed against a wall: the camera slides up it and looks down rather than pressing into the shopper's back
+    let want = 0;
+    if (solve(this.camPitch) < wantDist * 0.62) {
+      let bestD = 0;
+      for (let b = 0.25; b <= 1.3; b += 0.15) {
+        const p2 = Math.min(1.36, this.camPitch + b);
+        const d2 = solve(p2);
+        if (d2 > bestD + 0.05) { bestD = d2; want = p2 - this.camPitch; }
+        if (d2 >= wantDist * 0.8) break;
+      }
+    }
+    this.pitchBoost += (want - this.pitchBoost) * Math.min(1, dt * (want > this.pitchBoost ? 7 : 3));
+    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost));
     this.dist += (d - this.dist) * Math.min(1, dt * (d < this.dist ? 30 : 5));
     pos.set(px - fx * this.dist, py - fy * this.dist, pz - fz * this.dist);
     look.set(pos.x + fx * 10, pos.y + fy * 10, pos.z + fz * 10);
@@ -298,7 +317,15 @@ export class View implements ViewApi {
     if (this.mode === 'chase' && w && w.shoppers[watch]) { fov = this.chase(w, watch, dt, pos, look); cut = 1; }
     else if (this.mode === 'orbit') {
       const o = this.orbit; o.a += o.speed * dt;
-      pos.set(o.x + Math.cos(o.a) * o.r, o.h, o.y + Math.sin(o.a) * o.r); look.set(o.x, o.z, o.y); fov = o.fov;
+      let k = 1;
+      if (o.collide) {
+        // room-level broadcast camera: never leaves the room its subject is in
+        const t = this.hardHit(o.x, o.y, o.z, o.x + Math.cos(o.a) * (o.r + 0.5), o.y + Math.sin(o.a) * (o.r + 0.5), o.h);
+        k = t < 1 ? Math.max(0.22, t - 0.5 / o.r) : 1;
+        this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
+        k = this.orbitK;
+      } else this.orbitK = 1;
+      pos.set(o.x + Math.cos(o.a) * o.r * k, o.z + (o.h - o.z) * (0.35 + 0.65 * k), o.y + Math.sin(o.a) * o.r * k); look.set(o.x, o.z, o.y); fov = o.fov;
     } else { const s = this.still; pos.set(s.px, s.pz, s.py); look.set(s.lx, s.lz, s.ly); fov = s.fov; }
     if (this.blendDur > 0) {
       this.blendT += dt;

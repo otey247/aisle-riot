@@ -4,8 +4,10 @@ const a = process.argv.slice(2);
 const mode = a[0] as any, seed = Number(a[1]), id = Number(a[2]), t0 = Number(a[3]), t1 = Number(a[4]), st = Number(a[5] || 0.5);
 const w = new World({ mode, seed, duration: 600, shoppers: 16, humans: [], skill: Number(process.env.SKILL || 0.6), skipIntro: true });
 let next = t0;
+if (process.env.DBG) (globalThis as any).DBGBOT = -1;
 const hp = { x: 0, y: 0 };
 while (w.ms.phase !== 'ended' && w.time < t1) {
+  if (process.env.DBG && w.time >= t0) (globalThis as any).DBGBOT = id;
   w.step();
   const s = w.shoppers[id], b = s.brain, g = b.goal;
   for (const e of w.events) if ((e.a === id || e.b === id) && w.time >= t0) console.log(`   ev ${w.time.toFixed(2)} ${JSON.stringify(e)}`);

@@ -180,11 +180,26 @@ class Rig {
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color();
 
+const CART_CAP = 96;
+
 export class ActorsGfx {
   group = new THREE.Group();
   sh = makeShared();
   rigs: Rig[] = [];
   private cartChrome: THREE.InstancedMesh; private cartPlastic: THREE.InstancedMesh;
+  private trimGeo!: THREE.BufferGeometry; private flagGeo!: THREE.BufferGeometry; private decal!: THREE.Texture;
+  // fresh carts come off the racks mid-match, so cart visuals grow on demand
+  private fitCarts(n: number) {
+    while (this.cartMat.length < n) {
+      const tm = new THREE.Mesh(this.trimGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
+      const fm = new THREE.Mesh(this.flagGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide }));
+      tm.matrixAutoUpdate = fm.matrixAutoUpdate = false; tm.castShadow = fm.castShadow = true;
+      fm.userData.decal = this.decal;
+      this.trims.push(tm); this.flags.push(fm); this.group.add(tm, fm);
+      this.cartMat.push(new THREE.Matrix4()); this.sway.push(0); this.cartTilt.push({ roll: 0, pitch: 0, bounce: 0, bv: 0 }); this.cartOwner.push(-99);
+    }
+    this.cartChrome.count = this.cartPlastic.count = Math.min(n, CART_CAP);
+  }
   private cartMat: THREE.Matrix4[] = []; private sway: number[] = []; private cartTilt: { roll: number; pitch: number; bounce: number; bv: number }[] = [];
   private flags: THREE.Mesh[] = []; private trims: THREE.Mesh[] = []; private cartOwner: number[] = [];
   private rides: THREE.Group[] = [];
@@ -238,24 +253,15 @@ export class ActorsGfx {
     flag.plane([X0 - 0.42, 1.72, ZR], [X0, 1.72, ZR], [X0, 2.0, ZR], [X0 - 0.42, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
     flag.plane([X0, 1.72, ZR], [X0 - 0.42, 1.72, ZR], [X0 - 0.42, 2.0, ZR], [X0, 2.0, ZR], 0xffffff, [1, 0, 0, 1]);
 
-    const n = w.carts.length;
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.6 });
     const plasticMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
-    this.cartChrome = new THREE.InstancedMesh(chrome.geometry(), chromeMat, n);
-    this.cartPlastic = new THREE.InstancedMesh(plastic.geometry(), plasticMat, n);
-    for (const im of [this.cartChrome, this.cartPlastic]) { im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.group.add(im); }
-    const trimGeo = trim.geometry(), flagGeo = flag.geometry();
-    const decal = decalTex(profile.decal);
-    this.disposables.push(trimGeo, flagGeo, chromeMat, plasticMat, decal);
-    for (const c of w.carts) {
-      const tm = new THREE.Mesh(trimGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
-      const fm = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7, side: THREE.DoubleSide }));
-      tm.matrixAutoUpdate = fm.matrixAutoUpdate = false; tm.castShadow = fm.castShadow = true;
-      fm.userData.decal = decal;
-      this.trims.push(tm); this.flags.push(fm); this.group.add(tm, fm);
-      this.cartMat.push(new THREE.Matrix4()); this.sway.push(0); this.cartTilt.push({ roll: 0, pitch: 0, bounce: 0, bv: 0 }); this.cartOwner.push(-99);
-      void c;
-    }
+    this.cartChrome = new THREE.InstancedMesh(chrome.geometry(), chromeMat, CART_CAP);
+    this.cartPlastic = new THREE.InstancedMesh(plastic.geometry(), plasticMat, CART_CAP);
+    for (const im of [this.cartChrome, this.cartPlastic]) { im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; this.group.add(im); }
+    this.trimGeo = trim.geometry(); this.flagGeo = flag.geometry();
+    this.decal = decalTex(profile.decal);
+    this.disposables.push(this.trimGeo, this.flagGeo, chromeMat, plasticMat, this.decal);
+    this.fitCarts(w.carts.length);
 
     // ----- ride-on cars -----
     const rideCol = [0xd5202c, 0x1f6fe0, 0xf5c400, 0x2eaa55];
@@ -283,7 +289,7 @@ export class ActorsGfx {
 
     // soft contact shadows under everything that moves (works on every quality tier)
     const blobTex = softBlob();
-    this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.42, depthWrite: false, color: 0x000000 }), w.shoppers.length + n + w.rides.length);
+    this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.42, depthWrite: false, color: 0x000000 }), w.shoppers.length + CART_CAP + w.rides.length);
     this.blob.frustumCulled = false; this.blob.renderOrder = 3; this.blob.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.group.add(this.blob);
     this.disposables.push(blobTex);
@@ -441,6 +447,7 @@ export class ActorsGfx {
     let bi = 0;
     const blob = this.blob;
     const blobAt = (x: number, y: number, z: number, sx: number, sz: number, yaw: number) => {
+      if (bi >= blob.instanceMatrix.count) return;
       _e.set(0, -yaw, 0); _q.setFromEuler(_e); _p.set(x, z + 0.025, y); _s.set(sx, 1, sz); _m.compose(_p, _q, _s); blob.setMatrixAt(bi++, _m);
     };
     // ----- shoppers -----
@@ -468,6 +475,7 @@ export class ActorsGfx {
         const d = cam.position.distanceTo(r.root.position);
         const show = d < 26 && s.state !== 'out';
         r.tag.visible = show;
+        { const k = clamp(d / 7.5, 0.42, 1.5); r.tag.scale.set(1.28 * k, 0.32 * k, 1); }
         const hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
         r.bar!.visible = hurtShow;
         if (hurtShow) {
@@ -483,6 +491,7 @@ export class ActorsGfx {
       r.root.updateMatrixWorld(true);
     }
     // ----- carts -----
+    this.fitCarts(w.carts.length);
     for (const c of w.carts) {
       const p = rs.carts[c.id], tl = this.cartTilt[c.id];
       const latG = clamp(c.yawRate * c.speed * 0.016, -0.2, 0.2);
@@ -493,7 +502,7 @@ export class ActorsGfx {
       _e.set(tl.roll + rattle, -p.yaw, tl.bounce * 0.4 + (c.air ? -0.12 : 0), 'YXZ'); _q.setFromEuler(_e);
       _p.set(p.x, p.z + Math.max(-0.05, tl.bounce * 0.08), p.y); _s.set(1, 1, 1);
       const cm = this.cartMat[c.id]; cm.compose(_p, _q, _s);
-      this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm);
+      if (c.id < CART_CAP) { this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm); }
       this.trims[c.id].matrix.copy(cm); this.flags[c.id].matrix.copy(cm);
       this.trims[c.id].matrixWorldNeedsUpdate = true; this.flags[c.id].matrixWorldNeedsUpdate = true;
       this.sway[c.id] += (clamp(-c.yawRate * c.speed * 0.012, -0.12, 0.12) + rattle * 2 - this.sway[c.id]) * Math.min(1, dt * 8);

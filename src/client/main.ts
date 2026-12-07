@@ -90,9 +90,9 @@ function boot() {
     // start mid-action so the store is already busy behind the menu
     for (let i = 0; i < 60 * 14; i++) w.step();
     view.interp.reset(w);
-    view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 2.2; view.orbit.r = 24; view.orbit.h = 6.6; view.orbit.speed = 0.045; view.orbit.fov = 52;
+    view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 1.2; view.orbit.r = 9; view.orbit.h = 3.3; view.orbit.speed = 0.06; view.orbit.fov = 58; view.orbit.collide = true;
     view.setMode('orbit');
-    attractT = 0; attractId = 3;
+    attractT = 0; attractId = 3; { const t = w.shoppers[3]; view.orbit.x = t.x; view.orbit.y = t.y; }
   }
   function toTitle() {
     state = 'title'; paused = false;
@@ -114,7 +114,7 @@ function boot() {
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
     // flyover: start high over the Demo Court, then swoop to the contestant door
-    view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 3; view.orbit.r = 27; view.orbit.h = 6.4; view.orbit.speed = 0.2; view.orbit.fov = 52;
+    view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 3; view.orbit.r = 27; view.orbit.h = 6.4; view.orbit.speed = 0.2; view.orbit.fov = 52; view.orbit.collide = false;
     view.orbit.a = Math.atan2(s.y - 42, s.x - 42) + 2.1;
     view.setMode('orbit');
     state = 'play';
@@ -263,11 +263,13 @@ function boot() {
       if (n === 3) acc = 0;
       view.interp.blend(w, acc / TICK);
       attractT += dt;
-      if (attractT > 11) { attractT = 0; attractId = (attractId + 5) % w.shoppers.length; }
+      let cutTo = false;
+      if (attractT > 9) { attractT = 0; attractId = (attractId + 5) % w.shoppers.length; cutTo = true; }
       const t = view.interp.shoppers[attractId];
-      const k = 1 - Math.exp(-dt * 0.9);
+      // a broadcast cut between contestants, then a tight follow
+      const k = cutTo || Math.hypot(t.x - view.orbit.x, t.y - view.orbit.y) > 9 ? 1 : 1 - Math.exp(-dt * 5);
       view.orbit.x += (t.x - view.orbit.x) * k; view.orbit.y += (t.y - view.orbit.y) * k;
-      view.orbit.r += (13 - view.orbit.r) * k * 0.6; view.orbit.h += (6.4 - view.orbit.h) * k * 0.6; view.orbit.z = 1.0;
+      view.orbit.r = 9; view.orbit.h = 3.3; view.orbit.z = 1.2;
       if (w.ms.phase === 'ended' && w.ms.t > 6) attract();
     } else {
       if (state === 'play' && !paused) {
@@ -307,7 +309,7 @@ function boot() {
         if (endT > 1.2 && view.mode === 'chase') {
           const win = ms.winners.length ? ms.winners[0] : me;
           const p = view.interp.shoppers[win];
-          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50;
+          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50; view.orbit.collide = true;
           view.orbit.a = w.shoppers[win].yaw + 0.4;
           view.setMode('orbit', 1.4);
         }
