@@ -2,7 +2,7 @@
 import type { Settings, Action } from './settings';
 import type { NavKey } from './api';
 
-const PAD_GLYPH = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'LS', 'RS', 'D-UP', 'D-DOWN', 'D-LEFT', 'D-RIGHT'];
+const PAD_GLYPH = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'VIEW', 'MENU', 'L3', 'R3', 'D↑', 'D↓', 'D←', 'D→', 'HOME'];
 const KEY_GLYPH: Record<string, string> = {
   Mouse0: 'LMB', Mouse1: 'MMB', Mouse2: 'RMB', Mouse3: 'M4', Mouse4: 'M5', Space: 'SPACE', ShiftLeft: 'SHIFT', ShiftRight: 'R-SHIFT', ControlLeft: 'CTRL', ControlRight: 'R-CTRL',
   AltLeft: 'ALT', AltRight: 'R-ALT', Escape: 'ESC', Tab: 'TAB', Enter: 'ENTER', Backspace: 'BKSP', CapsLock: 'CAPS',
@@ -16,13 +16,15 @@ export function keyGlyph(code: string): string {
   if (code.startsWith('Numpad')) return 'NUM ' + code.slice(6);
   return code.toUpperCase();
 }
-export const padGlyph = (b: number) => PAD_GLYPH[b] ?? (b < 0 ? '—' : 'B' + b);
+export const padGlyph = (b: number, generic = false) => b < 0 ? '—' : generic ? 'BTN ' + (b + 1) : PAD_GLYPH[b] ?? 'BTN ' + (b + 1);
+// stick dead zones (radial) and the outer ring that already counts as a full push
+const DZ_MOVE = 0.16, DZ_LOOK = 0.13, DZ_OUTER = 0.06;
 
 const GAME_KEYS = new Set(['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'Quote', 'Slash', 'AltLeft', 'F1', 'F3']);
 
 const TOUCH_GLYPH: Partial<Record<Action, string>> = {
   forward: 'STICK', back: 'STICK', left: 'STICK', right: 'STICK', sprint: 'FULL STICK', interact: 'USE', attack: 'HIT', dodge: 'DODGE', brace: 'GUARD',
-  gear: 'GEAR', release: 'DROP', rotate: 'ROT', reload: 'ROT', pause: 'II',
+  gear: 'GEAR', release: 'DROP', rotate: 'ROT', reload: 'ROT', taunt: 'HA!', pause: 'II',
 };
 
 export class Input {
@@ -33,6 +35,8 @@ export class Input {
   onNav: (k: NavKey) => void = () => {};
   onLockLost: () => void = () => {};
   onPad: (connected: boolean, id: string) => void = () => {};
+  onPadBlocked: () => void = () => {};
+  onStart: () => void = () => {}; // Menu / Start pressed outside gameplay // the page is not allowed to read controllers (embedded frame policy)
   onAnyKey: () => void = () => {};
   onTap: (x: number, y: number) => boolean = () => false; // touch: a tap the interface may claim (hotbar slots)
   wheelSteps = 0;
@@ -45,6 +49,14 @@ export class Input {
   private padNow: boolean[] = []; private padPrev: boolean[] = [];
   private ax = [0, 0, 0, 0];
   private padIndex = -1;
+  private padGeneric = false; // the active pad does not report the standard layout: indices are a best guess
+  private padBlocked = false;
+  private mouseTravel = 0;
+  private trig = [false, false]; // LT / RT with hysteresis
+  private lookHold = 0; // how long the look stick has been pinned: ramps the turn rate for flicks
+  private rumbleUntil = 0; private rumblePow = 0;
+  assistSlow = 1; // aim assist: stick look slows a little while the reticle is over a rival
+  rumbleCount = 0; lastRumble = { strong: 0, weak: 0, ms: 0 }; // for tests and the settings preview
   private navRepeat = 0; private navDir: NavKey | null = null;
   private capKey: ((v: string | null) => void) | null = null;
   private capBtn: ((v: number | null) => void) | null = null;
@@ -74,8 +86,8 @@ export class Input {
     const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); this.up.add(e.code); };
     window.addEventListener('keydown', kd, true);
     window.addEventListener('keyup', ku, true);
-    window.addEventListener('blur', () => { this.keys.clear(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.keys.clear(); });
+    window.addEventListener('blur', () => { this.keys.clear(); this.padRest(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.keys.clear(); this.padRest(); } });
     window.addEventListener('mousedown', (e) => {
       const code = 'Mouse' + e.button;
       if (this.capKey) { e.preventDefault(); e.stopPropagation(); const f = this.capKey; this.capKey = null; f(code); return; }
@@ -91,7 +103,9 @@ export class Input {
     window.addEventListener('mousemove', (e) => {
       this.cursorX = e.clientX / Math.max(1, window.innerWidth); this.cursorY = e.clientY / Math.max(1, window.innerHeight);
       if (!this.gameplay) return;
-      this.device = 'kbm';
+      // a bumped desk should not take the prompts away from a controller: the mouse has to really move
+      if (this.device === 'pad') { this.mouseTravel += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0); if (this.mouseTravel < 90) return; }
+      this.device = 'kbm'; this.mouseTravel = 0;
       if (this.locked || this.lockFailed || this.keys.has('Mouse2') || this.keys.has('Mouse0')) { this.mdx += e.movementX || 0; this.mdy += e.movementY || 0; }
       else if (!this.locked) { this.mdx += e.movementX || 0; this.mdy += e.movementY || 0; }
     });
@@ -104,9 +118,16 @@ export class Input {
     });
     document.addEventListener('pointerlockerror', () => { this.lockFailed = true; this.lockFailAt = performance.now(); });
     window.addEventListener('touchstart', () => { if (!this.touch) { this.touch = true; if (!this.tEl) this.initTouch(); this.onAnyKey(); } }, { passive: true });
-    window.addEventListener('gamepadconnected', (e) => { this.padIndex = e.gamepad.index; this.onPad(true, e.gamepad.id); });
-    window.addEventListener('gamepaddisconnected', (e) => { if (e.gamepad.index === this.padIndex) { this.padIndex = -1; this.padNow.length = 0; this.onPad(false, e.gamepad.id); if (this.device === 'pad') this.device = 'kbm'; } });
+    window.addEventListener('gamepadconnected', (e) => { if (this.padIndex < 0) { this.padIndex = e.gamepad.index; this.padGeneric = e.gamepad.mapping !== 'standard'; } this.onPad(true, e.gamepad.id); });
+    window.addEventListener('gamepaddisconnected', (e) => { if (e.gamepad.index === this.padIndex) { this.padIndex = -1; this.padRest(); this.onPad(false, e.gamepad.id); if (this.device === 'pad') this.device = 'kbm'; } });
+    // an embedded frame may be forbidden from reading controllers: find out now rather than fail silently
+    try {
+      const d: any = document, pol = d.permissionsPolicy || d.featurePolicy;
+      if (pol && typeof pol.allowsFeature === 'function' && typeof pol.features === 'function' && pol.features().includes('gamepad') && !pol.allowsFeature('gamepad')) this.padBlocked = true;
+      if (typeof navigator.getGamepads !== 'function') this.padBlocked = true; else navigator.getGamepads();
+    } catch { this.padBlocked = true; }
   }
+  private padRest() { this.padNow = []; this.ax[0] = this.ax[1] = this.ax[2] = this.ax[3] = 0; this.trig[0] = this.trig[1] = false; this.lookHold = 0; }
 
   private menuKey(e: KeyboardEvent, repeat: boolean) {
     const map: Record<string, NavKey> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right', Enter: 'accept', NumpadEnter: 'accept', Escape: 'back', Backspace: 'back', KeyQ: 'tabPrev', KeyE: 'tabNext' };
@@ -119,6 +140,8 @@ export class Input {
 
   // ---------- pointer lock ----------
   requestLock() {
+    // a controller needs no captured pointer; a later mouse click still asks for one
+    if (this.device === 'pad' && !this.locked) { this.lockWanted = false; return; }
     this.lockWanted = true;
     if (this.locked) return;
     try {
@@ -149,7 +172,7 @@ export class Input {
     // [action, label, right vmin, bottom vmin, size vmin]
     const defs: [Action, string, number, number, number][] = [
       ['attack', 'HIT', 5, 9, 20], ['interact', 'USE', 27, 5, 17], ['dodge', 'DODGE', 6, 32, 14.5], ['brace', 'GUARD', 23, 25, 13.5],
-      ['gear', 'GEAR', 39, 21, 13], ['release', 'DROP', 46, 5, 11.5], ['rotate', 'ROT', 22, 41, 10.5],
+      ['gear', 'GEAR', 39, 21, 13], ['release', 'DROP', 46, 5, 11.5], ['rotate', 'ROT', 22, 41, 10.5], ['taunt', 'HA!', 36, 37, 9.5],
     ];
     const btns: { a: Action; el: HTMLElement }[] = [];
     for (const [a, label, r, b, size] of defs) {
@@ -224,23 +247,48 @@ export class Input {
     this.padPrev = this.padNow;
     this.padNow = [];
     let gp: Gamepad | null = null;
-    try {
-      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-      if (this.padIndex >= 0) gp = pads[this.padIndex] ?? null;
-      if (!gp) for (const p of pads) if (p && p.connected && p.mapping === 'standard') { gp = p; this.padIndex = p.index; break; }
-    } catch { gp = null; }
+    let pads: (Gamepad | null)[] = [];
+    if (!this.padBlocked && !document.hidden) {
+      try { pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : []; }
+      catch { this.padBlocked = true; this.padIndex = -1; this.onPadBlocked(); }
+    }
+    const usable = (p: Gamepad | null | undefined): p is Gamepad => !!p && p.connected && p.buttons.length >= 10 && p.axes.length >= 2;
+    const busy = (p: Gamepad) => { for (const b of p.buttons) if (b.pressed) return true; return false; };
+    if (this.padIndex >= 0) { const p = pads[this.padIndex]; if (usable(p)) gp = p; else this.padIndex = -1; }
+    // with several controllers plugged in, whichever one presses a button while the current one rests takes over
+    if (!gp || !busy(gp)) {
+      let pick: Gamepad | null = null;
+      for (const p of pads) if (usable(p) && p !== gp && busy(p)) { pick = p; break; }
+      if (!pick && !gp) { for (const p of pads) if (usable(p) && p.mapping === 'standard') { pick = p; break; } if (!pick) for (const p of pads) if (usable(p)) { pick = p; break; } }
+      if (pick) { gp = pick; this.padIndex = pick.index; this.trig[0] = this.trig[1] = false; }
+    }
     if (gp) {
-      for (let i = 0; i < gp.buttons.length; i++) this.padNow[i] = gp.buttons[i].pressed || gp.buttons[i].value > 0.45;
-      const dz = (v: number) => { const a = Math.abs(v); return a < 0.17 ? 0 : Math.sign(v) * (a - 0.17) / 0.83; };
-      for (let i = 0; i < 4; i++) this.ax[i] = dz(gp.axes[i] ?? 0);
+      this.padGeneric = gp.mapping !== 'standard';
+      for (let i = 0; i < gp.buttons.length; i++) this.padNow[i] = gp.buttons[i].pressed || gp.buttons[i].value > 0.5;
+      // triggers: a light pull counts, and a held trigger does not chatter around the threshold
+      for (let t = 0; t < 2; t++) {
+        const b = gp.buttons[6 + t]; if (!b) continue;
+        const v = Math.max(b.value || 0, b.pressed ? 1 : 0);
+        this.trig[t] = this.trig[t] ? v > 0.18 : v > 0.32;
+        this.padNow[6 + t] = this.trig[t];
+      }
+      // radial dead zones keep diagonals round; the outer ring reaches full deflection before the plastic stops
+      const stick = (o: number, dz: number) => {
+        const x = gp!.axes[o] ?? 0, y = gp!.axes[o + 1] ?? 0, m = Math.hypot(x, y);
+        if (!(m > dz)) { this.ax[o] = this.ax[o + 1] = 0; return; }
+        const k = Math.min(1, (m - dz) / (1 - dz - DZ_OUTER)) / m;
+        this.ax[o] = x * k; this.ax[o + 1] = y * k;
+      };
+      stick(0, DZ_MOVE); stick(2, DZ_LOOK);
       let any = Math.abs(this.ax[0]) + Math.abs(this.ax[1]) + Math.abs(this.ax[2]) + Math.abs(this.ax[3]) > 0.3;
       for (let i = 0; i < this.padNow.length; i++) if (this.padNow[i] && !this.padPrev[i]) {
         any = true;
         if (this.capBtn) { const f = this.capBtn; this.capBtn = null; f(i); this.padPrev[i] = true; }
       }
-      if (any) { if (this.device !== 'pad') this.onAnyKey(); this.device = 'pad'; }
+      this.mouseTravel = Math.max(0, this.mouseTravel - dt * 120);
+      if (any) { if (this.device !== 'pad') this.onAnyKey(); this.device = 'pad'; this.mouseTravel = 0; if (this.touch) { this.touch = false; this.vdown.clear(); this.tax[0] = this.tax[1] = this.tax[2] = this.tax[3] = 0; } }
       if (!this.gameplay) this.padMenu(dt);
-    } else { this.ax[0] = this.ax[1] = this.ax[2] = this.ax[3] = 0; }
+    } else { this.ax[0] = this.ax[1] = this.ax[2] = this.ax[3] = 0; this.trig[0] = this.trig[1] = false; }
   }
   private padMenu(dt: number) {
     const hit = (b: number) => this.padNow[b] && !this.padPrev[b];
@@ -248,6 +296,7 @@ export class Input {
     if (hit(1)) this.onNav('back');
     if (hit(4)) this.onNav('tabPrev');
     if (hit(5)) this.onNav('tabNext');
+    if (hit(9)) this.onStart();
     let dir: NavKey | null = null;
     if (this.padNow[12] || this.ax[1] < -0.6) dir = 'up'; else if (this.padNow[13] || this.ax[1] > 0.6) dir = 'down';
     else if (this.padNow[14] || this.ax[0] < -0.6) dir = 'left'; else if (this.padNow[15] || this.ax[0] > 0.6) dir = 'right';
@@ -309,8 +358,13 @@ export class Input {
       const ex = this.cursorX < 0.07 ? -1 : this.cursorX > 0.93 ? 1 : 0;
       x += ex * 2.2 * dt * s.sens;
     }
-    const rx = this.ax[2], ry = this.ax[3];
-    x += rx * Math.abs(rx) * 3.4 * dt * s.padSens; y += ry * Math.abs(ry) * 2.2 * dt * s.padSens;
+    // stick: fine near the centre, quick at the rim, and a pinned stick winds up for a fast turn
+    const rx = this.ax[2], ry = this.ax[3], m = Math.hypot(rx, ry);
+    if (m > 0.001) {
+      this.lookHold = m > 0.9 ? Math.min(1, this.lookHold + dt / 0.4) : Math.max(0, this.lookHold - dt * 5);
+      const g = 0.32 + 0.68 * m * m, k = dt * s.padSens * this.assistSlow;
+      x += rx * g * 3.0 * (1 + 0.8 * this.lookHold) * k; y += ry * g * 1.9 * (1 + 0.3 * this.lookHold) * k;
+    } else this.lookHold = 0;
     out.x = x; out.y = s.invertY ? -y : y;
   }
   rawLook(out: { x: number; y: number }) { out.x = this.mdx; out.y = this.mdy; }
@@ -320,17 +374,31 @@ export class Input {
     if (this.touch) return TOUCH_GLYPH[a] ?? '—';
     if (device === 'pad') {
       if (a === 'forward' || a === 'back' || a === 'left' || a === 'right') return 'L-STICK';
-      return padGlyph(this.settings.pad[a]);
+      return padGlyph(this.settings.pad[a], this.padGeneric);
     }
     const k = this.settings.keys[a];
     return k.length ? keyGlyph(k[0]) : '—';
   }
   padConnected() { return this.padIndex >= 0; }
+  // 'blocked': this page may not read controllers at all (an embedded frame without the gamepad permission)
+  padStatus(): 'ok' | 'none' | 'blocked' { return this.padBlocked ? 'blocked' : this.padIndex >= 0 ? 'ok' : 'none'; }
+  padIsGeneric() { return this.padIndex >= 0 && this.padGeneric; }
+  // the action's controller button went down this frame (keyboard and touch presses do not count)
+  padPressed(a: Action): boolean { const b = this.settings.pad[a]; return b >= 0 && !!this.padNow[b] && !this.padPrev[b]; }
+  // raw button edge, for fixed controller shortcuts (hotbar on D-pad left)
+  padHit(b: number): boolean { return !!this.padNow[b] && !this.padPrev[b]; }
   captureKey(): Promise<string | null> { return new Promise(res => { this.capKey = res; }); }
   captureButton(): Promise<number | null> { return new Promise(res => { this.capBtn = res; }); }
+  // One effect at a time: a new one replaces the current one only if it is at least as strong or the current one is ending.
   rumble(strong: number, weak: number, ms: number) {
-    if (this.device !== 'pad' || this.padIndex < 0) return;
-    try { const gp: any = navigator.getGamepads()[this.padIndex]; gp?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) })?.catch?.(() => {}); } catch { /* unsupported */ }
+    if (this.device !== 'pad' || this.padIndex < 0 || this.touch) return;
+    const k = this.settings.rumble ?? 1;
+    if (!(k > 0.01)) return;
+    const now = performance.now(), pow = Math.max(strong, weak);
+    if (now < this.rumbleUntil - 40 && pow < this.rumblePow * 0.9) return;
+    this.rumbleUntil = now + ms; this.rumblePow = pow;
+    this.rumbleCount++; this.lastRumble.strong = strong; this.lastRumble.weak = weak; this.lastRumble.ms = ms;
+    try { const gp: any = navigator.getGamepads()[this.padIndex]; gp?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong * k), weakMagnitude: Math.min(1, weak * k) })?.catch?.(() => {}); } catch { /* unsupported */ }
   }
-  clear() { this.keys.clear(); this.edge.clear(); this.up.clear(); this.vdown.clear(); this.vedge.clear(); this.vup.clear(); this.tax[0] = this.tax[1] = this.tax[2] = this.tax[3] = 0; this.mdx = this.mdy = 0; }
+  clear() { this.keys.clear(); this.edge.clear(); this.up.clear(); this.vdown.clear(); this.vedge.clear(); this.vup.clear(); this.tax[0] = this.tax[1] = this.tax[2] = this.tax[3] = 0; this.mdx = this.mdy = 0; this.lookHold = 0; }
 }

@@ -1,4 +1,5 @@
-// The receipt: what you banked, where you finished, what it earned.
+// The closing segment: the podium and tonight's prize package, the honours, the full standings,
+// and the receipt (what you banked, where you finished, what it earned).
 import type { World } from '../../sim/world';
 import type { Shopper } from '../../sim/state';
 import type { UiHost, NavKey } from '../api';
@@ -6,8 +7,25 @@ import { MODE_INFO } from '../api';
 import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, XP_PER_LEVEL } from '../settings';
 import { div, span, mmssFloor } from './dom';
 import { chipCss } from './hud';
+import { castCard } from '../cast';
+import { GRAND_PRIZES, CONSOLATION_PRIZES, pickBy } from '../sponsors';
 
-const CAUSE: Record<string, string> = { shove: 'SHOVED OUT', bat: 'FOAM BAT', dart: 'FOAM DARTS', ball: 'DODGEBALL', cart: 'RUN DOWN BY A CART', ride: 'RUN DOWN BY A RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'RUN DOWN BY A CART' };
+const CAUSE: Record<string, string> = {
+  jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
+  bat: 'FOAM BAT', homer: 'HOME RUN SWING', noodle: 'MEGA NOODLE', gunk: 'GUNKED', marbles: 'MARBLES',
+  blaster: 'FOAM DARTS', dart: 'FOAM DARTS', dodgeball: 'DODGEBALL', ball: 'DODGEBALL',
+  cart: 'RUN DOWN BY A CART', impact: 'RUN DOWN BY A CART', ram: 'RAMMED BY A CART', ride: 'RUN DOWN BY A RIDE-ON', 'ride-on': 'RUN DOWN BY A RIDE-ON',
+  'closing time': 'CLOSING TIME',
+};
+// Honours read out over the credits: one per stat, only when somebody actually did the thing.
+const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen'; title: string; what: string }[] = [
+  { key: 'downs', title: 'SCHOOLYARD LEGEND', what: 'knockdowns dealt' },
+  { key: 'rams', title: 'DEMOLITION DERBY', what: 'cart rams' },
+  { key: 'stolen', title: 'STICKY FINGERS', what: 'boxes stolen' },
+  { key: 'taunts', title: 'BIGGEST SHOW-OFF', what: 'taunts' },
+  { key: 'slips', title: 'FLOOR INSPECTOR', what: 'slips suffered' },
+];
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 export class Results {
@@ -30,7 +48,7 @@ export class Results {
 
     // ---- headline ----
     const head = div('res-head', wrap);
-    div('res-kick', head, `${MODE_INFO[w.mode].name.toUpperCase()} · FINAL`);
+    div('res-kick', head, practice ? 'PRACTICE AISLE · REHEARSAL OVER' : `${MODE_INFO[w.mode].name.toUpperCase()} · THAT IS OUR SHOW`);
     const winners = w.ms.winners;
     const shared = winners.length > 1 && winners.includes(meId);
     const title = practice ? 'READY FOR THE FLOOR' : rw.won ? (shared ? 'SHARED FIRST PLACE' : lss ? 'LAST SHOPPER STANDING' : 'FIRST PLACE') : `${ordinal(rw.place).toUpperCase()} OF ${n}`;
@@ -39,10 +57,10 @@ export class Results {
     const nameList = winners.filter(i => i !== meId).map(i => w.shoppers[i].name.toUpperCase());
     const names = nameList.length > 1 ? nameList.slice(0, -1).join(', ') + ' and ' + nameList[nameList.length - 1] : nameList.join('');
     let sub = '';
-    if (practice) sub = 'You swept, built, fought for your cart and read the receipt.';
-    else if (rw.won && !shared) sub = lss ? 'Everyone else is on the floor. The store is yours.' : `${me.score} boxes banked. Nobody had more.`;
-    else if (shared) sub = `Level with ${names} on ${me.score}.`;
-    else if (winners.length) sub = lss ? `${names} outlasted the floor.` : `${names} won with ${w.shoppers[winners[0]].score}. You banked ${me.score}.`;
+    if (practice) sub = 'You swept, built, fought for your cart and read the receipt. The audience is cautiously impressed.';
+    else if (rw.won && !shared) sub = lss ? 'Everyone else is on the floor. The store and the prize package are yours.' : `${me.score} boxes banked. Nobody had more. Somebody call your parents.`;
+    else if (shared) sub = `Level with ${names} on ${me.score}. Split the prize nicely.`;
+    else if (winners.length) sub = lss ? `${names} outlasted the floor. You get our sincere thanks for playing.` : `${names} won with ${w.shoppers[winners[0]].score}. You banked ${me.score}, and our sincere thanks for playing.`;
     div('res-sub', head, sub);
 
     const body = div('res-body', wrap);
@@ -63,9 +81,9 @@ export class Results {
     if (lss && me.state === 'out' && me.cause) line('WENT OUT TO', CAUSE[me.cause] ?? me.cause.toUpperCase());
     rule();
     const st = me.stat;
-    const grid = div('p-grid', paper);
+    const grid = div('p-grid g8', paper);
     const cell = (l: string, v: number) => { const c = div('p-cell', grid); div('p-cell-v', c, String(v)); div('p-cell-l', c, l); };
-    cell('SWEPT', st.swept); cell('STOLEN', st.stolen); cell('LOST', st.lost); cell('KOS', st.kos); cell('FALLS', st.falls); cell('BUILT', st.built);
+    cell('SWEPT', st.swept); cell('STOLEN', st.stolen); cell('LOST', st.lost); cell('BUILT', st.built); cell('KOS', st.kos); cell('DOWNS', st.downs); cell('RAMS', st.rams); cell('FALLS', st.falls);
     rule();
     div('p-h', paper, 'LOYALTY POINTS');
     for (const l of rw.lines) line(l.label.toUpperCase(), '+' + l.xp);
@@ -91,11 +109,11 @@ export class Results {
       for (const id of rw.newUnlocks) { const u = UNLOCKS.find(x => x.id === id); if (u) line(u.name.toUpperCase(), u.kind === 'outfit' ? 'OUTFIT' : 'CART FLAG'); }
     }
     rule();
-    div('p-c p-end', paper, practice ? 'PRACTICE AISLE · NO PURCHASE NECESSARY' : 'ALL TOTALS FINAL AT THE BUZZER');
+    div('p-c p-end', paper, practice ? 'PRACTICE AISLE · NO PURCHASE NECESSARY' : 'ALL TOTALS FINAL AT THE BUZZER · PRIZES NOT ACTUAL SIZE');
     div('p-c p-end', paper, 'THANK YOU FOR SHOPPING THE BIG BOX');
     const bc = div('p-barcode', paper);
-    let seed = (w.opts.seed * 2654435761) >>> 0;
-    for (let i = 0; i < 46; i++) { seed = (seed * 1664525 + 1013904223) >>> 0; const b = span('', bc); b.style.width = (1 + (seed >>> 29)) * 0.08 + 'em'; b.style.marginRight = (1 + ((seed >>> 26) & 3)) * 0.07 + 'em'; }
+    let bs = (w.opts.seed * 2654435761) >>> 0;
+    for (let i = 0; i < 46; i++) { bs = (bs * 1664525 + 1013904223) >>> 0; const b = span('', bc); b.style.width = (1 + (bs >>> 29)) * 0.08 + 'em'; b.style.marginRight = (1 + ((bs >>> 26) & 3)) * 0.07 + 'em'; }
     // stamps thump on after the points settle
     if (rw.newStamps.length) {
       const layer = div('p-stamps', head);
@@ -118,14 +136,59 @@ export class Results {
       if (paper.offsetHeight > room) paper.style.fontSize = (0.84 * Math.max(0.84, room / paper.offsetHeight)).toFixed(3) + 'em';
     }
 
-    // ---- standings ----
     const side = div('res-side', body);
-    const tbl = div('ftable' + (lss ? ' lss' : ''), side);
-    const hd = div('frow fhead', tbl);
-    if (lss) hd.innerHTML = '<span class="fc r">PLACE</span><span class="fc n">SHOPPER</span><span class="fc w">WENT OUT TO</span><span class="fc">KO</span><span class="fc t">BOXES</span>';
-    else hd.innerHTML = '<span class="fc r">#</span><span class="fc n">SHOPPER</span><span class="fc">TOTE</span><span class="fc">CART</span><span class="fc">BIN</span><span class="fc t">TOTAL</span>';
     const ord: Shopper[] = w.shoppers.slice();
     if (lss) ord.sort((a, b) => (a.place || 99) - (b.place || 99) || a.id - b.id); else ord.sort((a, b) => b.score - a.score || a.id - b.id);
+    const nameOf = (s: Shopper) => (s.id === meId ? 'YOU' : s.name.toUpperCase());
+    const seed = w.opts.seed | 0;
+    const grand = pickBy(GRAND_PRIZES, seed);
+    const consolation = (s: Shopper) => pickBy(CONSOLATION_PRIZES, seed * 31 + s.id * 7 + 1);
+
+    // ---- closing segment: podium, prize package, honours ----
+    if (!practice && ord.length >= 3) {
+      const band = div('closing', side);
+      const pod = div('pod', band);
+      const steps = div('pod-steps', pod);
+      for (const k of [1, 0, 2]) { // second, first, third: the way the risers stand
+        const s = ord[k];
+        const c = div('pod-c pod-' + (k + 1) + (s.id === meId ? ' is-me' : ''), steps);
+        const who = div('pod-who', c);
+        const chip = span('chip', who); chip.style.background = chipCss(s.id);
+        span('pod-n', who, nameOf(s));
+        const blk = div('pod-blk', c);
+        div('pod-p', blk, String(k + 1));
+        div('pod-s', blk, lss ? (k === 0 ? 'LAST STANDING' : `${s.stat.kos} KO`) : `${s.score} ${s.score === 1 ? 'BOX' : 'BOXES'}`);
+      }
+      const champ = ord[0], card = castCard(champ.id);
+      const prize = div('prize', pod);
+      div('lab', prize, "TONIGHT'S PRIZE PACKAGE");
+      div('prize-t', prize, grand + '.');
+      div('prize-s', prize, champ.id === meId
+        ? 'All yours. Taxes are your problem.'
+        : `Goes home with ${champ.name}, ${card.age}, of ${card.from}. ${card.bio}`);
+      if (!winners.includes(meId)) { const mineP = div('prize-c', pod); span('lab', mineP, 'YOU TAKE HOME'); span('prize-cv', mineP, cap(consolation(me)) + '.'); }
+
+      const aw = div('aw', band);
+      div('lab', aw, "TONIGHT'S HONOURS");
+      let any = 0;
+      for (const h of HONOURS) {
+        let best: Shopper | null = null;
+        for (const s of w.shoppers) { const v = s.stat[h.key]; if (v > 0 && (!best || v > best.stat[h.key] || (v === best.stat[h.key] && s.id === meId))) best = s; }
+        if (!best) continue;
+        any++;
+        const row = div('aw-r' + (best.id === meId ? ' is-me' : ''), aw);
+        const l = div('aw-l', row); div('aw-t', l, h.title);
+        const who = div('aw-w', l); const chip = span('chip', who); chip.style.background = chipCss(best.id); span('', who, `${nameOf(best)} · ${best.stat[h.key]} ${h.what}`);
+        div('aw-v', row, String(best.stat[h.key]));
+      }
+      if (!any) div('aw-none', aw, 'Nobody rammed, taunted, slipped or stole anything. The network would like a word.');
+    }
+
+    // ---- standings ----
+    const tbl = div('ftable' + (lss ? ' lss' : ''), side);
+    const hd = div('frow fhead', tbl);
+    if (lss) hd.innerHTML = '<span class="fc r">PLACE</span><span class="fc n">SHOPPER</span><span class="fc w">WENT OUT TO</span><span class="fc g">TAKES HOME</span><span class="fc">KO</span><span class="fc t">BOXES</span>';
+    else hd.innerHTML = '<span class="fc r">#</span><span class="fc n">SHOPPER</span><span class="fc g">TAKES HOME</span><span class="fc">TOTE</span><span class="fc">CART</span><span class="fc">BIN</span><span class="fc t">TOTAL</span>';
     const rowsEl = div('frows', tbl);
     let html = '';
     for (const s of ord) {
@@ -133,8 +196,9 @@ export class Results {
       const cls = 'frow' + (s.id === meId ? ' is-me' : '') + (win ? ' is-win' : '');
       const nm = `<i class="chip" style="background:${chipCss(s.id)}"></i><b>${esc(s.id === meId ? 'YOU' : s.name.toUpperCase())}</b>${win ? '<em class="wintag">WINNER</em>' : ''}`;
       const place = s.place || (lss ? 1 : 0);
-      if (lss) html += `<div class="${cls}"><span class="fc r">${place ? ordinal(place).toUpperCase() : '—'}</span><span class="fc n">${nm}</span><span class="fc w">${win ? 'STILL STANDING' : esc(CAUSE[s.cause] ?? s.cause.toUpperCase())}</span><span class="fc">${s.stat.kos}</span><span class="fc t">${s.score}</span></div>`;
-      else html += `<div class="${cls}"><span class="fc r">${place || '—'}</span><span class="fc n">${nm}</span><span class="fc">${s.sTote}</span><span class="fc">${s.sCart}</span><span class="fc">${s.sBin}</span><span class="fc t">${s.score}</span></div>`;
+      const gift = `<span class="fc g">${practice ? '' : esc(win ? 'The prize package' : cap(consolation(s)))}</span>`;
+      if (lss) html += `<div class="${cls}"><span class="fc r">${place ? ordinal(place).toUpperCase() : '—'}</span><span class="fc n">${nm}</span><span class="fc w">${win ? 'STILL STANDING' : esc(CAUSE[s.cause] ?? s.cause.toUpperCase())}</span>${gift}<span class="fc">${s.stat.kos}</span><span class="fc t">${s.score}</span></div>`;
+      else html += `<div class="${cls}"><span class="fc r">${place || '—'}</span><span class="fc n">${nm}</span>${gift}<span class="fc">${s.sTote}</span><span class="fc">${s.sCart}</span><span class="fc">${s.sBin}</span><span class="fc t">${s.score}</span></div>`;
     }
     rowsEl.innerHTML = html;
 
@@ -149,7 +213,7 @@ export class Results {
       (b as any)._act = act;
       this.btns.push(b);
     };
-    mk('btn-primary', practice ? 'PRACTICE AGAIN' : 'PLAY AGAIN', () => this.host.restart());
+    mk('btn-primary', practice ? 'PRACTICE AGAIN' : 'NEXT EPISODE', () => this.host.restart());
     mk('', 'MAIN MENU', () => this.host.quitToMenu());
     this.focus = -1; this.setFocus(practice ? 1 : 0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });

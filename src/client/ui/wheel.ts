@@ -16,7 +16,7 @@ interface Slot {
 }
 const MAX = 12, R_OUT = 46, R_IN = 21.5, DEAD = 34, REACH = 120;
 const SVG = 'http://www.w3.org/2000/svg';
-const GADGET: Record<string, string> = { bat: 'Foam Bat', blaster: 'Foam Blaster', balls: 'Dodgeballs' };
+const GADGET: Record<string, string> = { bat: 'Foam Bat', blaster: 'Foam Blaster', balls: 'Dodgeballs', noodle: 'Mega Noodle', gunk: 'Gunk Balloons', marbles: 'Bag of Marbles' };
 
 export class Wheel {
   root: HTMLElement; private vis: Vis;
@@ -84,7 +84,7 @@ export class Wheel {
     }
     if (s.gadget) {
       const gname = GADGET[s.gadget.kind].toUpperCase();
-      slots.push({ icon: s.hands ? s.gadget.kind : 'hands', name: s.hands ? 'DRAW ' + gname : 'EMPTY HANDS', meta: s.hands ? 'GADGET STOWED' : 'STOW ' + gname + ' · SHOVE AND BRACE', count: 1, src: '', primary: { a: 'hands' }, primaryLabel: s.hands ? 'DRAW GADGET' : 'GO EMPTY-HANDED', move: null, moveLabel: '', drop: null });
+      slots.push({ icon: s.hands ? s.gadget.kind : 'hands', name: s.hands ? 'DRAW ' + gname : 'EMPTY HANDS', meta: s.hands ? 'GADGET STOWED' : 'STOW ' + gname + ' · JAB AND GUARD', count: 1, src: '', primary: { a: 'hands' }, primaryLabel: s.hands ? 'DRAW GADGET' : 'GO EMPTY-HANDED', move: null, moveLabel: '', drop: null });
       slots.push({ icon: 'cross', name: 'DROP ' + gname, meta: 'LEAVES IT ON THE FLOOR', count: 1, src: '', primary: { a: 'dropGadget' }, primaryLabel: 'DROP GADGET', move: null, moveLabel: '', drop: null });
     }
     if (s.preview) slots.push({ icon: 'cross', name: 'CANCEL BUILD', meta: 'KEEP THE KIT', count: 1, src: '', primary: { a: 'cancel' }, primaryLabel: 'PUT THE KIT AWAY', move: null, moveLabel: '', drop: null });

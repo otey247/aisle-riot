@@ -1,4 +1,5 @@
-// Title, locker, settings, how-to and pause. One focus model drives mouse, keyboard and gamepad.
+// Title, tonight's line-up, locker, settings, how-to and the commercial break (pause).
+// One focus model drives mouse, touch, keyboard and gamepad.
 import type { Mode } from '../../sim/defs';
 import type { UiHost, NavKey } from '../api';
 import { MODE_INFO } from '../api';
@@ -7,13 +8,24 @@ import {
 } from '../settings';
 import { div, span, el, keyLabel, padLabel, clamp } from './dom';
 import { ico } from './icons';
+import { chipCss } from './hud';
+import { CONTESTANTS } from '../../sim/defs';
+import { CAST } from '../cast';
+import { SPONSORS } from '../sponsors';
 
 interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; }
-type SheetId = 'locker' | 'settings' | 'how';
+type SheetId = 'locker' | 'settings' | 'how' | 'lineup';
 type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access';
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
+const LINEUP_LINE: Record<Mode, string> = {
+  toyrun: 'Sixteen kids, one toy store, zero supervision. Most sealed boxes at the buzzer takes the prize package.',
+  lss: 'Sixteen walk in. One walks out with the prize package. Everybody else meets the gunk tank.',
+  practice: '',
+};
+// dark type on the bright jerseys, white on the rest
+const bibInk = (i: number) => { const c = CONTESTANTS[i % CONTESTANTS.length]; return c.lit >= 56 || (c.hue >= 40 && c.hue <= 190 && c.lit >= 42) ? '#000' : '#fff'; };
 
 export class Menus {
   root: HTMLElement;
@@ -27,6 +39,7 @@ export class Menus {
   private kind: 'title' | 'pause' | null = null;
   private capturing = false;
   private confirmQuit = false;
+  private adTimer = 0; private adIx = Math.floor(Math.random() * SPONSORS.length);
   device: 'kbm' | 'pad' = 'kbm';
 
   constructor(parent: HTMLElement, private host: UiHost) {
@@ -164,6 +177,7 @@ export class Menus {
   // ---------- title ----------
   showTitle() {
     this.kind = 'title'; this.confirmQuit = false;
+    this.stopAds();
     this.root.classList.remove('off'); this.root.dataset.kind = 'title';
     this.closeSheet(false);
     this.buildTitle();
@@ -173,14 +187,15 @@ export class Menus {
     const c = this.colBody; c.textContent = '';
     const set = this.host.settings, prof = this.host.profile;
     const brand = div('brand', c);
-    div('brand-kick', brand, 'LIVE FROM THE BIG BOX');
+    div('brand-kick', brand, 'TAPED LIVE AT THE BIG BOX · STUDIO B');
     const wm = div('wordmark', brand); span('', wm, 'AISLE'); span('wm-2', wm, 'RIOT');
-    div('brand-sub', brand, 'Sixteen shoppers. One toy store. Grab it, tag it, defend it.');
+    div('brand-sub', brand, 'The game show you begged to be on. Sixteen kids, one toy store, and nobody is paying.');
 
     const modes = div('modes', c);
     const rules = div('rules', c);
     const opts = div('opts', c);
-    const start = this.reg(div('start', c), { act: () => { this.host.sound('start'); this.host.startMatch({ mode: this.mode, minutes: this.mode === 'toyrun' ? set.minutes : 10, difficulty: set.difficulty }); } });
+    // practice goes straight to the floor; a real episode introduces the contestants first
+    const start = this.reg(div('start', c), { act: () => { if (this.mode === 'practice') this.rollTape(); else { this.host.sound('click'); this.openSheet('lineup', start); } } });
     const startL = span('start-l', start); const startK = span('key', start, this.device === 'pad' ? 'A' : 'ENTER');
     void startK;
 
@@ -199,7 +214,7 @@ export class Menus {
         this.seg<number>(r, [[0, DIFF[0]], [1, DIFF[1]], [2, DIFF[2]]], () => set.difficulty, v => { set.difficulty = v as 0 | 1 | 2; note.textContent = DIFF_NOTE[v]; this.change(); });
         opts.appendChild(note);
       } else div('opt-note', opts, 'One rival, no clock pressure. Takes about three minutes.');
-      startL.textContent = 'START ' + MODE_INFO[this.mode].name.toUpperCase();
+      startL.textContent = this.mode === 'lss' ? 'START LAST SHOPPER' : 'START ' + MODE_INFO[this.mode].name.toUpperCase();
     };
     (['toyrun', 'lss', 'practice'] as Mode[]).forEach(m => {
       const info = MODE_INFO[m];
@@ -219,7 +234,36 @@ export class Menus {
     const foot = div('col-foot', c);
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
     const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
-    span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · ${prof.matches} ${prof.matches === 1 ? 'MATCH' : 'MATCHES'}`);
+    span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · EPISODE ${prof.matches + 1}`);
+    div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size. Gunk is non-toxic and, legally, a food.');
+  }
+  private rollTape() {
+    const set = this.host.settings;
+    this.host.sound('start');
+    this.host.startMatch({ mode: this.mode, minutes: this.mode === 'toyrun' ? set.minutes : 10, difficulty: set.difficulty });
+  }
+
+  // ---------- tonight's contestants ----------
+  private renderLineup(b: HTMLElement) {
+    const set = this.host.settings, info = MODE_INFO[this.mode];
+    const bar = div('lu-bar', b);
+    const l = div('lu-l', bar);
+    div('lab', l, `${info.name.toUpperCase()} · ${this.mode === 'toyrun' ? set.minutes + ' MINUTES' : 'NO CLOCK'} · RIVALS: ${DIFF[set.difficulty]}`);
+    div('lu-t', l, LINEUP_LINE[this.mode]);
+    const roll = this.reg(div('btn btn-primary btn-roll', bar), { act: () => this.rollTape() });
+    span('btn-l', roll, 'ROLL TAPE'); span('key', roll, this.device === 'pad' ? 'A' : 'ENTER');
+    const grid = div('cast', b);
+    CAST.forEach((cd, i) => {
+      const c = div('cc' + (i === 0 ? ' is-you' : ''), grid);
+      const top = div('cc-top', c);
+      const bib = span('cc-bib', top, String(i + 1).padStart(2, '0')); bib.style.background = chipCss(i); bib.style.color = bibInk(i);
+      const nm = div('cc-nm', top);
+      div('cc-n', nm, i === 0 ? 'YOU' : CONTESTANTS[i % CONTESTANTS.length].name.toUpperCase());
+      div('cc-a', nm, `AGE ${cd.age} · ${cd.from.toUpperCase()}`);
+      div('cc-bio', c, cd.bio);
+      const sk = div('cc-sk', c); span('cc-skl', sk, 'SPECIAL SKILL'); span('cc-skv', sk, cd.skill);
+      this.reg(c, {}); // focusable so a controller can read down the roster
+    });
   }
 
   // ---------- pause ----------
@@ -229,22 +273,44 @@ export class Menus {
     this.closeSheet(false);
     this.buildPause();
     this.focusFirst();
+    this.startAds();
+  }
+  // the sponsor card beside the pause column: one invented product at a time, changing every few seconds
+  private startAds() {
+    this.stopAds();
+    const card = div('adcard', this.root);
+    const paint = () => {
+      const sp = SPONSORS[this.adIx % SPONSORS.length];
+      card.textContent = '';
+      const top = div('ad-top', card); span('ad-k', top, 'A WORD FROM OUR SPONSORS'); span('ad-c', top, `${(this.adIx % SPONSORS.length) + 1} / ${SPONSORS.length}`);
+      div('ad-kind', card, sp.kind.toUpperCase());
+      div('ad-name', card, sp.name);
+      div('ad-tag', card, sp.tag);
+      div('ad-read', card, '\u201C' + sp.read[this.adIx % sp.read.length] + '\u201D');
+      div('ad-fine', card, 'Proud sponsor of Aisle Riot. Not available in stores, or anywhere.');
+    };
+    paint();
+    this.adTimer = window.setInterval(() => { this.adIx++; paint(); }, 6500);
+  }
+  private stopAds() {
+    if (this.adTimer) { clearInterval(this.adTimer); this.adTimer = 0; }
+    this.root.querySelectorAll('.adcard').forEach(e => e.remove());
   }
   private buildPause() {
     const c = this.colBody; c.textContent = '';
     const brand = div('brand', c);
-    div('brand-kick', brand, 'AISLE RIOT');
-    const wm = div('wordmark wm-sm', brand); span('', wm, 'PAUSED');
-    div('brand-sub', brand, 'The floor is frozen. Nobody is touching your cart.');
+    div('brand-kick', brand, 'AISLE RIOT WILL BE RIGHT BACK');
+    const wm = div('wordmark wm-brk', brand); span('', wm, 'COMMERCIAL'); span('wm-2', wm, 'BREAK');
+    div('brand-sub', brand, 'The floor is frozen. Nobody is touching your cart. Probably.');
     const list = div('plist', c);
-    this.button(list, 'btn btn-primary btn-big', 'RESUME', () => this.host.resume());
+    this.button(list, 'btn btn-primary btn-big', 'BACK TO THE SHOW', () => this.host.resume());
     const s = this.button(list, 'btn btn-big', 'SETTINGS', () => this.openSheet('settings', s));
     const h = this.button(list, 'btn btn-big', 'HOW TO PLAY', () => this.openSheet('how', h));
-    this.button(list, 'btn btn-big', 'RESTART MATCH', () => this.host.restart());
+    this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
     if (!this.confirmQuit) this.button(list, 'btn btn-big', 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
     else {
       const q = div('confirm', list);
-      div('confirm-t', q, 'LEAVE THE FLOOR? THIS MATCH WILL NOT COUNT.');
+      div('confirm-t', q, 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');
       const r = div('confirm-r', q);
       this.button(r, 'btn btn-keep', 'KEEP SHOPPING', () => { this.confirmQuit = false; this.buildPause(); this.focusFirst(); });
       this.button(r, 'btn btn-danger', 'QUIT', () => this.host.quitToMenu());
@@ -252,6 +318,7 @@ export class Menus {
   }
 
   hide() {
+    this.stopAds();
     this.kind = null; this.sheetOpen = null;
     this.root.classList.add('off'); this.sheet.classList.add('off');
     this.setFocus(null);
@@ -262,7 +329,7 @@ export class Menus {
     this.sheetOpen = id; this.opener = opener;
     this.sheet.classList.remove('off'); this.root.classList.add('has-sheet');
     this.renderSheet();
-    this.focusFirst(id === 'settings' ? '.tab.on' : undefined);
+    this.focusFirst(id === 'settings' ? '.tab.on' : id === 'lineup' ? '.btn-roll' : undefined);
   }
   private closeSheet(refocus: boolean) {
     this.sheetOpen = null;
@@ -277,6 +344,7 @@ export class Menus {
     if (this.sheetOpen === 'settings') { this.sheetTitle.textContent = 'SETTINGS'; this.renderSettings(b); }
     else if (this.sheetOpen === 'locker') { this.sheetTitle.textContent = 'LOCKER'; this.renderLocker(b); }
     else if (this.sheetOpen === 'how') { this.sheetTitle.textContent = 'HOW TO PLAY'; this.renderHow(b); }
+    else if (this.sheetOpen === 'lineup') { this.sheetTitle.textContent = "TONIGHT'S CONTESTANTS"; this.renderLineup(b); }
   }
 
   // ---------- settings ----------
@@ -294,6 +362,8 @@ export class Menus {
       this.slider(this.row(b, 'MOUSE SENSITIVITY', 'Camera speed with the mouse.'), 0.2, 3, 0.05, () => set.sens, v => { set.sens = v; this.change(); }, v => v.toFixed(2) + '×');
       this.slider(this.row(b, 'STICK SENSITIVITY', 'Camera speed with the right stick.'), 0.2, 3, 0.05, () => set.padSens, v => { set.padSens = v; this.change(); }, v => v.toFixed(2) + '×');
       this.toggleRow(b, 'INVERT LOOK Y', 'Push up to look down.', 'invertY');
+      this.seg<0 | 1 | 2>(this.row(b, 'AIM ASSIST', 'Controllers and touch: eases your aim and lock-on toward the nearest rival.'), [[0, 'OFF'], [1, 'LIGHT'], [2, 'STRONG']], () => set.aimAssist, v => { set.aimAssist = v; this.change(); });
+      this.slider(this.row(b, 'RUMBLE', 'Controller vibration on hits, rams, slips and landings. Zero turns it off.'), 0, 1, 0.1, () => set.rumble, v => { set.rumble = v; this.change(); if (v > 0 && this.host.rumbleTest) this.host.rumbleTest(); }, pct);
       this.slider(this.row(b, 'FIELD OF VIEW', 'Wider sees more aisle, narrower aims tighter.'), 60, 95, 1, () => set.fov, v => { set.fov = v; this.change(); }, v => v + '°');
       this.seg<'camera' | 'keys'>(this.row(b, 'CART STEERING', 'Camera: the cart turns toward where you look. Keys: left and right steer directly.'), [['camera', 'CAMERA'], ['keys', 'KEYS']], () => set.cartSteer, v => { set.cartSteer = v; this.change(); });
       this.toggleRow(b, 'HOLDS LATCH', 'One press starts a sweep, retag or build; press again to stop.', 'holdToggle');
@@ -301,6 +371,7 @@ export class Menus {
       this.toggleRow(b, 'CORNER MAP', 'Store schematic in the lower left.', 'minimap');
     } else if (this.tab === 'video') {
       this.seg<Settings['quality']>(this.row(b, 'QUALITY', 'Auto watches the frame rate and adjusts.'), [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']], () => set.quality, v => { set.quality = v; this.change(); });
+      this.seg<boolean>(this.row(b, 'PICTURE', '1994 Tube adds scanlines, soft corners and a little colour bleed. Exactly as you remember it, which is to say worse.'), [[false, 'MODERN'], [true, '1994 TUBE']], () => !!set.tube, v => { set.tube = v; this.change(); });
       this.slider(this.row(b, 'CAMERA SHAKE', 'Impacts, landings and cart crashes.'), 0, 1, 0.05, () => set.shake, v => { set.shake = v; this.change(); }, pct);
       this.toggleRow(b, 'REDUCE MOTION', 'No shake, speed blur, screen flashes or animated numerals.', 'reduceMotion');
       this.slider(this.row(b, 'HUD SCALE', 'Size of everything on the heads-up display.'), 0.8, 1.3, 0.05, () => set.hudScale, v => { set.hudScale = v; this.change(); }, pct);
@@ -308,10 +379,10 @@ export class Menus {
       this.slider(this.row(b, 'MASTER'), 0, 1, 0.05, () => set.master, v => { set.master = v; this.change(); }, pct);
       this.slider(this.row(b, 'EFFECTS'), 0, 1, 0.05, () => set.sfx, v => { set.sfx = v; this.change(); }, pct);
       this.slider(this.row(b, 'MUSIC'), 0, 1, 0.05, () => set.music, v => { set.music = v; this.change(); }, pct);
-      this.slider(this.row(b, 'ANNOUNCER'), 0, 1, 0.05, () => set.voice, v => { set.voice = v; this.change(); }, pct);
-      this.toggleRow(b, 'ANNOUNCER VOICE', 'The store PA speaks its lines aloud. Captions are separate.', 'announcer');
+      this.slider(this.row(b, 'HOST & STORE PA'), 0, 1, 0.05, () => set.voice, v => { set.voice = v; this.change(); }, pct);
+      this.toggleRow(b, 'PA VOICE', 'The store PA speaks its lines aloud. The host stays in the captions.', 'announcer');
     } else {
-      this.toggleRow(b, 'CAPTIONS', 'Every PA line and callout as text.', 'captions');
+      this.toggleRow(b, 'CAPTIONS', 'Every PA line and the host\'s commentary as text.', 'captions');
       this.seg<0 | 1 | 2>(this.row(b, 'CAPTION SIZE'), [[0, 'SMALL'], [1, 'MEDIUM'], [2, 'LARGE']], () => set.captionSize, v => { set.captionSize = v; this.change(); });
       this.toggleRow(b, 'COLOUR ASSIST', 'Patterns and outlines identify shoppers and ownership, not hue alone.', 'colorAssist');
       this.toggleRow(b, 'REDUCE MOTION', 'No shake, speed blur, screen flashes or animated numerals.', 'reduceMotion');
@@ -325,7 +396,12 @@ export class Menus {
     const set = this.host.settings;
     const top = div('bind-top', b);
     this.seg<'kbm' | 'pad'>(top, [['kbm', 'KEYBOARD & MOUSE'], ['pad', 'CONTROLLER']], () => this.bindDevice, v => { this.bindDevice = v; this.renderSheet(); this.focusFirst('.bind-top .seg'); });
-    const note = div('bind-note', top, this.bindDevice === 'kbm' ? 'Select a slot, then press a key or mouse button. ESC cancels.' : this.host.padConnected() ? 'Select a slot, then press a button. Sticks: left moves, right looks.' : 'No controller detected. Press any button on it to wake it up.');
+    const padState = this.host.padStatus ? this.host.padStatus() : this.host.padConnected() ? 'ok' : 'none';
+    const padNote = padState === 'blocked' ? 'This page is not allowed to read controllers here. Open the game in its own tab.'
+      : padState === 'none' ? 'No controller detected. Press any button on it to wake it up.'
+      : this.host.padGeneric && this.host.padGeneric() ? 'Unrecognised controller, so buttons are numbered. Select a slot, then press a button.'
+      : 'Select a slot, then press a button. Sticks: left moves, right looks.';
+    const note = div('bind-note', top, this.bindDevice === 'kbm' ? 'Select a slot, then press a key or mouse button. ESC cancels.' : padNote);
     void note;
     const table = div('binds', b);
     let group = '';
@@ -459,23 +535,28 @@ export class Menus {
     const cols = div('how', b);
     const left = div('how-col', cols);
     const blk = (parent: HTMLElement, kicker: string, title: string, body: string) => { const e = div('how-blk', parent); div('lab', e, kicker); div('how-t', e, title); div('how-b', e, body); return e; };
-    blk(left, 'WIN CONDITION ONE', 'TOY RUN', 'Ten minutes. Every sealed box in your tote, your tagged cart and your display bin counts at the buzzer. Knocked out? You are back in five seconds — your tote is not.');
-    blk(left, 'WIN CONDITION TWO', 'LAST SHOPPER STANDING', 'One composure bar, no returns. Departments close in pairs and drain anyone left inside. The last red carpet shrinks under the rocket.');
+    blk(left, 'TONIGHT\'S FIRST GAME', 'TOY RUN', 'Ten minutes. Every sealed box in your tote, your tagged cart and your display bin counts at the buzzer. Knocked out? You are back in five seconds. Your tote is not.');
+    blk(left, 'TONIGHT\'S SECOND GAME', 'LAST SHOPPER STANDING', 'One composure bar, no returns. Departments close in pairs and drain anyone left inside. The last red carpet shrinks under the rocket, right below the gunk tank.');
     const trio = div('how-trio', left);
     blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Shove a driver from the side to shake them off first.');
-    blk(trio, 'FIGHT', 'COMPOSURE', 'Shoves, foam bats, darts and dodgeballs knock composure down. Brace blocks frontal hits. A cart at full dash hits hardest.');
+    blk(trio, 'FIGHT', 'SCHOOLYARD RULES', 'Tap for a three-jab combo, hold to wind up a haymaker, sprint and press for a flying tackle. Guard blocks jabs; a haymaker breaks it. Miss a tackle and the audience will let you know.');
     blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
+    const duo = div('how-trio how-duo', left);
+    blk(duo, 'RAM', 'CARTS ARE WEAPONS', 'A cart at full dash flattens whoever is in front of it. Faster is funnier. Side hits spill the other cart.');
+    blk(duo, 'ARM UP', 'TOY AISLE ARSENAL', 'Foam bats and mega noodles swing, blasters and dodgeballs fly, gunk balloons and marbles turn the floor against people.');
+    blk(duo, 'SHOW OFF', 'TAUNT', 'Taunting fills the room with applause and tops up your composure. Getting hit mid-taunt is a television moment.');
     const right = div('how-col how-keys', cols);
     div('lab', right, dev === 'pad' ? 'CONTROLLER' : 'KEYBOARD & MOUSE');
     const key = (label: string, ...acts: Action[]) => { const r = div('how-key', right); const ks = span('how-kc', r); for (const a of acts) span('key', ks, g(a)); span('how-kl', r, label); };
     if (dev === 'pad') { const r = div('how-key', right); const ks = span('how-kc', r); span('key', ks, 'L STICK'); span('how-kl', r, 'Move · steer the cart'); const r2 = div('how-key', right); const k2 = span('how-kc', r2); span('key', k2, 'R STICK'); span('how-kl', r2, 'Look and aim'); }
     else { key('Move · steer the cart', 'forward', 'left', 'back', 'right'); }
-    key('Sprint · cart dash', 'sprint');
-    key('Dodge · brake the cart', 'dodge');
+    key('Sprint (then jab to tackle) · cart dash', 'sprint');
+    key('Dodge · cart kick-off', 'dodge');
     key('Grab · hold to sweep, load, tag', 'interact');
     key('Let go of the handle', 'release');
-    key('Shove · swing · fire · throw', 'attack');
-    key('Brace · aim', 'brace');
+    key('Jab · hold to wind up · use gadget', 'attack');
+    key('Guard · lock on · aim', 'brace');
+    key('Taunt', 'taunt');
     key('Gear wheel: open kits, build, move boxes', 'gear');
     { const r = div('how-key', right); const ks = span('how-kc', r); span('key', ks, dev === 'pad' ? 'D-LEFT' : '1 – 5'); span('how-kl', r, 'Hotbar: hands, gadget, build kits'); }
     key('Rotate a piece · reload', 'rotate');

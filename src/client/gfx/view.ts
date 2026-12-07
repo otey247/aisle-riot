@@ -27,23 +27,36 @@ const FxShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 },
-    uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 },
+    uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uTube: { value: 0 }, uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade;
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
     varying vec2 vUv;
     void main(){
-      vec2 c = vUv - 0.5; float r2 = dot(c, c);
+      vec2 uv = vUv;
+      vec2 c = uv - 0.5; float r2 = dot(c, c);
+      // tube picture: the glass bulges a little, so the image bows out toward the corners
+      if (uTube > 0.5) { uv = 0.5 + c * (0.972 + r2 * 0.085); c = uv - 0.5; r2 = dot(c, c); }
       vec3 col;
       if (uBlur > 0.002) {
         vec3 acc = vec3(0.0);
-        for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, vUv - c * uBlur * t * r2 * 3.2).rgb; }
+        for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, uv - c * uBlur * t * r2 * 3.2).rgb; }
         col = acc / 8.0;
-      } else col = texture2D(tDiffuse, vUv).rgb;
+      } else col = texture2D(tDiffuse, uv).rgb;
       float ca = uCA * r2;
-      col.r = mix(col.r, texture2D(tDiffuse, vUv + c * ca).r, 0.6);
-      col.b = mix(col.b, texture2D(tDiffuse, vUv - c * ca).b, 0.6);
+      col.r = mix(col.r, texture2D(tDiffuse, uv + c * ca).r, 0.6);
+      col.b = mix(col.b, texture2D(tDiffuse, uv - c * ca).b, 0.6);
+      if (uTube > 0.5) {
+        // colour smears sideways the way a composite signal does; brightness stays sharp so type remains readable
+        float px = 1.0 / uRes.x;
+        vec3 l1 = texture2D(tDiffuse, uv - vec2(px * 2.5, 0.0)).rgb, r1 = texture2D(tDiffuse, uv + vec2(px * 2.5, 0.0)).rgb;
+        float y0 = dot(col, vec3(0.299, 0.587, 0.114));
+        vec3 soft = (l1 + col * 2.0 + r1) * 0.25;
+        vec3 chroma = soft - dot(soft, vec3(0.299, 0.587, 0.114));
+        chroma.r += (l1.r - r1.r) * 0.12; chroma.b += (r1.b - l1.b) * 0.12;
+        col = max(vec3(0.0), vec3(y0) + chroma * 1.06);
+      }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat);
       // grade: cool shadows, warm highlights, a gentle shoulder
@@ -54,6 +67,17 @@ const FxShader = {
       col += uFlash;
       float n = fract(sin(dot(gl_FragCoord.xy + uTime * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
       col += (n - 0.5) * 0.014;
+      if (uTube > 0.5) {
+        // about 300 scanlines whatever the output size, a slow roll of brightness, soft rounded corners
+        float rows = max(2.0, floor(uRes.y / 300.0 + 0.5));
+        float sl = 0.5 + 0.5 * cos(gl_FragCoord.y * 6.2831853 / rows);
+        col *= 0.9 + 0.13 * sl;
+        col *= 1.0 + 0.012 * sin(uv.y * 9.0 - uTime * 2.6);
+        col += (n - 0.5) * 0.02;
+        vec2 q = abs(c) * 2.0;
+        col *= smoothstep(1.0, 0.8, pow(q.x, 9.0) + pow(q.y, 9.0));
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) col = vec3(0.0);
+      }
       col *= 1.0 - uFade;
       gl_FragColor = vec4(col, 1.0);
     }`,
@@ -110,6 +134,15 @@ export class View implements ViewApi {
   idleLook = 0;
   // aim solution for the local player (sim space)
   aim = { yaw: 0, x: 0, y: 0, bx: 0, by: 0 };
+  // ----- controller help (set by the match shell every frame) -----
+  lockId = -1; // rival the camera is locked on: the camera frames them and the aim tracks them
+  projSpeed = 0; // speed of whatever the hand throws or fires, for leading a moving target (0 for melee)
+  assist = 0; // aim assist strength without a lock: 0 off, 1 light, 2 strong (never set for a mouse)
+  assistRanged = false; // the weapon in hand is thrown or fired, so the assist cone is narrow and long
+  assistId = -1; // rival the assist is pulling toward this frame, or -1
+  autoCentre = false; // controller / touch: the camera drifts behind the shopper when the look stick rests
+  private squeeze = 0;
+  private tubeEl: HTMLElement | null = null;
   settings: Settings;
   time = 0;
 
@@ -267,6 +300,28 @@ export class View implements ViewApi {
     if (Math.abs(this.tgt.x - p.x) + Math.abs(this.tgt.z - p.y) > 6) this.tgt.set(p.x, p.z + head, p.y);
     this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
+    // lock-on: the camera turns to keep the rival on the reticle; the right stick only switches targets
+    const lt = this.lockId >= 0 && this.lockId !== watch ? w.shoppers[this.lockId] : null;
+    const lp = lt ? this.interp.shoppers[this.lockId] : null;
+    if (lt && lp) {
+      const sx = -Math.sin(this.camYaw) * 0.72 * this.shoulderK, sy = Math.cos(this.camYaw) * 0.72 * this.shoulderK;
+      const dxl = lp.x - (p.x + sx), dyl = lp.y - (p.y + sy), dl = Math.hypot(dxl, dyl);
+      if (dl > 0.6) this.camYaw = wrapAngle(this.camYaw + wrapAngle(Math.atan2(dyl, dxl) - this.camYaw) * (1 - Math.exp(-dt * 9)));
+      const wantPitch = clamp(Math.atan2(p.z + head + 0.55 - (lp.z + 1.0), dl + this.dist), 0.06, 0.55);
+      this.camPitch += (wantPitch - this.camPitch) * (1 - Math.exp(-dt * 5));
+      this.idleLook = 0;
+    } else if (this.autoCentre && !aiming && this.idleLook > 1.1 && s.state !== 'ko' && s.state !== 'out') {
+      // no hand on the look stick: settle behind the direction of travel, slowly enough that a strafe still reads as a strafe
+      const ramp = clamp((this.idleLook - 1.1) / 0.9, 0, 1) * dt;
+      const vehicle = driving || riding;
+      if (speed > (vehicle ? 1.5 : 2.6)) {
+        const diff = wrapAngle((vehicle ? s.yaw : s.moveYaw) - this.camYaw);
+        // running or reversing toward the lens is a choice, not something to correct
+        if (Math.abs(diff) < (vehicle ? 2.5 : 2.1)) this.camYaw = wrapAngle(this.camYaw + clamp(diff * (vehicle ? 2.4 : 1.5), -1.6, 1.6) * ramp);
+        const rest = vehicle ? 0.24 : 0.15;
+        if (this.idleLook > 2.2) this.camPitch += clamp((rest - this.camPitch) * 1.2, -0.5, 0.5) * ramp;
+      }
+    }
     // over the shoulder: close enough that the shopper is a character, not a token
     const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0);
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
@@ -323,9 +378,42 @@ export class View implements ViewApi {
     const far = this.dist + 13;
     a.yaw = Math.atan2(pos.z + fz * far - p.y, pos.x + fx * far - p.x);
     if (Math.hypot(a.x - p.x, a.y - p.y) < 0.5) a.yaw = this.camYaw;
+    this.assistId = -1;
+    if (lt && lp) {
+      // locked: swing, throw and guard all face the rival, leading a moving target for thrown and fired toys
+      const lead = this.projSpeed > 0 ? Math.min(0.8, Math.hypot(lp.x - p.x, lp.y - p.y) / this.projSpeed) : 0;
+      const tx = lp.x + lt.vx * lead, ty = lp.y + lt.vy * lead;
+      a.x = tx; a.y = ty; a.yaw = Math.atan2(ty - p.y, tx - p.x);
+    } else if (this.assist > 0 && !s.preview && s.state !== 'ko' && s.state !== 'out') {
+      // aim assist: pull the facing toward the rival nearest the reticle. Wide and close for fists and bats, narrow and long for anything that flies.
+      const strong = this.assist > 1, ranged = this.assistRanged;
+      const reach = ranged ? 17 : 3.4, cone = ranged ? (strong ? 0.17 : 0.11) : (strong ? 0.95 : 0.65);
+      let best = -1, bs = 1e9, bYaw = 0, bx = 0, by = 0;
+      for (const t of w.shoppers) {
+        if (t.id === watch || t.state === 'ko' || t.state === 'out' || Math.abs(t.z - s.z) > 1.5) continue;
+        const q = this.interp.shoppers[t.id];
+        const dx = q.x - p.x, dy = q.y - p.y, dd = Math.hypot(dx, dy);
+        if (dd > reach || dd < 0.2) continue;
+        const lead = ranged && this.projSpeed > 0 ? Math.min(0.8, dd / this.projSpeed) : 0;
+        const yw = Math.atan2(dy + t.vy * lead, dx + t.vx * lead), off = Math.abs(wrapAngle(yw - a.yaw));
+        if (off > cone) continue;
+        const sc = off / cone + dd / reach * 0.6;
+        if (sc < bs && (dd < 1 || w.los(p.x, p.y, q.x, q.y))) { bs = sc; best = t.id; bYaw = yw; bx = q.x + t.vx * lead; by = q.y + t.vy * lead; }
+      }
+      if (best >= 0) {
+        const pull = ranged ? (strong ? 0.8 : 0.5) : (strong ? 0.95 : 0.7);
+        a.yaw = wrapAngle(a.yaw + wrapAngle(bYaw - a.yaw) * pull);
+        // a lob lands where the aim point is: carry it out to the rival, not just along their bearing
+        if (ranged) { a.x += (bx - a.x) * pull; a.y += (by - a.y) * pull; }
+        this.assistId = best;
+      }
+    }
 
     cutUniforms.uCutR.value = driving ? 1.55 : 1.2;
-    return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0);
+    // squeezed against a wall the lens widens a little, so the shopper stays a figure rather than a back
+    const sq = clamp(1 - this.dist / wantDist, 0, 1);
+    this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
+    return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0) + this.squeeze * 10;
   }
 
   // ---------- frame ----------
@@ -411,8 +499,17 @@ export class View implements ViewApi {
       const u = this.fxPass.uniforms;
       u.uTime.value = time % 100; u.uBlur.value = blur; u.uDanger.value = this.danger; u.uFlash.value = this.flash * 0.35; u.uSat.value = this.sat; u.uFade.value = this.fade;
       u.uCA.value = calm ? 0 : 0.012 + blur * 0.03;
+      u.uTube.value = this.settings.tube ? 1 : 0; (u.uRes.value as THREE.Vector2).set(this.width * this.dpr, this.height * this.dpr);
       this.composer.render(dt);
     } else this.renderer.render(this.scene, cam);
+    // the low tier has no post chain: the tube look falls back to a flat overlay of scanlines and soft corners
+    const flat = this.settings.tube && !(this.composer && this.fxPass);
+    if (flat && !this.tubeEl) {
+      const e = this.tubeEl = document.createElement('div');
+      e.style.cssText = 'position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,rgba(0,0,0,.17) 0 1px,rgba(0,0,0,0) 1px 3px),radial-gradient(ellipse at center,rgba(0,0,0,0) 62%,rgba(0,0,0,.5) 100%)';
+      this.host.appendChild(e);
+    }
+    if (this.tubeEl) this.tubeEl.style.display = flat ? 'block' : 'none';
   }
 
   // ---------- ViewApi ----------

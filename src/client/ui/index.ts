@@ -101,7 +101,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
     hotbar(slot: number): WheelAction | null { return screen === 'play' ? hud.hotbar(slot) : null; },
     hotbarCycle(): WheelAction | null { return screen === 'play' ? hud.hotbarCycle() : null; },
     hotbarAt(x: number, y: number): number { return screen === 'play' ? hud.hotbarAt(x, y) : -1; },
-    setMap(open: boolean) { if (screen === 'play') hud.setMap(open); },
+    setMap(open: boolean, standings?: boolean) { if (screen === 'play') hud.setMap(open, standings); },
     setScores(open: boolean) { if (screen === 'play') hud.setScores(open); },
   };
   return ui;

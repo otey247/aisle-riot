@@ -3,7 +3,8 @@
 import { World } from '../sim/world';
 import { initBot } from '../sim/bots';
 import { Commentary } from './commentary';
-import { TICK, CONTESTANTS, Mode } from '../sim/defs';
+import { padFeel } from './padfeel';
+import { TICK, CONTESTANTS, Mode, T } from '../sim/defs';
 import { emptyCmd, WheelAction } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
 import { View } from './gfx/view';
@@ -55,6 +56,9 @@ function boot() {
   let stepped = false;
   const latch: Partial<Record<Action, boolean>> = {};
   let holdLatch = false, holdSeenAct = false, sprintLatch = false;
+  // controller: L3 toggles sprint, guard locks on, a right-stick flick changes target
+  let padSprint = false, restT = 0;
+  let lockId = -1, lockBlind = 0, flickReady = true, skipPause = false;
   let wheelOpen = false, mapOpen = false;
   const pending: WheelAction[] = [];
   const mv = { x: 0, y: 0 }, lk = { x: 0, y: 0 };
@@ -78,13 +82,16 @@ function boot() {
     captureButton: () => input.captureButton(),
     glyphFor: (a, d) => input.glyph(a, d),
     padConnected: () => input.padConnected(),
+    padStatus: () => input.padStatus(),
+    padGeneric: () => input.padIsGeneric(),
+    rumbleTest: () => { const d = input.device; input.device = 'pad'; input.rumble(0.7, 0.7, 220); input.device = d; },
   };
   const ui: Ui = createUi(uiRoot, host);
   const commentary = new Commentary();
   commentary.onLine = (text, kind) => ui.caption(text, kind);
 
   const frameInfo: FrameInfo = {
-    w: null as unknown as World, me: 0, watch: 0, view, dt: 0, device: 'kbm', touch: false,
+    w: null as unknown as World, me: 0, watch: 0, view, dt: 0, device: 'kbm', touch: false, lock: -1, assist: -1,
     glyph: (a) => input.glyph(a), cinematic: true, paused: false, fps: 60,
   };
 
@@ -116,6 +123,7 @@ function boot() {
     });
     me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
+    padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me);
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
@@ -162,7 +170,15 @@ function boot() {
     if (pick) { pending.push(pick); audio.ui('tick'); }
     return true;
   };
-  input.onPad = (on) => ui.toast(on ? 'Controller connected' : 'Controller disconnected');
+  input.onPad = (on) => ui.toast(on ? (input.padIsGeneric() ? 'Controller connected · unfamiliar layout, check the bindings' : 'Controller connected') : 'Controller disconnected');
+  let blockedToast = false;
+  const padBlocked = () => { if (!blockedToast) { blockedToast = true; ui.toast('Controllers are blocked in this embedded view · open the game in its own tab to use one'); } };
+  input.onPadBlocked = padBlocked;
+  // Menu / Start: resume from the pause screen, accept anywhere else
+  input.onStart = () => {
+    if (state === 'play' && paused && ui.screen === 'pause') { resume(); skipPause = true; }
+    else if (state !== 'play' || paused) ui.nav('accept');
+  };
   window.addEventListener('resize', () => view.resize());
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
   // first gesture anywhere unlocks audio for the title music
@@ -175,17 +191,82 @@ function boot() {
     const n = w.shoppers.length;
     for (let i = 1; i <= n; i++) { const id = (watch + dir * i + n * 2) % n; if (w.shoppers[id].state !== 'out' && id !== me) { watch = id; return; } }
   }
+  // ---------- lock-on ----------
+  // Guard held on a controller frames the nearest rival ahead and keeps every swing and throw pointed at them.
+  const LOCK_RANGE = 14, LOCK_KEEP = 17, LOCK_CONE = 0.9;
+  function lockable(id: number, range: number) {
+    const s = w.shoppers[me], t = w.shoppers[id];
+    if (!t || id === me || t.state === 'ko' || t.state === 'out' || Math.abs(t.z - s.z) > 2.2) return false;
+    return Math.hypot(t.x - s.x, t.y - s.y) <= range;
+  }
+  function pickLock(): number {
+    const s = w.shoppers[me];
+    let best = -1, bs = 1e9;
+    for (const t of w.shoppers) {
+      if (!lockable(t.id, LOCK_RANGE)) continue;
+      const d = Math.hypot(t.x - s.x, t.y - s.y);
+      const off = Math.abs(wrapAngle(Math.atan2(t.y - s.y, t.x - s.x) - view.camYaw));
+      if (off > LOCK_CONE && d > 2.2) continue; // someone right on top of you counts wherever the camera points
+      const sc = off + d / LOCK_RANGE * 0.6;
+      if (sc < bs && (d < 1.2 || w.los(s.x, s.y, t.x, t.y))) { bs = sc; best = t.id; }
+    }
+    return best;
+  }
+  // the next rival to the left (dir −1) or right (dir +1) of the current one, as seen from the shopper
+  function switchLock(dir: number) {
+    const s = w.shoppers[me], cur = w.shoppers[lockId];
+    const base = Math.atan2(cur.y - s.y, cur.x - s.x);
+    let best = -1, bs = 1e9;
+    for (const t of w.shoppers) {
+      if (t.id === lockId || !lockable(t.id, LOCK_KEEP)) continue;
+      const off = wrapAngle(Math.atan2(t.y - s.y, t.x - s.x) - base) * dir;
+      if (off <= 0.02 || off > 1.9) continue;
+      if (off < bs && w.los(s.x, s.y, t.x, t.y)) { bs = off; best = t.id; }
+    }
+    if (best >= 0) { lockId = best; lockBlind = 0; audio.ui('tick'); input.rumble(0, 0.3, 35); }
+  }
+  function updateLock(dt: number, held: boolean) {
+    if (!held) { lockId = -1; flickReady = true; view.lockId = -1; return; }
+    const s = w.shoppers[me];
+    if (lockId >= 0) {
+      const t = w.shoppers[lockId];
+      if (!lockable(lockId, LOCK_KEEP)) lockId = -1;
+      else {
+        // a second out of sight behind a shelf and the lock lets go
+        lockBlind = w.los(s.x, s.y, t.x, t.y) || Math.hypot(t.x - s.x, t.y - s.y) < 1.2 ? 0 : lockBlind + dt;
+        if (lockBlind > 1) lockId = -1;
+      }
+    }
+    if (lockId < 0) { lockId = pickLock(); lockBlind = 0; if (lockId >= 0) { audio.ui('tick'); input.rumble(0, 0.3, 35); } }
+    else {
+      input.stick(true, lk);
+      if (Math.abs(lk.x) > 0.72 && flickReady) { flickReady = false; switchLock(Math.sign(lk.x)); }
+      else if (Math.abs(lk.x) < 0.35) flickReady = true;
+    }
+    view.lockId = lockId;
+  }
+
   function control(dt: number) {
     const s = w.shoppers[me];
     const cmd = s.cmd;
     const phase = w.ms.phase;
     const live = phase === 'play';
+    const pad = input.device === 'pad', touch = input.touch, helped = pad || touch;
+    const canAct = live && s.state !== 'ko' && s.state !== 'out';
+    // --- controller help: lock-on while guard is held, aim assist otherwise ---
+    const g0 = s.gadget && !s.hands ? s.gadget.kind : '';
+    view.projSpeed = g0 === 'blaster' ? T.dartSpeed : g0 === 'balls' ? T.ballSpeed : g0 === 'gunk' ? T.gunkSpeed : 0;
+    view.assistRanged = view.projSpeed > 0;
+    view.assist = helped && canAct ? settings.aimAssist : 0;
+    view.autoCentre = helped;
+    updateLock(dt, helped && canAct && input.down('brace') && !wheelOpen && !s.preview && view.mode === 'chase');
+    input.assistSlow = lockId < 0 && view.assistId >= 0 ? (view.assistRanged ? (settings.aimAssist > 1 ? 0.58 : 0.72) : 0.9) : 1;
     // camera
     input.look(dt, lk);
     if (wheelOpen) {
       input.rawLook(lk); ui.wheelMove(lk.x, lk.y);
-      input.stick(true, lk); if (input.device === 'pad' || input.touch) ui.wheelAim(lk.x, lk.y);
-    } else if (view.mode === 'chase') view.look(lk.x, lk.y);
+      input.stick(true, lk); if (pad || touch) ui.wheelAim(lk.x, lk.y);
+    } else if (view.mode === 'chase' && lockId < 0) view.look(lk.x, lk.y);
 
     // spectating after elimination
     if (s.state === 'out' && w.mode === 'lss') {
@@ -227,7 +308,7 @@ function boot() {
       if (input.pressed('dismantle')) { const a = ui.wheelAlt('drop'); if (a) pending.push(a); }
     }
     // hotbar: number row picks a slot, D-pad left steps through them
-    if (live && !wheelOpen && s.state !== 'ko' && s.state !== 'out') {
+    if (canAct && !wheelOpen) {
       const dg = input.digit();
       const pick = dg ? ui.hotbar(dg - 1) : input.padFree(14) ? ui.hotbarCycle() : null;
       if (pick) { pending.push(pick); audio.ui('tick'); } else if (dg) audio.ui('deny');
@@ -244,6 +325,13 @@ function boot() {
     // sprint toggle
     let sprint = L('sprint');
     if (settings.sprintToggle) { if (input.pressed('sprint')) sprintLatch = !sprintLatch; if (mag < 0.2) sprintLatch = false; sprint = sprintLatch; }
+    else {
+      // a stick click is no thing to hold while steering: on a controller sprint latches until the stick rests
+      if (input.padPressed('sprint')) padSprint = !padSprint;
+      restT = mag < 0.2 ? restT + dt : 0;
+      if (!pad || restT > 0.18) padSprint = false;
+      sprint = sprint || padSprint;
+    }
     // hold-to-toggle for long interactions
     let interact = L('interact');
     if (settings.holdToggle) {
@@ -262,7 +350,8 @@ function boot() {
     cmd.target = null;
 
     if (input.pressed('shoulder')) view.shoulder = -view.shoulder;
-    if (input.pressed('map')) { mapOpen = !mapOpen; ui.setMap(mapOpen); }
+    // on a controller or a touch screen the map carries the full standings: one button, both answers
+    if (input.pressed('map')) { mapOpen = !mapOpen; ui.setMap(mapOpen, helped); }
     if (input.pressed('scores')) ui.setScores(true);
     if (input.released('scores')) ui.setScores(false);
   }
@@ -294,7 +383,7 @@ function boot() {
       if (w.ms.phase === 'ended' && w.ms.t > 6) attract();
     } else {
       if (state === 'play' && !paused) {
-        if (input.pressed('pause')) pause();
+        if (input.pressed('pause') && !skipPause) pause();
         else {
           control(dt);
           acc += dt;
@@ -341,7 +430,7 @@ function boot() {
     // presentation
     const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && endT > 1.2;
     view.render(w, watch < 0 ? 0 : watch, me, dt, paused);
-    frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch;
+    frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
     fpsAvg += (1 / dt - fpsAvg) * 0.05; frameInfo.fps = fpsAvg;
     if (state !== 'title') {
@@ -360,27 +449,27 @@ function boot() {
         if (slow > 2.5 && quality !== 'low') { quality = quality === 'high' ? 'medium' : 'low'; view.setQuality(quality); slow = 0; warm = 0; }
       }
     }
+    skipPause = false;
     input.endFrame();
   }
 
+  const buzz = (strong: number, weak: number, ms: number) => input.rumble(strong, weak, ms);
   function dispatch(ev: import('../sim/state').SimEvent) {
     view.event(ev, w, me);
     audio.event(ev, w, me);
     ui.event(ev, frameInfo);
     commentary.event(ev, w, me);
     if (ev.type === 'pa' && ev.s) ui.caption(ev.s, ev.k ?? 'host');
-    else if (ev.type === 'hurt' && ev.b === me) input.rumble(0.7, 0.4, 160);
-    else if (ev.type === 'ko' && ev.b === me) input.rumble(1, 1, 420);
-    else if ((ev.type === 'cartCrash' || ev.type === 'cartLand') && w.shoppers[me].state === 'cart' && w.shoppers[me].cartId === ev.a) input.rumble(0.4, 0.6, 120);
-    else if (ev.type === 'grab' && ev.a === me) input.rumble(0, 0.25, 40);
+    padFeel(ev, w, me, buzz);
   }
 
   frameInfo.w = null as unknown as World;
   toTitle();
+  if (input.padStatus() === 'blocked') padBlocked();
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, view, input, ui, audio, host, startMatch, pause, resume, finish, toTitle, get state() { return state; }, emptyCmd,
+    __game: { get w() { return w; }, view, input, ui, audio, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });

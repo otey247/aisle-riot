@@ -62,6 +62,19 @@ export function icon(g: Ctx, kind: string, x: number, y: number, s: number, fill
       C(0.32, 0.6, 0.2); C(0.68, 0.6, 0.2); C(0.5, 0.3, 0.2);
       g.strokeStyle = cut; g.lineWidth = 0.035; g.beginPath(); g.arc(0.5, 0.3, 0.2, 0.4, 2.7); g.stroke();
       break;
+    case 'noodle':
+      g.lineWidth = 0.15; g.beginPath(); g.moveTo(0.16, 0.84); g.bezierCurveTo(0.2, 0.4, 0.62, 0.66, 0.82, 0.16); g.stroke();
+      g.fillStyle = cut; C(0.82, 0.16, 0.035);
+      break;
+    case 'gunk':
+      g.beginPath(); g.moveTo(0.5, 0.86); g.bezierCurveTo(0.1, 0.8, 0.14, 0.22, 0.5, 0.2); g.bezierCurveTo(0.86, 0.22, 0.9, 0.8, 0.5, 0.86); g.fill();
+      g.beginPath(); g.moveTo(0.44, 0.22); g.lineTo(0.5, 0.08); g.lineTo(0.56, 0.22); g.closePath(); g.fill();
+      g.fillStyle = cut; g.beginPath(); g.ellipse(0.36, 0.42, 0.05, 0.1, 0.5, 0, 7); g.fill();
+      break;
+    case 'marbles':
+      C(0.3, 0.68, 0.17); C(0.68, 0.7, 0.15); C(0.52, 0.36, 0.19);
+      g.fillStyle = cut; C(0.25, 0.63, 0.045); C(0.64, 0.66, 0.04); C(0.46, 0.3, 0.05);
+      break;
     case 'bricks': case 'building':
       rr(g, 0.1, 0.4, 0.8, 0.42, 0.04); g.fill(); rr(g, 0.18, 0.26, 0.2, 0.16, 0.03); g.fill(); rr(g, 0.4, 0.26, 0.2, 0.16, 0.03); g.fill(); rr(g, 0.62, 0.26, 0.2, 0.16, 0.03); g.fill();
       break;
@@ -206,6 +219,37 @@ export function illus(g: Ctx, kind: string, x: number, y: number, s: number, p: 
       R(-0.46, -0.035, 0.3, 0.07, 0.03, p.d); R(-0.2, -0.085, 0.64, 0.17, 0.085, p.a); R(-0.48, -0.06, 0.06, 0.12, 0.02, p.b);
       g.fillStyle = W; g.fillRect(0.02, -0.085, 0.07, 0.17);
       g.restore();
+      break;
+    case 'noodle': {
+      // two crossed foam tubes with hollow ends
+      const tube = (x0: number, y0: number, cx: number, cy: number, x1: number, y1: number, c: string) => {
+        g.lineWidth = 0.2; g.strokeStyle = K; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(cx, cy, x1, y1); g.stroke();
+        g.lineWidth = 0.15; g.strokeStyle = c; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(cx, cy, x1, y1); g.stroke();
+        g.lineWidth = 0.028; g.strokeStyle = K; C(x1, y1, 0.045, K, false);
+        g.lineWidth = 0.03; g.strokeStyle = 'rgba(255,255,255,0.55)'; g.beginPath(); g.moveTo(x0 + (cx - x0) * 0.25, y0 + (cy - y0) * 0.25 - 0.03); g.quadraticCurveTo(cx, cy - 0.04, x0 + (x1 - x0) * 0.8, y0 + (y1 - y0) * 0.8 - 0.02); g.stroke();
+        g.lineWidth = 0.028; g.strokeStyle = K;
+      };
+      tube(0.86, 0.86, 0.72, 0.4, 0.2, 0.16, p.b); tube(0.14, 0.86, 0.3, 0.42, 0.82, 0.16, p.a);
+      break;
+    }
+    case 'gunk': {
+      const bal = (cx: number, cy: number, r: number, c: string) => {
+        g.beginPath(); g.moveTo(cx, cy + r * 1.1); g.bezierCurveTo(cx - r * 1.35, cy + r, cx - r * 1.2, cy - r, cx, cy - r); g.bezierCurveTo(cx + r * 1.2, cy - r, cx + r * 1.35, cy + r, cx, cy + r * 1.1); end(c);
+        P(c, [cx - r * 0.22, cy - r * 0.96, cx, cy - r * 1.38, cx + r * 0.22, cy - r * 0.96]);
+        E(cx - r * 0.42, cy - r * 0.3, r * 0.16, r * 0.3, 'rgba(255,255,255,0.7)', 0.5, false);
+      };
+      bal(0.3, 0.62, 0.2, p.a); bal(0.7, 0.64, 0.19, p.l); bal(0.5, 0.36, 0.22, p.a);
+      // drips
+      for (const [dx, dy] of [[0.14, 0.9], [0.5, 0.94], [0.86, 0.88]]) { g.beginPath(); g.moveTo(dx, dy - 0.07); g.quadraticCurveTo(dx + 0.05, dy, dx, dy + 0.03); g.quadraticCurveTo(dx - 0.05, dy, dx, dy - 0.07); end(p.a); }
+      break;
+    }
+    case 'marbles':
+      // drawstring pouch, marbles spilling out
+      g.beginPath(); g.moveTo(0.3, 0.3); g.bezierCurveTo(0.02, 0.5, 0.1, 0.9, 0.42, 0.88); g.bezierCurveTo(0.76, 0.9, 0.78, 0.5, 0.54, 0.3); g.closePath(); end(p.a);
+      P(p.a, [0.26, 0.3, 0.2, 0.14, 0.42, 0.2, 0.62, 0.12, 0.58, 0.3]);
+      g.lineWidth = 0.04; g.strokeStyle = p.b; g.beginPath(); g.moveTo(0.24, 0.3); g.lineTo(0.6, 0.3); g.stroke(); g.lineWidth = 0.028; g.strokeStyle = K;
+      C(0.74, 0.8, 0.1, p.l); C(0.9, 0.62, 0.075, p.b); C(0.6, 0.9, 0.07, W);
+      C(0.71, 0.77, 0.03, W, false); C(0.88, 0.6, 0.022, W, false);
       break;
     case 'pillow':
       g.beginPath(); g.moveTo(0.1, 0.18); g.quadraticCurveTo(0.5, 0.3, 0.9, 0.18); g.quadraticCurveTo(0.78, 0.5, 0.9, 0.82); g.quadraticCurveTo(0.5, 0.7, 0.1, 0.82); g.quadraticCurveTo(0.22, 0.5, 0.1, 0.18); end(p.a);

@@ -9,10 +9,12 @@ import { clamp } from '../../sim/util';
 import { Batch, applyCutout } from './batch';
 import { contestantColor, softDot, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
-import type { ActorsGfx } from './actors';
+import { GUNK, type ActorsGfx } from './actors';
+import { CEIL } from './store';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+const _hp = new THREE.Vector3(), _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const fp = { x0: 0, y0: 0, x1: 0, y1: 0 }, hp = { x: 0, y: 0 };
 const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
@@ -34,6 +36,38 @@ function wordTex(text: string, fill: string): THREE.Texture {
 }
 
 const MAXC = 520, MAXP = 220;
+// brawling pools
+const MAXPUD = 40, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 24, NRING = 8, NDUMP = 3, NSPILL = 8;
+const NOZZLE_Y = 5.4;
+const MARBLE_COLS = [0x7fe3ff, 0xff5a4f, 0xf5f5f5, 0xffd23a, 0x8dff7a, 0xc48bff];
+const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+
+// An irregular domed splat: a lobed disc with a few satellite droplets. Unit radius, lying on y = 0.
+function splatGeo(): THREE.BufferGeometry {
+  const pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const hi = new THREE.Color(0x8dff4a), mid = new THREE.Color(GUNK), rim = new THREE.Color(0x238c0c), gl = new THREE.Color(0xe4ffd0);
+  const put = (x: number, y: number, z: number, c: THREE.Color) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); };
+  // rings: [radius fraction, height fraction, colour]
+  const disc = (cx: number, cz: number, rad: number, lob: number, seed: number, h: number, seg: number, rings: [number, number, THREE.Color][], centre: THREE.Color, y0 = 0) => {
+    const base = pos.length / 3;
+    put(cx, y0 + h, cz, centre);
+    const R = (a: number) => rad * (1 + lob * (0.5 * Math.sin(a * 3 + seed) + 0.3 * Math.sin(a * 5 + seed * 2.1) + 0.2 * Math.sin(a * 8 + seed * 0.7)));
+    for (const [rf, hf, c] of rings) for (let i = 0; i < seg; i++) { const a = (i / seg) * Math.PI * 2, r = R(a) * rf; put(cx + Math.cos(a) * r, y0 + h * hf, cz + Math.sin(a) * r, c); }
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg; idx.push(base, base + 1 + j, base + 1 + i);
+      for (let k = 0; k + 1 < rings.length; k++) { const a = base + 1 + k * seg, b = a + seg; idx.push(a + i, a + j, b + j, a + i, b + j, b + i); }
+    }
+  };
+  disc(0, 0, 0.84, 0.2, 1.3, 0.04, 40, [[0.6, 0.9, hi], [0.9, 0.6, mid], [1, 0, rim]], hi);
+  for (let i = 0; i < 7; i++) { const a = i * 0.9 + 0.4, d = 0.93 + 0.1 * Math.sin(i * 2.7); disc(Math.cos(a) * d, Math.sin(a) * d, 0.05 + 0.05 * Math.abs(Math.sin(i * 1.9)), 0.12, i, 0.022, 10, [[0.6, 0.8, mid], [1, 0, rim]], hi); }
+  // painted gloss: a couple of pale streaks riding on top
+  for (const [gx, gz, gr] of [[-0.28, -0.22, 0.13], [0.1, -0.38, 0.06], [0.3, 0.22, 0.08]]) disc(gx, gz, gr, 0.35, gx * 9, 0.004, 10, [[1, 0, hi]], gl, 0.04);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+interface Dump { g: THREE.Group; pipe: THREE.Mesh; nozzle: THREE.Mesh; col: THREE.Mesh; crown: THREE.Mesh; t: number; id: number; x: number; y: number; hit: boolean; }
 
 export class FxGfx {
   group = new THREE.Group();
@@ -55,6 +89,19 @@ export class FxGfx {
   private dials: THREE.Mesh[] = [];
   private emitT = 0;
   private disposables: { dispose(): void }[] = [];
+  /** Seconds of hit-stop requested by the last heavy hit involving the local player. The view may consume it (read, freeze, set to 0). */
+  hitStop = 0;
+  // hazards and gunk
+  private puddles!: THREE.InstancedMesh; private marbles!: THREE.InstancedMesh; private gunkProj!: THREE.InstancedMesh;
+  private skit = new Map<number, { k: number; v: number }>();
+  private spills: { x: number; y: number; r: number; age: number; life: number }[] = [];
+  private dumps: Dump[] = []; private dumpAt = new Map<number, number>(); private clock = 0;
+  // streaks, rings, skid marks
+  private streaks!: THREE.InstancedMesh; private sp = new Float32Array(MAXSTREAK * 3); private sd = new Float32Array(MAXSTREAK * 3); private sl = new Float32Array(MAXSTREAK); private sm = new Float32Array(MAXSTREAK); private slen = new Float32Array(MAXSTREAK); private si2 = 0;
+  private skids!: THREE.InstancedMesh; private kx = new Float32Array(MAXSKID * 5); private kl = new Float32Array(MAXSKID); private km = new Float32Array(MAXSKID); private ki = 0;
+  private rings: { m: THREE.Mesh; t: number; life: number; r0: number; r1: number; floor: boolean }[] = [];
+  private boostFx: number[] = [];
+  private lastRam = -9; private lastImpact = { tick: -9, slot: -1 };
 
   constructor(w: World, private actors: ActorsGfx) {
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -75,6 +122,7 @@ export class FxGfx {
     }
     this.balls.castShadow = true;
     this.puffs.renderOrder = 5;
+    this.initBrawl(w);
     this.disposables.push(dot);
 
     this.pieceMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68 }));
@@ -118,6 +166,109 @@ export class FxGfx {
     }
   }
 
+  // ---------- brawling: hazards, gunk, streaks ----------
+  private initBrawl(w: World) {
+    const sh = this.actors.sh;
+    const gunkFloor = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.1, metalness: 0, envMapIntensity: 1.2, emissive: 0x123604, emissiveIntensity: 0.35, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.puddles = new THREE.InstancedMesh(splatGeo(), gunkFloor, MAXPUD);
+    this.puddles.receiveShadow = true; this.puddles.renderOrder = 2;
+    this.marbles = new THREE.InstancedMesh(new THREE.SphereGeometry(0.038, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.25, envMapIntensity: 2.4 }), MAXMARB);
+    this.marbles.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXMARB * 3).fill(1), 3);
+    for (let i = 0; i < MAXMARB; i++) this.marbles.setColorAt(i, _c.set(MARBLE_COLS[i % MARBLE_COLS.length]));
+    this.gunkProj = new THREE.InstancedMesh(sh.balloon, sh.gunkM, MAXGUNKP);
+    this.gunkProj.castShadow = true;
+    this.streaks = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }), MAXSTREAK);
+    this.streaks.renderOrder = 5;
+    this.skids = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), MAXSKID);
+    this.skids.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXSKID * 3).fill(0), 3);
+    this.skids.renderOrder = 2;
+    for (const im of [this.puddles, this.marbles, this.gunkProj, this.streaks, this.skids]) {
+      im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO);
+      im.count = 0; this.group.add(im);
+    }
+    this.streaks.count = MAXSTREAK; this.skids.count = MAXSKID;
+    const ringGeo = new THREE.RingGeometry(0.84, 1, 40);
+    for (let i = 0; i < NRING; i++) {
+      const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      m.visible = false; m.renderOrder = 6; this.group.add(m);
+      this.rings.push({ m, t: 9, life: 0.3, r0: 0.2, r1: 1.5, floor: true });
+    }
+    // gunk dumpers: a nozzle on a drop pipe, the pour, and the splash crown
+    const metal = new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.45, metalness: 0.6 });
+    const crownM = new THREE.MeshStandardMaterial({ color: GUNK, roughness: 0.1, emissive: 0x123604, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+    const pipeGeo = new THREE.CylinderGeometry(0.07, 0.07, 1, 8).translate(0, 0.5, 0);
+    const nozGeo = new THREE.CylinderGeometry(0.16, 0.5, 0.42, 16, 1, true).translate(0, 0.21, 0);
+    // the pour: helical ridges on the column, so spinning it reads as gunk running downwards
+    const colGeo = new THREE.CylinderGeometry(1, 1.3, 1, 18, 28, true).translate(0, -0.5, 0);
+    {
+      const p = colGeo.getAttribute('position'), cols = new Float32Array(p.count * 3), lo = new THREE.Color(0x2fae14), hi = new THREE.Color(0xa4ff5c);
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x);
+        const ridge = 0.5 + 0.5 * Math.sin(a * 2 + y * 30) * (0.6 + 0.4 * Math.sin(a * 3 - y * 17)), k = 1 + 0.22 * (ridge - 0.5);
+        p.setXYZ(i, x * k, y, z * k);
+        _c.copy(lo).lerp(hi, ridge); cols[i * 3] = _c.r; cols[i * 3 + 1] = _c.g; cols[i * 3 + 2] = _c.b;
+      }
+      colGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3)); colGeo.computeVertexNormals();
+    }
+    const colM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.14, envMapIntensity: 1.3, emissive: 0x123604, emissiveIntensity: 0.3 });
+    const crownGeo = new THREE.CylinderGeometry(1.3, 0.75, 0.5, 18, 1, true).translate(0, 0.25, 0);
+    for (let i = 0; i < NDUMP; i++) {
+      const g = new THREE.Group();
+      const pipe = new THREE.Mesh(pipeGeo, metal), nozzle = new THREE.Mesh(nozGeo, metal), col = new THREE.Mesh(colGeo, colM), crown = new THREE.Mesh(crownGeo, crownM);
+      (nozzle.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+      g.add(pipe, nozzle, col, crown); g.visible = false; this.group.add(g);
+      this.dumps.push({ g, pipe, nozzle, col, crown, t: 9, id: -1, x: 0, y: 0, hit: false });
+    }
+    for (let i = 0; i < NSPILL; i++) this.spills.push({ x: 0, y: 0, r: 1, age: 99, life: 0 });
+    for (const s of w.shoppers) this.boostFx[s.id] = 9;
+    this.disposables.push(gunkFloor, ringGeo, metal, crownM, colM, pipeGeo, nozGeo, colGeo, crownGeo);
+  }
+  private streak(x: number, y: number, z: number, dx: number, dy: number, dz: number, len: number, life: number) {
+    const i = this.si2 = (this.si2 + 1) % MAXSTREAK, k = i * 3;
+    this.sp[k] = x; this.sp[k + 1] = y; this.sp[k + 2] = z; this.sd[k] = dx; this.sd[k + 1] = dy; this.sd[k + 2] = dz; this.sl[i] = this.sm[i] = life; this.slen[i] = len;
+  }
+  // speed lines trailing something that moves along (dirX, dirZ) in render space
+  private speedLines(x: number, y: number, z: number, dirX: number, dirZ: number, n: number, spread = 0.5) {
+    for (let i = 0; i < n; i++) {
+      const o = (Math.random() - 0.5) * 2 * spread, h = 0.25 + Math.random() * 1.3, back = 0.3 + Math.random() * 0.9;
+      this.streak(x - dirX * back - dirZ * o, y + h, z - dirZ * back + dirX * o, dirX, 0, dirZ, 0.7 + Math.random() * 0.9, 0.16 + Math.random() * 0.12);
+    }
+  }
+  private ringFx(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean) {
+    let best = this.rings[0];
+    for (const r of this.rings) if (r.t / r.life > best.t / best.life) best = r;
+    best.t = 0; best.life = life; best.r0 = r0; best.r1 = r1; best.floor = floor;
+    best.m.position.set(x, y, z); (best.m.material as THREE.MeshBasicMaterial).color.set(col);
+    if (floor) best.m.rotation.set(-Math.PI / 2, 0, 0);
+    best.m.visible = true;
+  }
+  private skid(x: number, z: number, yaw: number, len: number, width: number, col: THREE.ColorRepresentation, life = 5) {
+    const i = this.ki = (this.ki + 1) % MAXSKID, k = i * 5;
+    this.kx[k] = x; this.kx[k + 1] = z; this.kx[k + 2] = yaw; this.kx[k + 3] = len; this.kx[k + 4] = width;
+    this.kl[i] = this.km[i] = life;
+    this.skids.setColorAt(i, _c.set(col)); if (this.skids.instanceColor) this.skids.instanceColor.needsUpdate = true;
+  }
+  private spill(x: number, y: number, r: number, life: number) {
+    let best = this.spills[0];
+    for (const sp of this.spills) if (sp.age - sp.life > best.age - best.life) best = sp;
+    best.x = x; best.y = y; best.r = r; best.age = 0; best.life = life;
+  }
+  // the show's signature: whoever goes down gets gunked from the ceiling
+  private startDump(id: number, x: number, y: number) {
+    if (id < 0) return;
+    const last = this.dumpAt.get(id);
+    if (last !== undefined && this.clock - last < 3.5) return;
+    this.dumpAt.set(id, this.clock);
+    let best = this.dumps[0];
+    for (const d of this.dumps) if (d.t > best.t) best = d;
+    best.t = 0; best.id = id; best.x = x; best.y = y; best.hit = false; best.g.visible = true;
+  }
+  private stars3(x: number, y: number, z: number, n: number, speed: number) {
+    for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, sp = speed * (0.5 + Math.random() * 0.5); _c.setRGB(1, 0.78 + Math.random() * 0.2, 0.15 + Math.random() * 0.3); this.chip(x, y, z, Math.cos(a) * sp, 1 + Math.random() * speed * 0.7, Math.sin(a) * sp, 0.06 + Math.random() * 0.05, _c, 0.5 + Math.random() * 0.4); }
+  }
+  private stop(mineInvolved: boolean, secs: number) { if (mineInvolved) this.hitStop = Math.max(this.hitStop, secs); }
+
   // ---------- emitters ----------
   private chip(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, col: THREE.Color, life: number) {
     const i = this.ci = (this.ci + 1) % MAXC, k = i * 3;
@@ -142,11 +293,11 @@ export class FxGfx {
     for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + Math.random(); this.puff(x, y, z, Math.cos(a) * spread, 0.3 + Math.random() * 0.5, Math.sin(a) * spread, size * (0.7 + Math.random() * 0.6), 0.45 + Math.random() * 0.3); }
   }
   private camAt = new THREE.Vector3(1e9, 0, 0);
-  private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1) {
+  private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1, slot = -1): number {
     // words are local colour: nothing pops for a scuffle three departments away
-    if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return;
+    if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return -1;
     let best = this.words[0];
-    for (const wd of this.words) if (wd.t > best.t) best = wd;
+    if (slot >= 0) best = this.words[slot]; else for (const wd of this.words) if (wd.t > best.t) best = wd;
     const key = text + fill;
     let tex = this.wordTex.get(key);
     if (!tex) { tex = wordTex(text, fill); this.wordTex.set(key, tex); }
@@ -154,11 +305,13 @@ export class FxGfx {
     mat.map = tex; mat.needsUpdate = true; mat.rotation = (Math.random() - 0.5) * 0.3;
     best.t = 0; best.x = x; best.y = y; best.z = z; best.sp.userData.scale = scale;
     best.sp.visible = true;
+    return this.words.indexOf(best);
   }
 
   // ---------- events ----------
   event(ev: SimEvent, w: World, rs: Interp, me: number, fb: Feedback) {
     this.me = me;
+    if (!this.fbShake) this.fbShake = (a: number) => fb.shake(a);
     const S = (id: number | undefined) => (id !== undefined && id >= 0 ? rs.shoppers[id] : null);
     const mine = (id: number | undefined) => id === me;
     switch (ev.type) {
@@ -169,7 +322,16 @@ export class FxGfx {
       }
       case 'spill': { const c = rs.carts[ev.a!]; if (c) { this.burst(c.x, c.z + 0.9, c.y, 16, 4.5, 0xc9a26f); this.dust(c.x, c.z + 0.2, c.y, 6, 1.6); this.word('SPILL!', c.x, c.z + 1.9, c.y, '#ffffff', 1.1); } break; }
       case 'shoveHit': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 1.1, v.y, 4, 1.2, 0.35); if (ev.n === 2 || mine(ev.b) || mine(ev.a)) this.word('OOF!', v.x, v.z + 2.4, v.y, '#ffffff', 0.8); } if (mine(ev.a)) fb.shake(0.16); break; }
-      case 'batHit': { this.burst(ev.x!, 1.3, ev.y!, 8, 3.2, 0xf5c400, 0.07); this.word('BONK!', ev.x!, 2.1, ev.y!); if (mine(ev.a)) fb.shake(0.3); break; }
+      case 'batHit': {
+        // n 1 is the wound-up home-run swing
+        const big = ev.n === 1;
+        this.burst(ev.x!, 1.3, ev.y!, big ? 16 : 8, big ? 5 : 3.2, 0xf5c400, 0.07); this.stars3(ev.x!, 1.4, ev.y!, big ? 14 : 5, big ? 4.5 : 2.8);
+        if (big) { this.ringFx(ev.x!, 1.3, ev.y!, 0.25, 1.7, 0.24, 0xfff2b0, false); this.dust(ev.x!, 0.25, ev.y!, 8, 2.6, 0.6); }
+        this.word(big ? 'KA-BONK!' : 'BONK!', ev.x!, big ? 2.3 : 2.1, ev.y!, big && mine(ev.b) ? '#ff4136' : '#f5c400', big ? 1.45 : 1);
+        if (mine(ev.a)) fb.shake(big ? 0.55 : 0.3); else if (big && mine(ev.b)) fb.shake(0.7);
+        this.stop(mine(ev.a) || mine(ev.b), big ? 0.1 : 0.05);
+        break;
+      }
       case 'dartHit': if (ev.b !== undefined && ev.b >= 0) { this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 4, 2, 0xff7a1a, 0.05); if (mine(ev.b) || mine(ev.a)) this.word('THWIP!', ev.x!, 2.0, ev.y!, '#ffffff', 0.7); } else this.puff(ev.x!, ev.z ?? 1.2, ev.y!, 0, 0.3, 0, 0.3, 0.3); break;
       case 'ballHit': this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 6, 3, 0xd5202c, 0.07); this.word('BOING!', ev.x!, 2.1, ev.y!, '#ffffff', 0.9); if (mine(ev.a)) fb.shake(0.2); break;
       case 'ballBounce': this.puff(ev.x!, 0.15, ev.y!, 0, 0.4, 0, 0.35, 0.3); break;
@@ -178,9 +340,157 @@ export class FxGfx {
         this.burst(ev.x!, 1.2, ev.y!, 22, 5, null, 0.09); this.dust(ev.x!, 0.3, ev.y!, 8, 2.2, 0.7);
         this.word('K.O.!', ev.x!, 2.3, ev.y!, '#f5c400', 1.5);
         if (mine(ev.b)) fb.shake(0.9); else if (mine(ev.a)) fb.shake(0.35);
+        this.stop(mine(ev.a) || mine(ev.b), 0.1);
+        if (ev.b !== undefined) this.startDump(ev.b, ev.x!, ev.y!);
         break;
       }
-      case 'impact': this.burst(ev.x!, 1.0, ev.y!, 10, 4, 0xffffff, 0.07); this.word('POW!', ev.x!, 2.1, ev.y!, '#f5c400', 1.2); if (mine(ev.b)) fb.shake(0.7); else if (mine(ev.a)) fb.shake(0.4); break;
+      case 'impact': {
+        this.burst(ev.x!, 1.0, ev.y!, 10, 4, 0xffffff, 0.07);
+        // a ram this tick already said CRUNCH
+        if (this.lastRam !== w.tick) this.lastImpact = { tick: w.tick, slot: this.word('POW!', ev.x!, 2.1, ev.y!, '#f5c400', 1.2) };
+        if (mine(ev.b)) fb.shake(0.7); else if (mine(ev.a)) fb.shake(0.4);
+        break;
+      }
+      // ----- brawling -----
+      case 'jabHit': {
+        const v = S(ev.b), a = S(ev.a), n = ev.n ?? 1;
+        if (!v) break;
+        const dx = a ? a.x - v.x : 0, dy = a ? a.y - v.y : 0, d = Math.hypot(dx, dy) || 1, hx = v.x + (dx / d) * 0.28, hz = v.y + (dy / d) * 0.28;
+        const involved = mine(ev.a) || mine(ev.b);
+        if (n >= 3) {
+          this.stars3(hx, v.z + 1.35, hz, 12, 3.6); this.dust(v.x, v.z + 0.2, v.y, 6, 2.0, 0.5);
+          this.ringFx(hx, v.z + 1.35, hz, 0.15, 1.0, 0.2, 0xfff2b0, false);
+          this.word('WHAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.3);
+          if (mine(ev.a)) fb.shake(0.42); else if (mine(ev.b)) fb.shake(0.3);
+          this.stop(involved, 0.07);
+        } else {
+          this.stars3(hx, v.z + 1.3, hz, 4, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.3, 0.16, 0xffffff);
+          if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7);
+          if (mine(ev.a)) fb.shake(0.13);
+          this.stop(involved, 0.025);
+        }
+        break;
+      }
+      case 'chargeStart': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 4, 0.8, 0.3); break; }
+      case 'chargeHit': {
+        const v = S(ev.b); if (!v) break;
+        this.stars3(v.x, v.z + 1.2, v.y, 12, 4); this.burst(v.x, v.z + 1.1, v.y, 8, 4, 0xffffff, 0.06); this.dust(v.x, v.z + 0.2, v.y, 8, 2.6, 0.6);
+        this.ringFx(v.x, v.z + 1.2, v.y, 0.2, 1.3, 0.22, 0xffffff, false);
+        // n 1: the guard broke, and that already said CRACK!
+        if (ev.n !== 1) this.word('BLAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25);
+        if (mine(ev.a)) fb.shake(0.48); else if (mine(ev.b)) fb.shake(0.35);
+        this.stop(mine(ev.a) || mine(ev.b), 0.08);
+        break;
+      }
+      case 'guardBreak': {
+        const v = S(ev.b); if (!v) break;
+        this.ringFx(v.x, v.z + 1.1, v.y, 0.3, 2.3, 0.34, 0xffffff, true); this.ringFx(v.x, v.z + 1.15, v.y, 0.2, 1.4, 0.22, 0xfff2b0, false);
+        this.burst(v.x, v.z + 1.15, v.y, 12, 4.5, 0xffffff, 0.07);
+        this.word('CRACK!', v.x, v.z + 2.45, v.y, mine(ev.b) ? '#ff4136' : '#ffffff', 1.15);
+        if (mine(ev.a) || mine(ev.b)) fb.shake(0.38);
+        break;
+      }
+      case 'tackle': { const v = S(ev.a); if (v) { this.dust(v.x, v.z + 0.12, v.y, 6, 1.8, 0.45); if (mine(ev.a)) fb.shake(0.12); } break; }
+      case 'tackleHit': {
+        const v = S(ev.b); if (!v) break;
+        this.stars3(v.x, v.z + 1.0, v.y, 14, 4.2); this.dust(v.x, v.z + 0.2, v.y, 9, 2.6, 0.7);
+        this.ringFx(v.x, v.z + 1.0, v.y, 0.2, 1.3, 0.22, 0xfff2b0, false);
+        this.word('OOMPH!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25);
+        if (mine(ev.a) || mine(ev.b)) fb.shake(0.55);
+        this.stop(mine(ev.a) || mine(ev.b), 0.08);
+        break;
+      }
+      case 'tackleMiss': {
+        const v = S(ev.a), sh = ev.a !== undefined ? w.shoppers[ev.a] : null; if (!v || !sh) break;
+        const cx = Math.cos(sh.yaw), cy = Math.sin(sh.yaw);
+        this.dust(v.x + cx * 0.6, v.z + 0.1, v.y + cy * 0.6, 7, 1.8, 0.5); this.skid(v.x + cx * 0.2, v.y + cy * 0.2, sh.yaw, 1.5, 0.34, 0x30333a, 3.5);
+        if (mine(ev.a)) { this.word('WHIFF!', v.x, v.z + 1.7, v.y, '#ffffff', 0.85); fb.shake(0.25); }
+        break;
+      }
+      case 'knockdown': {
+        const v = S(ev.a); if (!v) break;
+        this.ringFx(v.x, v.z + 0.05, v.y, 0.3, 1.25, 0.28, 0xffffff, true); this.dust(v.x, v.z + 0.12, v.y, 7, 2.2, 0.55);
+        if (mine(ev.a)) fb.shake(0.3);
+        break;
+      }
+      case 'hazardEnd': {
+        // a spent hazard leaves with a small pop instead of blinking out
+        if (ev.x === undefined || ev.y === undefined) break;
+        if (ev.k === 'marbles') for (let i = 0; i < 6; i++) { const a = Math.random() * 6.283; this.chip(ev.x, 0.08, ev.y, Math.cos(a) * 2.2, 1.6 + Math.random() * 1.4, Math.sin(a) * 2.2, 0.045, _c.set(MARBLE_COLS[i % MARBLE_COLS.length]), 0.6); }
+        else this.burst(ev.x, 0.1, ev.y, 5, 1.6, GUNK, 0.05);
+        break;
+      }
+      case 'getUp': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 3, 1.2, 0.35); break; }
+      case 'taunt': {
+        const v = S(ev.a); if (!v) break;
+        this.word(['NYAH!', 'WIGGLE!', 'FLEX!', 'HA HA!'][(ev.n ?? 0) & 3], v.x, v.z + 2.45, v.y, '#ffffff', 0.8);
+        break;
+      }
+      case 'tauntDone': {
+        const v = S(ev.a); if (!v) break;
+        const col = contestantColor(ev.a!);
+        for (let i = 0; i < 12; i++) { const a = Math.random() * 6.283; this.chip(v.x + Math.cos(a) * 0.4, v.z + 1.0 + Math.random(), v.y + Math.sin(a) * 0.4, Math.cos(a) * 0.8, 2.2 + Math.random() * 1.5, Math.sin(a) * 0.8, 0.06, col, 1.0); }
+        if (mine(ev.a)) this.word('+' + T.tauntHeal, v.x, v.z + 2.3, v.y, '#f5c400', 0.8);
+        break;
+      }
+      case 'noodleHit': {
+        const v = S(ev.b); if (!v) break;
+        this.burst(v.x, v.z + 1.25, v.y, 5, 2.6, 0xff6fbd, 0.05); this.puff(v.x, v.z + 1.25, v.y, 0, 0.3, 0, 0.32, 0.16, 0xffffff);
+        if (mine(ev.a) || mine(ev.b)) this.word('THWAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.8);
+        if (mine(ev.a)) fb.shake(0.14);
+        break;
+      }
+      case 'gunkSplat': {
+        const x = ev.x!, y = ev.y!, z = ev.z ?? 0;
+        this.burst(x, z + 0.25, y, 20, 4.2, GUNK, 0.09);
+        for (let i = 0; i < 6; i++) { const a = i * 1.05 + Math.random() * 0.5; this.puff(x + Math.cos(a) * 0.3, z + 0.3, y + Math.sin(a) * 0.3, Math.cos(a) * 2.6, 0.9, Math.sin(a) * 2.6, 0.55, 0.38, 0x6ee83a); }
+        this.ringFx(x, z + 0.06, y, 0.3, T.gunkRadius, 0.3, 0x9dff6a, true);
+        this.word('SPLAT!', x, z + 1.7, y, '#7dff3a', 1.1);
+        const d = S(me); if (d) fb.shake(clamp(0.45 - Math.hypot(d.x - x, d.y - y) / 14, 0, 0.4));
+        break;
+      }
+      case 'gunked': {
+        const v = S(ev.a); if (!v) break;
+        this.burst(v.x, v.z + 1.5, v.y, 12, 3, GUNK, 0.08);
+        if (mine(ev.a)) fb.shake(0.35);
+        break;
+      }
+      case 'marbles': {
+        const x = ev.x!, y = ev.y!;
+        for (let i = 0; i < 9; i++) { const a = Math.random() * 6.283; _c.set(MARBLE_COLS[i % MARBLE_COLS.length]); this.chip(x, 0.3, y, Math.cos(a) * 2.2, 1 + Math.random(), Math.sin(a) * 2.2, 0.04, _c, 0.5); }
+        this.puff(x, 0.15, y, 0, 0.3, 0, 0.4, 0.3);
+        break;
+      }
+      case 'slip': {
+        const v = S(ev.a), sh = ev.a !== undefined ? w.shoppers[ev.a] : null; if (!v || !sh) break;
+        const gunk = ev.k !== 'marbles', yaw = Math.hypot(sh.vx, sh.vy) > 0.5 ? Math.atan2(sh.vy, sh.vx) : sh.yaw, cx = Math.cos(yaw), cy = Math.sin(yaw);
+        this.skid(v.x + cx * 0.5, v.y + cy * 0.5, yaw, 1.7, gunk ? 0.3 : 0.12, gunk ? 0x2f8a12 : 0x30333a, 4.5);
+        this.skid(v.x + cx * 0.5 - cy * 0.16, v.y + cy * 0.5 + cx * 0.16, yaw, 1.2, gunk ? 0.14 : 0.1, gunk ? 0x2f8a12 : 0x30333a, 4.5);
+        if (gunk) this.burst(v.x, v.z + 0.2, v.y, 10, 3, GUNK, 0.07); else for (const h of w.hazards) if (h.kind === 'marbles' && Math.hypot(h.x - v.x, h.y - v.y) < h.r + 1.2) { const sk = this.skit.get(h.id); if (sk) sk.v += 1.5; }
+        this.dust(v.x, v.z + 0.1, v.y, 5, 1.8, 0.45);
+        this.word('WHOOPS!', v.x, v.z + 2.35, v.y, mine(ev.a) ? '#ff4136' : '#ffffff', 1.0);
+        if (mine(ev.a)) fb.shake(0.45);
+        break;
+      }
+      case 'ram': {
+        const x = ev.x!, y = ev.y!, sp = (ev.n ?? 80) / 10, k = clamp((sp - 6) / 6, 0, 1);
+        this.lastRam = w.tick;
+        this.stars3(x, 1.0, y, 14 + Math.round(k * 8), 4 + k * 2); this.burst(x, 0.9, y, 8, 5, 0xd9dde2, 0.05); this.dust(x, 0.3, y, 8, 2.6, 0.7);
+        this.ringFx(x, 1.0, y, 0.25, 1.6 + k, 0.24, 0xfff2b0, false); this.ringFx(x, 0.06, y, 0.3, 1.8, 0.3, 0xffffff, true);
+        const a = S(ev.a); if (a) this.speedLines(x, 0, y, Math.cos(a.yaw), Math.sin(a.yaw), 8, 0.7);
+        this.word('CRUNCH!', x, 2.2, y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25 + k * 0.35, this.lastImpact.tick === w.tick ? this.lastImpact.slot : -1);
+        if (mine(ev.b)) fb.shake(0.85); else if (mine(ev.a)) fb.shake(0.5);
+        this.stop(mine(ev.a) || mine(ev.b), 0.09);
+        break;
+      }
+      case 'boost': {
+        const v = S(ev.a); if (!v || ev.a === undefined) break;
+        this.boostFx[ev.a] = 0;
+        const cx = Math.cos(v.yaw), cy = Math.sin(v.yaw);
+        this.dust(v.x - cx * 0.4, v.z + 0.1, v.y - cy * 0.4, 6, 1.6, 0.5);
+        if (mine(ev.a)) fb.shake(0.14);
+        break;
+      }
       case 'broadside': {
         this.burst(ev.x!, 0.9, ev.y!, 26, 6, 0xc9a26f, 0.1); this.burst(ev.x!, 0.9, ev.y!, 10, 5, 0xd9dde2, 0.05); this.dust(ev.x!, 0.3, ev.y!, 8, 2.4, 0.8);
         this.word('CRASH!', ev.x!, 2.3, ev.y!, '#f5c400', 1.5);
@@ -206,7 +516,7 @@ export class FxGfx {
       case 'snatch': case 'binTake': { const v = S(ev.a); if (v && (ev.k === String(me) || mine(ev.a))) this.word('SNATCH!', v.x, v.z + 2.5, v.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 0.9); break; }
       case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.4, v.y, '#ffffff', 0.9); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
       case 'respawn': this.dust(ev.x!, 0.4, ev.y!, 10, 2.2, 0.7); this.burst(ev.x!, 1, ev.y!, 10, 3, null, 0.06); break;
-      case 'eliminated': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 0.5, v.y, 12, 2.6, 1.0); } break; }
+      case 'eliminated': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 0.5, v.y, 12, 2.6, 1.0); this.startDump(ev.b!, v.x, v.y); } break; }
       case 'land': { const v = S(ev.a); if (v && (ev.n ?? 0) > 6) { this.dust(v.x, v.z + 0.1, v.y, 5, 1.6, 0.45); if (mine(ev.a)) fb.shake(0.18); } break; }
       case 'vault': { const v = S(ev.a); if (v) this.puff(v.x, v.z + 0.2, v.y, 0, 0.6, 0, 0.4, 0.35); break; }
       case 'dodge': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.15, v.y, 4, 1.5, 0.4); break; }
@@ -339,17 +649,32 @@ export class FxGfx {
     let si = 0;
     for (const s of w.shoppers) {
       const p = rs.shoppers[s.id];
-      const dizzy = (s.stun > 0 || s.state === 'ko') && s.state !== 'out';
+      const flat = s.downT > 0 && s.state === 'foot';
+      const dizzy = (s.stun > 0 || s.state === 'ko' || flat) && s.state !== 'out';
+      if (dizzy) this.actors.headPos(s.id, _hp);
       for (let k = 0; k < 3; k++) {
         if (dizzy) {
+          // circling the head, wherever the head has ended up
           const a = time * 5 + k * 2.094 + s.id;
-          const hy = s.state === 'ko' ? 0.75 : 2.0;
-          const hx = s.state === 'ko' ? p.x - Math.cos(p.yaw) * 1.3 : p.x, hz = s.state === 'ko' ? p.y - Math.sin(p.yaw) * 1.3 : p.y;
-          _p.set(hx + Math.cos(a) * 0.3, p.z + hy + Math.sin(a * 2) * 0.03, hz + Math.sin(a) * 0.3); _s.set(1, 1, 1);
+          _p.set(_hp.x + Math.cos(a) * 0.32, _hp.y + 0.36 + Math.sin(a * 2) * 0.03, _hp.z + Math.sin(a) * 0.32); _s.set(1, 1, 1);
           this.stars.setMatrixAt(si++, _m.compose(_p, camQ, _s));
         } else this.stars.setMatrixAt(si++, ZERO);
       }
       if (tick && s.state === 'foot' && s.speed > 6.4 && Math.random() < 0.5) this.puff(p.x - Math.cos(p.yaw) * 0.2, p.z + 0.08, p.y - Math.sin(p.yaw) * 0.2, 0, 0.25, 0, 0.3, 0.35);
+      // brawling trails: speed lines off a tackle, sparks while a charge builds, gunk dripping off the gunked
+      if (s.tackleT > 0 && s.state === 'foot') { const sp = Math.hypot(s.vx, s.vy) || 1; this.speedLines(p.x, p.z, p.y, s.vx / sp, s.vy / sp, dt > 0 ? 1 : 0, 0.45); }
+      if (tick && s.charge > 0 && s.state === 'foot') {
+        const k = clamp(s.charge / T.chargeMax, 0, 1), a = Math.random() * 6.283, col = s.charge >= T.chargeMin ? _c.setRGB(1, 0.85, 0.2) : _c.setRGB(1, 1, 1);
+        for (let i = 0; i < 1 + Math.round(k * 2); i++) this.chip(p.x + Math.cos(a + i * 2.1) * 0.5, p.z + 0.1, p.y + Math.sin(a + i * 2.1) * 0.5, -Math.cos(a + i * 2.1) * 0.8, 2.6 + k * 2, -Math.sin(a + i * 2.1) * 0.8, 0.04 + k * 0.03, col, 0.45);
+      }
+      if (tick && s.state !== 'out' && (s.gunkT > 0 || this.actors.rigs[s.id].gunk > 0.35) && Math.random() < 0.55) {
+        this.actors.headPos(s.id, _hp); _c.set(GUNK);
+        this.chip(_hp.x + (Math.random() - 0.5) * 0.4, _hp.y + 0.05, _hp.z + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.5, 0.2, (Math.random() - 0.5) * 0.5, 0.06, _c, 0.55);
+      }
+      if (this.boostFx[s.id] < 0.4) {
+        this.boostFx[s.id] += dt;
+        if (s.state === 'cart' && dt > 0) this.speedLines(p.x, p.z, p.y, Math.cos(p.yaw), Math.sin(p.yaw), 1, 0.6);
+      }
     }
     this.stars.instanceMatrix.needsUpdate = true;
     if (tick) for (const c of w.carts) {
@@ -382,10 +707,12 @@ export class FxGfx {
       if (p.dead) continue;
       const x = p.x + p.vx * back, y = p.y + p.vy * back, z = p.z + p.vz * back;
       if (p.kind === 'dart') { if (di < 96) { _e.set(0, -Math.atan2(p.vy, p.vx), Math.atan2(p.vz, Math.hypot(p.vx, p.vy)), 'YZX'); _q.setFromEuler(_e); _p.set(x, z, y); _s.set(1.5, 1, 1); this.darts.setMatrixAt(di++, _m.compose(_p, _q, _s)); } }
+      else if (p.kind === 'gunk') continue; // drawn with the hazards
       else if (bi < 48) { const sp = Math.hypot(p.vx, p.vy, p.vz); _e.set(0, -Math.atan2(p.vy, p.vx), 0); _q.setFromEuler(_e); _p.set(x, z, y); const st = clamp(sp / 40, 0, 0.25); _s.set(1 + st, 1 - st * 0.5, 1 - st * 0.5); this.balls.setMatrixAt(bi++, _m.compose(_p, _q, _s)); }
     }
     this.darts.count = di; this.balls.count = bi;
     this.darts.instanceMatrix.needsUpdate = true; this.balls.instanceMatrix.needsUpdate = true;
+    this.updateBrawl(w, rs, time, dt, cam, back, tick);
 
     // dropped gadgets
     for (const d of w.drops) {
@@ -394,9 +721,13 @@ export class FxGfx {
       if (!g) {
         g = new THREE.Group();
         const sh = this.actors.sh;
-        const mesh = new THREE.Mesh(d.g.kind === 'bat' ? sh.bat : d.g.kind === 'blaster' ? sh.blaster : sh.ball, d.g.kind === 'balls' ? sh.ballM : sh.gadget);
-        if (d.g.kind === 'bat') { mesh.rotation.z = 1.1; mesh.position.set(0.2, -0.2, 0); }
-        mesh.castShadow = true; mesh.scale.setScalar(1.25);
+        const kd = d.g.kind;
+        const mesh = new THREE.Mesh(kd === 'bat' ? sh.bat : kd === 'blaster' ? sh.blaster : kd === 'noodle' ? sh.noodleFull : kd === 'gunk' ? sh.balloon : kd === 'marbles' ? sh.bag : sh.ball, kd === 'balls' ? sh.ballM : kd === 'gunk' ? sh.gunkM : sh.gadget);
+        if (kd === 'bat') { mesh.rotation.z = 1.1; mesh.position.set(0.2, -0.2, 0); }
+        else if (kd === 'noodle') { mesh.rotation.z = 1.25; mesh.position.set(0.5, -0.3, 0); mesh.scale.setScalar(0.8); }
+        else if (kd === 'marbles') { mesh.position.y = 0.08; mesh.scale.setScalar(1.6); }
+        else if (kd === 'gunk') mesh.scale.setScalar(1.3);
+        mesh.castShadow = true; if (kd === 'bat' || kd === 'blaster' || kd === 'balls') mesh.scale.setScalar(1.25);
         const halo = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.4, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.1), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
         halo.position.y = -0.52; halo.name = 'halo';
         g.add(mesh, halo); this.group.add(g); this.drops.set(d.id, g);
@@ -513,11 +844,146 @@ export class FxGfx {
     void UP; void T;
   }
 
+  // ---------- brawling, per frame ----------
+  private updateBrawl(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, back: number, tick: boolean) {
+    this.clock += dt;
+    const camQ = cam.quaternion;
+    // gunk balloons in flight: knot trailing, wobbling like a bag of jelly
+    let gi = 0;
+    for (const p of w.projs) {
+      if (p.dead || p.kind !== 'gunk' || gi >= MAXGUNKP) continue;
+      const x = p.x + p.vx * back, y = p.y + p.vy * back, z = p.z + p.vz * back;
+      _p.set(p.vx, p.vz, p.vy); if (_p.lengthSq() < 1e-4) _p.set(0, -1, 0); _p.normalize().negate();
+      _q.setFromUnitVectors(UP, _p);
+      const wb = Math.sin(time * 26 + p.id) * 0.14;
+      _p.set(x, z, y); _s.set(1.25 * (1 + wb), 1.25 * (1 - wb), 1.25 * (1 + wb));
+      this.gunkProj.setMatrixAt(gi++, _m.compose(_p, _q, _s));
+      if (tick && Math.random() < 0.6) { _c.set(GUNK); this.chip(x, z, y, (Math.random() - 0.5), 0.3, (Math.random() - 0.5), 0.05, _c, 0.4); }
+    }
+    this.gunkProj.count = gi; this.gunkProj.instanceMatrix.needsUpdate = true;
+
+    // floor hazards: gunk puddles and scattered marbles
+    let pi = 0, mi = 0;
+    const puddle = (id: number, x: number, y: number, r: number, age: number, left: number) => {
+      if (pi >= MAXPUD) return;
+      const u = Math.min(1, age / 0.3), grow = 0.15 + 0.85 * (1 + 2.2 * (u - 1) * (u - 1) * (u - 1) + 1.2 * (u - 1) * (u - 1)); // overshoot, then settle
+      const end = left < 1 ? left * left * (3 - 2 * left) : 1;
+      const wob = Math.sin(time * 1.7 + id * 1.9) * 0.035, sc = r * grow * end;
+      _e.set(0, id * 2.399 + Math.sin(time * 0.4 + id) * 0.05, 0); _q.setFromEuler(_e);
+      _p.set(x, 0.012 + (id % 7) * 0.0012, y); _s.set(sc * (1 + wob), 1.2 + 0.6 * (1 - u), sc * (1 - wob));
+      this.puddles.setMatrixAt(pi++, _m.compose(_p, _q, _s));
+    };
+    for (const h of w.hazards) {
+      if (h.dead || h.life <= 0) { if (this.skit.size) this.skit.delete(h.id); continue; }
+      const age = h.max - h.life;
+      if (h.kind === 'gunk') puddle(h.id, h.x, h.y, h.r, age, h.life);
+      else {
+        let sk = this.skit.get(h.id);
+        if (!sk) { sk = { k: 0, v: 0 }; this.skit.set(h.id, sk); }
+        sk.k += sk.v * dt; sk.v *= Math.exp(-4 * dt);
+        const out = Math.min(1, age / 0.32), eo = 1 - (1 - out) * (1 - out), end = h.life < 0.5 ? h.life / 0.5 : 1;
+        const n = Math.max(4, Math.min(MARB_PER, Math.round(MARB_PER * (0.4 + 0.6 * h.uses / T.marblesUses))));
+        for (let i = 0; i < n && mi < MAXMARB; i++) {
+          const a = i * 2.399 + h.id * 1.7, rad = h.r * Math.sqrt((i + 0.5) / MARB_PER) * 0.92 * eo + sk.k * 0.4 * (0.4 + hash(h.id * 31 + i));
+          const hop = age < 0.45 ? Math.abs(Math.sin(age * 22 + i)) * 0.12 * (1 - age / 0.45) : sk.v > 0.3 ? Math.abs(Math.sin(time * 30 + i * 1.3)) * 0.03 * sk.v : 0;
+          _p.set(h.x + Math.cos(a) * rad, 0.038 + hop, h.y + Math.sin(a) * rad); _s.setScalar((0.75 + hash(i * 7.3 + h.id) * 0.6) * end);
+          _q.identity();
+          this.marbles.setMatrixAt(mi++, _m.compose(_p, _q, _s));
+        }
+      }
+    }
+    for (const sp of this.spills) { if (sp.age >= sp.life) continue; sp.age += dt; puddle(sp.x * 13.7 + sp.y, sp.x, sp.y, sp.r, sp.age, sp.life - sp.age); }
+    this.puddles.count = pi; this.marbles.count = mi;
+    this.puddles.instanceMatrix.needsUpdate = true; this.marbles.instanceMatrix.needsUpdate = true;
+
+    // speed lines: stretched along their direction, turned to face the camera
+    for (let i = 0; i < MAXSTREAK; i++) {
+      if (this.sl[i] <= 0) continue;
+      this.sl[i] -= dt;
+      if (this.sl[i] <= 0) { this.streaks.setMatrixAt(i, ZERO); continue; }
+      const k = i * 3, u = this.sl[i] / this.sm[i];
+      _p.set(this.sd[k], this.sd[k + 1], this.sd[k + 2]);
+      _v1.set(this.sp[k], this.sp[k + 1], this.sp[k + 2]);
+      _v2.copy(cam.position).sub(_v1); _v3.crossVectors(_p, _v2).normalize(); _v2.crossVectors(_p, _v3);
+      const len = this.slen[i] * (0.4 + 0.6 * u), wd = 0.035 * u;
+      _m.makeBasis(_p.multiplyScalar(len), _v3.multiplyScalar(wd), _v2); _m.setPosition(_v1);
+      this.streaks.setMatrixAt(i, _m);
+    }
+    this.streaks.instanceMatrix.needsUpdate = true;
+    // skid marks
+    for (let i = 0; i < MAXSKID; i++) {
+      if (this.kl[i] <= 0) continue;
+      this.kl[i] -= dt;
+      if (this.kl[i] <= 0) { this.skids.setMatrixAt(i, ZERO); continue; }
+      const k = i * 5, u = this.kl[i] / this.km[i], grow = Math.min(1, (this.km[i] - this.kl[i]) / 0.18);
+      _e.set(0, -this.kx[k + 2], 0); _q.setFromEuler(_e);
+      const len = this.kx[k + 3] * grow;
+      _p.set(this.kx[k] + Math.cos(this.kx[k + 2]) * (len / 2 - this.kx[k + 3] / 2), 0.014, this.kx[k + 1] + Math.sin(this.kx[k + 2]) * (len / 2 - this.kx[k + 3] / 2));
+      _s.set(len, 1, this.kx[k + 4] * Math.min(1, u * 3));
+      this.skids.setMatrixAt(i, _m.compose(_p, _q, _s));
+    }
+    this.skids.instanceMatrix.needsUpdate = true;
+    // impact rings
+    for (const r of this.rings) {
+      if (!r.m.visible) continue;
+      r.t += dt;
+      if (r.t >= r.life) { r.m.visible = false; r.t = 9; continue; }
+      const u = r.t / r.life, e = 1 - (1 - u) * (1 - u);
+      r.m.scale.setScalar(r.r0 + (r.r1 - r.r0) * e);
+      if (!r.floor) r.m.quaternion.copy(camQ);
+      (r.m.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - u);
+    }
+
+    // gunk dumps
+    for (const d of this.dumps) {
+      if (!d.g.visible) continue;
+      d.t += dt;
+      const t = d.t;
+      if (t > 2.4) { d.g.visible = false; d.t = 9; continue; }
+      const v = rs.shoppers[d.id], sh = w.shoppers[d.id];
+      // stay over the kid while they lie there (a respawn teleports them away: the pour stays put)
+      if (v && sh && (sh.state === 'ko' || sh.state === 'out') && Math.hypot(v.x - d.x, v.y - d.y) < 2.5) { this.actors.headPos(d.id, _hp); d.x = v.x * 0.4 + _hp.x * 0.6; d.y = v.y * 0.4 + _hp.z * 0.6; }
+      const dropK = t < 0.3 ? 1 - (1 - t / 0.3) * (1 - t / 0.3) : t > 1.95 ? 1 - (t - 1.95) / 0.45 : 1;
+      const ny = CEIL - 0.6 - (CEIL - 0.6 - NOZZLE_Y) * dropK;
+      d.g.position.set(d.x, 0, d.y);
+      d.nozzle.position.y = ny; d.pipe.position.y = ny + 0.4; d.pipe.scale.y = Math.max(0.01, CEIL - ny - 0.4);
+      const T0 = 0.3, T1 = 0.52, T2 = 1.5, T3 = 1.78, ground = 0.05;
+      const top = t < T2 ? ny + 0.05 : Math.max(ground, ny - (ny - ground) * ((t - T2) / (T3 - T2)));
+      const bottom = t < T0 ? ny : t < T1 ? ny - (ny - ground) * ((t - T0) / (T1 - T0)) : ground;
+      const pour = t >= T0 && t < T3 && top - bottom > 0.02;
+      d.col.visible = pour;
+      if (pour) {
+        const wb = Math.sin(time * 23) * 0.07, rad = 0.34 * Math.min(1, (t - T0) / 0.1) * (t > T2 ? 1 - 0.5 * (t - T2) / (T3 - T2) : 1);
+        d.col.position.y = top; d.col.scale.set(rad * (1 + wb), top - bottom, rad * (1 - wb)); d.col.rotation.y = -time * 11;
+      }
+      if (!d.hit && t >= T1) {
+        d.hit = true;
+        this.burst(d.x, 0.5, d.y, 30, 5.5, GUNK, 0.1);
+        this.ringFx(d.x, 0.06, d.y, 0.4, 2.3, 0.4, 0x9dff6a, true);
+        this.spill(d.x, d.y, 1.75, 9);
+        this.actors.coat(d.id, 8);
+        this.word('GUNKED!', d.x, 3.2, d.y, '#7dff3a', 1.35);
+        if (this.fbShake) this.fbShake(d.id === this.me ? 0.6 : clamp(0.3 - Math.hypot(this.camAt.x - d.x, this.camAt.z - d.y) / 40, 0, 0.3));
+      }
+      // splash crown: thrown up on impact, collapsing as the pour settles
+      const ct = t - T1;
+      d.crown.visible = ct >= 0 && ct < 0.42;
+      if (d.crown.visible) { const u = ct / 0.42; d.crown.position.y = 0.05; d.crown.scale.set(0.45 + 0.95 * u, Math.max(0.02, Math.sin(u * Math.PI) * 1.5), 0.45 + 0.95 * u); }
+      if (tick && pour && t > T1) { _c.set(GUNK); for (let i = 0; i < 3; i++) { const a = Math.random() * 6.283; this.chip(d.x + Math.cos(a) * 0.3, 0.4, d.y + Math.sin(a) * 0.3, Math.cos(a) * 2.6, 2 + Math.random() * 2, Math.sin(a) * 2.6, 0.08, _c, 0.6); } }
+      // a last drip off the nozzle
+      if (tick && t > T3 && t < 2.2 && Math.random() < 0.5) { _c.set(GUNK); this.chip(d.x, ny, d.y, 0, 0, 0, 0.07, _c, 0.9); }
+    }
+  }
+  private fbShake: ((a: number) => void) | null = null;
+
   dispose() {
     for (const t of this.wordTex.values()) t.dispose();
     for (const d of this.disposables) d.dispose();
     for (const pc of this.pieces.values()) pc.g.traverse(o => (o as THREE.Mesh).geometry?.dispose());
     for (const im of [this.chips, this.puffs, this.stars, this.darts, this.balls]) { im.geometry.dispose(); (im.material as THREE.Material).dispose(); im.dispose(); }
+    for (const im of [this.puddles, this.marbles, this.streaks, this.skids]) { im.geometry.dispose(); if (im !== this.puddles) (im.material as THREE.Material).dispose(); im.dispose(); }
+    this.gunkProj.dispose(); // its geometry and material belong to the actors
+    for (const r of this.rings) (r.m.material as THREE.Material).dispose();
     this.pieceMat.dispose();
   }
 }

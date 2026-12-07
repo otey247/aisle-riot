@@ -8,19 +8,24 @@ import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Batch } from './batch';
-import { Mold, X, sph, cap, cyl, tor, rbox, buildKid, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
+import { Mold, X, sph, cap, cyl, cone, tor, rbox, buildKid, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
 import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 
 const INK = 0x22252b;
+export const GUNK = 0x4fdc22; // the show's signature gunk
+const NOODLE_R = 0.055, NOODLE_SEG = 0.44;
 
 // joint indices
-const BY = 0, LEAN = 1, ROLL = 2, TP = 3, TW = 4, HY = 5, HP = 6, ALS = 7, ALA = 8, EL = 9, ARS = 10, ARA = 11, ER = 12, LLS = 13, KL = 14, LRS = 15, KR = 16, BX = 17, SQ = 18, NJ = 19;
+const BY = 0, LEAN = 1, ROLL = 2, TP = 3, TW = 4, HY = 5, HP = 6, ALS = 7, ALA = 8, EL = 9, ARS = 10, ARA = 11, ER = 12, LLS = 13, KL = 14, LRS = 15, KR = 16, BX = 17, SQ = 18, SPIN = 19, NJ = 20;
 
 interface Shared {
   eyes: THREE.BufferGeometry; brow: THREE.BufferGeometry; smile: THREE.BufferGeometry; mouthO: THREE.BufferGeometry;
   ring: THREE.BufferGeometry; bowl: THREE.BufferGeometry;
   bat: THREE.BufferGeometry; blaster: THREE.BufferGeometry; ball: THREE.BufferGeometry;
+  noodleSeg: THREE.BufferGeometry; noodleFull: THREE.BufferGeometry; balloon: THREE.BufferGeometry; bag: THREE.BufferGeometry;
+  gunkCap: THREE.BufferGeometry; gunkBody: THREE.BufferGeometry; gunkBlob: THREE.BufferGeometry;
+  gunkM: THREE.Material;
   char: THREE.Material; gloss: THREE.Material; ink: THREE.Material; mouth: THREE.Material; glass: THREE.Material;
   gadget: THREE.Material; ballM: THREE.Material;
 }
@@ -45,7 +50,56 @@ function makeShared(): Shared {
   bl.add(rbox(0.2, 0.04, 0.05, 0.014), 0x2f7de0, X(0.06, 0.088, 0));
   bl.add(rbox(0.09, 0.1, 0.07, 0.025), 0x2f7de0, X(-0.1, 0.02, 0));
   bl.add(tor(0.035, 0.008, 5, 12, Math.PI), 0x1d1f24, X(0.07, -0.05, 0, 0, 0, Math.PI));
+  // Mega Noodle: one foam segment (base at the origin, along +Y); three of them chain into a tube that can bend
+  const NOODLE = 0xff3fa4, NOODLE_HI = 0xff8fd0;
+  const seg = new Mold();
+  seg.add(cap(NOODLE_R, NOODLE_SEG, 12), NOODLE, X(0, NOODLE_SEG / 2, 0));
+  seg.add(tor(NOODLE_R + 0.002, 0.008, 5, 14), NOODLE_HI, X(0, NOODLE_SEG * 0.5, 0, Math.PI / 2, 0, 0));
+  // the whole tube with a lazy curve, for the one lying on the floor
+  const nf = new Mold();
+  for (let i = 0; i < 3; i++) nf.add(cap(NOODLE_R, NOODLE_SEG, 12), NOODLE, X(Math.sin(i * 0.5) * 0.05 - 0.02, (i + 0.5) * NOODLE_SEG * 0.96, 0, 0, 0, -0.12 * (i - 1)));
+  nf.add(tor(NOODLE_R + 0.002, 0.01, 5, 14), NOODLE_HI, X(0.03, NOODLE_SEG * 1.5, 0, Math.PI / 2, 0, 0));
+  // gunk balloon: a fat teardrop hanging from its knot (knot at the top, origin at the centre)
+  const bal = new Mold();
+  bal.add(sph(0.13, 16, 12), 0x57e02a, X(0, -0.012, 0, 0, 0, 0, 1, 1.12, 1));
+  bal.add(cone(0.05, 0.1, 10), 0x57e02a, X(0, 0.15, 0));
+  bal.add(tor(0.02, 0.011, 5, 10), 0x3fb81a, X(0, 0.2, 0, Math.PI / 2, 0, 0));
+  bal.add(sph(0.035, 8, 6), 0xd8ffc4, X(0.07, 0.05, 0.05, 0, 0, 0.5, 0.5, 1, 0.5));
+  // marbles: a drawstring pouch with a few glass marbles showing
+  const bag = new Mold();
+  bag.add(sph(0.105, 14, 10), 0x27408f, X(0, -0.12, 0, 0, 0, 0, 1, 1.12, 0.86));
+  bag.add(cyl(0.035, 0.07, 0.07, 10), 0x27408f, X(0, -0.005, 0));
+  bag.add(cyl(0.062, 0.03, 0.045, 10, true), 0x2f4da8, X(0, 0.045, 0));
+  bag.add(tor(0.037, 0.009, 5, 12), 0xf2c230, X(0, 0.015, 0, Math.PI / 2, 0, 0));
+  bag.add(sph(0.03, 8, 6), 0x7fe3ff, X(0.012, 0.062, 0.008)); bag.add(sph(0.026, 8, 6), 0xff5a4f, X(-0.02, 0.058, -0.012)); bag.add(sph(0.022, 8, 6), 0xf5f5f5, X(0.0, 0.07, -0.02));
+  bag.add(rbox(0.07, 0.05, 0.006, 0.004), 0xf4f2ec, X(0, -0.12, 0.092));
+  // gunk: a cap that sits over the head and runs down the sides, a mantle for the shoulders and pack, a blob for the hat
+  const { HA, HB, HC } = K;
+  const gc = new Mold();
+  { const dome = new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI * 0.47); gc.add(dome, 0xffffff, X(0, 0, 0, 0, 0, 0, HA + 0.04, HB + 0.045, HC + 0.04)); }
+  for (let i = 0; i < 9; i++) {
+    const a = 0.75 + i * 0.6 + Math.sin(i * 2.3) * 0.12; // skip the face
+    if (Math.cos(a) > 0.72) continue;
+    const len = 0.07 + 0.09 * Math.abs(Math.sin(i * 1.7 + 0.4)), rr2 = 0.03 + 0.012 * Math.abs(Math.cos(i * 2.9));
+    const y0 = 0.05, k = Math.sqrt(Math.max(0, 1 - (y0 / (HB + 0.045)) ** 2));
+    gc.add(cap(rr2, len, 8), 0xffffff, X(Math.cos(a) * (HA + 0.03) * k, y0 - len / 2, Math.sin(a) * (HC + 0.03) * k));
+  }
+  gc.add(cap(0.024, 0.05, 8), 0xffffff, X((HA + 0.02) * 0.93, 0.07, 0.15)); // one brave drip down the forehead
+  const gb = new Mold();
+  for (const side of [-1, 1]) {
+    gb.add(sph(0.12, 12, 8), 0xffffff, X(0, K.shoulderY + 0.02, side * (K.shoulderZ - 0.02), 0, 0, 0, 1.05, 0.5, 1.1));
+    gb.add(cap(0.03, 0.12, 8), 0xffffff, X(0.09, K.shoulderY - 0.1, side * 0.16));
+    gb.add(cap(0.026, 0.09, 8), 0xffffff, X(-0.03, K.shoulderY - 0.13, side * (K.shoulderZ + 0.07)));
+  }
+  gb.add(sph(0.15, 12, 8), 0xffffff, X(K.toteX - 0.06, K.shoulderY - 0.02, 0, 0, 0, 0, 1.1, 0.42, 1.5));
+  gb.add(cap(0.034, 0.16, 8), 0xffffff, X(K.toteX - 0.2, K.shoulderY - 0.15, 0.07)); gb.add(cap(0.028, 0.1, 8), 0xffffff, X(K.toteX - 0.2, K.shoulderY - 0.12, -0.1));
+  const blob = new Mold();
+  blob.add(sph(0.13, 12, 8), 0xffffff, X(0, 0, 0, 0, 0, 0, 1.15, 0.5, 1.15));
+  blob.add(cap(0.03, 0.1, 8), 0xffffff, X(-0.11, -0.06, 0.05)); blob.add(cap(0.026, 0.07, 8), 0xffffff, X(0.03, -0.05, -0.12)); blob.add(cap(0.024, 0.12, 8), 0xffffff, X(-0.04, -0.07, -0.1));
   return {
+    noodleSeg: seg.geometry(), noodleFull: nf.geometry(), balloon: bal.geometry(), bag: bag.geometry(),
+    gunkCap: gc.geometry(), gunkBody: gb.geometry(), gunkBlob: blob.geometry(),
+    gunkM: new THREE.MeshStandardMaterial({ color: GUNK, roughness: 0.12, metalness: 0, envMapIntensity: 1.4, emissive: 0x143a04, emissiveIntensity: 0.3 }),
     eyes: f.eyes, brow: f.brow, smile: f.smile, mouthO: f.mouthO,
     ring: new THREE.RingGeometry(0.4, 0.47, 32).rotateX(-Math.PI / 2), bowl: new THREE.SphereGeometry(0.365, 24, 16),
     bat: bat.geometry(), blaster: bl.geometry(), ball: new THREE.SphereGeometry(0.15, 14, 10),
@@ -68,6 +122,12 @@ class Rig {
   tote = new THREE.Group(); toteAnchor = new THREE.Group();
   ring: THREE.Mesh; tag: THREE.Sprite | null = null; bar: THREE.Group | null = null; barFill: THREE.Mesh | null = null;
   bat: THREE.Mesh; blaster: THREE.Mesh; ball: THREE.Mesh;
+  noodle = new THREE.Group(); noodleB = new THREE.Group(); noodleC = new THREE.Group();
+  balloon: THREE.Mesh; spare: THREE.Mesh[] = []; bag: THREE.Mesh;
+  gunkCap: THREE.Mesh; gunkBody: THREE.Mesh; gunkHat: THREE.Mesh;
+  // brawling state that lives on the rig (all cosmetic)
+  staggerT = 9; boostT = 9; lurchT = 9; prone = 0; downAge = 0; downKind: 'back' | 'slip' | 'ram' | 'face' = 'back'; wasDown = false; upT = 9;
+  spin = 0; spinV = 0; flex = 0; flexV = 0; side = 1; coat = 0; gunk = 0; prevCharge = 0; lastAtk = ''; tauntT = -1; tauntN = 0; chargeHeld = 0;
   cur = new Float32Array(NJ); tgt = new Float32Array(NJ);
   phase = 0; anim = ''; animT = 9; recoil = 0; hurtT = 9; grabT = 9; grabArm = 0; landT = 9; cheer = 0;
   vis = 1; lastState = ''; blink = 0; idleSeed: number;
@@ -141,6 +201,18 @@ class Rig {
     this.blaster = add(sh.blaster, sh.gadget, this.foreR, 0.03, K.hand - 0.03, 0); this.blaster.rotation.z = -Math.PI / 2;
     this.ball = add(sh.ball, sh.ballM, this.foreR, 0.05, K.hand - 0.11, 0);
     this.bat.visible = this.blaster.visible = this.ball.visible = false;
+    // Mega Noodle: three foam segments chained so the tube can whip
+    this.noodle.position.set(0.02, K.hand, 0); this.noodle.rotation.z = -Math.PI / 2 - 0.35; this.foreR.add(this.noodle);
+    { const a = add(sh.noodleSeg, sh.gadget, this.noodle, 0, -0.16, 0); void a; this.noodleB.position.set(0, NOODLE_SEG - 0.16, 0); this.noodle.add(this.noodleB); add(sh.noodleSeg, sh.gadget, this.noodleB); this.noodleC.position.set(0, NOODLE_SEG, 0); this.noodleB.add(this.noodleC); add(sh.noodleSeg, sh.gadget, this.noodleC); }
+    this.balloon = add(sh.balloon, sh.gunkM, this.foreR, 0.06, K.hand - 0.12, 0); this.balloon.rotation.z = Math.PI;
+    for (const z of [-0.09, 0.07]) { const b = add(sh.balloon, sh.gunkM, this.torso, -0.02 + z * 0.3, 0.02, -(K.shoulderZ - 0.03) + z * 0.5, false); b.scale.setScalar(0.62); this.spare.push(b); }
+    this.bag = add(sh.bag, sh.gadget, this.foreR, 0.03, K.hand - 0.05, 0);
+    this.noodle.visible = this.balloon.visible = this.bag.visible = false; this.spare[0].visible = this.spare[1].visible = false;
+    // gunk coat: hidden until the kid gets gunked
+    this.gunkCap = add(sh.gunkCap, sh.gunkM, this.head, 0, 0, 0, false);
+    this.gunkBody = add(sh.gunkBody, sh.gunkM, this.torso, 0, 0, 0, false);
+    this.gunkHat = add(sh.gunkBlob, sh.gunkM, this.head, -0.02, g.hatTop + 0.01, 0, false);
+    this.gunkCap.visible = this.gunkBody.visible = this.gunkHat.visible = false;
     // the haul stacks inside the backpack
     this.tote.position.set(K.toteX, K.toteY, 0); this.torso.add(this.tote);
     this.toteAnchor.position.set(-0.02, 0.03, 0); this.tote.add(this.toteAnchor);
@@ -169,7 +241,7 @@ class Rig {
   apply() {
     const j = this.cur;
     this.body.position.set(j[BX], j[BY], 0);
-    this.body.rotation.set(j[ROLL], 0, -j[LEAN]);
+    this.body.rotation.set(j[ROLL], j[SPIN] + this.spin, -j[LEAN]);
     const sq = j[SQ];
     this.body.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
     this.torso.rotation.set(0, j[TW], -j[TP]);
@@ -359,6 +431,8 @@ export class ActorsGfx {
     this.disposables.push(blobTex);
   }
 
+  // Cosmetic gunk coat (the KO dump): the kid stays green for a while.
+  coat(id: number, seconds: number) { const r = this.rigs[id]; if (r) r.coat = Math.max(r.coat, seconds); }
   toteMatrix(id: number) { return this.rigs[id].toteAnchor.matrixWorld; }
   cartMatrix(id: number) { return this.cartMat[id]; }
   cartSway(id: number) { return this.sway[id]; }
@@ -368,7 +442,32 @@ export class ActorsGfx {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
     switch (ev.type) {
       case 'shove': if (r) { r.anim = 'shove'; r.animT = 0; } break;
-      case 'swing': if (r) { r.anim = ev.k === 'bat' ? 'bat' : 'throw'; r.animT = 0; } break;
+      case 'swing': if (r) {
+        const k = ev.k;
+        r.anim = k === 'bat' ? 'bat' : k === 'homer' ? 'homer' : k === 'charge' ? 'blast' : k === 'noodle' ? 'noodle' : k === 'gunk' ? 'lob' : k === 'marbles' ? 'scatter' : 'throw'; r.animT = 0;
+        if (k === 'noodle') { r.side = -r.side; r.flexV -= 9 * r.side; }
+        if (k === 'homer') { r.spin = 0; }
+      } break;
+      case 'jab': if (r) { const n = ev.n ?? 1; r.anim = n >= 3 ? 'hay' : n === 2 ? 'jabR' : 'jabL'; r.animT = 0; } break;
+      case 'chargeHit': if (r && (r.anim !== 'blast' || r.animT > 0.3)) { r.anim = 'blast'; r.animT = 0; } break;
+      case 'tackle': if (r) { r.anim = 'tackle'; r.animT = 0; r.prone = 0; } break;
+      case 'tackleHit': if (r) { r.prone = T.tackleHitProne; r.downKind = 'face'; } break;
+      case 'tackleMiss': if (r) { r.prone = T.tackleMissProne; r.downKind = 'face'; } break;
+      case 'knockdown': if (r) {
+        const k = ev.k ?? '';
+        r.downKind = k === 'gunk' || k === 'marbles' ? 'slip' : k === 'ram' ? 'ram' : 'back';
+        r.downAge = 0; r.wasDown = true; r.hurtT = 0;
+        r.spinV = r.downKind === 'slip' ? 9 * (ev.a! % 2 ? 1 : -1) : r.downKind === 'ram' ? 15 * (ev.a! % 2 ? 1 : -1) : 0;
+      } break;
+      case 'slip': if (r) { r.downKind = 'slip'; if (!r.spinV) r.spinV = 9 * (ev.a! % 2 ? 1 : -1); } break;
+      case 'getUp': if (r) r.upT = 0; break;
+      case 'guardBreak': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.staggerT = 0; v.hurtT = 0; } break; }
+      case 'taunt': if (r) { r.tauntT = 0; r.tauntN = (ev.n ?? 0) & 3; } break;
+      case 'boost': if (r) r.boostT = 0; break;
+      case 'ram': if (r) r.lurchT = 0; break;
+      case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) v.hurtT = 0; break; }
+      case 'gunked': if (r) r.hurtT = 0; break;
+      case 'respawn': if (r) { r.coat = 0; r.gunk = 0; r.spin = 0; r.spinV = 0; r.prone = 0; } break;
       case 'dart': if (r) r.recoil = 1; break;
       case 'grab': case 'pickup': case 'binTake': case 'snatch': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
       case 'load': case 'binLoad': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
@@ -387,7 +486,19 @@ export class ActorsGfx {
     const ended = w.ms.phase === 'ended';
     const armedKind = s.gadget && !s.hands ? s.gadget.kind : '';
     r.bat.visible = armedKind === 'bat'; r.blaster.visible = armedKind === 'blaster'; r.ball.visible = armedKind === 'balls';
+    r.noodle.visible = armedKind === 'noodle'; r.bag.visible = armedKind === 'marbles';
+    const ammo = s.gadget ? s.gadget.ammo : 0;
+    // the balloon leaves the hand as it is thrown, and the next one comes off the belt
+    r.balloon.visible = armedKind === 'gunk' && !(r.anim === 'lob' && r.animT > T.gunkWind && r.animT < T.gunkWind + 0.25);
+    r.spare[0].visible = armedKind === 'gunk' && ammo >= 2; r.spare[1].visible = armedKind === 'gunk' && ammo >= 3;
+    const down = s.downT > 0 && s.state !== 'ko' && s.state !== 'out';
     let rate = 20;
+    // the simulation's attack state starts the matching animation if no event already did
+    if (s.atkKind !== r.lastAtk) {
+      const k = r.lastAtk = s.atkKind;
+      const want = k === 'jab' ? (s.combo === 2 ? 'jabR' : 'jabL') : k === 'haymaker' ? 'hay' : k === 'tackle' ? 'tackle' : k === 'noodle' ? 'noodle' : k === 'homer' && s.charge <= 0 ? 'homer' : k === 'gunk' ? 'lob' : k === 'marbles' ? 'scatter' : k === 'charge' && s.charge <= 0 ? 'blast' : '';
+      if (want && !(r.anim === want && r.animT < 0.12)) { r.anim = want; r.animT = 0; if (want === 'noodle') { r.side = -r.side; r.flexV -= 9 * r.side; } if (want === 'tackle') r.prone = 0; }
+    }
 
     // locomotion
     const moving = clamp(speed / 5, 0, 1.25);
@@ -425,6 +536,9 @@ export class ActorsGfx {
       if (up === 1) { t[TW] *= 0.3; t[LEAN] *= 0.6; }
     } else if (armedKind === 'bat') { t[ARS] = 0.5 + t[ARS] * 0.3; t[ER] = 1.25; t[ARA] = 0.05; }
     else if (armedKind === 'balls') { t[ARS] = 0.25 + t[ARS] * 0.4; t[ER] = 1.0; }
+    else if (armedKind === 'noodle') { t[ARS] = 0.75 + t[ARS] * 0.25; t[ER] = 1.15; t[ARA] = -0.3; t[ALS] = 0.7 + t[ALS] * 0.25; t[EL] = 1.3; t[ALA] = -0.5; }
+    else if (armedKind === 'gunk') { t[ARS] = 0.2 + t[ARS] * 0.35; t[ER] = 1.75; t[ARA] = 0.25; }
+    else if (armedKind === 'marbles') { t[ARS] = 0.15 + t[ARS] * 0.5; t[ER] = 0.45; }
 
     if (s.state === 'cart') {
       // both hands on the handle, weight into the push
@@ -467,6 +581,83 @@ export class ActorsGfx {
       const wind = r.animT < T.ballWind;
       if (wind) { t[ARS] = -1.1; t[ER] = 1.3; t[ARA] = 0.5; t[TW] = -0.6; t[ALS] = 1.0; t[EL] = 0.3; rate = 26; }
       else { t[ARS] = 2.0; t[ER] = 0.15; t[TW] = 0.7; t[LEAN] = 0.35; t[ALS] = -0.4; rate = 50; }
+    } else if ((r.anim === 'jabL' || r.anim === 'jabR') && r.animT < T.jabWind + T.jabRecover) {
+      // a snappy straight punch: fist out on the wind-up, hip and shoulder behind it, guard hand home
+      const left = r.anim === 'jabL', a = r.animT;
+      const u = a < T.jabWind ? a / T.jabWind : a < T.jabWind + 0.07 ? 1 : Math.max(0, 1 - (a - T.jabWind - 0.07) / (T.jabRecover - 0.07));
+      const S1 = left ? ALS : ARS, E1 = left ? EL : ER, A1 = left ? ALA : ARA, S2 = left ? ARS : ALS, E2 = left ? ER : EL, A2 = left ? ARA : ALA;
+      t[S1] = 0.85 + 0.72 * u; t[E1] = 1.9 - 1.88 * u; t[A1] = -0.25 + 0.05 * u;
+      t[S2] = 0.85 - 0.25 * u; t[E2] = 1.95; t[A2] = 0.3;
+      t[TW] = (left ? -0.55 : 0.8) * u; t[LEAN] = 0.16 + 0.2 * u; t[BX] = (left ? 0.08 : 0.15) * u; t[ROLL] = (left ? -0.06 : 0.08) * u; t[HP] = 0.08;
+      if (speed < 1.5) { t[LLS] = left ? 0.5 : 0.2; t[LRS] = left ? -0.3 : -0.45; t[KL] = 0.3; t[KR] = 0.35; t[BY] = -0.04; }
+      rate = a < T.jabWind + 0.07 ? 60 : 30;
+    } else if (r.anim === 'hay' && r.animT < T.haymakerWind + T.haymakerRecover) {
+      // the big one: wound up behind the ear, a hop, then all the way through
+      const a = r.animT;
+      if (a < T.haymakerWind) {
+        const u = a / T.haymakerWind;
+        t[ARS] = 2.75; t[ER] = 1.5; t[ARA] = -0.45; t[TW] = -0.95; t[LEAN] = -0.14; t[BY] = 0.14 * Math.sin(u * Math.PI * 0.9); t[ALS] = 1.2; t[EL] = 0.35; t[ALA] = -0.2; t[HP] = -0.1;
+        t[LLS] = 0.3; t[LRS] = -0.5; t[KL] = 0.5; t[KR] = 0.6; rate = 30;
+      } else if (a < T.haymakerWind + 0.13) {
+        t[ARS] = 1.25; t[ER] = 0.06; t[ARA] = -0.35; t[TW] = 1.15; t[LEAN] = 0.52; t[BX] = 0.24; t[BY] = -0.08; t[ALS] = -0.7; t[EL] = 0.5; t[SQ] = 0.06;
+        t[LLS] = 0.75; t[LRS] = -0.6; t[KL] = 0.5; t[KR] = 0.2; rate = 60;
+      } else {
+        t[ARS] = 0.45; t[ER] = 0.35; t[ARA] = -0.75; t[TW] = 1.35; t[LEAN] = 0.42; t[BX] = 0.12; t[SPIN] = 0.4; t[ALS] = -0.5; t[EL] = 0.6; t[HP] = 0.2;
+        t[LLS] = 0.5; t[LRS] = -0.3; t[KL] = 0.4; t[KR] = 0.3; rate = 16;
+      }
+    } else if (r.anim === 'blast' && r.animT < 0.46) {
+      // charged shove: both palms, the whole body thrown behind them
+      const a = r.animT, u = a < 0.14 ? 1 : Math.max(0, 1 - (a - 0.14) / 0.32);
+      t[ALS] = t[ARS] = 0.6 + 0.98 * u; t[EL] = t[ER] = 1.3 - 1.28 * u; t[ALA] = t[ARA] = -0.18;
+      t[LEAN] = 0.2 + 0.45 * u; t[BX] = 0.36 * u; t[BY] = -0.06 * u; t[LLS] = 0.2 + 0.75 * u; t[LRS] = -0.75 * u; t[KL] = 0.55 * u; t[KR] = 0.1; t[HP] = -0.15 * u; t[SQ] = -0.05 * u;
+      rate = a < 0.14 ? 65 : 22;
+    } else if (r.anim === 'noodle' && r.animT < T.noodleWind + 0.24) {
+      // floppy two-hand whip, alternating sides
+      const sd = r.side, wind = r.animT < T.noodleWind;
+      if (!wind && r.animT - dt < T.noodleWind) r.flexV += 17 * sd; // the tube lags, then cracks through
+      if (wind) { t[TW] = -0.85 * sd; t[ARS] = 1.2; t[ARA] = 0.55 * sd; t[ER] = 1.0; t[ALS] = 1.2; t[ALA] = -0.55 * sd - 0.35; t[EL] = 1.1; t[LEAN] = 0.1; rate = 34; }
+      else { t[TW] = 0.95 * sd; t[ARS] = 1.3; t[ARA] = -0.6 * sd; t[ER] = 0.25; t[ALS] = 1.15; t[ALA] = 0.45 * sd - 0.45; t[EL] = 0.7; t[LEAN] = 0.3; t[BX] = 0.08; t[ROLL] = 0.08 * sd; rate = 55; }
+    } else if (r.anim === 'homer' && r.animT < 0.6) {
+      // home-run swing: the bat goes all the way round and takes the kid with it
+      const a = r.animT;
+      t[TW] = 1.1; t[ARS] = 1.35; t[ARA] = -0.8; t[ER] = 0.12; t[ALS] = 1.2; t[ALA] = -0.35; t[EL] = 0.6; t[LEAN] = 0.3; t[BX] = 0.12;
+      t[LLS] = 0.5; t[LRS] = -0.4; t[KL] = 0.4; t[KR] = 0.5; t[BY] = -0.05; rate = 55;
+      const u = clamp(a / 0.5, 0, 1); r.spin = (1 - (1 - u) * (1 - u)) * Math.PI * 2; if (u >= 1) r.spin = 0;
+    } else if (r.anim === 'lob' && r.animT < T.gunkWind + 0.32) {
+      // overhand lob: lean back, sight along the off arm, then up and over
+      const wind = r.animT < T.gunkWind;
+      if (wind) { t[ARS] = -0.95; t[ER] = 0.5; t[ARA] = 0.45; t[TW] = -0.6; t[LEAN] = -0.2; t[ALS] = 1.75; t[EL] = 0.1; t[ALA] = -0.1; t[HP] = -0.25; t[LLS] = 0.4; t[LRS] = -0.3; t[KR] = 0.4; rate = 22; }
+      else { t[ARS] = 2.55; t[ER] = 0.12; t[TW] = 0.65; t[LEAN] = 0.34; t[ALS] = -0.5; t[EL] = 0.4; t[BX] = 0.1; t[LLS] = -0.2; t[LRS] = 0.55; t[KR] = 0.7; rate = 50; }
+    } else if (r.anim === 'scatter' && r.animT < T.marblesWind + 0.3) {
+      // underhand scatter, bowled low across the floor
+      const wind = r.animT < T.marblesWind;
+      t[BY] = -0.17; t[KL] = 0.95; t[KR] = 1.15; t[LLS] = 0.75; t[LRS] = -0.1; t[LEAN] = 0.5;
+      if (wind) { t[ARS] = -0.9; t[ER] = 0.2; t[ARA] = 0.2; t[TW] = -0.4; rate = 28; }
+      else { t[ARS] = 1.0; t[ER] = 0.1; t[ARA] = 0.5; t[TW] = 0.55; rate = 50; }
+    }
+    // a wound-up fighter keeps the fists up between combo punches
+    if (!armedKind && s.comboT > 0 && s.state === 'foot' && r.animT > T.jabWind + T.jabRecover - 0.02 && !(r.anim === 'hay' && r.animT < T.haymakerWind + T.haymakerRecover)) {
+      t[ALS] = 0.9; t[ARS] = 0.8; t[EL] = t[ER] = 1.95; t[ALA] = t[ARA] = 0.3; t[LEAN] = Math.max(t[LEAN], 0.14); t[TW] *= 0.4; t[HP] = 0.08;
+    }
+    // holding a charge
+    if (s.charge > 0 && s.state === 'foot') {
+      r.chargeHeld = s.charge;
+      if (armedKind === 'bat') {
+        // batter up: side on, bat cocked and waggling
+        const k = clamp(s.charge / T.homerMin, 0, 1), wg = Math.sin(time * 9) * 0.12;
+        t[SPIN] = -0.75 * k; t[TW] = -0.55 * k; t[ARS] = 1.2 + wg * 0.4; t[ARA] = 0.75; t[ER] = 1.55 + wg; t[ALS] = 1.35; t[ALA] = -0.85; t[EL] = 1.25;
+        t[LLS] = 0.25; t[LRS] = -0.25; t[KL] = 0.5; t[KR] = 0.5; t[BY] = -0.08; t[ROLL] = Math.sin(time * 9) * 0.05; t[LEAN] = 0.12; t[HY] += 0.6 * k; rate = 16;
+      } else {
+        // crouch and load: fists at the hips, trembling harder as the charge builds
+        const k = clamp(s.charge / T.chargeMax, 0, 1), sh2 = Math.sin(time * 55) * 0.05 * (0.3 + k), full = s.charge >= T.chargeMin ? 1 : 0.6;
+        t[BY] = -0.08 - 0.12 * k; t[KL] = 0.9 + 0.45 * k; t[KR] = 0.85 + 0.45 * k; t[LLS] = 0.8; t[LRS] = 0.55; t[LEAN] = 0.3 + 0.1 * k;
+        t[ALS] = -0.75 * full + sh2; t[ARS] = -0.75 * full - sh2; t[EL] = t[ER] = 2.0; t[ALA] = t[ARA] = 0.12 + sh2;
+        t[TW] = sh2 * 0.8; t[SQ] = 0.03 * k + sh2 * 0.3; t[HP] = -0.12; t[BX] = -0.05 * k; rate = 26;
+      }
+    } else if (r.chargeHeld > 0) {
+      // released: unless it was knocked out of them, let it fly
+      if (!armedKind && r.chargeHeld >= T.chargeMin * 0.9 && r.hurtT > 0.12 && !down && s.stun <= 0 && r.anim !== 'blast') { r.anim = 'blast'; r.animT = 0; }
+      r.chargeHeld = 0;
     }
 
     // sustained interactions
@@ -499,8 +690,115 @@ export class ActorsGfx {
       t[ROLL] += Math.sin(time * 11) * 0.16; t[TP] += 0.2; t[HP] = 0.35; t[HY] = Math.sin(time * 7) * 0.5;
       t[ALA] = t[ARA] = 0.5; t[ALS] = Math.sin(time * 9) * 0.3; t[ARS] = -Math.sin(time * 9) * 0.3;
     }
+    // guard broken: arms flung wide, stumbling backwards
+    r.staggerT += dt; r.boostT += dt; r.lurchT += dt; r.upT += dt;
+    if (r.staggerT < T.guardBreakStun && s.state !== 'ko') {
+      const u = 1 - r.staggerT / T.guardBreakStun, st = Math.sin(time * 19);
+      t[ALS] = t[ARS] = 2.0 + 0.5 * u; t[ALA] = t[ARA] = -1.0 * u - 0.1; t[EL] = t[ER] = 0.45; t[LEAN] = -0.42 * u; t[TP] = -0.15 * u; t[HP] = -0.35 * u;
+      t[LLS] = 0.5 * st * u; t[LRS] = -0.5 * st * u; t[KL] = 0.6 * Math.max(0, st); t[KR] = 0.6 * Math.max(0, -st); t[ROLL] = 0.2 * Math.sin(time * 9) * u; t[BY] = -0.05; rate = 30;
+    }
+    // taunts: four ways to be insufferable
+    {
+      if (r.tauntT >= 0) { r.tauntT += dt; if (r.tauntT > T.tauntTime) r.tauntT = -1; }
+      const tt = s.tauntT > 0 ? T.tauntTime - s.tauntT : r.tauntT;
+      if (tt >= 0 && s.state === 'foot' && s.stun <= 0 && !down) {
+        const n = s.tauntT > 0 ? s.tauntN & 3 : r.tauntN, e = Math.min(1, tt / 0.12) * Math.min(1, Math.max(0, (T.tauntTime - tt) / 0.12));
+        t.fill(0);
+        if (n === 0) {
+          // raspberry: thumbs in the ears, fingers waggling, bottom out
+          const wg = Math.sin(time * 26);
+          t[ALS] = t[ARS] = 2.5; t[ALA] = t[ARA] = -0.75; t[EL] = 1.8 + wg * 0.3; t[ER] = 1.8 - wg * 0.3;
+          t[LEAN] = 0.34; t[TP] = 0.1; t[HP] = -0.42; t[HY] = Math.sin(time * 13) * 0.3; t[ROLL] = Math.sin(time * 13) * 0.14; t[BX] = -0.1;
+          t[KL] = t[KR] = 0.5; t[LLS] = t[LRS] = 0.3; t[BY] = -0.05 + Math.abs(Math.sin(time * 13)) * 0.04;
+        } else if (n === 1) {
+          // the wiggle: stiff arms swinging one way, hips the other
+          const a = time * 12, sw = Math.sin(a), cw = Math.cos(a);
+          t[ALA] = 0.25 - 0.95 * sw; t[ARA] = 0.25 + 0.95 * sw; t[ALS] = 0.45 + 0.35 * cw; t[ARS] = 0.45 - 0.35 * cw; t[EL] = t[ER] = 0.1;
+          t[ROLL] = 0.34 * sw; t[TW] = -0.55 * sw; t[SPIN] = 0.3 * sw; t[BX] = 0; t[BY] = -0.05 - 0.05 * Math.abs(cw); t[KL] = 0.35 + 0.3 * Math.max(0, sw); t[KR] = 0.35 + 0.3 * Math.max(0, -sw);
+          t[LLS] = 0.18 * sw; t[LRS] = 0.18 * sw; t[HY] = 0.3 * sw; t[HP] = -0.1;
+        } else if (n === 2) {
+          // flex: both biceps, pumped twice, a kiss for each
+          const pm = Math.sin(time * 11), kiss = Math.sin(time * 5.5) > 0 ? 1 : -1;
+          t[ALS] = t[ARS] = 2.2; t[ALA] = t[ARA] = -1.0; t[EL] = t[ER] = 1.5 + 0.4 * pm;
+          t[LEAN] = -0.16; t[TP] = -0.18; t[HP] = -0.05; t[HY] = 0.75 * kiss; t[SQ] = -0.04 * pm; t[BY] = 0.03 * pm;
+          t[LLS] = 0.25; t[LRS] = -0.25; t[KL] = t[KR] = 0.15; t[ROLL] = 0.05 * kiss;
+        } else {
+          // point and laugh: one finger out, a hand on the belly, rocking with it
+          const hh = Math.abs(Math.sin(time * 15));
+          t[ALS] = 1.5 + 0.06 * hh; t[EL] = 0.04; t[ALA] = -0.1; t[ARS] = 0.45; t[ER] = 1.7; t[ARA] = -0.55;
+          t[LEAN] = -0.28 + 0.14 * hh; t[TP] = -0.12 + 0.3 * hh; t[HP] = -0.4 + 0.3 * hh; t[BY] = 0.06 * hh; t[SQ] = 0.05 * hh;
+          t[LLS] = 0.35; t[LRS] = -0.2; t[KL] = 0.2; t[KR] = 0.45 + 0.3 * hh;
+        }
+        for (let i = 0; i < NJ; i++) t[i] *= e;
+        rate = 26;
+      }
+    }
+    // cart work: kick off for a boost, lurch over the bar on a ram
+    if (s.state === 'cart') {
+      if (r.boostT < 0.42) { const u = Math.sin(Math.min(1, r.boostT / 0.42) * Math.PI); t[LRS] = -1.25 * u; t[KR] = 0.15; t[LLS] = 0.55 * u; t[KL] = 1.0 * u; t[LEAN] += 0.22 * u; t[BY] -= 0.06 * u; rate = 40; }
+      if (r.lurchT < 0.34) { const u = 1 - r.lurchT / 0.34; t[LEAN] += 0.5 * u; t[HP] = -0.45 * u; t[SQ] += 0.1 * u; t[BX] += 0.1 * u; t[LLS] = t[LRS] = -0.5 * u; t[KL] = t[KR] = 0.7 * u; rate = 50; }
+    }
+    // gunked: arms held away from the mess, a sticky wide-legged trudge
+    if (s.gunkT > 0 && s.state === 'foot' && !down) { t[ALA] += 0.55; t[ARA] += 0.55; t[EL] = Math.min(t[EL], 0.5); t[ER] = Math.min(t[ER], 0.5); t[ROLL] *= 2.2; t[HP] += 0.15; t[LEAN] *= 0.6; }
     if (r.hurtT < 0.22) { t[SQ] = 0.16 * (1 - r.hurtT / 0.22); t[LEAN] -= 0.3; rate = 50; }
     if (r.landT < 0.18) { t[SQ] = 0.14 * (1 - r.landT / 0.18); t[BY] -= 0.1; }
+
+    // flying tackle: flat out in the air, then a belly-flop
+    const diving = s.tackleT > 0 || (r.anim === 'tackle' && r.animT < T.tackleTime);
+    if (diving && s.state !== 'ko') {
+      t.fill(0);
+      t[LEAN] = 1.42; t[BY] = 0.62; t[BX] = -0.85; t[ALS] = t[ARS] = 2.85; t[ALA] = t[ARA] = -0.15; t[EL] = t[ER] = 0.05;
+      t[LLS] = -0.25; t[LRS] = -0.1; t[KL] = 0.1; t[KR] = 0.3; t[HP] = -0.75; t[SQ] = -0.08; rate = 40;
+      r.prone = Math.max(r.prone, 0.02);
+    } else if ((r.prone > 0 || (down && r.downKind === 'face')) && s.state !== 'ko') {
+      // face-plant: starfished on the floor, heels kicking, then a push-up
+      if (!down) r.prone -= dt;
+      const left = down ? s.downT : r.prone, kick = Math.sin(time * 16);
+      t.fill(0);
+      if (left > 0.22) {
+        t[LEAN] = Math.PI / 2; t[BY] = 0.17; t[BX] = -0.85; t[ALS] = t[ARS] = 2.3; t[ALA] = t[ARA] = -1.0; t[EL] = t[ER] = 0.5;
+        t[LLS] = t[LRS] = -0.05; t[KL] = 0.9 + 0.6 * kick; t[KR] = 0.9 - 0.6 * kick; t[HP] = -0.2; rate = 45;
+      } else {
+        t[LEAN] = 0.95; t[BY] = -0.3; t[BX] = -0.4; t[ALS] = t[ARS] = 0.75; t[EL] = t[ER] = 0.2; t[LLS] = 1.5; t[KL] = 1.9; t[LRS] = 0.4; t[KR] = 1.4; t[HP] = -0.5; rate = 16;
+      }
+    }
+    // knocked down
+    if (down && r.downKind !== 'face') {
+      if (!r.wasDown) { r.wasDown = true; r.downAge = 0; if (r.anim === 'tackle' && r.animT < 1.2) r.downKind = 'face'; }
+      r.downAge += dt;
+      const age = r.downAge, kick = Math.sin(time * 13), slip = r.downKind === 'slip';
+      t.fill(0);
+      if (s.downT < 0.26 && age > 0.3) {
+        // scramble: roll up to sitting and push off
+        t[LEAN] = -0.3; t[BY] = -0.36; t[LLS] = 1.5; t[LRS] = 1.2; t[KL] = 1.7; t[KR] = 1.4; t[ALS] = t[ARS] = -0.75; t[EL] = t[ER] = 0.25; t[ALA] = t[ARA] = 0.3; t[HP] = 0.25; rate = 14;
+      } else if (slip) {
+        if (age < 0.24) {
+          // feet shoot out in front, arms windmill
+          const wm = time * 30;
+          t[LEAN] = -1.0; t[BY] = 0.26; t[BX] = 0.35; t[LLS] = 2.0; t[LRS] = 1.75; t[KL] = t[KR] = 0.05; t[ALS] = 1.6 + Math.sin(wm) * 1.2; t[ARS] = 1.6 - Math.sin(wm) * 1.2; t[ALA] = t[ARA] = -0.5; t[HP] = -0.3; rate = 34;
+        } else {
+          // sat on their bottom, legs straight out, head lolling
+          t[LEAN] = -0.3; t[BY] = -0.45; t[LLS] = 1.5 + 0.06 * kick; t[LRS] = 1.42 - 0.06 * kick; t[KL] = t[KR] = 0.12; t[ALS] = t[ARS] = -0.7; t[EL] = t[ER] = 0.18; t[ALA] = t[ARA] = 0.35;
+          t[HP] = 0.25; t[HY] = Math.sin(time * 4) * 0.5; t[TP] = 0.12; t[SQ] = age < 0.4 ? 0.2 * (1 - (age - 0.24) / 0.16) : 0; rate = 40;
+        }
+      } else {
+        if (age < 0.2 || s.z > 0.35) {
+          // launched: heels over head
+          t[LEAN] = -1.15; t[BY] = 0.3; t[BX] = 0.75; t[LLS] = t[LRS] = 1.5; t[KL] = 0.2; t[KR] = 0.5; t[ALS] = t[ARS] = 2.3; t[ALA] = t[ARA] = -0.9; t[HP] = -0.3; t[SQ] = -0.1; rate = 30;
+        } else {
+          // on the backpack, legs in the air
+          t[LEAN] = -Math.PI / 2 + 0.22; t[BY] = 0.17; t[BX] = 0.3; t[ALA] = t[ARA] = 1.3; t[ALS] = 0.3 + 0.2 * kick; t[ARS] = 0.3 - 0.2 * kick; t[EL] = t[ER] = 0.5;
+          t[LLS] = 1.55 + 0.3 * kick; t[LRS] = 1.55 - 0.3 * kick; t[KL] = 0.5 + 0.4 * Math.cos(time * 13); t[KR] = 0.5 - 0.4 * Math.cos(time * 13); t[HP] = -0.2; t[HY] = Math.sin(time * 5) * 0.4;
+          t[SQ] = age < 0.36 ? 0.22 * (1 - (age - 0.2) / 0.16) : 0; rate = 40;
+        }
+      }
+    } else if (!down) {
+      if (r.wasDown) { r.wasDown = false; r.upT = 0; }
+      if (r.upT < 0.25) rate = Math.min(rate, 13);
+    }
+    // turntable spin from a slip or a ram bleeds off; anything left over unwinds once the kid is up
+    if (r.spinV) { r.spin += r.spinV * dt; r.spinV *= Math.exp(-(s.z < 0.2 ? 3.2 : 0.8) * dt); if (Math.abs(r.spinV) < 0.3) r.spinV = 0; }
+    if (!down && !r.spinV && r.spin && r.anim !== 'homer') { r.spin = wrapAngle(r.spin); r.spin *= Math.exp(-14 * dt); if (Math.abs(r.spin) < 0.01) r.spin = 0; }
 
     if (s.state === 'ko' || s.state === 'out') {
       t.fill(0);
@@ -554,11 +852,30 @@ export class ActorsGfx {
       r.root.scale.setScalar(scale);
       this.pose(s, r, w, time, dt);
       r.apply();
+      // foam physics for the noodle, gunk coat, balloon wobble
+      if (r.noodle.visible) {
+        const fdt = Math.min(dt, 0.033);
+        r.flexV += (-r.flex * 190 - r.flexV * 8 + Math.sin(r.phase) * 6 * Math.min(1, s.speed / 5)) * fdt; r.flex = clamp(r.flex + r.flexV * fdt, -1.3, 1.3);
+        r.noodleB.rotation.x = r.flex * 0.6; r.noodleC.rotation.x = r.flex * 0.85; r.noodle.rotation.x = r.flex * 0.2;
+      }
+      if (r.balloon.visible) { const wb = Math.sin(time * 11 + s.id) * 0.06 + Math.min(0.12, s.speed * 0.012) * Math.sin(r.phase * 2); r.balloon.scale.set(1 + wb, 1 - wb, 1 + wb); }
+      {
+        r.coat = Math.max(0, r.coat - dt);
+        const want = s.gunkT > 0 || r.coat > 0 ? 1 : 0;
+        r.gunk += (want - r.gunk) * Math.min(1, dt * (want ? 10 : 1.3));
+        const on = r.gunk > 0.04;
+        if (on !== r.gunkCap.visible) r.gunkCap.visible = r.gunkBody.visible = r.gunkHat.visible = on;
+        if (on) {
+          const g = r.gunk, wob = 1 + 0.06 * Math.sin(time * 5 + s.id * 1.3), k = 0.86 + 0.14 * g;
+          r.gunkCap.scale.set(k, g * wob, k); r.gunkBody.scale.set(k, 0.35 + 0.65 * g * wob, k); r.gunkHat.scale.set(g, g * wob, g);
+        }
+      }
       // face: blink, flinch, dazed, effort
       {
         if (!faceOn) { r.mouth.visible = r.mouthO.visible = false; }
-        const dazed = s.state === 'ko' || s.state === 'out' || s.stun > 0, flinch = r.hurtT < 0.45;
-        const effort = !!s.act || s.speed > 6.2;
+        const taunting = s.tauntT > 0 || r.tauntT >= 0;
+        const dazed = s.state === 'ko' || s.state === 'out' || s.stun > 0 || s.downT > 0 || r.prone > 0.05 || r.staggerT < T.guardBreakStun, flinch = r.hurtT < 0.45 || (taunting && (s.tauntT > 0 ? s.tauntN & 3 : r.tauntN) !== 2);
+        const effort = !!s.act || s.speed > 6.2 || s.charge > 0 || s.comboT > 0 || s.tackleT > 0;
         r.blink -= dt; if (r.blink < -0.11) r.blink = 1.6 + ((s.id * 37 + Math.floor(time * 3)) % 23) * 0.13;
         const lid = dazed ? 0.16 : flinch ? 0.3 : r.blink < 0 ? 0.12 : 1;
         r.eyes.scale.set(1, lid, 1);

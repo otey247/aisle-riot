@@ -18,8 +18,8 @@ export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Figh
   { id: 'interact', label: 'Grab, sweep, load, tag', group: 'Act' },
   { id: 'release', label: 'Let go of handle / exit ride', group: 'Act' },
   { id: 'gear', label: 'Gear wheel (hold)', group: 'Act' },
-  { id: 'attack', label: 'Shove / use gadget', group: 'Fight' },
-  { id: 'brace', label: 'Brace / aim', group: 'Fight' },
+  { id: 'attack', label: 'Jab, hold to charge / gadget / cart boost', group: 'Fight' },
+  { id: 'brace', label: 'Guard, lock on / aim', group: 'Fight' },
   { id: 'reload', label: 'Reload blaster', group: 'Fight' },
   { id: 'hands', label: 'Empty hands on / off', group: 'Fight' },
   { id: 'taunt', label: 'Taunt', group: 'Fight' },
@@ -27,7 +27,7 @@ export const ACTIONS: { id: Action; label: string; group: 'Move' | 'Act' | 'Figh
   { id: 'dismantle', label: 'Dismantle own piece (hold)', group: 'Build' },
   { id: 'shoulder', label: 'Swap camera shoulder', group: 'View' },
   { id: 'map', label: 'Store map', group: 'View' },
-  { id: 'scores', label: 'All totals (hold)', group: 'View' },
+  { id: 'scores', label: 'All totals (hold; on the map for controllers)', group: 'View' },
   { id: 'pause', label: 'Pause', group: 'View' },
 ];
 
@@ -39,10 +39,18 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   map: ['KeyM'], scores: ['Tab'], pause: ['Escape', 'KeyP'],
 };
 // Standard gamepad button indices. Sticks: left = move, right = look.
+// RT attack (tap: combo, hold: charge; in a cart: kick-off boost) · LT guard + lock-on / aim · A dodge, cart brake · X interact · B let go · Y reload
+// LB gear wheel · RB rotate a build piece · L3 sprint (press to toggle) · R3 swap shoulder
+// D-pad: up empty hands, down dismantle, left hotbar (fixed), right taunt · View: map + standings · Menu: pause
 export const DEFAULT_PAD: Record<Action, number> = {
   forward: -1, back: -1, left: -1, right: -1,
   sprint: 10, dodge: 0, interact: 2, attack: 7, brace: 6, release: 1,
   gear: 4, rotate: 5, dismantle: 13, reload: 3, hands: 12, taunt: 15, shoulder: 11, map: 8, scores: -1, pause: 9,
+};
+// the controller layout shipped with settings version 4, kept so the migration can tell an untouched default from a choice
+const PAD_V4: Partial<Record<Action, number>> = {
+  sprint: 10, dodge: 0, interact: 2, attack: 7, brace: 6, release: 1,
+  gear: 4, rotate: 5, dismantle: 13, reload: 3, hands: 12, shoulder: 11, map: 8, scores: 15, pause: 9,
 };
 
 export interface Settings {
@@ -75,7 +83,7 @@ export interface Settings {
 
 export function defaultSettings(): Settings {
   return {
-    version: 4, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
+    version: 5, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
     master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
     holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true, rumble: 1, aimAssist: 1, tube: false,
     keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
@@ -198,8 +206,22 @@ export function loadSettings(): Settings {
     if (raw) {
       const s = JSON.parse(raw);
       if (s && s.version === d.version) return { ...d, ...s, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
-      // v3 → v4: the camera moved over the shoulder; everything carries over except the old wide field of view
-      if (s && s.version === 3) return { ...d, ...s, version: d.version, fov: d.fov, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
+      if (s && (s.version === 3 || s.version === 4)) {
+        const out: Settings = { ...d, ...s, version: d.version, keys: { ...d.keys, ...s.keys }, pad: { ...d.pad, ...s.pad } };
+        // v3 → v4: the camera moved over the shoulder; everything carries over except the old wide field of view
+        if (s.version === 3) out.fov = d.fov;
+        // v4 → v5: controller-first layout. A button the player rebound stays theirs; untouched defaults follow the new layout.
+        const sp: Record<string, number> = s.pad || {};
+        for (const a of Object.keys(d.pad) as Action[]) {
+          const had = sp[a];
+          out.pad[a] = had === undefined || had === PAD_V4[a] ? d.pad[a] : had;
+        }
+        // taunt is new: it gives way if the player already put something on its button or key
+        for (const a of Object.keys(out.pad) as Action[]) if (a !== 'taunt' && out.pad[a] === out.pad.taunt) out.pad.taunt = -1;
+        const sk: Record<string, string[]> = s.keys || {};
+        if (!sk.taunt) for (const a of Object.keys(out.keys) as Action[]) if (a !== 'taunt' && out.keys[a].includes('KeyT')) out.keys.taunt = [];
+        return out;
+      }
     }
   } catch { /* defaults */ }
   return d;

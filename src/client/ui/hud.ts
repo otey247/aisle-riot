@@ -21,9 +21,26 @@ const ACT_LABEL: Record<string, string> = {
   sweep: 'SWEEPING', retag: 'RETAGGING', snatch: 'SNATCHING', load: 'LOADING CART', binload: 'STOCKING BIN', bintake: 'TAKING',
   rack: 'PULLING A CART', open: 'OPENING', build: 'BUILDING', dismantle: 'DISMANTLING',
 };
-const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS' };
-const CAUSE: Record<string, string> = { shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', ball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART' };
+const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
+const CAUSE: Record<string, string> = {
+  shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', blaster: 'FOAM DART', ball: 'DODGEBALL', balls: 'DODGEBALL', dodgeball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'ride-on': 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART',
+  jab: 'JAB', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED',
+};
+// what the attack button does right now
+const ATK_LABEL: Record<string, string> = { bat: 'SWING', blaster: 'FIRE', balls: 'THROW', noodle: 'WHIP', gunk: 'LOB', marbles: 'SCATTER' };
+const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'HOME RUN', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES' };
+// one-time move tips: id → text with {action} tokens, shown as a neutral chip in the alert stack
+const MOVE_TIPS: Record<string, string> = {
+  combo: 'TAP {attack} ×3 · JAB, JAB, HAYMAKER',
+  charge: 'HOLD {attack} · A CHARGE BREAKS A GUARD',
+  tackle: 'SPRINT + {attack} · FLYING TACKLE',
+  lock: 'HOLD {brace} · GUARD AND LOCK ON · FLICK R-STICK TO SWITCH',
+  guard: 'HOLD {brace} · GUARD STOPS JABS FROM THE FRONT',
+  taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
+  boost: '{attack} · KICK-OFF BOOST · RAM ANYONE ON FOOT',
+};
 
+const wearMeta = (n: number) => (n <= 0 ? 'WORN OUT' : n === 1 ? 'LAST HIT' : n + ' HITS LEFT');
 // compass geometry: em per degree, window half-width in degrees
 const CMP_EM = 0.2, CMP_HALF = 66;
 const HOT = 5; // hands, gadget, three kit slots
@@ -36,9 +53,10 @@ interface Marker { root: HTMLElement; vis: Vis; pos: Sty; arrow: HTMLElement; ar
 interface CmpMark { root: HTMLElement; vis: Vis; pos: Sty; edge: Flag; ic: HTMLElement; icName: string; dist: Txt; tone: Flag; }
 interface HotSlot {
   root: HTMLElement; ic: HTMLElement; icName: string; sel: Flag; empty: Flag; stow: Flag; key: Txt;
-  cnt: Txt; cntVis: Vis; pipWrap: Vis; pips: { vis: Vis; on: Flag }[]; rl: Vis; rlFill: Sty;
+  cnt: Txt; cntVis: Vis; pipWrap: Vis; pips: { vis: Vis; on: Flag }[]; rl: Vis; rlFill: Sty; rlWear: Flag;
 }
-interface HotState { icon: string; name: string; meta: string; count: number; sel: boolean; stow: boolean; pipN: number; pipOn: number; reload: number; act: WheelAction | null; }
+// reload: 0..1 progress of a reload, or -1. wear: 0..1 of a foam weapon's life left, or -1.
+interface HotState { icon: string; name: string; meta: string; count: number; sel: boolean; stow: boolean; pipN: number; pipOn: number; reload: number; wear: number; act: WheelAction | null; }
 
 export class Hud {
   root: HTMLElement;
@@ -96,6 +114,15 @@ export class Hud {
   private mapWrap: Vis; private bigMap: StoreMapView; private mapOpen = false;
   private device: 'kbm' | 'pad' = 'kbm';
   private glyph: (a: any) => string = () => '';
+  // brawling
+  private combo: Vis; private comboN: Txt; private comboL: Txt; private comboEl: HTMLElement; private comboUntil = -9; private comboBig: Flag;
+  private chg: SVGCircleElement; private chgVis: Vis; private chgLast = -1; private chgHot: Flag;
+  private down: Vis; private downFill: Sty; private downWord: Txt;
+  private lock: Vis; private lockPos: Sty; private lockSoft: Flag; private lockName: Txt; private lockChip: Sty; private lockPips: Flag[] = []; private lockState: Txt; private lockStateVis: Vis; private lockInfo: Vis;
+  private threats: { root: HTMLElement; vis: Vis; rot: Sty; lab: Txt; labRot: Sty }[] = [];
+  private cdX: Sty; private cdXReady: Flag; private cdXKey: Txt; private cdXLab: Txt; private cdXVis: Vis; private cdDodgeLab: Txt;
+  private mapSide: Vis; private mapScoreHead: HTMLElement; private mapScoreBody: HTMLElement; private mapScores = false;
+  private tipAt = -99; private tipSeen = new Set<string>();
 
   constructor(parent: HTMLElement, private host: UiHost) {
     const r = this.root = div('hud off', parent);
@@ -185,6 +212,27 @@ export class Hud {
     svg.appendChild(bg); svg.appendChild(fg); c.appendChild(svg);
     this.ring = fg; this.ringVis = new Vis(svg as unknown as HTMLElement);
     for (let i = 0; i < 4; i++) { const h = div('hit', c); div('hit-arc', h); this.hits.push({ el: h, from: -1, t: -9 }); }
+    // charge ring: fills while the attack is held, snaps bright when the move is ready
+    {
+      const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      sv.setAttribute('viewBox', '0 0 100 100'); sv.setAttribute('class', 'chg off');
+      const cb = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); cb.setAttribute('cx', '50'); cb.setAttribute('cy', '50'); cb.setAttribute('r', '40'); cb.setAttribute('class', 'chg-bg');
+      const cf = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); cf.setAttribute('cx', '50'); cf.setAttribute('cy', '50'); cf.setAttribute('r', '40'); cf.setAttribute('class', 'chg-fg');
+      cf.setAttribute('stroke-dasharray', '251.3'); cf.setAttribute('stroke-dashoffset', '251.3'); cf.setAttribute('transform', 'rotate(-90 50 50)');
+      sv.appendChild(cb); sv.appendChild(cf); c.appendChild(sv);
+      this.chg = cf; this.chgVis = new Vis(sv as unknown as HTMLElement); this.chgHot = new Flag(sv as unknown as HTMLElement, 'hot');
+    }
+    // combo counter: left of the reticle, out of the prompt's way
+    const cmb = this.comboEl = div('combo off', c); this.combo = new Vis(cmb); this.comboBig = new Flag(cmb, 'fin');
+    this.comboN = new Txt(span('combo-n', cmb)); this.comboL = new Txt(span('combo-l', cmb));
+    // knocked flat: a word and a short get-up bar, nothing to mash
+    const dn = div('downw off', c); this.down = new Vis(dn);
+    this.downWord = new Txt(div('downw-t', dn, 'DOWN')); const db = div('downw-bar', dn); this.downFill = new Sty(div('downw-fill', db), 'width');
+    // incoming from off screen: tackle, charge, cart
+    for (let i = 0; i < 2; i++) {
+      const t = div('threat off', c); div('hit-arc', t); const lb = span('threat-l', t);
+      this.threats.push({ root: t, vis: new Vis(t), rot: new Sty(t, 'transform'), lab: new Txt(lb), labRot: new Sty(lb, 'transform') });
+    }
 
     // interaction prompt: key chip + verb, target name under it, pinned beside whatever is in focus
     const p = div('prompt off', c); this.prompt = new Vis(p); this.promptPos = new Sty(p, 'transform');
@@ -212,8 +260,9 @@ export class Hud {
     const bl = div('bl', r);
     const cds = div('cds', bl);
     const cd = (lab: string) => { const e = div('cd', cds); const k = span('key sm', e); const l = span('cd-l', e, lab); const f = span('cd-f', e); return { key: new Txt(k), lab: new Txt(l), fill: new Sty(f, 'width'), ready: new Flag(e, 'ready') }; };
-    const d1 = cd('DODGE'), d2 = cd('SHOVE');
-    this.cdDodge = d1.fill; this.cdDodgeReady = d1.ready; this.cdDodgeKey = d1.key; this.cdShove = d2.fill; this.cdShoveReady = d2.ready; this.cdShoveKey = d2.key; this.cdShoveLab = d2.lab;
+    const d1 = cd('DODGE'), d2 = cd('JAB'), d3 = cd('TAUNT');
+    this.cdDodge = d1.fill; this.cdDodgeReady = d1.ready; this.cdDodgeKey = d1.key; this.cdDodgeLab = d1.lab; this.cdShove = d2.fill; this.cdShoveReady = d2.ready; this.cdShoveKey = d2.key; this.cdShoveLab = d2.lab;
+    this.cdX = d3.fill; this.cdXReady = d3.ready; this.cdXKey = d3.key; this.cdXLab = d3.lab; this.cdXVis = new Vis(d3.key.el.parentElement!);
     const comp = div('comp', bl);
     const cn = div('comp-head', comp);
     span('comp-l', cn, 'COMPOSURE');
@@ -244,12 +293,20 @@ export class Hud {
       for (let k = 0; k < 6; k++) { const e = span('hot-pip off', pw2); pips.push({ vis: new Vis(e), on: new Flag(e, 'on') }); }
       const rl = span('hot-rl off', tile); const rf = span('hot-rl-f', rl);
       const k2 = span('hot-k', s, String(i + 1));
-      this.hot.push({ root: s, ic, icName: 'hands', sel: new Flag(s, 'on'), empty: new Flag(s, 'empty'), stow: new Flag(s, 'stow'), key: new Txt(k2), cnt: new Txt(cn2), cntVis: new Vis(cn2), pipWrap: new Vis(pw2), pips, rl: new Vis(rl), rlFill: new Sty(rf, 'width') });
-      this.hotState.push({ icon: 'hands', name: '', meta: '', count: 0, sel: false, stow: false, pipN: 0, pipOn: 0, reload: -1, act: null });
+      this.hot.push({ root: s, ic, icName: 'hands', sel: new Flag(s, 'on'), empty: new Flag(s, 'empty'), stow: new Flag(s, 'stow'), key: new Txt(k2), cnt: new Txt(cn2), cntVis: new Vis(cn2), pipWrap: new Vis(pw2), pips, rl: new Vis(rl), rlFill: new Sty(rf, 'width'), rlWear: new Flag(rl, 'wear') });
+      this.hotState.push({ icon: 'hands', name: '', meta: '', count: 0, sel: false, stow: false, pipN: 0, pipOn: 0, reload: -1, wear: -1, act: null });
     }
     const gw = div('hot-gear', hb);
     this.gearKey = new Txt(span('key sm', gw, 'Q')); span('hot-gear-l', gw, 'GEAR');
     const hm = span('hot-more off', gw); this.hotMoreVis = new Vis(hm); this.hotMore = new Txt(hm);
+
+    // ---- lock-on reticle: brackets on the rival, their name, composure in five pips, one state word ----
+    const lk = div('lock off', r); this.lock = new Vis(lk); this.lockPos = new Sty(lk, 'transform'); this.lockSoft = new Flag(lk, 'soft');
+    div('lock-c lock-c1', lk); div('lock-c lock-c2', lk); div('lock-c lock-c3', lk); div('lock-c lock-c4', lk);
+    const li = div('lock-i', lk); this.lockInfo = new Vis(li);
+    const ln = div('lock-n', li); const lc = span('chip', ln); this.lockChip = new Sty(lc, 'background'); this.lockName = new Txt(span('', ln));
+    const lpw = div('lock-p', li); for (let i = 0; i < 5; i++) this.lockPips.push(new Flag(span('lock-pip', lpw), 'on'));
+    const lst = div('lock-s off', li); this.lockStateVis = new Vis(lst); this.lockState = new Txt(lst);
 
     // ---- world markers ----
     const mkr = (cls: string, icon: string): Marker => {
@@ -264,10 +321,13 @@ export class Hud {
     div('scores-title', so, 'ALL TOTALS'); this.scoreHead = div('scores-head', so); this.scoreBody = div('scores-body', so);
     const mo = div('mapov off', r); this.mapWrap = new Vis(mo);
     const moh = div('mapov-h', mo); div('mapov-t', moh, 'THE BIG BOX'); div('lab', moh, 'MAP 01 · ONE FLOOR · NINE ROOMS');
-    this.bigMap = new StoreMapView(mo, true);
+    const mbody = div('mapov-body', mo);
+    this.bigMap = new StoreMapView(mbody, true);
+    const side = div('mapov-side off', mbody); this.mapSide = new Vis(side);
+    div('mapov-side-t', side, 'STANDINGS'); this.mapScoreHead = div('scores-head', side); this.mapScoreBody = div('scores-body', side);
     const leg = div('mapov-leg', mo);
     const lg = (cls: string, t: string) => { const e = span('leg', leg); span('leg-k ' + cls, e); span('', e, t); };
-    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK');
+    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK'); lg('k-gunk', 'GUNK'); lg('k-marbles', 'MARBLES');
   }
 
   // ---------- lifecycle ----------
@@ -277,6 +337,7 @@ export class Hud {
     this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
+    this.comboUntil = -9; this.tipAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
     this.setScores(false); this.setMap(false);
     this.tlMode.set(up(MODE_INFO[w.mode].name));
     this.root.dataset.mode = w.mode;
@@ -284,7 +345,18 @@ export class Hud {
   show(on: boolean) { this.rootVis.set(on); }
   // an open panel owns the middle of the screen, so the alert stack steps aside
   setScores(open: boolean) { this.scoresOpen = open; this.scores.set(open); this.scoreAcc = 1; this.root.classList.toggle('panel-up', open || this.mapOpen); }
-  setMap(open: boolean) { this.mapOpen = open; this.mapWrap.set(open); this.root.classList.toggle('panel-up', open || this.scoresOpen); }
+  setMap(open: boolean, standings = false) {
+    this.mapOpen = open; this.mapWrap.set(open); this.root.classList.toggle('panel-up', open || this.scoresOpen);
+    this.mapScores = open && standings; this.mapSide.set(this.mapScores); this.scoreAcc = 1; this.scoreSig = '';
+  }
+  // a move tip shows once per profile, never more than one every few seconds
+  private tip(id: string) {
+    if (this.tipSeen.has(id) || this.now - this.tipAt < 9 || !MOVE_TIPS[id]) return;
+    this.tipSeen.add(id); this.tipAt = this.now;
+    const p = this.host.profile;
+    if (!p.seenHints.includes('mv-' + id)) { p.seenHints.push('mv-' + id); this.host.saveProfile(); }
+    this.pushAlert('tip', MOVE_TIPS[id].replace(/\{(\w+)\}/g, (_m, a) => this.glyph(a)), 0, 'bolt', 6, 7);
+  }
 
   private name(id: number): string { const s = this.w!.shoppers[id]; return id === this.me ? 'YOU' : s ? up(s.name) : 'RIVAL'; }
   private chip(id: number): string { return `<i class="chip" style="background:${chipCss(id)}"></i>`; }
@@ -352,6 +424,7 @@ export class Hud {
         const by = ev.a ?? -1, v = ev.b!;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
         if (w.mode !== 'lss') this.pushFeed(by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`);
+        if (by === me && v !== me) this.tip('taunt');
         break;
       }
       case 'eliminated': {
@@ -377,6 +450,44 @@ export class Hud {
         break;
       case 'braceBlock':
         if (ev.b === me) this.pushAlert('block', 'BLOCKED', 0, 'shield', 1.2, 7);
+        else if (ev.a === me) this.tip('charge');
+        break;
+      case 'jabHit':
+        if (ev.a === me) this.comboShow(ev.n ?? 1);
+        break;
+      case 'noodleHit': case 'batHit':
+        break;
+      case 'chargeHit': if (ev.a === me) this.comboShow(-1); break;
+      case 'tackleHit': if (ev.a === me) this.comboShow(-2); break;
+      case 'guardBreak':
+        if (ev.b === me) this.pushAlert('gbreak', 'GUARD BROKEN', 2, 'shield', 1.6, 3);
+        else if (ev.a === me) this.pushAlert('gbreak', `${this.name(ev.b!)} · GUARD BROKEN`, 0, 'shield', 1.6, 6);
+        break;
+      case 'knockdown': {
+        const why = DOWN_CAUSE[ev.k ?? ''] ?? '';
+        if (ev.a === me) this.pushAlert('down', ev.b !== undefined && ev.b >= 0 && ev.b !== me ? `FLATTENED BY ${this.name(ev.b)}${why ? ' · ' + why : ''}` : `FLAT ON THE FLOOR${why ? ' · ' + why : ''}`, 2, 'ko', 2, 3);
+        else if (ev.b === me) { this.pushFeed(`${this.who(me)}<span>FLATTENED</span>${this.who(ev.a!)}${why ? '<span>' + esc(why) + '</span>' : ''}`); this.tip('taunt'); }
+        break;
+      }
+      case 'slip':
+        if (ev.a === me) this.pushAlert('down', ev.k === 'marbles' ? 'SLIPPED ON MARBLES' : 'SLIPPED IN THE GUNK', 2, ev.k === 'marbles' ? 'marbles' : 'gunk', 2, 3);
+        else if (ev.b === me) this.pushFeed(`${this.who(ev.a!)}<span>SLIPPED ON YOUR ${ev.k === 'marbles' ? 'MARBLES' : 'GUNK'}</span>`);
+        break;
+      case 'gunked':
+        if (ev.a === me) this.pushAlert('gunked', ev.b !== undefined && ev.b >= 0 && ev.b !== me ? `GUNKED BY ${this.name(ev.b)} · NO SPRINT` : 'GUNKED · NO SPRINT', 2, 'gunk', 2.4, 3);
+        else if (ev.b === me) this.pushFeed(`${this.who(me)}<span>GUNKED</span>${this.who(ev.a!)}`);
+        break;
+      case 'tauntDone':
+        if (ev.a === me) this.pushAlert('taunt', `THE CROWD LOVES IT · +${T.tauntHeal} COMPOSURE`, 1, 'star', 2.4, 4);
+        break;
+      case 'ram':
+        if (ev.a === me && ev.b !== undefined && ev.b >= 0) this.pushFeed(`${this.who(me)}<span>RAMMED</span>${this.who(ev.b)}`);
+        break;
+      case 'grip':
+        if (ev.a === me) this.tip('boost');
+        break;
+      case 'gadgetBreak':
+        if (ev.a === me) this.pushAlert('gbroke', ev.k === 'noodle' ? 'YOUR NOODLE WORE OUT · BACK TO FISTS' : 'YOUR FOAM BAT GAVE OUT · BACK TO FISTS', 0, ev.k === 'noodle' ? 'noodle' : 'bat', 2.6, 5);
         break;
       case 'respawn':
         if (ev.a === me) this.pushAlert('back', 'BACK ON THE FLOOR · PROTECTED FOR 3 SECONDS', 0, 'shield', 3, 4);
@@ -384,6 +495,16 @@ export class Hud {
     }
   }
 
+  // n: 1..3 combo step, −1 charge landed, −2 tackle landed
+  private comboShow(n: number) {
+    const fin = n === 3 || n < 0;
+    if (n === 1) { this.comboUntil = -9; this.combo.set(false); return; }
+    this.comboN.set(n === 2 ? '×2' : n === 3 ? '×3' : n === -1 ? 'CHARGE' : 'TACKLE');
+    this.comboL.set(n === 2 ? 'COMBO' : n === 3 ? 'HAYMAKER' : 'CONNECTED');
+    this.comboBig.set(fin); this.combo.set(true);
+    this.comboUntil = this.now + (fin ? 1.1 : T.comboWindow + 0.35);
+    if (!this.host.settings.reduceMotion) this.comboEl.animate([{ transform: `translate(-100%,-50%) scale(${fin ? 1.7 : 1.3})` }, { transform: 'translate(-100%,-50%) scale(1)' }], { duration: fin ? 260 : 160, easing: 'cubic-bezier(.2,.9,.2,1)' });
+  }
   private flyout(d: number) {
     const fl = this.fly;
     fl.textContent = (d > 0 ? '+' : '−') + Math.abs(d);
@@ -470,6 +591,7 @@ export class Hud {
     const active = live && sub.state !== 'ko' && sub.state !== 'out';
     this.centre.set(active && !this.mapOpen);
     if (active) this.updateCentre(w, sub, f);
+    this.updateBrawl(w, me, sub, f, active && !this.mapOpen, spectating);
 
     // ---- compass ----
     this.cmpVis.set(ms.phase !== 'ended');
@@ -494,16 +616,41 @@ export class Hud {
     this.compLow.set(comp <= 30);
     let state = '';
     if (sub.state === 'ko') state = 'DOWN';
+    else if (sub.downT > 0) state = 'DOWN';
+    else if (sub.gunkT > 0) state = 'GUNKED ' + sub.gunkT.toFixed(1);
+    else if (sub.tauntT > 0) state = 'SHOWBOATING';
     else if (sub.protect > 0) state = 'PROTECTED ' + sub.protect.toFixed(1);
     else if (sub.stun > 0.05) state = 'STAGGERED';
-    else if (sub.brace) state = 'BRACED';
+    else if (sub.brace) state = 'GUARDING';
     else if (live && w.time - sub.lastHurt > T.regenDelay && comp < T.regenCap) state = 'RECOVERING';
     this.compStateVis.set(state !== ''); if (state) this.compState.set(state);
-    this.cdDodge.set(Math.round((1 - clamp(sub.dodgeCd / T.dodgeCd, 0, 1)) * 20) * 5 + '%'); this.cdDodgeReady.set(sub.dodgeCd <= 0);
-    this.cdShove.set(Math.round((1 - clamp(sub.shoveCd / T.shoveCd, 0, 1)) * 20) * 5 + '%'); this.cdShoveReady.set(sub.shoveCd <= 0);
+    const g = sub.gadget, armed = !!g && !sub.hands;
+    const driving = sub.state === 'cart' || sub.state === 'ride';
+    // dodge chip: on wheels the same button is the brake
+    const dcd = driving ? 0 : sub.dodgeCd / T.dodgeCd;
+    this.cdDodgeLab.set(driving ? 'BRAKE' : 'DODGE');
+    this.cdDodge.set(Math.round((1 - clamp(dcd, 0, 1)) * 20) * 5 + '%'); this.cdDodgeReady.set(dcd <= 0);
+    // attack chip: named for what the button does this instant
+    let acd: number, alab: string;
+    if (sub.state === 'cart') { acd = sub.boostCd / T.boostCd; alab = 'BOOST'; }
+    else if (sub.state === 'ride') { acd = 0; alab = 'RIDING'; }
+    else if (armed) {
+      const k = g!.kind;
+      acd = k === 'blaster' ? (g!.reload > 0 ? g!.reload / T.dartReload : sub.fireCd / T.dartInterval) : sub.atkCd / (k === 'bat' ? T.batCd : k === 'noodle' ? T.noodleCd : k === 'balls' ? T.ballCd : k === 'gunk' ? T.gunkCd : T.marblesCd);
+      alab = k === 'bat' && sub.charge >= T.homerMin ? 'HOME RUN' : k === 'blaster' && g!.reload > 0 ? 'RELOAD' : ATK_LABEL[k] ?? 'USE';
+    } else {
+      acd = Math.max(sub.shoveCd, sub.atkCd) / (T.haymakerRecover + T.comboCd);
+      const running = sub.speed >= T.tackleMinSpeed && sub.cmd.sprint && sub.tackleCd <= 0;
+      alab = sub.charge > 0.12 || sub.atkKind === 'charge' ? 'CHARGE' : sub.tackleT > 0 || sub.atkKind === 'tackle' || running ? 'TACKLE' : sub.comboT > 0 && sub.combo === 2 ? 'HAYMAKER' : 'JAB';
+    }
+    this.cdShove.set(Math.round((1 - clamp(acd, 0, 1)) * 20) * 5 + '%'); this.cdShoveReady.set(acd <= 0);
     this.cdDodgeKey.set(f.glyph('dodge')); this.cdShoveKey.set(f.glyph('attack'));
-    const g = sub.gadget;
-    this.cdShoveLab.set(!g || sub.hands ? 'SHOVE' : g.kind === 'bat' ? 'SWING' : g.kind === 'blaster' ? 'FIRE' : 'THROW');
+    this.cdShoveLab.set(alab);
+    // taunt chip: the composure bonus has its own cooldown
+    const tg = f.glyph('taunt');
+    this.cdXVis.set(tg !== '—' && !driving);
+    this.cdXKey.set(tg); this.cdXLab.set(sub.tauntCd > 0 ? 'TAUNT' : 'TAUNT +' + T.tauntHeal);
+    this.cdX.set(Math.round((1 - clamp(sub.tauntCd / T.tauntCd, 0, 1)) * 20) * 5 + '%'); this.cdXReady.set(sub.tauntCd <= 0);
 
     // ---- counts + hotbar ----
     this.updateMeters(w, sub, f.me === sub.id);
@@ -536,7 +683,7 @@ export class Hud {
     } else this.tut.set(false);
 
     // ---- full table ----
-    if (this.scoresOpen) { this.scoreAcc += f.dt; if (this.scoreAcc >= 0.25) { this.scoreAcc = 0; this.updateScores(w, f.me); } }
+    if (this.scoresOpen || this.mapScores) { this.scoreAcc += f.dt; if (this.scoreAcc >= 0.25) { this.scoreAcc = 0; this.updateScores(w, f.me); } }
   }
 
   // ---------- hotbar ----------
@@ -550,11 +697,11 @@ export class Hud {
     const noGadgetSel = !g || s.hands;
     // 1 · hands
     const h0 = hs[0];
-    h0.icon = 'hands'; h0.name = 'BARE HANDS'; h0.meta = 'SHOVE · BRACE'; h0.count = 0; h0.sel = noGadgetSel && !pv; h0.stow = false; h0.pipN = 0; h0.reload = -1;
+    h0.icon = 'hands'; h0.name = 'BARE HANDS'; h0.meta = 'JAB · CHARGE · TACKLE'; h0.count = 0; h0.sel = noGadgetSel && !pv; h0.stow = false; h0.pipN = 0; h0.reload = -1; h0.wear = -1;
     h0.act = pv ? { a: 'cancel' } : g && !s.hands ? { a: 'hands', v: true } : null;
     // 2 · gadget
     const h1 = hs[1];
-    h1.count = 0; h1.pipN = 0; h1.pipOn = 0; h1.reload = -1; h1.stow = !!g && s.hands;
+    h1.count = 0; h1.pipN = 0; h1.pipOn = 0; h1.reload = -1; h1.wear = -1; h1.stow = !!g && s.hands;
     if (!g) { h1.icon = ''; h1.name = ''; h1.meta = ''; h1.sel = false; h1.act = null; }
     else {
       h1.icon = g.kind; h1.name = GADGET_NAME[g.kind]; h1.sel = !s.hands && !pv;
@@ -563,7 +710,10 @@ export class Hud {
         if (g.reload > 0) { h1.reload = 1 - g.reload / T.dartReload; h1.meta = 'RELOADING'; }
         else { h1.pipN = T.dartClip; h1.pipOn = g.ammo; h1.meta = `${g.ammo}/${T.dartClip} DARTS`; }
       } else if (g.kind === 'balls') { h1.pipN = T.ballCount; h1.pipOn = g.ammo; h1.meta = `${g.ammo} LEFT`; }
-      else h1.meta = 'SWING · ' + T.batDmg;
+      else if (g.kind === 'gunk') { h1.pipN = T.gunkCount; h1.pipOn = g.ammo; h1.meta = `${g.ammo} LEFT · SLIPPERY`; }
+      else if (g.kind === 'marbles') { h1.pipN = T.marblesCount; h1.pipOn = g.ammo; h1.meta = `${g.ammo} LEFT · DROP BEHIND YOU`; }
+      else if (g.kind === 'noodle') { h1.wear = clamp(g.ammo / T.noodleUses, 0, 1); h1.meta = wearMeta(g.ammo) + ' · THIRD HIT TRIPS'; }
+      else { h1.wear = clamp(g.ammo / T.batUses, 0, 1); h1.meta = wearMeta(g.ammo) + ' · HOLD FOR A HOME RUN'; }
     }
     // 3–5 · kits
     const kits = this.kitIds; kits.clear();
@@ -584,7 +734,7 @@ export class Hud {
     }
     for (let i = 0; i < hk.length; i++) {
       const h = hs[2 + i], k = hk[i];
-      h.pipN = 0; h.reload = -1; h.stow = false;
+      h.pipN = 0; h.reload = -1; h.wear = -1; h.stow = false;
       if (!k) { h.icon = ''; h.name = ''; h.meta = ''; h.count = 0; h.sel = false; h.act = null; continue; }
       const ids = kits.get(k)!, def = ITEMS[k], item = ids[0];
       h.icon = k; h.count = ids.length;
@@ -609,21 +759,29 @@ export class Hud {
       e.cntVis.set(h.count > 1); if (h.count > 1) e.cnt.set('×' + h.count);
       e.pipWrap.set(h.pipN > 0 && h.reload < 0);
       for (let k = 0; k < e.pips.length; k++) { e.pips[k].vis.set(k < h.pipN); e.pips[k].on.set(k < h.pipOn); }
-      e.rl.set(h.reload >= 0); if (h.reload >= 0) e.rlFill.set(Math.round(h.reload * 100) + '%');
+      // one thin bar under the pictogram: reload progress, or how much life a foam weapon has left
+      const bar = h.reload >= 0 ? h.reload : h.wear;
+      e.rl.set(bar >= 0); e.rlWear.set(h.reload < 0 && h.wear >= 0); if (bar >= 0) e.rlFill.set(Math.round(bar * 100) + '%');
       if (h.sel) sel = i;
     }
     // live ammo for the gadget slot between rebuilds
     const g = s.gadget, e1 = this.hot[1], h1 = this.hotState[1];
-    if (g && g.kind !== 'bat' && g.reload <= 0) { for (let k = 0; k < e1.pips.length; k++) e1.pips[k].on.set(k < g.ammo); h1.pipOn = g.ammo; h1.meta = g.kind === 'blaster' ? `${g.ammo}/${T.dartClip} DARTS` : `${g.ammo} LEFT`; }
+    if (g && (g.kind === 'bat' || g.kind === 'noodle')) {
+      const w0 = clamp(g.ammo / (g.kind === 'bat' ? T.batUses : T.noodleUses), 0, 1);
+      if (w0 !== h1.wear) { h1.wear = w0; e1.rlFill.set(Math.round(w0 * 100) + '%'); h1.meta = wearMeta(g.ammo) + (g.kind === 'bat' ? ' · HOLD FOR A HOME RUN' : ' · THIRD HIT TRIPS'); }
+    } else if (g && g.reload <= 0) {
+      for (let k = 0; k < e1.pips.length; k++) e1.pips[k].on.set(k < g.ammo); h1.pipOn = g.ammo;
+      h1.meta = g.kind === 'blaster' ? `${g.ammo}/${T.dartClip} DARTS` : g.kind === 'gunk' ? `${g.ammo} LEFT · SLIPPERY` : g.kind === 'marbles' ? `${g.ammo} LEFT · DROP BEHIND YOU` : `${g.ammo} LEFT`;
+    }
     const hs = this.hotState[sel];
     this.hotName.set(hs.name); this.hotMeta.set(hs.meta);
     // the label speaks up when the selection or its state changes, then gets out of the way
     const key = sel + hs.name + hs.meta;
     if (key !== this.hotKey) { this.hotKey = key; this.hotShow = 3.2; } else if (this.hotShow > 0) this.hotShow -= f.dt;
-    this.hotIdle.set(this.hotShow <= 0 && !s.preview && !(s.gadget && s.gadget.reload > 0));
+    this.hotIdle.set(this.hotShow <= 0 && !s.preview && !(s.gadget && s.gadget.reload > 0) && !(s.gadget && !s.hands && (s.gadget.kind === 'bat' || s.gadget.kind === 'noodle') && s.gadget.ammo <= 2));
     this.gearKey.set(f.glyph('gear'));
     const pad = f.device === 'pad', touch = f.touch;
-    for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D-LEFT' : '') : String(i + 1));
+    for (let i = 0; i < HOT; i++) this.hot[i].key.set(touch ? '' : pad ? (i === 0 ? 'D←' : '') : String(i + 1));
     void w;
   }
   // number key / tap on a slot → the action that selects it (null when there is nothing to do)
@@ -902,6 +1060,76 @@ export class Hud {
     this.promptPos.set(`translate(${this.ax.toFixed(0)}px,${this.ay.toFixed(0)}px)`);
   }
 
+  // ---------- brawling: charge ring, combo, knockdown, lock-on reticle, incoming threats ----------
+  private updateBrawl(w: World, me: Shopper, sub: Shopper, f: FrameInfo, active: boolean, spectating: boolean) {
+    const now = this.now;
+    // charge ring
+    const need = sub.gadget && !sub.hands && sub.gadget.kind === 'bat' ? T.homerMin : T.chargeMin;
+    if (active && sub.charge > 0.1) {
+      this.chgVis.set(true);
+      const q = Math.round(clamp(sub.charge / T.chargeMax, 0, 1) * 40);
+      if (q !== this.chgLast) { this.chgLast = q; this.chg.setAttribute('stroke-dashoffset', (251.3 * (1 - q / 40)).toFixed(1)); }
+      this.chgHot.set(sub.charge >= need);
+    } else { this.chgVis.set(false); this.chgLast = -1; }
+    if (this.combo.on && now > this.comboUntil) this.combo.set(false);
+    // flat on the floor
+    const flat = active && sub.downT > 0;
+    this.down.set(flat);
+    if (flat) { this.downWord.set(sub.gunkT > 0 ? 'DOWN · GUNKED' : 'DOWN'); this.downFill.set(Math.round((1 - clamp(sub.downT / Math.max(T.downTime, sub.downT), 0, 1)) * 20) * 5 + '%'); }
+
+    // lock-on / assist reticle
+    const id = active && !spectating ? (f.lock >= 0 ? f.lock : f.assist) : -1;
+    const t = id >= 0 ? w.shoppers[id] : null;
+    if (t && t.state !== 'out' && f.view.project(t.x, t.y, t.z + (t.downT > 0 || t.state === 'ko' ? 0.45 : 1.0), this.prj)) {
+      const locked = f.lock >= 0;
+      this.lock.set(true); this.lockSoft.set(!locked); this.lockInfo.set(locked);
+      this.lockPos.set(`translate(${this.prj.x.toFixed(0)}px,${this.prj.y.toFixed(0)}px)`);
+      if (locked) {
+        this.lockName.set(up(t.name)); this.lockChip.set(chipCss(t.id));
+        const pips = Math.ceil(clamp(t.comp, 0, 100) / 20);
+        for (let i = 0; i < 5; i++) this.lockPips[i].set(i < pips);
+        const st = t.state === 'ko' ? 'KO' : t.downT > 0 ? 'DOWN' : t.gunkT > 0 ? 'GUNKED' : t.protect > 0 ? 'PROTECTED' : t.stun > 0.05 ? 'STAGGERED' : t.brace ? 'GUARDING' : t.tauntT > 0 ? 'SHOWBOATING' : t.state === 'cart' ? 'DRIVING' : '';
+        this.lockStateVis.set(st !== ''); if (st) this.lockState.set(st);
+      }
+    } else this.lock.set(false);
+
+    // threats: someone committed to hitting you from where you cannot see
+    let n = 0;
+    if (active && !spectating && me.downT <= 0) {
+      const W = f.view.width, H = f.view.height;
+      for (const o of w.shoppers) {
+        if (n >= this.threats.length) break;
+        if (o.id === me.id || o.state === 'ko' || o.state === 'out') continue;
+        const dx = me.x - o.x, dy = me.y - o.y, d = Math.hypot(dx, dy);
+        if (d > 11 || d < 0.3) continue;
+        let lab = '';
+        const facing = (yaw: number) => (Math.cos(yaw) * dx + Math.sin(yaw) * dy) / d;
+        if (o.tackleT > 0 && d < 6 && facing(o.moveYaw) > 0.8) lab = 'TACKLE';
+        else if ((o.charge > 0.2 || o.atkKind === 'charge' || o.atkKind === 'homer') && d < 3.2 && facing(o.aimYaw) > 0.7) lab = o.atkKind === 'homer' || (o.gadget && !o.hands && o.gadget.kind === 'bat') ? 'HOME RUN' : 'CHARGE';
+        else if ((o.state === 'cart' || o.state === 'ride') && o.speed > T.impactSpeed - 0.6 && facing(o.yaw) > 0.9 && me.state === 'foot') lab = 'CART';
+        if (!lab) continue;
+        // only when they are outside the frame
+        const front = f.view.project(o.x, o.y, o.z + 1, this.prj);
+        if (front && this.prj.x > W * 0.08 && this.prj.x < W * 0.92 && this.prj.y > H * 0.08 && this.prj.y < H * 0.95) continue;
+        const e = this.threats[n++];
+        const a = Math.atan2(-dy, -dx) - f.view.camYaw;
+        e.vis.set(true); e.rot.set(`rotate(${a.toFixed(2)}rad)`); e.lab.set(lab); e.labRot.set(`translate(-50%,0) rotate(${(-a).toFixed(2)}rad)`);
+      }
+    }
+    for (; n < this.threats.length; n++) this.threats[n].vis.set(false);
+
+    // one-time move tips, triggered by what is in front of the player
+    if (active && !spectating && now - this.tipAt > 9 && me.state === 'foot' && me.downT <= 0) {
+      let near = 99;
+      for (const o of w.shoppers) if (o.id !== me.id && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - me.x, o.y - me.y));
+      const unarmed = !me.gadget || me.hands;
+      if (near < 3.2 && unarmed) this.tip('combo');
+      else if (near < 8 && (f.device === 'pad' || f.touch)) this.tip('lock');
+      else if (near < 8 && near > 3.5 && unarmed && me.cmd.sprint) this.tip('tackle');
+      else if (near < 5) this.tip('guard');
+    }
+  }
+
   private updateMeters(w: World, s: Shopper, own: boolean) {
     // tote: one pictogram per box, bulk in the count
     let used = 0;
@@ -1000,11 +1228,14 @@ export class Hud {
       else html += `<div class="trow${meCls}"><span class="tc r">${rank}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc">${s.sTote}</span><span class="tc">${s.sCart}</span><span class="tc">${s.sBin}</span><span class="tc t">${s.score}</span></div>`;
     });
     if (html !== this.scoreSig) {
-      this.scoreSig = html; this.scoreBody.innerHTML = html;
-      this.scoreHead.innerHTML = lss
+      this.scoreSig = html;
+      const head = lss
         ? '<span class="tc r">PLACE</span><span class="tc n">SHOPPER</span><span class="tc w">STATUS</span><span class="tc">KO</span><span class="tc t">BOXES</span>'
         : '<span class="tc r">#</span><span class="tc n">SHOPPER</span><span class="tc">TOTE</span><span class="tc">CART</span><span class="tc">BIN</span><span class="tc t">TOTAL</span>';
-      this.scoreHead.classList.toggle('lss', lss); this.scoreBody.classList.toggle('lss', lss);
+      for (const [h, b] of [[this.scoreHead, this.scoreBody], [this.mapScoreHead, this.mapScoreBody]] as [HTMLElement, HTMLElement][]) {
+        b.innerHTML = html; h.innerHTML = head;
+        h.classList.toggle('lss', lss); b.classList.toggle('lss', lss);
+      }
     }
   }
 }

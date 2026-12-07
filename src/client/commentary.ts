@@ -1,11 +1,786 @@
 // The show's host: turns match events into caption lines. Runs on the client so the simulation stays untouched.
+// One voice throughout: a smooth, slightly weary gameshow host who knows the audience at home is now thirty-five
+// and has a mortgage. He never talks over the store PA (the simulation's own `pa` lines always win), never says
+// the same thing twice in a row, and leaves room to breathe.
 import type { World } from '../sim/world';
-import type { SimEvent } from '../sim/state';
+import type { SimEvent, Shopper } from '../sim/state';
+import { DEPT_SHORT } from '../sim/defs';
+import { SPONSORS } from './sponsors';
+import { castLine } from './cast';
+
+// {a} and {b} are contestant names. Lines with the local player in them live in their own lists ("You …"),
+// so grammar never has to be patched at run time.
+const L: Record<string, string[]> = {
+  // ---------- opening ----------
+  open: [
+    'Tonight on Aisle Riot: sixteen kids, one toy store, zero adult supervision.',
+    'Welcome back to Aisle Riot, the only show taped inside an insurance claim.',
+    'From the Big Box, live to tape, it is Aisle Riot. Please hold your applause. Or do not.',
+    'This is Aisle Riot. If you are watching this on a tape, be kind and rewind.',
+    'Good evening. I am your host, and these are somebody else\'s children.',
+    'It is Aisle Riot. Parents, you signed the form. We have the form.',
+  ],
+  // ---------- kids at home ----------
+  disclaimer: [
+    'Kids at home: do not try this in a real store. The real store has lawyers.',
+    'Remember, ask a parent\'s permission before ramming anyone with a cart.',
+    'Kids at home, these are trained professionals. They trained in the car on the way here.',
+    'All contestants are wearing kneepads. Emotionally, they are on their own.',
+    'Do not attempt at home. Your home does not have a gunk budget.',
+    'No toys were harmed tonight. Several were opened without paying.',
+    'A reminder that the foam is foam. The feelings are real.',
+    'Viewers at home: your knees used to do this. They do not do this any more.',
+    'Parents, the gunk washes out. That is what the gunk people told us.',
+    'Aisle Riot is taped before a live studio audience who were promised pizza.',
+    'Contestants were selected by postcard. Yes, an actual postcard. Ask your parents.',
+    'If you have to be home when the street lights come on, you have about nine minutes.',
+  ],
+  // ---------- nostalgia asides for the quiet stretches ----------
+  aside: [
+    'When I started this show I had hair. And the kids had bedtimes.',
+    'Somewhere a VCR is recording this over a wedding.',
+    'You at home, on the good cushion. Yes, you. Your back is about to hurt for no reason.',
+    'We will be right back after these messages. That is a joke. There is no escape.',
+    'This portion of the show is closed-captioned for the kid whose brother has the remote.',
+    'Fun fact: every one of these toys needs batteries. None of them come with batteries.',
+    'I am told the theme song is stuck in your head. It was in mine for thirty years.',
+    'If you can hear a modem, somebody in your house just ended your phone call.',
+    'A quiet moment on the floor. Savour it. Nobody under twelve ever does.',
+    'Remember being this fast? Me neither. I have seen the tapes, though.',
+    'Our studio audience has been sitting on bleachers for four hours. Pray for them.',
+    'Still here? Good. The mortgage will keep.',
+    'These kids will never know the pain of a toy catalogue and a red marker.',
+    'Somebody at home just said "I had that one". You did not. Your cousin had that one.',
+    'The floor is polished daily by a man named Gary. Gary hates this show.',
+  ],
+  // ---------- brawling: others ----------
+  haymaker: [
+    '{a} lands the big one on {b}. That is going in the opening credits.',
+    'Haymaker! {b} just saw the whole toy aisle at once.',
+    '{a} with the three-piece combo. {b} ordered none of it.',
+    'One, two, and a third one for the folks at home. {b} is seeing price tags.',
+    'That is a foam-fisted classic from {a}. {b} will feel that in gym class.',
+    '{a} finishes the combo. {b} finishes on the floor.',
+    'And {b} takes the long one from {a}. Somebody check the kid\'s lunch money.',
+    '{a} just settled something from the bus ride over.',
+  ],
+  // a hard knockdown shakes the last box out of the victim's tote
+  shake: [
+    '{b} goes down and the tote coughs up a box. Finders keepers.',
+    "There goes a box out of {b}'s tote. The floor giveth.",
+    '{b} hits the deck and a box makes a break for it.',
+    "A box has left {b}'s tote. It wanted a better life.",
+    'Loose box! {b} was not finished with that.',
+    '{b} drops a box. In this store that counts as a donation.',
+  ],
+  me_shake: [
+    'You knocked a box loose from {b}. Nobody is looking. Everybody is looking.',
+    '{b} dropped a box on the way down. Help yourself.',
+    "That shook a box out of {b}'s tote. Consider it a tip.",
+  ],
+  you_shake: [
+    'That shook a box out of your tote. It is on the floor. So are you.',
+    'A box just left your tote. Get up before somebody adopts it.',
+    'You dropped one. The vultures have noticed.',
+  ],
+  knockdown: [
+    '{b} is down! Up in a second. They always are at that age.',
+    '{b} hits the linoleum. It is cleaner down there than you would think.',
+    'Down goes {b}. In my day we called that a Tuesday.',
+    '{b} takes a seat. Not by choice.',
+    'Floor inspection by {b}. Very thorough.',
+    '{b} is horizontal. The audience loves a horizontal.',
+    'And {b} is counting ceiling tiles.',
+    '{a} puts {b} on the floor. No refunds on dignity.',
+  ],
+  guardBreak: [
+    '{a} goes straight through {b}\'s guard. So much for the plan.',
+    'Guard broken! {b} was braced for something smaller.',
+    '{b} blocked. {a} did not care.',
+    'That is the wind-up shove. You cannot brace your way out of that one, {b}.',
+    '{a} knocks on the door and then removes the door.',
+    '{b}\'s brace just filed for early retirement.',
+  ],
+  tackleHit: [
+    'Flying tackle! {a} takes {b} off at the sneakers.',
+    '{a} leaves the ground and {b} leaves the conversation.',
+    'Textbook belly-flop from {a}. {b} is the pool.',
+    '{a} with the dive. {b} with the regret.',
+    'That is a full-body hello from {a}.',
+    '{a} tackles {b}. At recess that is a note home.',
+    'Airborne! {a} lands on {b}. Scores from the judges are in: ow.',
+  ],
+  tackleMiss: [
+    '{a} dives. At nothing. Beautiful form.',
+    'And {a} tackles the floor. The floor wins.',
+    '{a} leaves the ground with total confidence and zero target.',
+    'A swan dive into regret from {a}.',
+    '{a} is face down. Take your time, champ.',
+    'Missed tackle. {a} is checking the floor for witnesses. There are four hundred.',
+    '{a} goes flying. Nobody was there. Nobody is ever there.',
+    'That tackle from {a} will be on the blooper reel. We sell the blooper reel.',
+  ],
+  ramBig: [
+    '{a} hits {b} with the whole cart. And the momentum. And the audacity.',
+    'Full speed! {b} just became a hood ornament.',
+    '{a} was doing school-zone speeds. A different school. A fast school.',
+    'Somebody take {a}\'s licence away. {b} is airborne.',
+    'That cart had a full head of steam and {b} had other plans.',
+    '{b} did not look both ways. {a} did not slow down.',
+    'Clean-up on aisle {b}.',
+    '{a} delivers {b} to the next department. No charge.',
+  ],
+  ram: [
+    '{a} rams {b}. Carts have the right of way. I just decided that.',
+    '{b} takes a cart to the shins from {a}.',
+    'Bumper carts! {a} gets a piece of {b}.',
+    '{a} clips {b} with the trolley. Exchange insurance details, kids.',
+    '{b} just got checked out early by {a}.',
+    'A little love tap from {a}\'s cart. {b} disagrees about "little".',
+    'Cart meets kid. Kid loses. That is {b} on the losing end.',
+  ],
+  slipGunk: [
+    '{a} finds the gunk. The gunk finds {a} right back.',
+    'Slipped in the gunk! {a} is doing the splits. First time for everything.',
+    '{a} hits the green stuff and the legs go to different counties.',
+    'That is a gunk slide from {a}. Eight point five from the audience.',
+    '{a} is ice skating. There is no ice. That is the problem.',
+    'Whoops. {a} versus gunk. Gunk is undefeated.',
+    'And {a} goes down in the gunk. Mum is going to love that shirt.',
+  ],
+  slipMarbles: [
+    '{a} steps on the marbles. Every cartoon warned us about this.',
+    'Marbles! {a} is running in place like it is 1947.',
+    '{a} has lost their marbles. Technically, found someone else\'s.',
+    'Feet up, kid down. {a} meets the marbles.',
+    '{a} takes the scenic route to the floor. Marbles.',
+    'Marbles have been banned from this show twice. And yet: {a}, on the floor.',
+    'The oldest trick in the toy box, and {a} bought it.',
+  ],
+  gunked: [
+    '{b} has been gunked! That is a direct hit from {a}.',
+    'Green and dripping: {b} wears the gunk tonight.',
+    '{a} gunks {b}. It is tradition. It is also laundry.',
+    '{b} takes a gunk balloon to the everything.',
+    'Splat. {b} now qualifies as a wet floor.',
+    '{b} is slimed, slowed and reconsidering the postcard.',
+    'A faceful of gunk for {b}. It tastes like lime and consequences.',
+  ],
+  taunt: [
+    '{a} stops to showboat. The audience eats it up.',
+    '{a} is taunting. Bold move from someone that age with that haircut.',
+    'A little dance from {a}. Kid has been practising in the mirror.',
+    '{a} plays to the cameras. Camera three, stay on that.',
+    'Showtime from {a}. The parents are mortified.',
+    '{a} waves to the crowd. Hi, Grandma.',
+  ],
+  tauntPunished: [
+    '{b} was mid-taunt. {a} was not impressed.',
+    'Never showboat with your back turned, {b}. Lesson one.',
+    '{b} stops dancing. {a} saw to that.',
+    'And that is why we do not taunt, {b}.',
+    '{a} interrupts {b}\'s big moment. Rude. Effective.',
+  ],
+  noodle: [
+    '{a} goes to work on {b} with the noodle. Thwap, thwap, thwap.',
+    'Death by a thousand noodles for {b}.',
+    '{b} is getting noodled. There is no defence in the rulebook.',
+  ],
+  // ---------- knockouts: others ----------
+  ko: [
+    '{b} is out! {a} sends them to the gunk tank.',
+    'Lights out for {b}. {a} takes the credit.',
+    '{a} knocks out {b}. Cue the gunk.',
+    '{b} loses their composure. All of it. Courtesy of {a}.',
+    'That is a knockout! {b} gets the green shower from {a}.',
+    '{b} is done. {a} did the paperwork.',
+    '{a} retires {b}. Temporarily. We are not monsters.',
+    'Gunk incoming for {b}. Thank {a} at the reunion show.',
+  ],
+  koCart: [
+    '{b} is knocked out by a shopping cart. Put that on a T-shirt.',
+    '{a} runs {b} right out of composure. Wheels win.',
+    'Cart one, {b} nil. Gunk the kid.',
+    '{b} gets run down by {a} and gunked for the trouble.',
+  ],
+  koSelf: [
+    '{b} is out. No assist. Did it all alone.',
+    '{b} has been knocked out by circumstances.',
+    'Gunk for {b}, who has nobody to blame. We checked.',
+  ],
+  // ---------- stealing: others ----------
+  cartSteal: [
+    '{a} retags {b}\'s cart. That is {n} boxes changing hands.',
+    'Grand theft trolley! {a} takes {b}\'s cart, {n} boxes and all.',
+    '{b} looked away for two seconds. {a} needed two seconds.',
+    '{a} now owns {b}\'s cart. Possession is nine-tenths of the show.',
+    'New tag on that cart. {b} is having a formative experience.',
+    '{a} helps themselves to {b}\'s entire cart. Sharing is caring. This is not sharing.',
+    '{b}\'s cart has been repossessed by {a}.',
+  ],
+  snatch: [
+    '{a} lifts a box straight out of {b}\'s cart. Five-finger discount.',
+    'Yoink. {a} shops from {b}\'s basket.',
+    '{a} is browsing {b}\'s cart like it is a clearance bin.',
+    '{b} just lost a box to {a}. Check your pockets, everyone.',
+  ],
+  raid: [
+    '{a} is raiding {b}\'s display bin. Finders keepers.',
+    '{b} built a bin. {a} is treating it like a buffet.',
+    '{a} makes a withdrawal from {b}\'s bin.',
+  ],
+  spill: [
+    'Boxes everywhere! That cart just gave up its secrets.',
+    'A spill on the floor. Gary is going to have words.',
+    'There goes the load. Somebody hit a cart where it hurts.',
+    'Everything must go. And it went. All over the aisle.',
+    'That cart is empty and that floor is rich.',
+  ],
+  broadside: [
+    'T-boned! Two carts enter, one cart keeps its boxes.',
+    'Cart on cart. Somebody is getting a call from the rental company.',
+    'A broadside in the aisle. Nobody signals any more.',
+    'That is a fender bender with no fenders.',
+  ],
+  haul: [
+    '{a} is cleaning out the shelves. Somebody had Sugar Orbits this morning.',
+    '{a} banks a big one. The scoreboard is paying attention.',
+    'A big deposit from {a}. Christmas came early and unsupervised.',
+    '{a} is shopping like the card is not theirs.',
+  ],
+  build: [
+    '{a} puts up a wall. In this economy.',
+    '{a} is building. No permit, no problem.',
+    'Construction from {a}. Instructions unread, as is tradition.',
+    '{a} assembles it in three seconds. It took your dad a weekend.',
+  ],
+  smash: [
+    'And down it comes. That build lasted about as long as a New Year\'s resolution.',
+    'Demolition! Somebody\'s architecture did not survive contact.',
+    'That piece is in pieces. Some assembly required. Again.',
+  ],
+  ride: [
+    '{a} takes the ride-on buggy. Twelve volts of pure menace.',
+    '{a} is driving. {a} is ten. This is fine.',
+    'Buggy on the floor! Give {a} room. Give {a} a lot of room.',
+  ],
+  jump: [
+    'The cart is airborne! We did not approve that ramp.',
+    'Air time! That cart has seen things now.',
+    'A jump! The suspension budget is zero, for the record.',
+  ],
+  // ---------- the scoreboard ----------
+  lead: [
+    '{a} takes the lead with {n}. Smile at camera two.',
+    'New leader: {a}, on {n} boxes.',
+    'Top of the board, it is {a} with {n}.',
+    '{a} moves into first on {n}. Do not get comfortable.',
+    'The lead changes hands. {a}, {n} boxes, and a target on the back.',
+    '{a} goes top with {n}. The prize package is watching.',
+  ],
+  restockAfter: [
+    'Fresh boxes on the court. Try to act like you have been here before.',
+    'The restock is down and so are the manners.',
+    'Twelve new boxes. Sixteen kids. I did the maths, it is not friendly.',
+  ],
+  closeAfter: [
+    'Lights off in {d}. If you can still hear me in there, run.',
+    '{d} is closed. Please take your screaming to an open department.',
+    'That is {d} done for the night. The floor gets smaller from here.',
+  ],
+  tenSeconds: [
+    'Ten seconds! Whatever you are holding, hold it.',
+    'Ten seconds on the clock. Somebody do something regrettable.',
+    'Final ten. If it is in your hands it does not count. Bank it!',
+  ],
+  eliminated: [
+    '{b} is eliminated in {p}. Lovely parting gifts are backstage.',
+    'That is the night for {b}. {p} place and a faceful of gunk.',
+    '{b} goes out in {p}. The home version of the game is in the lobby.',
+    'So long, {b}. {p} is nothing to be ashamed of. That is what we tell them.',
+    '{b} is out, {p} place. Gunk the kid and validate the parking.',
+    'We say goodbye to {b} in {p}. A year\'s supply of nothing.',
+  ],
+  // ---------- the local player: things you did ----------
+  me_haymaker: [
+    'There it is! You land the big one on {b}.',
+    'One, two, three. {b} did not enjoy any of them. Nicely done.',
+    'A full combo on {b}. Somebody has siblings.',
+    'You put the exclamation mark on {b}.',
+    'That is the haymaker. {b} is seeing cartoon birds.',
+  ],
+  me_knockdown: [
+    'You put {b} on the floor. Do not gloat. Actually, gloat.',
+    '{b} goes down. You did that. Tell your friends.',
+    'Down goes {b}. That is your work, and it is tidy.',
+    '{b} is counting ceiling tiles, courtesy of you.',
+  ],
+  me_guardBreak: [
+    'Right through {b}\'s guard. Patience pays.',
+    'You broke the brace. {b} is out of ideas.',
+    'The wind-up shove. {b} blocked the wrong thing.',
+  ],
+  me_tackleHit: [
+    'What a tackle! You and {b} are closer now.',
+    'You leave the ground and take {b} with you.',
+    'Flying tackle on {b}. Your gym teacher would weep.',
+    'Got them. {b} never saw the airline.',
+  ],
+  me_tackleMiss: [
+    'You tackled nobody. Stay down a second. Think about it.',
+    'A beautiful dive. Into nothing. We have it on tape.',
+    'The floor says hello. It has missed you.',
+    'Bold. Wrong, but bold.',
+    'That one is going on the blooper reel. You get nothing from the blooper reel.',
+  ],
+  me_ramBig: [
+    'Full speed into {b}! You are a menace and we love it.',
+    'You just mailed {b} to another department.',
+    'That is a cart and a half. {b} felt all of it.',
+    '{b} is airborne. Your cart is unapologetic.',
+  ],
+  me_ram: [
+    'You clip {b} with the cart. Carts have the right of way.',
+    'A little bumper cart action on {b}.',
+    'Cart to the shins. {b} will remember you.',
+  ],
+  me_gunkHit: [
+    'Direct hit! {b} is wearing your gunk.',
+    'You gunked {b}. It is the highest honour we have.',
+    'Splat. {b} is green now. Good arm.',
+  ],
+  me_trap: [
+    '{b} found your trap. Go on, enjoy it.',
+    'Your handiwork puts {b} on the floor. Sneaky.',
+    'You left that there on purpose. {b} knows it, too.',
+  ],
+  me_tauntPunish: [
+    '{b} was mid-taunt. You fixed that.',
+    'You interrupt {b}\'s big moment. Rude. Effective.',
+    'That is what {b} gets for dancing.',
+  ],
+  me_taunt: [
+    'A little something for the cameras. The audience approves.',
+    'You are showboating. I respect it. Watch your back.',
+    'Playing to the crowd. This is why we booked you.',
+    'Lovely. Now look behind you.',
+  ],
+  me_ko: [
+    'You knocked out {b}! Gunk for them, glory for you.',
+    '{b} is out and that is all you. The crowd is on its feet.',
+    'Knockout! {b} goes to the gunk tank with your compliments.',
+    'You sent {b} to the showers. Green showers.',
+    'That is a KO on {b}. Your parents are pretending not to be proud.',
+  ],
+  me_cartSteal: [
+    'You retagged {b}\'s cart. {n} boxes, new management.',
+    'That cart is yours now. {b} will find out shortly.',
+    'Grand theft trolley. {n} boxes richer and not a shred of guilt.',
+    'New tag, who is this? You took {b}\'s whole cart.',
+  ],
+  me_snatch: [
+    'A box out of {b}\'s cart and into your life. Smooth.',
+    'Five-finger discount on {b}. Nobody saw. Everybody saw.',
+    'You shop where you like. Today that is {b}\'s cart.',
+  ],
+  me_lead: [
+    'You are in first with {n}. Everyone in this building knows it.',
+    'Top of the board! {n} boxes. Now comes the hard part: keeping them.',
+    'You lead with {n}. Smile, you are on camera two.',
+    'First place is yours on {n}. So is the target.',
+  ],
+  me_haul: [
+    'That is a big haul. The scoreboard noticed.',
+    'Banked. Your cart is starting to look like a holiday.',
+    'A serious deposit. Guard it like the last slice.',
+  ],
+  // ---------- the local player: things done to you ----------
+  you_haymaker: [
+    '{a} lands the big one on you. Walk it off.',
+    'You took all three. Maybe block one next time.',
+    'That was {a}\'s haymaker. It is foam. It did not look like foam.',
+    'You just wore a combo from {a}.',
+  ],
+  you_knockdown: [
+    'You are down! Up you get. The floor is not a prize.',
+    'That is you on the linoleum. {a} sends regards.',
+    'Flat on your back. Nice view of the rocket, though.',
+    'Down you go. It builds character, allegedly.',
+    'Take a second. Not a long one.',
+  ],
+  you_guardBreak: [
+    '{a} went straight through your brace. Dodge the big wind-up.',
+    'Guard broken. {a} telegraphed that one, for what it is worth.',
+    'Your brace is gone and {a} is still standing there.',
+  ],
+  you_tackle: [
+    '{a} just tackled you. There will be a note home.',
+    'That was {a}, in the air, with intent.',
+    'You have been tackled. {a} is very pleased.',
+  ],
+  you_ramBig: [
+    '{a} hit you with everything on four wheels.',
+    'That was a cart, at speed, with {a} attached. You okay? You are okay.',
+    'You did not look both ways. {a} did not slow down.',
+    'You have been run over by a ten-year-old. Welcome to the show.',
+  ],
+  you_ram: [
+    '{a}\'s cart finds your shins.',
+    'Bumped by {a}. Exchange insurance details.',
+    'A cart to the hip from {a}. Rude.',
+  ],
+  you_slipGunk: [
+    'You found the gunk. With your whole body.',
+    'That is gunk. You are meant to go around the gunk.',
+    'Slipped! The green stuff is not your friend.',
+    'Down in the gunk. Your shoes will never be the same.',
+  ],
+  you_slipMarbles: [
+    'Marbles. You stepped on marbles. Classic.',
+    'Somebody left marbles there for you. Thoughtful.',
+    'Feet out from under you. That will be the marbles.',
+    'You have seen this in cartoons. Now you have lived it.',
+  ],
+  you_gunked: [
+    'You have been gunked! It comes out of clothes. Probably.',
+    'A faceful of gunk from {a}. Wipe and carry on.',
+    'That is gunk in your eyes. {a} says you are welcome.',
+    'Slimed and slowed. Keep moving, it wears off.',
+  ],
+  you_tauntPunished: [
+    'You were dancing. {a} was not. Lesson learned.',
+    'Caught showboating. {a} thanks you for standing still.',
+    'And that is why we look around before we taunt.',
+  ],
+  you_ko: [
+    'You are out! Stand by for gunk.',
+    'Knocked out by {a}. Deep breath. Here comes the green.',
+    'That is a KO, and the gunk is on its way. Close your mouth.',
+    'Composure: zero. Dignity: also zero. Gunk: all of it.',
+    'Out cold, courtesy of {a}. See you in a moment.',
+  ],
+  you_koSelf: [
+    'You are out, and nobody even helped.',
+    'Knocked out by the building itself. Stand by for gunk.',
+  ],
+  you_back: [
+    'Welcome back. We told the audience you were in the bathroom.',
+    'And you are back on the floor. The gunk suits you.',
+    'Back in the game. Your tote did not make the trip.',
+    'You are back. Pretend that did not happen. We will not.',
+  ],
+  you_cartStolen: [
+    '{a} just retagged your cart. All {n} boxes. Go get it.',
+    'Your cart has a new owner and their name is {a}.',
+    'That was your cart. {a} thanks you for filling it.',
+    'Cart stolen! {a} is rolling away with your {n} boxes.',
+  ],
+  you_snatched: [
+    '{a} is shopping out of your cart. Do something.',
+    'A box just left your cart with {a}.',
+    'Check your basket. {a} just did.',
+  ],
+  you_raided: [
+    '{a} has a hand in your display bin.',
+    'Your bin is being raided by {a}. Bins do not lock.',
+  ],
+  you_leadLost: [
+    '{a} takes first off you with {n}. Go and take it back.',
+    'You have been passed. {a} leads on {n}.',
+    'There goes the lead. {a} has it now, on {n}.',
+  ],
+  you_eliminated: [
+    'That is your night. {p} place. The gunk is complimentary.',
+    'Eliminated in {p}. Lovely parting gifts are backstage.',
+    'You go out in {p}. You can watch the rest from here.',
+  ],
+};
+
+interface Offer { text: string; pri: number; until: number; }
+
+const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
+const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on']);
+const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055)); // mirrors the caption strip
 
 export class Commentary {
-  // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial)
+  // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial | color)
   onLine: (text: string, kind: string) => void = () => {};
-  reset(_w: World, _me: number) { /* new match */ }
-  event(_ev: SimEvent, _w: World, _me: number) { /* one simulation event */ }
-  frame(_w: World, _me: number, _dt: number) { /* once per rendered frame while a match is live */ }
+  /** Total authored lines, for the curious. */
+  static get lineCount() { let n = 0; for (const k in L) n += L[k].length; for (const s of SPONSORS) n += s.read.length; return n; }
+
+  private now = 0; // seconds of live match time seen by frame()
+  private shook = -1; private shookAt = -9; // whose tote just lost a box to a knockdown
+  private free = 0; // the caption strip is ours again at this time
+  private last = -99; // when we last spoke
+  private pend: Offer | null = null;
+  private bags = new Map<string, number[]>();
+  private lastKey = '';
+  private me = -1;
+  private leader = -1; private leadT = 0; private leadCheck = 0;
+  private opened = false; private introN = 0; private introT = 0;
+  private idleAt = 0; private fillBag: string[] = [];
+  private quiet = false;
+
+  reset(w: World, me: number) {
+    this.now = 0; this.free = 0; this.last = -99; this.pend = null; this.me = me;
+    this.leader = -1; this.leadT = 0; this.leadCheck = 0; this.opened = false; this.introN = 0; this.introT = 0;
+    this.idleAt = 24 + Math.random() * 8; this.lastKey = '';
+    this.quiet = w.mode === 'practice'; // the practice coach has the floor to themselves
+  }
+
+  // ---------- line picking ----------
+  private pick(key: string): string {
+    const list = L[key];
+    if (!list || !list.length) return '';
+    let bag = this.bags.get(key);
+    if (!bag || !bag.length) {
+      bag = list.map((_, i) => i);
+      for (let i = bag.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+      this.bags.set(key, bag);
+    }
+    return list[bag.pop()!];
+  }
+  private say(key: string, pri: number, v: { a?: string; b?: string; n?: number | string; p?: string; d?: string } = {}, ttl = 3.5) {
+    if (this.quiet) return;
+    if (this.pend && this.pend.until > this.now && this.pend.pri > pri) return;
+    if (key === this.lastKey && pri < 3 && this.now - this.last < 14) return; // not the same gag twice running
+    let text = this.pick(key);
+    if (!text) return;
+    text = text.replace(/\{a\}/g, v.a ?? 'somebody').replace(/\{b\}/g, v.b ?? 'somebody').replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
+    this.pend = { text, pri, until: this.now + ttl };
+    (this.pend as Offer & { key?: string }).key = key;
+  }
+  private raw(text: string, pri: number, ttl = 4) {
+    if (this.quiet || !text) return;
+    if (this.pend && this.pend.until > this.now && this.pend.pri > pri) return;
+    this.pend = { text, pri, until: this.now + ttl };
+  }
+  private chance(p: number) { return Math.random() < p; }
+
+  // ---------- events ----------
+  event(ev: SimEvent, w: World, me: number) {
+    this.me = me;
+    if (ev.type === 'pa') {
+      // the store PA owns the strip: stay silent until its line has had its full time, and drop small talk
+      this.free = Math.max(this.free, this.now + showTime(ev.s ?? '') + 0.9);
+      if (this.pend && this.pend.pri < 3) this.pend = null;
+      return;
+    }
+    if (this.quiet || w.ms.phase !== 'play') return;
+    const S = w.shoppers, a = ev.a ?? -1, b = ev.b ?? -1;
+    const A: Shopper | undefined = a >= 0 ? S[a] : undefined, B: Shopper | undefined = b >= 0 ? S[b] : undefined;
+    const mine = a === me && me >= 0, onMe = b === me && me >= 0;
+    const na = A ? A.name : '', nb = B ? B.name : '';
+    switch (ev.type) {
+      case 'jabHit':
+        if ((ev.n ?? 1) < 3 || !A || !B) break;
+        if (mine) this.say('me_haymaker', 2, { b: nb }); else if (onMe) this.say('you_haymaker', 2, { a: na });
+        else if (this.chance(0.3)) this.say('haymaker', 1, { a: na, b: nb });
+        break;
+      case 'dropItem': if (ev.x !== undefined) { this.shook = a; this.shookAt = this.now; } break; // only knockdown spills carry a position
+      case 'noodleHit':
+        if (A && B && !mine && !onMe && this.chance(0.1)) this.say('noodle', 1, { a: na, b: nb });
+        break;
+      case 'knockdown': {
+        // a = victim here, b = attacker (or -1)
+        const vict = A, by = B;
+        if (!vict) break;
+        if (this.shook === a && this.now - this.shookAt < 0.2) {
+          this.shook = -1;
+          if (a === me) { this.say('you_shake', 2); break; }
+          if (b === me && me >= 0) { this.say('me_shake', 2, { b: vict.name }); break; }
+          if (this.chance(0.3)) { this.say('shake', 1, { b: vict.name }); break; }
+        }
+        const cause = ev.k ?? '';
+        if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker') break; // those have their own lines
+        if (a === me) this.say('you_knockdown', 2, { a: by ? by.name : 'somebody' });
+        else if (b === me && me >= 0) { if (this.chance(0.6)) this.say('me_knockdown', 2, { b: vict.name }); }
+        else if (this.chance(0.18)) this.say('knockdown', 1, { a: by ? by.name : 'Somebody', b: vict.name });
+        break;
+      }
+      case 'guardBreak':
+        if (!A || !B) break;
+        if (mine) this.say('me_guardBreak', 2, { b: nb }); else if (onMe) this.say('you_guardBreak', 2, { a: na });
+        else if (this.chance(0.3)) this.say('guardBreak', 1, { a: na, b: nb });
+        break;
+      case 'tackleHit':
+        if (!A || !B) break;
+        if (mine) this.say('me_tackleHit', 2, { b: nb }); else if (onMe) this.say('you_tackle', 2, { a: na });
+        else if (this.chance(0.4)) this.say('tackleHit', 1, { a: na, b: nb });
+        break;
+      case 'tackleMiss':
+        if (!A) break;
+        if (mine) this.say('me_tackleMiss', 2); else if (this.chance(0.45)) this.say('tackleMiss', 1, { a: na });
+        break;
+      case 'ram': {
+        if (!A || !B) break;
+        const big = (ev.n ?? 0) >= 100;
+        if (mine) this.say(big ? 'me_ramBig' : 'me_ram', 2, { b: nb }); else if (onMe) this.say(big ? 'you_ramBig' : 'you_ram', 2, { a: na });
+        else if (this.chance(big ? 0.6 : 0.25)) this.say(big ? 'ramBig' : 'ram', 1, { a: na, b: nb });
+        break;
+      }
+      case 'slip': {
+        // a = victim, b = whoever laid the hazard
+        if (!A) break;
+        const marbles = ev.k === 'marbles';
+        if (a === me) this.say(marbles ? 'you_slipMarbles' : 'you_slipGunk', 2);
+        else if (b === me && me >= 0) this.say('me_trap', 2, { b: na });
+        else if (this.chance(0.45)) this.say(marbles ? 'slipMarbles' : 'slipGunk', 1, { a: na });
+        break;
+      }
+      case 'gunked': {
+        // a = victim, b = thrower
+        if (!A) break;
+        if (a === me) this.say('you_gunked', 2, { a: B ? B.name : 'somebody' });
+        else if (b === me && me >= 0) this.say('me_gunkHit', 2, { b: na });
+        else if (this.chance(0.4)) this.say('gunked', 1, { a: B ? B.name : 'Somebody', b: na });
+        break;
+      }
+      case 'taunt':
+        if (!A) break;
+        if (mine) { if (this.chance(0.7)) this.say('me_taunt', 1); } else if (this.chance(0.25)) this.say('taunt', 1, { a: na });
+        break;
+      case 'hurt':
+        // caught mid-taunt
+        if (B && B.tauntT > 0 && A && a !== b) {
+          if (onMe) this.say('you_tauntPunished', 2, { a: na });
+          else if (mine) this.say('me_tauntPunish', 2, { b: nb });
+          else if (this.chance(0.6)) this.say('tauntPunished', 1, { a: na, b: nb });
+        }
+        break;
+      case 'ko': {
+        if (!B) break;
+        const self = !A || a === b, cart = CART_CAUSES.has(ev.k ?? '');
+        if (onMe) this.say(self ? 'you_koSelf' : 'you_ko', 3, { a: na }, 5);
+        else if (mine) this.say('me_ko', 3, { b: nb }, 5);
+        else if (w.mode !== 'lss' && this.chance(0.55)) this.say(self ? 'koSelf' : cart ? 'koCart' : 'ko', 2, { a: na, b: nb });
+        break;
+      }
+      case 'respawn':
+        if (mine) this.say('you_back', 2, {}, 4);
+        break;
+      case 'retagDone': {
+        const prev = Number(ev.k ?? -1), n = ev.n ?? 0;
+        if (!A || !(prev >= 0) || prev === a || !S[prev]) break;
+        if (prev === me) this.say('you_cartStolen', 3, { a: na, n }, 5);
+        else if (mine) this.say('me_cartSteal', 3, { b: S[prev].name, n }, 5);
+        else if (n >= 3 && this.chance(0.5)) this.say('cartSteal', 1, { a: na, b: S[prev].name, n });
+        break;
+      }
+      case 'snatch': {
+        const own = Number(ev.k ?? -1);
+        if (!A || !(own >= 0) || own === a || !S[own]) break;
+        if (own === me) this.say('you_snatched', 2, { a: na });
+        else if (mine) { if (this.chance(0.5)) this.say('me_snatch', 1, { b: S[own].name }); }
+        else if (this.chance(0.12)) this.say('snatch', 1, { a: na, b: S[own].name });
+        break;
+      }
+      case 'binTake': {
+        const own = Number(ev.k ?? -1);
+        if (!A || !(own >= 0) || own === a || !S[own]) break;
+        if (own === me) this.say('you_raided', 2, { a: na });
+        else if (!mine && this.chance(0.15)) this.say('raid', 1, { a: na, b: S[own].name });
+        break;
+      }
+      case 'spill': if ((ev.n ?? 0) >= 3 && this.chance(0.3)) this.say('spill', 1); break;
+      case 'broadside': if (this.chance(0.4)) this.say('broadside', 1); break;
+      case 'score': {
+        const d = ev.b ?? 0;
+        if (d >= 4 && A) { if (mine) { if (this.chance(0.6)) this.say('me_haul', 1); } else if (this.chance(0.2)) this.say('haul', 1, { a: na }); }
+        break;
+      }
+      case 'buildDone': if (A && !mine && this.chance(0.12)) this.say('build', 1, { a: na }); break;
+      case 'pieceBreak': if (ev.s !== 'dismantle' && ev.s !== 'closed' && this.chance(0.2)) this.say('smash', 1); break;
+      case 'rideEnter': if (A && !mine && this.chance(0.2)) this.say('ride', 1, { a: na }); break;
+      case 'cartJump': if (this.chance(0.2)) this.say('jump', 1); break;
+      case 'restock': this.say('restockAfter', 1, {}, 9); break;
+      case 'close': if (this.chance(0.7)) this.say('closeAfter', 1, { d: DEPT_SHORT[a] ?? 'that department' }, 9); break;
+      case 'count': if (ev.k === 'end' && ev.n === 10) this.say('tenSeconds', 3, {}, 3); break;
+      case 'eliminated': {
+        if (!B) break;
+        const p = ORD[ev.n ?? 0] ?? 'last';
+        if (onMe) this.say('you_eliminated', 3, { p }, 6);
+        else if (this.chance(0.5)) this.say('eliminated', 2, { b: nb, p }, 4);
+        break;
+      }
+    }
+  }
+
+  // ---------- per frame ----------
+  frame(w: World, me: number, dt: number) {
+    this.me = me; this.now += dt;
+    if (this.quiet) return;
+    const ms = w.ms;
+    // cold open over the flyover: the title line, then a couple of contestant cards
+    if (ms.phase === 'intro') {
+      this.introT += dt;
+      if (!this.opened && this.introT > 0.5) { this.opened = true; this.emit(this.pick('open')); }
+      else if (this.opened && this.now >= this.free && this.introN < 1 && w.shoppers.length > 2) {
+        this.introN++;
+        const id = 1 + ((Math.random() * (w.shoppers.length - 1)) | 0);
+        this.emit(castLine(w.shoppers[id].name, id));
+      }
+      return;
+    }
+    if (ms.phase !== 'play') { this.pend = null; return; }
+
+    // lead changes (Toy Run): polled once a second, with a little hysteresis so a see-saw is not a monologue
+    this.leadCheck -= dt;
+    if (this.leadCheck <= 0 && w.mode === 'toyrun') {
+      this.leadCheck = 1;
+      let top = -1, best = 0, second = 0;
+      for (const s of w.shoppers) { if (s.score > best) { second = best; best = s.score; top = s.id; } else if (s.score > second) second = s.score; }
+      if (top >= 0 && best >= 5 && best > second && top !== this.leader && w.time > 40 && ms.duration - w.time > 70) {
+        const prev = this.leader; this.leader = top;
+        if (this.now - this.leadT > 18) {
+          this.leadT = this.now;
+          if (top === me) this.say('me_lead', 2, { n: best }, 5);
+          else if (prev === me && me >= 0) this.say('you_leadLost', 2, { a: w.shoppers[top].name, n: best }, 5);
+          else this.say('lead', 1, { a: w.shoppers[top].name, n: best }, 5);
+        }
+      } else if (top >= 0 && best > second && this.leader < 0) this.leader = top;
+    }
+
+    // known PA moments are coming: hold small talk so the strip is clear when they land
+    let hold = false;
+    if (w.mode === 'toyrun') {
+      for (const r of ms.restocks) { if (!r.warned && r.at - 15 - w.time < 6) hold = true; if (r.warned && !r.done && r.at - w.time < 6) hold = true; }
+      const left = ms.duration - w.time; if (!ms.leaderCalled && left - 60 < 6) hold = true;
+    } else if (w.mode === 'lss') {
+      for (const c of ms.closures) { if (!c.warned && c.at - 30 - w.time < 6) hold = true; if (c.warned && !c.done && c.at - w.time < 6) hold = true; }
+    }
+
+    if (this.pend && this.pend.until <= this.now) this.pend = null;
+    if (this.pend && this.now >= this.free && !(hold && this.pend.pri < 3)) {
+      const gap = this.pend.pri >= 3 ? 1.2 : this.pend.pri === 2 ? 4.2 : 6.5;
+      if (this.now - this.last >= gap) {
+        this.lastKey = (this.pend as Offer & { key?: string }).key ?? '';
+        this.emit(this.pend.text); this.pend = null;
+        this.idleAt = this.now + 17 + Math.random() * 9;
+        return;
+      }
+    }
+    // a quiet stretch: a word from the sponsors, a disclaimer, or the host talking to himself
+    if (!this.pend && !hold && this.now >= this.idleAt && this.now >= this.free && w.time > 12 && (w.mode !== 'toyrun' || ms.duration - w.time > 20)) {
+      this.idleAt = this.now + 19 + Math.random() * 10;
+      this.emit(this.filler());
+    }
+  }
+  private filler(): string {
+    if (!this.fillBag.length) {
+      const all: string[] = [...L.disclaimer, ...L.aside];
+      for (const s of SPONSORS) all.push(...s.read);
+      for (let i = all.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = all[i]; all[i] = all[j]; all[j] = t; }
+      this.fillBag = all;
+    }
+    return this.fillBag.pop()!;
+  }
+  private emit(text: string) {
+    if (!text) return;
+    this.last = this.now; this.free = this.now + showTime(text) + 0.4;
+    this.onLine(text, 'color');
+  }
 }
+
+// Exposed for the line-length check in tools/show-lines.ts.
+export const __LINES = L;

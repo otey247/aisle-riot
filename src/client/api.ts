@@ -20,6 +20,8 @@ export interface FrameInfo {
   dt: number; // real seconds since the previous frame
   device: 'kbm' | 'pad';
   touch: boolean; // on-screen touch controls are active
+  lock: number; // shopper id the local player is locked on (guard held on a controller), or -1
+  assist: number; // shopper id aim assist is pulling toward this frame, or -1
   glyph(a: Action): string; // short label for the current binding: 'E', 'LMB', 'SHIFT', 'A', 'RT'
   cinematic: boolean; // flyover / attract camera: hide gameplay HUD, keep captions
   paused: boolean;
@@ -46,6 +48,11 @@ export interface UiHost {
   captureButton(): Promise<number | null>;
   glyphFor(a: Action, device: 'kbm' | 'pad'): string;
   padConnected(): boolean;
+  // 'blocked': this page is not allowed to read controllers (an embedded frame without the gamepad permission).
+  // Settings should say so in one line instead of offering bindings that cannot work.
+  padStatus(): 'ok' | 'none' | 'blocked';
+  padGeneric(): boolean; // the connected controller does not report the standard layout: button names are generic
+  rumbleTest(): void; // a short pulse at the current strength, for the settings row
 }
 
 export type Screen = 'boot' | 'title' | 'play' | 'pause' | 'results';
@@ -77,7 +84,7 @@ export interface Ui {
   hotbarCycle(): WheelAction | null; // gamepad: step to the next occupied slot
   hotbarAt(x: number, y: number): number; // touch: slot under a client-space point, or -1
   // --- map overlay ---
-  setMap(open: boolean): void;
+  setMap(open: boolean, standings?: boolean): void; // standings: show the full table beside the map (controllers, touch)
   setScores(open: boolean): void;
 }
 

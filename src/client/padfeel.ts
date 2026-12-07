@@ -1,0 +1,62 @@
+// Controller vibration: one short pattern per kind of event, strongest wins (see Input.rumble).
+import type { World } from '../sim/world';
+import type { SimEvent } from '../sim/state';
+
+type Buzz = (strong: number, weak: number, ms: number) => void;
+
+export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
+  if (me < 0) return;
+  const a = ev.a === me, b = ev.b === me;
+  switch (ev.type) {
+    // --- fists ---
+    case 'jabHit': if (a) { if ((ev.n ?? 1) >= 3) buzz(0.8, 0.5, 140); else buzz(0, 0.38, 45); } break;
+    case 'chargeHit': if (a) buzz(0.9, 0.5, 170); break;
+    case 'guardBreak': if (a) buzz(0.6, 0.8, 150); else if (b) buzz(1, 0.6, 260); break;
+    case 'shoveHit': if (a) buzz(0.45, 0.4, 90); break;
+    case 'tackle': if (a) buzz(0.25, 0.5, 90); break;
+    case 'tackleHit': if (a) buzz(0.9, 0.7, 220); break;
+    case 'tackleMiss': if (a) buzz(0.5, 0.2, 200); break;
+    case 'knockdown': if (a) buzz(1, 0.9, 380); else if (b) buzz(0.6, 0.4, 180); break;
+    case 'braceBlock': if (b) buzz(0.5, 0.2, 90); break;
+    case 'taunt': if (a) buzz(0, 0.3, 50); break;
+    case 'tauntDone': if (a) buzz(0.2, 0.6, 160); break;
+    // --- toys ---
+    case 'batHit': if (a) buzz(0.7, 0.5, 130); break;
+    case 'noodleHit': if (a) buzz(0.15, 0.5, 60); break;
+    case 'gadgetBreak': if (a) buzz(0.35, 0.7, 130); break;
+    case 'dart': if (a) buzz(0, 0.3, 35); break;
+    case 'throw': if (a) buzz(0.15, 0.3, 60); break;
+    case 'dartHit': case 'ballHit': if (a) buzz(0, 0.45, 60); break;
+    case 'gunked': if (a) buzz(0.5, 0.5, 350); else if (b) buzz(0.1, 0.45, 80); break;
+    case 'slip': if (a) buzz(0.4, 0.9, 300); else if (b) buzz(0.1, 0.4, 80); break;
+    // --- being hit ---
+    case 'hurt': if (b) buzz(0.7, 0.4, 160); break;
+    case 'ko': if (b) buzz(1, 1, 420); else if (a) buzz(0.7, 0.6, 220); break;
+    case 'eliminated': if (b) buzz(1, 1, 600); break;
+    // --- carts ---
+    case 'ram': {
+      if (a) { const k = Math.min(1, Math.max(0.4, (ev.n ?? 80) / 120)); buzz(k, k * 0.8, 240 + k * 220); }
+      else if (b) buzz(1, 1, 450);
+      break;
+    }
+    case 'boost': if (a) buzz(0.3, 0.7, 140); break;
+    case 'cartCrash': case 'cartLand': case 'cartJump': {
+      const s = w.shoppers[me];
+      if (s && s.state === 'cart' && s.cartId === ev.a) { if (ev.type === 'cartJump') buzz(0.1, 0.4, 70); else buzz(0.4, 0.6, 120); }
+      break;
+    }
+    case 'broadside': { const s = w.shoppers[me]; if (s && s.state === 'cart' && (s.cartId === ev.a || s.cartId === ev.b)) buzz(0.8, 0.7, 240); break; }
+    case 'release': if (a && ev.n) buzz(0.6, 0.3, 150); break;
+    // --- stealing ---
+    case 'grab': if (a) buzz(0, 0.25, 40); break;
+    case 'snatch': if (a) buzz(0.2, 0.5, 80); break;
+    case 'retagDone': if (a) buzz(0.5, 0.6, 180); else if (Number(ev.k) === me) buzz(0.9, 0.3, 300); break;
+    case 'buildDone': if (a) buzz(0.3, 0.3, 110); break;
+    // --- the show ---
+    case 'horn': buzz(0.6, 0.6, 300); break;
+    case 'restock': buzz(0.3, 0.3, 400); break;
+    case 'count': if (ev.k !== 'start') buzz(0, 0.4, 60); break;
+    case 'buzzer': buzz(0.8, 0.8, 500); break;
+    case 'end': if (w.ms.winners.includes(me)) buzz(0.6, 1, 700); break;
+  }
+}

@@ -78,13 +78,31 @@ function extra(g: Ctx, kind: string) {
       C(0.5, 0.27, 0.19);
       g.beginPath(); g.moveTo(0.14, 0.94); g.quadraticCurveTo(0.14, 0.52, 0.5, 0.52); g.quadraticCurveTo(0.86, 0.52, 0.86, 0.94); g.closePath(); g.fill();
       break;
+    case 'noodle':
+      // a bendy foam tube
+      g.lineWidth = 0.17; g.beginPath(); g.moveTo(0.2, 0.9); g.bezierCurveTo(0.2, 0.5, 0.55, 0.62, 0.52, 0.34); g.bezierCurveTo(0.5, 0.18, 0.68, 0.1, 0.84, 0.14); g.stroke();
+      g.fillStyle = '#000'; C(0.84, 0.14, 0.035);
+      break;
+    case 'gunk':
+      // a filled balloon with a drip
+      g.beginPath(); g.moveTo(0.5, 0.08); g.bezierCurveTo(0.82, 0.08, 0.86, 0.46, 0.58, 0.66); g.lineTo(0.64, 0.78); g.lineTo(0.36, 0.78); g.lineTo(0.42, 0.66); g.bezierCurveTo(0.14, 0.46, 0.18, 0.08, 0.5, 0.08); g.fill();
+      C(0.3, 0.9, 0.06); C(0.5, 0.92, 0.045); C(0.72, 0.9, 0.055);
+      g.fillStyle = '#000'; g.beginPath(); g.ellipse(0.39, 0.28, 0.05, 0.09, -0.5, 0, 7); g.fill();
+      break;
+    case 'marbles':
+      // a drawstring bag spilling three marbles
+      g.beginPath(); g.moveTo(0.3, 0.3); g.lineTo(0.62, 0.3); g.quadraticCurveTo(0.84, 0.6, 0.62, 0.8); g.lineTo(0.3, 0.8); g.quadraticCurveTo(0.08, 0.6, 0.3, 0.3); g.fill();
+      g.beginPath(); g.moveTo(0.28, 0.3); g.lineTo(0.2, 0.12); g.lineTo(0.46, 0.2); g.lineTo(0.72, 0.12); g.lineTo(0.64, 0.3); g.closePath(); g.fill();
+      g.fillStyle = '#000'; g.fillRect(0.27, 0.27, 0.38, 0.045);
+      g.fillStyle = '#fff'; C(0.84, 0.86, 0.085); C(0.66, 0.92, 0.06); C(0.93, 0.68, 0.055);
+      break;
     case 'speaker':
       g.beginPath(); g.moveTo(0.08, 0.38); g.lineTo(0.28, 0.38); g.lineTo(0.52, 0.16); g.lineTo(0.52, 0.84); g.lineTo(0.28, 0.62); g.lineTo(0.08, 0.62); g.closePath(); g.fill();
       g.lineWidth = 0.07; g.beginPath(); g.arc(0.56, 0.5, 0.16, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(0.56, 0.5, 0.3, -0.9, 0.9); g.stroke();
       break;
   }
 }
-const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person'];
+const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles'];
 
 function render(name: string, size: number): string {
   const c = document.createElement('canvas');

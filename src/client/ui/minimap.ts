@@ -124,6 +124,22 @@ export class StoreMapView {
       g.fillStyle = YEL; g.beginPath(); g.arc(42, 42, r, 0, 7); g.fill();
       g.fillStyle = '#000'; g.font = `${big ? 3.4 : 6.5}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('R', 42, 42.3);
     }
+    // floor hazards: a ring for a gunk puddle, three dots for marbles
+    if (w.hazards) for (const h of w.hazards) {
+      if (h.dead) continue;
+      if (h.kind === 'gunk') {
+        const r = Math.max(big ? 1.1 : 2, h.r);
+        g.strokeStyle = INK; g.lineWidth = lw * 2.6; g.beginPath(); g.arc(h.x, h.y, r, 0, 7); g.stroke();
+        g.strokeStyle = '#cfd3da'; g.lineWidth = lw * 1.2; g.beginPath(); g.arc(h.x, h.y, r, 0, 7); g.stroke();
+      } else {
+        const r = big ? 0.42 : 0.85, o = big ? 0.8 : 1.5;
+        for (let i = 0; i < 3; i++) {
+          const a = i * 2.094 + 0.5, x = h.x + Math.cos(a) * o, y = h.y + Math.sin(a) * o;
+          g.fillStyle = INK; g.beginPath(); g.arc(x, y, r * 1.6, 0, 7); g.fill();
+          g.fillStyle = '#cfd3da'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+        }
+      }
+    }
     const s = w.shoppers[me];
     // own bin
     const bin = w.binOf(me);

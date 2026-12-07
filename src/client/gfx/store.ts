@@ -10,6 +10,8 @@ import * as TX from './textures';
 import type { FloorMirror } from './mirror';
 
 export const CEIL = 13;
+// Objects the blurred floor reflection skips. The store fills it; later set dressing (the studio rig) may add to it.
+export const MIRROR_HIDE: THREE.Object3D[] = [];
 const hslc = (h: number, s: number, l: number) => new THREE.Color().setHSL(h / 360, s / 100, l / 100);
 const deptColor = (d: number, l = 46, s = 70) => (d === 4 ? hslc(222, 60, l > 40 ? 40 : 28) : hslc(DEPT_HUE[d], s, l));
 
@@ -949,7 +951,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       if (showCarpet) { carpet.scale.setScalar(cr); carpetOut.scale.setScalar(cr); (carpet.material as THREE.MeshBasicMaterial).opacity = 0.75 + 0.25 * pulse; }
     },
     // the blurred floor reflection does not need roof steel, pegboard, cartons, props or shafts
-    mirrorHide: [floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, ...(shaftMesh ? [shaftMesh] : [])],
+    mirrorHide: (MIRROR_HIDE.length = 0, MIRROR_HIDE.push(floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, ...(shaftMesh ? [shaftMesh] : [])), MIRROR_HIDE),
     // shadows are off on the low tier: the light shafts go with them
     setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; shaftG.visible = on; },
     dispose() { group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
