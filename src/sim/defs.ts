@@ -1,0 +1,183 @@
+// Aisle Riot — shared definitions and tuning. Every number here is a playtest starting value (GDD p.1).
+
+export const TICK = 1 / 60;
+export const D = 28; // department edge, metres
+export const STORE = D * 3;
+export const WORLD_MIN = -8;
+export const WORLD_MAX = STORE + 8;
+
+export const T = {
+  shopperR: 0.32,
+  walk: 5.4,
+  sprint: 7.1,
+  accel: 42,
+  braceSpeed: 1.9,
+  aimSpeed: 3.6,
+  dodgeSpeed: 13.5,
+  dodgeTime: 0.2,
+  dodgeCd: 2.0,
+  reach: 1.9,
+  gravity: 22,
+  step: 0.3,
+  vaultMax: 1.2,
+  vaultTime: 0.36,
+
+  composure: 100,
+  regenDelay: 8,
+  regenRate: 5,
+  regenCap: 60,
+
+  shoveDmg: 5,
+  shoveRange: 1.55,
+  shoveArc: 1.0, // radians half-angle
+  shoveWind: 0.1,
+  shoveCd: 1.0,
+  shovePush: 10, // impulse speed → about one step
+  batDmg: 25,
+  batRange: 2.05,
+  batArc: 1.15,
+  batWind: 0.42,
+  batCd: 0.95,
+  dartDmg: 10,
+  dartClip: 6,
+  dartInterval: 0.2,
+  dartReload: 2.0,
+  dartSpeed: 36,
+  dartRange: 30,
+  ballDmg: 20,
+  ballCount: 3,
+  ballWind: 0.32,
+  ballCd: 0.75,
+  ballSpeed: 21,
+  ballNudge: 6,
+  impactDmg: 15,
+  impactSpeed: 7.6,
+  impactImmune: 2.0,
+  impactPush: 14,
+  forcedRelease: 1.0,
+
+  toteCap: 4,
+  cartCap: 16,
+  binCap: 8,
+  sweepInterval: 0.5,
+  loadInterval: 0.28,
+  retagTime: 2.0,
+  neutralTagTime: 0.6,
+  snatchTime: 1.0,
+  rackTime: 2.0,
+  openTime: 1.0,
+  binTakeTime: 1.0,
+  dismantleTime: 1.0,
+  pickupTime: 0.0,
+
+  cartPush: 6.3,
+  cartDash: 10.6,
+  cartAccel: 8.5,
+  cartDashAccel: 3.2,
+  cartReverse: 2.6,
+  cartBrake: 15,
+  cartBrakeFull: 8,
+  cartCoast: 3.4,
+  cartTurn: 2.7,
+  cartTurnFull: 1.75,
+  cartGrip: 15,
+  cartGripFull: 9.5,
+  cartR: 0.42,
+  spillProtect: 3.0,
+  spillMax: 2,
+  broadsideSpeed: 7.6,
+
+  rideMax: 12.6,
+  rideAccel: 9.5,
+  rideTurn: 2.5,
+  rideR: 0.55,
+
+  respawnTime: 5,
+  respawnProtect: 3,
+  maxPieces: 4,
+  closedDrain: 10,
+  disconnectGrace: 20,
+};
+
+export type ItemKind =
+  | 'game' | 'surprise' | 'costume'
+  | 'plush' | 'pillow' | 'blaster' | 'bat' | 'balls' | 'bricks' | 'track' | 'tent'
+  | 'dollhouse' | 'playhouse';
+export type GadgetKind = 'bat' | 'blaster' | 'balls';
+export type PieceKind = 'wall' | 'ramp' | 'screen' | 'bin';
+
+export interface ItemDef {
+  kind: ItemKind;
+  name: string;
+  bulk: 1 | 2 | 4;
+  size: [number, number, number]; // w (along shelf), h, d
+  gadget?: GadgetKind;
+  build?: PieceKind;
+  hue: number; // art hue 0..360
+  cap: number; // per shelf bay
+}
+
+export const ITEMS: Record<ItemKind, ItemDef> = {
+  game: { kind: 'game', name: 'Game Case', bulk: 1, size: [0.3, 0.4, 0.09], hue: 208, cap: 8 },
+  surprise: { kind: 'surprise', name: 'Surprise Box', bulk: 1, size: [0.24, 0.24, 0.24], hue: 318, cap: 8 },
+  costume: { kind: 'costume', name: 'Costume Box', bulk: 1, size: [0.36, 0.46, 0.1], hue: 268, cap: 6 },
+  plush: { kind: 'plush', name: 'Boxed Plush', bulk: 2, size: [0.42, 0.5, 0.32], hue: 28, cap: 4 },
+  pillow: { kind: 'pillow', name: 'Floor-Pillow Pack', bulk: 2, size: [0.56, 0.56, 0.24], hue: 172, cap: 4 },
+  blaster: { kind: 'blaster', name: 'Foam Blaster', bulk: 2, size: [0.7, 0.34, 0.12], gadget: 'blaster', hue: 18, cap: 3 },
+  bat: { kind: 'bat', name: 'Foam Bat', bulk: 2, size: [0.24, 0.86, 0.2], gadget: 'bat', hue: 96, cap: 3 },
+  balls: { kind: 'balls', name: 'Dodgeball Pack', bulk: 2, size: [0.46, 0.34, 0.44], gadget: 'balls', hue: 356, cap: 3 },
+  bricks: { kind: 'bricks', name: 'Brick Tub', bulk: 2, size: [0.42, 0.42, 0.42], build: 'wall', hue: 48, cap: 4 },
+  track: { kind: 'track', name: 'Track Kit', bulk: 2, size: [0.68, 0.44, 0.15], build: 'ramp', hue: 232, cap: 4 },
+  tent: { kind: 'tent', name: 'Pop-Up Tent Kit', bulk: 2, size: [0.26, 0.74, 0.26], build: 'bin', hue: 142, cap: 3 },
+  dollhouse: { kind: 'dollhouse', name: 'Dollhouse', bulk: 4, size: [0.82, 0.66, 0.4], build: 'screen', hue: 334, cap: 2 },
+  playhouse: { kind: 'playhouse', name: 'Playhouse Kit', bulk: 4, size: [0.9, 0.68, 0.3], build: 'screen', hue: 4, cap: 2 },
+};
+export const ITEM_KINDS = Object.keys(ITEMS) as ItemKind[];
+
+export interface PieceDef {
+  kind: PieceKind;
+  name: string;
+  time: number;
+  hp: number;
+  w: number; // footprint along local x (unrotated)
+  d: number; // footprint along local y
+  top: number;
+}
+export const PIECES: Record<PieceKind, PieceDef> = {
+  wall: { kind: 'wall', name: 'Half Wall', time: 2, hp: 60, w: 3, d: 0.6, top: 1.0 },
+  ramp: { kind: 'ramp', name: 'Low Ramp', time: 2, hp: 50, w: 2, d: 3, top: 1.0 },
+  screen: { kind: 'screen', name: 'Tall Screen', time: 3, hp: 100, w: 3, d: 0.7, top: 2.5 },
+  bin: { kind: 'bin', name: 'Display Bin', time: 3, hp: 60, w: 2, d: 1.6, top: 1.0 },
+};
+
+export type DeptId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export const DEPT = { games: 0, plush: 1, wheels: 2, building: 3, court: 4, sports: 5, dolls: 6, checkouts: 7, party: 8 } as const;
+export const DEPT_NAMES = [
+  'Games & Gadgets', 'Plush Parade', 'Wheels & Rides',
+  'Building Yard', 'Demo Court', 'Sports & Foam',
+  'Dolls & Dress-Up', 'Checkouts', 'Party & Play',
+];
+export const DEPT_SHORT = ['Games', 'Plush', 'Wheels', 'Building', 'Court', 'Sports', 'Dolls', 'Checkouts', 'Party'];
+// Brand hue per department, used by floor paint, signage and the minimap.
+export const DEPT_HUE = [208, 28, 356, 48, 0, 96, 322, 190, 268];
+
+export type Mode = 'toyrun' | 'lss' | 'practice';
+
+export const CONTESTANTS: { name: string; hue: number; sat: number; lit: number }[] = [
+  { name: 'You', hue: 48, sat: 100, lit: 52 },
+  { name: 'Jules', hue: 356, sat: 82, lit: 52 },
+  { name: 'Ren', hue: 208, sat: 90, lit: 52 },
+  { name: 'Mika', hue: 142, sat: 70, lit: 42 },
+  { name: 'Odette', hue: 322, sat: 80, lit: 58 },
+  { name: 'Bram', hue: 24, sat: 92, lit: 52 },
+  { name: 'Sunny', hue: 180, sat: 75, lit: 42 },
+  { name: 'Dex', hue: 268, sat: 70, lit: 58 },
+  { name: 'Pilar', hue: 96, sat: 62, lit: 46 },
+  { name: 'Koji', hue: 232, sat: 72, lit: 60 },
+  { name: 'Wren', hue: 0, sat: 0, lit: 92 },
+  { name: 'Tavi', hue: 12, sat: 60, lit: 34 },
+  { name: 'Lux', hue: 290, sat: 80, lit: 42 },
+  { name: 'Nell', hue: 160, sat: 55, lit: 68 },
+  { name: 'Gus', hue: 220, sat: 20, lit: 30 },
+  { name: 'Faye', hue: 340, sat: 90, lit: 72 },
+];
