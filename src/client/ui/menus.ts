@@ -235,7 +235,7 @@ export class Menus {
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
     const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
     span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · EPISODE ${prof.matches + 1}`);
-    div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size. Gunk is non-toxic and, legally, a food.');
+    div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
   }
   private rollTape() {
     const set = this.host.settings;
@@ -539,12 +539,12 @@ export class Menus {
     blk(left, 'TONIGHT\'S SECOND GAME', 'LAST SHOPPER STANDING', 'One composure bar, no returns. Departments close in pairs and drain anyone left inside. The last red carpet shrinks under the rocket, right below the gunk tank.');
     const trio = div('how-trio', left);
     blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Shove a driver from the side to shake them off first.');
-    blk(trio, 'FIGHT', 'SCHOOLYARD RULES', 'Tap for a three-jab combo, hold to wind up a haymaker, sprint and press for a flying tackle. Guard blocks jabs; a haymaker breaks it. Miss a tackle and the audience will let you know.');
+    blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. Miss it and the audience will let you know.');
     blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
     const duo = div('how-trio how-duo', left);
-    blk(duo, 'RAM', 'CARTS ARE WEAPONS', 'A cart at full dash flattens whoever is in front of it. Faster is funnier. Side hits spill the other cart.');
-    blk(duo, 'ARM UP', 'TOY AISLE ARSENAL', 'Foam bats and mega noodles swing, blasters and dodgeballs fly, gunk balloons and marbles turn the floor against people.');
-    blk(duo, 'SHOW OFF', 'TAUNT', 'Taunting fills the room with applause and tops up your composure. Getting hit mid-taunt is a television moment.');
+    blk(duo, 'DRIVE', 'RAM', 'A cart at full dash flattens whoever is in front of it. Faster is funnier. Side hits spill the other cart.');
+    blk(duo, 'ARM UP', 'ARSENAL', 'Bats and noodles swing until they wear out. Blasters and dodgeballs fly. Gunk balloons and marbles turn the floor on people.');
+    blk(duo, 'SHOW OFF', 'TAUNT', 'A taunt tops up your composure and the applause sign. Get hit in the middle of one and it hurts half again as much.');
     const right = div('how-col how-keys', cols);
     div('lab', right, dev === 'pad' ? 'CONTROLLER' : 'KEYBOARD & MOUSE');
     const key = (label: string, ...acts: Action[]) => { const r = div('how-key', right); const ks = span('how-kc', r); for (const a of acts) span('key', ks, g(a)); span('how-kl', r, label); };

@@ -447,6 +447,7 @@ export class ActorsGfx {
         r.anim = k === 'bat' ? 'bat' : k === 'homer' ? 'homer' : k === 'charge' ? 'blast' : k === 'noodle' ? 'noodle' : k === 'gunk' ? 'lob' : k === 'marbles' ? 'scatter' : 'throw'; r.animT = 0;
         if (k === 'noodle') { r.side = -r.side; r.flexV -= 9 * r.side; }
         if (k === 'homer') { r.spin = 0; }
+        if (k === 'bat' || k === 'homer') r.flexV += 8;
       } break;
       case 'jab': if (r) { const n = ev.n ?? 1; r.anim = n >= 3 ? 'hay' : n === 2 ? 'jabR' : 'jabL'; r.animT = 0; } break;
       case 'chargeHit': if (r && (r.anim !== 'blast' || r.animT > 0.3)) { r.anim = 'blast'; r.animT = 0; } break;
@@ -467,6 +468,7 @@ export class ActorsGfx {
       case 'ram': if (r) r.lurchT = 0; break;
       case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) v.hurtT = 0; break; }
       case 'gunked': if (r) r.hurtT = 0; break;
+      case 'gadgetBreak': if (r) { r.hurtT = 0.12; r.flexV = 0; } break;
       case 'respawn': if (r) { r.coat = 0; r.gunk = 0; r.spin = 0; r.spinV = 0; r.prone = 0; } break;
       case 'dart': if (r) r.recoil = 1; break;
       case 'grab': case 'pickup': case 'binTake': case 'snatch': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
@@ -699,7 +701,7 @@ export class ActorsGfx {
     }
     // taunts: four ways to be insufferable
     {
-      if (r.tauntT >= 0) { r.tauntT += dt; if (r.tauntT > T.tauntTime) r.tauntT = -1; }
+      if (r.tauntT >= 0) { r.tauntT += dt; if (r.tauntT > T.tauntTime || (r.tauntT > 0.06 && s.tauntT <= 0)) r.tauntT = -1; }
       const tt = s.tauntT > 0 ? T.tauntTime - s.tauntT : r.tauntT;
       if (tt >= 0 && s.state === 'foot' && s.stun <= 0 && !down) {
         const n = s.tauntT > 0 ? s.tauntN & 3 : r.tauntN, e = Math.min(1, tt / 0.12) * Math.min(1, Math.max(0, (T.tauntTime - tt) / 0.12));
@@ -856,7 +858,20 @@ export class ActorsGfx {
       if (r.noodle.visible) {
         const fdt = Math.min(dt, 0.033);
         r.flexV += (-r.flex * 190 - r.flexV * 8 + Math.sin(r.phase) * 6 * Math.min(1, s.speed / 5)) * fdt; r.flex = clamp(r.flex + r.flexV * fdt, -1.3, 1.3);
-        r.noodleB.rotation.x = r.flex * 0.6; r.noodleC.rotation.x = r.flex * 0.85; r.noodle.rotation.x = r.flex * 0.2;
+        // worn foam (the last third of its hits) goes limp: more whip, and a permanent droop
+        const wear = s.gadget ? clamp(1 - s.gadget.ammo / (T.noodleUses / 3), 0, 1) : 0, fl = 1 + wear * 0.7;
+        r.noodleB.rotation.x = r.flex * 0.6 * fl; r.noodleC.rotation.x = r.flex * 0.85 * fl; r.noodle.rotation.x = r.flex * 0.2;
+        r.noodleB.rotation.z = -wear * 0.5; r.noodleC.rotation.z = -wear * 0.75;
+      }
+      if (r.bat.visible) {
+        // a chewed-up bat: squashed, kinked off its axis, wobbling on the grip
+        const wear = s.gadget ? clamp(1 - s.gadget.ammo / (T.batUses / 3), 0, 1) : 0;
+        if (wear > 0) {
+          const fdt = Math.min(dt, 0.033);
+          r.flexV += (-r.flex * 160 - r.flexV * 7 + Math.sin(r.phase) * 5 * Math.min(1, s.speed / 5)) * fdt; r.flex = clamp(r.flex + r.flexV * fdt, -1, 1);
+        }
+        r.bat.rotation.x = wear * (0.26 + r.flex * 0.5); r.bat.rotation.z = -Math.PI / 2 - 0.2 - wear * 0.22;
+        r.bat.scale.set(1 - wear * 0.14, 1 - wear * 0.08, 1 + wear * 0.2);
       }
       if (r.balloon.visible) { const wb = Math.sin(time * 11 + s.id) * 0.06 + Math.min(0.12, s.speed * 0.012) * Math.sin(r.phase * 2); r.balloon.scale.set(1 + wb, 1 - wb, 1 + wb); }
       {

@@ -18,12 +18,12 @@ const CAUSE: Record<string, string> = {
   'closing time': 'CLOSING TIME',
 };
 // Honours read out over the credits: one per stat, only when somebody actually did the thing.
-const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen'; title: string; what: string }[] = [
-  { key: 'downs', title: 'SCHOOLYARD LEGEND', what: 'knockdowns dealt' },
-  { key: 'rams', title: 'DEMOLITION DERBY', what: 'cart rams' },
-  { key: 'stolen', title: 'STICKY FINGERS', what: 'boxes stolen' },
-  { key: 'taunts', title: 'BIGGEST SHOW-OFF', what: 'taunts' },
-  { key: 'slips', title: 'FLOOR INSPECTOR', what: 'slips suffered' },
+const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen'; title: string; what: string; one: string }[] = [
+  { key: 'downs', title: 'SCHOOLYARD LEGEND', what: 'knockdowns dealt', one: 'knockdown dealt' },
+  { key: 'rams', title: 'DEMOLITION DERBY', what: 'cart rams', one: 'cart ram' },
+  { key: 'stolen', title: 'STICKY FINGERS', what: 'boxes stolen', one: 'box stolen' },
+  { key: 'taunts', title: 'BIGGEST SHOW-OFF', what: 'taunts', one: 'taunt' },
+  { key: 'slips', title: 'FLOOR INSPECTOR', what: 'slips suffered', one: 'slip suffered' },
 ];
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -142,7 +142,8 @@ export class Results {
     const nameOf = (s: Shopper) => (s.id === meId ? 'YOU' : s.name.toUpperCase());
     const seed = w.opts.seed | 0;
     const grand = pickBy(GRAND_PRIZES, seed);
-    const consolation = (s: Shopper) => pickBy(CONSOLATION_PRIZES, seed * 31 + s.id * 7 + 1);
+    const off = ((seed % CONSOLATION_PRIZES.length) + CONSOLATION_PRIZES.length) % CONSOLATION_PRIZES.length;
+    const consolation = (s: Shopper) => CONSOLATION_PRIZES[(off + s.id * 4) % CONSOLATION_PRIZES.length]; // 4 is coprime with the list: no repeats in a row of the table
 
     // ---- closing segment: podium, prize package, honours ----
     if (!practice && ord.length >= 3) {
@@ -178,7 +179,7 @@ export class Results {
         any++;
         const row = div('aw-r' + (best.id === meId ? ' is-me' : ''), aw);
         const l = div('aw-l', row); div('aw-t', l, h.title);
-        const who = div('aw-w', l); const chip = span('chip', who); chip.style.background = chipCss(best.id); span('', who, `${nameOf(best)} · ${best.stat[h.key]} ${h.what}`);
+        const who = div('aw-w', l); const chip = span('chip', who); chip.style.background = chipCss(best.id); span('', who, `${nameOf(best)} · ${best.stat[h.key]} ${best.stat[h.key] === 1 ? h.one : h.what}`);
         div('aw-v', row, String(best.stat[h.key]));
       }
       if (!any) div('aw-none', aw, 'Nobody rammed, taunted, slipped or stole anything. The network would like a word.');

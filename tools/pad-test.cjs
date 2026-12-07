@@ -151,8 +151,10 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   const let_go = await G(p, () => window.__game.w.shoppers[window.__game.me].cmd.attack);
   ok(light && held && !let_go, 'analogue trigger has hysteresis (0.4 on, 0.25 still on, 0.05 off)', { light, held, let_go });
   // charge: hold RT
+  // (a press that lands inside the jab's recovery is only buffered for 0.22 s, so start from rest)
+  for (let i = 0; i < 60; i++) { if (await G(p, () => { const s = window.__game.w.shoppers[window.__game.me]; return s.atkCd <= 0 && s.shoveCd <= 0 && s.atkT <= 0 && s.comboT <= 0; })) break; await frames(p, 2); }
   await set(p, BTN.RT, true); let maxCharge = 0;
-  for (let i = 0; i < 6; i++) { await frames(p, 2); maxCharge = Math.max(maxCharge, await G(p, () => window.__game.w.shoppers[window.__game.me].charge)); }
+  for (let i = 0; i < 30 && maxCharge <= 0.3; i++) { await frames(p, 2); maxCharge = Math.max(maxCharge, await G(p, () => window.__game.w.shoppers[window.__game.me].charge)); }
   ok(await G(p, () => window.__game.w.shoppers[window.__game.me].cmd.attack), 'holding RT keeps attack held for a charge');
   await set(p, BTN.RT, false); await frames(p, 3);
   ok(maxCharge > 0.3, 'holding RT builds a charge in the simulation', +maxCharge.toFixed(2));
@@ -253,6 +255,19 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   await frames(p, 2);
   st = await G(p, () => (document.querySelector('.comp-state') || {}).textContent);
   ok(/^GUNKED/.test(st || ''), 'gunked timer shows in the composure state', st);
+  // foam wear: the bat's remaining hits on the hotbar, and the cue when it gives out
+  await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me]; s.gunkT = 0; s.gadget = { kind: 'bat', ammo: 3, reload: 0 }; s.hands = false; });
+  await frames(p, 8);
+  st = await G(p, () => { const e = document.querySelector('.hot-rl.wear:not(.off) .hot-rl-f'); return { w: e ? e.style.width : null, hud: document.querySelector('.hud').textContent.includes('3 HITS LEFT') }; });
+  ok(st.w === '33%' && st.hud, 'bat wear shows on the hotbar (bar and hits left)', st);
+  await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me]; s.gadget.ammo = 1; });
+  await frames(p, 8);
+  st = await G(p, () => { const e = document.querySelector('.hot-rl.wear:not(.off) .hot-rl-f'); return { w: e ? e.style.width : null, hud: document.querySelector('.hud').textContent.includes('LAST HIT') }; });
+  ok(st.w === '11%' && st.hud, 'wear updates live as hits land', st);
+  await G(p, () => { window.__rumbles.length = 0; const g = window.__game, s = g.w.shoppers[g.me]; s.gadget = null; s.hands = true; g.dispatch({ type: 'gadgetBreak', a: g.me, k: 'bat', x: s.x, y: s.y }); });
+  await frames(p, 10);
+  st = await G(p, () => ({ cue: document.querySelector('.hud').textContent.includes('FOAM BAT GAVE OUT'), bar: !!document.querySelector('.hot-rl.wear:not(.off)'), r: window.__rumbles.length }));
+  ok(st.cue && !st.bar && st.r === 1, 'weapon break: HUD cue, wear bar gone, one rumble tick', st);
   await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me]; s.gunkT = 0; g.w.hazards.push({ id: 0, kind: 'gunk', x: s.x + 3, y: s.y, r: 2.2, life: 9, max: 10, owner: 1, uses: 0, dead: false }, { id: 1, kind: 'marbles', x: s.x - 3, y: s.y, r: 1.5, life: 9, max: 14, owner: 1, uses: 3, dead: false }); });
   await frames(p, 3);
   // threat indicator: a rival tackling from behind

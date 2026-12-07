@@ -39,6 +39,7 @@ const MAXC = 520, MAXP = 220;
 // brawling pools
 const MAXPUD = 40, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 24, NRING = 8, NDUMP = 3, NSPILL = 8;
 const NOZZLE_Y = 5.4;
+const MAXDEB = 8, DEB_LIFE = 1.1, BAT_FOAM = 0x7fd13b, NOODLE_FOAM = 0xff3fa4;
 const MARBLE_COLS = [0x7fe3ff, 0xff5a4f, 0xf5f5f5, 0xffd23a, 0x8dff7a, 0xc48bff];
 const hash = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -101,6 +102,9 @@ export class FxGfx {
   private skids!: THREE.InstancedMesh; private kx = new Float32Array(MAXSKID * 5); private kl = new Float32Array(MAXSKID); private km = new Float32Array(MAXSKID); private ki = 0;
   private rings: { m: THREE.Mesh; t: number; life: number; r0: number; r1: number; floor: boolean }[] = [];
   private boostFx: number[] = [];
+  // snapped foam: the two halves of a worn-out bat or noodle
+  private debris!: THREE.InstancedMesh;
+  private deb: { t: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; az: number; a: number; w: number; sx: number; sy: number }[] = [];
   private lastRam = -9; private lastImpact = { tick: -9, slot: -1 };
 
   constructor(w: World, private actors: ActorsGfx) {
@@ -182,6 +186,12 @@ export class FxGfx {
     this.skids = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), MAXSKID);
     this.skids.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXSKID * 3).fill(0), 3);
     this.skids.renderOrder = 2;
+    const foam = new THREE.CapsuleGeometry(0.08, 0.26, 4, 10);
+    this.debris = new THREE.InstancedMesh(foam, new THREE.MeshStandardMaterial({ roughness: 0.6 }), MAXDEB);
+    this.debris.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXDEB * 3).fill(1), 3);
+    this.debris.castShadow = true; this.debris.frustumCulled = false; this.debris.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.debris.count = 0; this.group.add(this.debris);
+    for (let i = 0; i < MAXDEB; i++) this.deb.push({ t: 9, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax: 1, az: 0, a: 0, w: 0, sx: 1, sy: 1 });
     for (const im of [this.puddles, this.marbles, this.gunkProj, this.streaks, this.skids]) {
       im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO);
@@ -411,6 +421,27 @@ export class FxGfx {
         const v = S(ev.a); if (!v) break;
         this.ringFx(v.x, v.z + 0.05, v.y, 0.3, 1.25, 0.28, 0xffffff, true); this.dust(v.x, v.z + 0.12, v.y, 7, 2.2, 0.55);
         if (mine(ev.a)) fb.shake(0.3);
+        break;
+      }
+      case 'gadgetBreak': {
+        // worn-out foam: crumbs at the hands, the two halves tumbling off, the kid left holding nothing
+        const v = S(ev.a); if (!v) break;
+        const noodle = ev.k === 'noodle', col = noodle ? NOODLE_FOAM : BAT_FOAM;
+        const fx = Math.cos(v.yaw), fy = Math.sin(v.yaw), hx = v.x + fx * 0.45, hy = v.y + fy * 0.45, hz = v.z + 1.0;
+        this.burst(hx, hz, hy, 14, 3.4, col, 0.05); this.burst(hx, hz, hy, 5, 2.4, 0xffffff, 0.035);
+        for (let k = 0; k < 2; k++) {
+          let d = this.deb[0];
+          for (const o of this.deb) if (o.t > d.t) d = o;
+          const sd = k ? 1 : -1, sp = 2.2 + Math.random() * 1.4;
+          d.t = 0; d.x = hx; d.y = hz + 0.1; d.z = hy;
+          d.vx = fx * sp * 0.6 - fy * sd * sp; d.vz = fy * sp * 0.6 + fx * sd * sp; d.vy = 3.2 + Math.random() * 1.6;
+          const ra = Math.random() * 6.283; d.ax = Math.cos(ra); d.az = Math.sin(ra); d.a = Math.random() * 6.283; d.w = (9 + Math.random() * 8) * sd;
+          d.sx = noodle ? 0.68 : 1; d.sy = noodle ? 1.5 : 1;
+          this.debris.setColorAt(this.deb.indexOf(d), _c.set(col));
+        }
+        this.debris.instanceColor!.needsUpdate = true;
+        this.word('SNAP!', hx, v.z + 2.35, hy, mine(ev.a) ? '#ff4136' : '#ffffff', mine(ev.a) ? 1.15 : 0.9);
+        if (mine(ev.a)) fb.shake(0.22);
         break;
       }
       case 'hazardEnd': {
@@ -848,6 +879,21 @@ export class FxGfx {
   private updateBrawl(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, back: number, tick: boolean) {
     this.clock += dt;
     const camQ = cam.quaternion;
+    // snapped foam halves: tumble, one soft bounce, shrink away
+    {
+      let n = 0;
+      for (let i = 0; i < MAXDEB; i++) {
+        const d = this.deb[i];
+        if (d.t >= DEB_LIFE) { if (i < this.debris.count) this.debris.setMatrixAt(i, ZERO); continue; }
+        d.t += dt; d.vy -= 16 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; d.a += d.w * dt;
+        if (d.y < 0.08) { d.y = 0.08; if (d.vy < -1) { d.vy *= -0.38; d.w *= 0.5; } else { d.vy = 0; d.w *= Math.max(0, 1 - dt * 6); } d.vx *= Math.max(0, 1 - dt * 5); d.vz *= Math.max(0, 1 - dt * 5); }
+        const k = Math.min(1, (DEB_LIFE - d.t) / 0.22);
+        _q.setFromAxisAngle(_p.set(d.ax, 0, d.az), d.a);
+        this.debris.setMatrixAt(i, _m.compose(_p.set(d.x, d.y, d.z), _q, _s.set(d.sx * k, d.sy * k, d.sx * k)));
+        n = i + 1;
+      }
+      if (n || this.debris.count) { this.debris.count = Math.max(n, 0); this.debris.instanceMatrix.needsUpdate = true; }
+    }
     // gunk balloons in flight: knot trailing, wobbling like a bag of jelly
     let gi = 0;
     for (const p of w.projs) {
@@ -982,6 +1028,7 @@ export class FxGfx {
     for (const pc of this.pieces.values()) pc.g.traverse(o => (o as THREE.Mesh).geometry?.dispose());
     for (const im of [this.chips, this.puffs, this.stars, this.darts, this.balls]) { im.geometry.dispose(); (im.material as THREE.Material).dispose(); im.dispose(); }
     for (const im of [this.puddles, this.marbles, this.streaks, this.skids]) { im.geometry.dispose(); if (im !== this.puddles) (im.material as THREE.Material).dispose(); im.dispose(); }
+    this.debris.geometry.dispose(); (this.debris.material as THREE.Material).dispose(); this.debris.dispose();
     this.gunkProj.dispose(); // its geometry and material belong to the actors
     for (const r of this.rings) (r.m.material as THREE.Material).dispose();
     this.pieceMat.dispose();

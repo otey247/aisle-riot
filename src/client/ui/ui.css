@@ -612,3 +612,91 @@ body.touch .ar-ui .br { right: auto; left: 50%; bottom: 0.9em; transform: transl
 body.touch .ar-ui .hot-s.empty { display: none; }
 body.touch .ar-ui .alerts { top: calc(28vmin + 1em); }
 body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
+
+/* ============================ the show: title, line-up, commercial break, closing segment ============================
+   (SHOW pass. Menus, pause, results and caption rules only; HUD rules live above and are not touched here.)
+   Same surface language as the rest: ink plates, white type, one brand yellow. Hierarchy comes from scale and
+   spacing; nothing is colour-coded and nothing carries an edge accent. */
+
+/* the host speaks from a yellow plate, the store PA from a white one */
+.cap[data-kind='color'] .cap-who { background: var(--yel); color: #000; }
+.cap[data-kind='color'] .cap-who > :last-child { display: none; }
+.cap[data-kind='color'] .cap-who::after { content: 'HOST'; }
+
+/* title */
+.foot-note { max-width: 30em; }
+.start-l { white-space: nowrap; }
+
+/* tonight's contestants */
+.sheet[data-sheet='lineup'] .sheet-body { display: flex; flex-direction: column; padding-top: 0.5em; }
+.lu-bar { display: flex; align-items: center; justify-content: space-between; gap: 2.4em; padding-bottom: 1em; }
+.lu-t { font: 500 1.08em/1.35 'Inter Tight', sans-serif; color: #e3e5ea; margin-top: 0.45em; max-width: 36em; }
+.btn-roll { flex: none; gap: 0.8em; padding: 0.5em 0.8em 0.42em 1.1em; }
+.btn-roll .btn-l { font: 400 2.1em/1 Anton, sans-serif; letter-spacing: 0.02em; }
+.btn-roll .key { background: #000; color: #fff; box-shadow: none; }
+.cast { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4em; }
+.cc { display: flex; flex-direction: column; gap: 0.5em; background: var(--ink3); padding: 0.75em 0.9em 0.8em; border-radius: 0.2em; }
+.cc.is-focus { background: #30343d; }
+.cc-top { display: flex; align-items: center; gap: 0.65em; }
+.cc-bib { flex: none; display: flex; align-items: center; justify-content: center; width: 2.05em; height: 2.05em; font: 400 1.22em/1 Anton, sans-serif; letter-spacing: 0.02em; border-radius: 0.14em; }
+.cc-n { font: 400 1.55em/1 Anton, sans-serif; letter-spacing: 0.02em; }
+.cc-a { font: 600 0.74em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; color: var(--dim); margin-top: 0.3em; white-space: nowrap; }
+.cc-bio { font: 500 0.84em/1.36 'Inter Tight', sans-serif; color: #e3e5ea; min-height: 2.72em; }
+.cc-sk { display: flex; flex-direction: column; gap: 0.24em; margin-top: auto; }
+.cc-skl { font: 600 0.68em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.2em; color: var(--dim); }
+.cc-skv { font: 700 0.98em/1.1 'Barlow Condensed', sans-serif; letter-spacing: 0.07em; text-transform: uppercase; }
+.cc.is-you { background: #fff; color: #000; }
+.cc.is-you .cc-a, .cc.is-you .cc-skl { color: #4a4e57; }
+.cc.is-you .cc-bio { color: #22252b; }
+
+/* commercial break */
+.wordmark.wm-brk { font-size: 4.7em; margin-top: 0.16em; }
+.adcard { position: absolute; left: 38em; right: 7em; top: 50%; max-width: 44em; transform: translateY(-50%); background: var(--paper); color: #0b0c0f; padding: 1.9em 2.4em 2em; border-radius: 0.2em; box-shadow: 0 1.2em 4em rgba(0, 0, 0, 0.55); }
+.menus.has-sheet .adcard { display: none; }
+.ad-top { display: flex; justify-content: space-between; font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.3em; }
+.ad-c { letter-spacing: 0.12em; color: #5b5f68; }
+.ad-kind { font: 600 1em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.22em; color: #5b5f68; margin-top: 2.2em; }
+.ad-name { font: 400 6.6em/0.92 Anton, sans-serif; letter-spacing: 0.005em; margin: 0.08em 0 0.12em -0.03em; }
+.ad-tag { font: 700 1.9em/1.1 'Barlow Condensed', sans-serif; letter-spacing: 0.03em; }
+.ad-read { font: 500 1.08em/1.45 'Inter Tight', sans-serif; color: #22252b; margin-top: 1.3em; max-width: 30em; }
+.ad-fine { font: 500 0.8em/1.3 'Inter Tight', sans-serif; color: #5b5f68; margin-top: 2.2em; }
+
+/* closing segment */
+.res-title { font-size: 5.2em; }
+.closing { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0.4em; margin-bottom: 0.4em; flex: none; }
+.pod, .aw { background: var(--ink); border-radius: 0.2em; padding: 0.9em 1.1em 0.95em; min-width: 0; }
+.pod-steps { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 0.3em; align-items: end; }
+.pod-who { display: flex; align-items: center; gap: 0.4em; margin-bottom: 0.34em; font: 400 1.2em/1 Anton, sans-serif; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; }
+.pod-1 .pod-who { font-size: 1.75em; }
+.pod-blk { display: flex; flex-direction: column; justify-content: space-between; background: var(--ink3); padding: 0.4em 0.7em 0.42em; border-radius: 0.14em; }
+.pod-1 .pod-blk { height: 5em; background: var(--yel); color: #000; }
+.pod-2 .pod-blk { height: 3.9em; }
+.pod-3 .pod-blk { height: 3.2em; }
+.pod-2.is-me .pod-blk, .pod-3.is-me .pod-blk { background: #fff; color: #000; }
+.pod-p { font: 400 1.9em/0.9 Anton, sans-serif; }
+.pod-1 .pod-p { font-size: 2.7em; }
+.pod-s { font: 700 0.9em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.13em; white-space: nowrap; }
+.prize { margin-top: 0.85em; }
+.prize-t { font: 400 1.3em/1.16 Anton, sans-serif; letter-spacing: 0.01em; margin-top: 0.34em; }
+.prize-s { font: 500 0.84em/1.36 'Inter Tight', sans-serif; color: var(--dim); margin-top: 0.3em; }
+.prize-c { display: flex; align-items: baseline; gap: 0.8em; margin-top: 0.6em; padding-top: 0.55em; border-top: 1px solid var(--ink3); }
+.prize-c .lab { flex: none; }
+.prize-cv { font: 600 1.04em/1.2 'Barlow Condensed', sans-serif; letter-spacing: 0.05em; }
+.aw > .lab { margin-bottom: 0.5em; }
+.aw-r { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 0.42em 0 0.36em; border-top: 1px solid var(--ink3); }
+.aw-t { font: 700 1.06em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.13em; }
+.aw-w { display: flex; align-items: center; gap: 0.45em; font: 500 0.82em/1.2 'Inter Tight', sans-serif; color: var(--dim); margin-top: 0.26em; }
+.aw-r.is-me .aw-w { color: #fff; font-weight: 700; }
+.aw-v { font: 400 1.85em/1 Anton, sans-serif; }
+.aw-none { font: 500 0.9em/1.4 'Inter Tight', sans-serif; color: var(--dim); }
+.frow { grid-template-columns: 3.4em minmax(8em, 1fr) minmax(0, 1.5fr) 4.2em 4.2em 4.2em 5.2em; }
+.ftable.lss .frow { grid-template-columns: 4.6em minmax(8em, 1fr) 11.5em minmax(0, 1.2fr) 3.2em 5.2em; }
+.fc.g { text-align: left; padding-right: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.frow:not(.fhead) .fc.g { font: 500 0.78em/1.25 'Inter Tight', sans-serif; letter-spacing: 0; color: var(--dim); }
+.frow.is-me:not(.fhead) .fc.g { color: #3d4048; }
+.p-grid.g8 { grid-template-columns: repeat(8, 1fr); }
+.p-grid.g8 .p-cell-v { font-size: 1.6em; }
+.p-grid.g8 .p-cell-l { font-size: 0.66em; letter-spacing: 0.02em; }
+/* how to play: a second row of three under the first, same rhythm, no second divider */
+.how-trio.how-duo { margin-top: 0; padding-top: 0.2em; border-top: 0; }
+.how-blk { margin-bottom: 1em; }
