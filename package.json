@@ -1,10 +1,12 @@
 {
   "name": "aisle-riot",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Aisle Riot \u2014 a third-person toy-store shopping-spree brawler",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node tools/build.mjs src/client/main.ts dist/index.html",
+    "dev": "node tools/build.mjs src/client/main.ts out/dev.html --dev",
+    "typecheck": "tsc -p .",
+    "soak": "esbuild tools/soak.ts --bundle --platform=node --outfile=out/soak.cjs --log-level=error && node out/soak.cjs batch toyrun 1 4 0.6"
   },
   "keywords": [],
   "author": "",
@@ -17,5 +19,6 @@
     "esbuild": "^0.28.2",
     "three": "^0.187.0",
     "typescript": "^7.0.2"
-  }
+  },
+  "private": true
 }
