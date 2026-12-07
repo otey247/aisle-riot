@@ -41,11 +41,17 @@ ${faces}
 html,body{margin:0;height:100%;background:#0b0c0f;overflow:hidden;overscroll-behavior:none}
 body{font-family:'Inter Tight',system-ui,sans-serif;color:#fff;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
 #app{position:fixed;inset:0}
+#boot{position:fixed;inset:0;z-index:99;background:#0b0c0f;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .45s}
+#boot.gone{opacity:0;pointer-events:none}
+.boot-w{font-family:'Anton',Impact,sans-serif;font-size:min(22vmin,180px);line-height:.92;color:#fff;text-align:left}
+.boot-w span{color:#f5c400}
+.boot-s{margin-top:4vmin;font-family:'Barlow Condensed',system-ui,sans-serif;font-weight:600;letter-spacing:.34em;font-size:min(3.2vmin,22px);color:#fff;max-width:80vw;text-align:center}
 ${css}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="boot"><div class="boot-w">AISLE<br><span>RIOT</span></div><div class="boot-s" id="boot-s">STOCKING THE SHELVES</div></div>
 <script>
 ${js}
 </script>

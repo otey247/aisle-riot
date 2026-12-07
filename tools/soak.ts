@@ -206,7 +206,7 @@ function practice(seed: number) {
           break;
         }
         case 3: break;
-        case 4: go(42, 42, 3); break;
+        case 4: if (me.state === 'cart') cmd.release = true; else go(42, 42, 3); break; // leave the cart: the stand-in walks, it does not drive
         default: break;
       }
     }

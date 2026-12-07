@@ -71,8 +71,9 @@ export function inReach(w: World, s: Shopper, f: Focus): boolean {
       return d <= T.reach;
     }
     case 'drop': { const d = w.drops.find(o => o.id === f.id && o.alive); return !!d && Math.hypot(d.x - px, d.y - py) <= 1.7; }
-    case 'handle': { const c = w.carts[f.id]; if (!c || Math.abs(c.z - s.z) > 0.7) return false; handlePos(c, hp); return Math.hypot(hp.x - px, hp.y - py) <= 1.3; }
-    case 'side': { const c = w.carts[f.id]; return !!c && Math.abs(c.z - s.z) <= 0.7 && Math.hypot(c.x - px, c.y - py) <= 1.75; }
+    // reach never passes through a wall or a tall fixture
+    case 'handle': { const c = w.carts[f.id]; if (!c || Math.abs(c.z - s.z) > 0.7) return false; handlePos(c, hp); return Math.hypot(hp.x - px, hp.y - py) <= 1.3 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
+    case 'side': { const c = w.carts[f.id]; return !!c && Math.abs(c.z - s.z) <= 0.7 && Math.hypot(c.x - px, c.y - py) <= 1.75 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
     case 'bin': {
       const p = w.pieces[f.id];
       if (!p || !p.alive || p.kind !== 'bin') return false;

@@ -368,5 +368,15 @@ function boot() {
   try {
     await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('500 40px "Barlow Condensed"'), document.fonts.load('700 40px "Barlow Condensed"'), document.fonts.load('400 40px "Inter Tight"')]);
   } catch { /* fall back to system faces */ }
-  boot();
+  const splash = document.getElementById('boot'), note = document.getElementById('boot-s');
+  // two frames so the splash paints before the store is built
+  await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  try {
+    boot();
+    if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
+  } catch (e) {
+    // no WebGL, or the context was refused: say so instead of leaving a black page
+    if (note) note.textContent = 'THIS STORE NEEDS WEBGL 2. TRY A CURRENT DESKTOP BROWSER WITH HARDWARE ACCELERATION ON.';
+    if (typeof DEV !== 'undefined' && DEV) console.error(e);
+  }
 })();

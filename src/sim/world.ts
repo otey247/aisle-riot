@@ -333,7 +333,10 @@ export class World {
     stepModePre(this);
     const live = this.ms.phase === 'play';
     if (live) this.time += TICK;
-    for (const s of this.shoppers) {
+    // alternate the update order each tick so no slot (the human is slot 0) carries a first-mover bias
+    const n = this.shoppers.length, rev = (this.tick & 1) === 1;
+    for (let i = 0; i < n; i++) {
+      const s = this.shoppers[rev ? n - 1 - i : i];
       s.dept = deptAt(s.x, s.y);
       if (s.bot && this.ms.phase !== 'ended') botThink(this, s);
       if (!live) { this.idleShopper(s); continue; }
