@@ -10,6 +10,28 @@ This build is offline: one player and fifteen bots. Keyboard and mouse, controll
 
 The camera sits over the shoulder. Number keys 1–5 pick hotbar slots (hands, the gadget in hand, kits within reach); the gear wheel still works. The compass at the top carries markers for your cart and bin.
 
+## Controls
+
+| Action | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Move / camera | Left stick / right stick | WASD / mouse |
+| Sprint | Click left stick (latches) | Shift |
+| Jab: tap for jab, jab, haymaker; hold to charge through a guard | RT | Left mouse |
+| Flying tackle | RT while sprinting | Left mouse while sprinting |
+| Guard; lock on to a rival; aim a ranged gadget | LT | Right mouse (no lock-on) |
+| Dodge; brake in a cart | A | Space |
+| Kick-off boost in a cart | RT | Left mouse |
+| Grab, sweep, load, tag | X | E |
+| Let go of the handle / exit a ride | B | F |
+| Reload | Y | R |
+| Gear wheel (hold) / rotate a build piece | LB / RB | Q / R |
+| Bare hands / dismantle / cycle hotbar / taunt | D-pad up / down / left / right | H / X / 1–5 / T |
+| Map with standings / pause | View / Menu | M (Tab for totals) / Esc |
+
+Weapons come out of boxes on the shelves: Foam Bat (hold for a home-run swing), Mega Noodle, Foam Blaster, Dodgeballs, Gunk Balloons (leave a slippery puddle) and a Bag of Marbles (trips runners, spins carts). The bat and noodle wear out. Finish a taunt without getting hit and the audience gives you composure back. Controller aim assist, rumble strength and a 1994 tube picture are in Settings. Everything can be rebound.
+
+Controllers use the browser Gamepad API. Some embedded viewers block it; if the settings screen says controllers are blocked, open `dist/index.html` in its own tab.
+
 ## Build
 
 ```bash

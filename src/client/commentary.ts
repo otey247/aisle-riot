@@ -183,7 +183,7 @@ const L: Record<string, string[]> = {
     '{a} gunks {b}. It is tradition. It is also laundry.',
     '{b} takes a gunk balloon to the everything.',
     'Splat. {b} now qualifies as a wet floor.',
-    '{b} is slimed, slowed and reconsidering the postcard.',
+    '{b} is gunked, slowed and reconsidering the postcard.',
     'A faceful of gunk for {b}. It tastes like lime and consequences.',
   ],
   taunt: [
@@ -465,7 +465,7 @@ const L: Record<string, string[]> = {
     'You have been gunked! It comes out of clothes. Probably.',
     'A faceful of gunk from {a}. Wipe and carry on.',
     'That is gunk in your eyes. {a} says you are welcome.',
-    'Slimed and slowed. Keep moving, it wears off.',
+    'Gunked and slowed. Keep moving, it wears off.',
   ],
   you_tauntPunished: [
     'You were dancing. {a} was not. Lesson learned.',
