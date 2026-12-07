@@ -1011,6 +1011,8 @@ function execute(w: World, s: Shopper, b: Brain) {
         // deal with the owner first if they are right on top of us
         if (t.owner >= 0) { const o = w.shoppers[t.owner]; if (o.state === 'foot' && Math.hypot(o.x - s.x, o.y - s.y) < 1.6 && s.shoveCd <= 0 && !s.act) { cmd.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); cmd.attack = true; return; } }
         if (g.k === 'snatch') { const had = g.x; g.x = s.tote.length + 1; if (g.x > had && had > 0) g.step++; }
+        // a rolling cart shakes the hold off: let it settle (an attempt already running keeps going)
+        if (g.k === 'steal' && !s.act && Math.hypot(t.vx, t.vy) > 0.9) return;
         hold(s, f);
         return;
       }

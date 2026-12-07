@@ -50,6 +50,8 @@ function bayDist(w: World, b: Bay, px: number, py: number) {
 export function handlePos(c: Cart, out: { x: number; y: number }) { out.x = c.x + Math.cos(c.yaw) * CART_HANDLE; out.y = c.y + Math.sin(c.yaw) * CART_HANDLE; return out; }
 const hp = { x: 0, y: 0 };
 
+const retagHeld = (w: World, s: Shopper, c: Cart) => { handlePos(c, hp); return Math.abs(c.z - s.z) <= 0.7 && Math.hypot(hp.x - s.x, hp.y - s.y) <= 1.7 && w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1; };
+
 export function inReach(w: World, s: Shopper, f: Focus): boolean {
   const px = s.x, py = s.y;
   switch (f.kind) {
@@ -421,7 +423,7 @@ function complete(w: World, s: Shopper, act: Act) {
   switch (act.kind) {
     case 'retag': {
       const c = w.carts[act.a];
-      if (c.driver >= 0 || c.owner === s.id || !inReach(w, s, { kind: 'handle', id: c.id })) { cancelAct(w, s, 'invalid'); return; }
+      if (c.driver >= 0 || c.owner === s.id || !retagHeld(w, s, c)) { cancelAct(w, s, 'invalid'); return; }
       const prev = c.owner, n = c.items.length;
       // handle, basket and tag change hands in one transaction; the thief's old cart goes neutral
       if (s.cartId >= 0) { const old = w.carts[s.cartId]; old.owner = -1; old.thief = -1; }
@@ -615,7 +617,8 @@ export function stepInteractions(w: World) {
       case 'retag': {
         const c = w.carts[act.a];
         // damage, moving away or the owner regripping first cancels the attempt
-        if (c.driver >= 0 || !inReach(w, s, { kind: 'handle', id: c.id })) { cancelAct(w, s, 'away'); break; }
+        // (a hold that has started tolerates a little drift, so a cart still settling does not shake the thief off)
+        if (c.driver >= 0 || !retagHeld(w, s, c)) { cancelAct(w, s, 'away'); break; }
         act.t += dt;
         if (act.t >= act.dur) ready.push({ s, act });
         break;
