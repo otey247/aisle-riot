@@ -721,7 +721,8 @@ export class Hud {
     if (!front) { dx = -dx; dy = -dy; if (Math.abs(dx) < 1 && Math.abs(dy) < 1) dy = 1; }
     const ang = Math.atan2(dy, dx);
     const rx = W / 2 - mx, ry = H / 2 - my;
-    const k = 1 / Math.max(Math.abs(Math.cos(ang)) / rx, Math.abs(Math.sin(ang)) / ry);
+    // an ellipse, not a box: edge markers stay out of the corner panels
+    const k = 1 / Math.hypot(Math.cos(ang) / rx, Math.sin(ang) / (ry * 0.9));
     px = W / 2 + Math.cos(ang) * k; py = H / 2 + Math.sin(ang) * k;
     m.arrowVis.set(true);
     m.arrowRot.set(`rotate(${(ang + Math.PI / 2).toFixed(2)}rad) translateY(-2.1em)`);

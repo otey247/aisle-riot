@@ -321,6 +321,89 @@ export function signTex(dept: number): THREE.Texture {
   return tex(c);
 }
 
+// Big-format broadcast banners that hang on the dark upper wall, readable over the partitions.
+export function muralTex(i: number): THREE.Texture {
+  const W = 1536, H = 512;
+  const [c, g] = canvas(W, H);
+  const INKC = '#14161b', YEL = '#f5c400', REDC = '#d5202c', WHT = '#f4f2ec', BLU = '#1f5fd0';
+  const fit = (text: string, maxW: number, size: number) => { let fs = size; g.font = `${fs}px ${DISPLAY_FONT}`; while (g.measureText(text).width > maxW && fs > 40) { fs -= 6; g.font = `${fs}px ${DISPLAY_FONT}`; } return fs; };
+  const halftone = (x0: number, x1: number, col: string, flip = false) => {
+    g.fillStyle = col;
+    for (let y = 16; y < H; y += 32) for (let x = x0; x < x1; x += 32) {
+      const k = flip ? 1 - (x - x0) / (x1 - x0) : (x - x0) / (x1 - x0);
+      const r = 13 * k * k; if (r < 0.8) continue;
+      g.beginPath(); g.arc(x + ((y / 32) & 1) * 16, y, r, 0, 7); g.fill();
+    }
+  };
+  const burst = (x: number, y: number, r: number, col: string, n = 18) => {
+    g.fillStyle = col; g.beginPath();
+    for (let k = 0; k < n * 2; k++) { const a = (k / (n * 2)) * Math.PI * 2, rr = k & 1 ? r * 0.8 : r; g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    g.closePath(); g.fill();
+  };
+  g.textBaseline = 'middle';
+  switch (i % 6) {
+    case 0: { // title card
+      g.fillStyle = YEL; g.fillRect(0, 0, W, H);
+      halftone(W * 0.55, W, 'rgba(20,22,27,0.9)');
+      g.fillStyle = INKC; g.textAlign = 'left';
+      fit('AISLE RIOT', 900, 400); g.fillText('AISLE RIOT', 56, H * 0.46);
+      g.font = `600 54px ${UI_FONT}`; g.fillText('LIVE FROM THE BIG BOX  ·  STORE 001', 64, H - 64);
+      break;
+    }
+    case 1: {
+      g.fillStyle = REDC; g.fillRect(0, 0, W, H);
+      halftone(0, W * 0.4, 'rgba(0,0,0,0.28)', true);
+      burst(W - 270, H / 2, 230, WHT);
+      g.fillStyle = INKC; g.textAlign = 'center'; g.font = `260px ${DISPLAY_FONT}`; g.fillText('16', W - 270, H / 2 - 20);
+      g.font = `700 44px ${UI_FONT}`; g.fillText('SHOPPERS', W - 270, H / 2 + 120);
+      g.fillStyle = WHT; g.textAlign = 'left'; fit('GRAB IT ALL', 920, 380); g.fillText('GRAB IT ALL', 56, H * 0.52);
+      break;
+    }
+    case 2: {
+      g.fillStyle = INKC; g.fillRect(0, 0, W, H);
+      halftone(W * 0.5, W, 'rgba(245,196,0,0.5)');
+      icon(g, 'cart', 250, H / 2, 380, WHT, INKC);
+      g.fillStyle = YEL; g.textAlign = 'left'; fit('TAG YOUR CART', 980, 330); g.fillText('TAG YOUR CART', 480, H * 0.42);
+      g.fillStyle = WHT; g.font = `600 56px ${UI_FONT}`; g.fillText('EIGHT SECONDS MAKES IT THEIRS', 486, H - 96);
+      break;
+    }
+    case 3: {
+      g.fillStyle = BLU; g.fillRect(0, 0, W, H);
+      halftone(0, W * 0.45, 'rgba(255,255,255,0.22)', true);
+      g.fillStyle = WHT; g.textAlign = 'center';
+      fit('BUILD  RAID  WIN', W - 140, 360); g.fillText('BUILD  RAID  WIN', W / 2, H * 0.5);
+      break;
+    }
+    case 4: {
+      g.fillStyle = WHT; g.fillRect(0, 0, W, H);
+      g.fillStyle = INKC; g.fillRect(56, 96, 320, 320);
+      g.fillStyle = YEL; g.fillRect(56, 96, 320, 96);
+      g.fillStyle = WHT; g.textAlign = 'center'; g.font = `150px ${DISPLAY_FONT}`; g.fillText('BB', 216, 316);
+      g.fillStyle = INKC; g.textAlign = 'left'; fit('THE BIG BOX', 1040, 340); g.fillText('THE BIG BOX', 430, H * 0.44);
+      g.fillStyle = REDC; g.font = `700 56px ${UI_FONT}`; g.fillText('EVERYTHING MUST GO  ·  YOU FIRST', 436, H - 92);
+      break;
+    }
+    default: {
+      g.fillStyle = INKC; g.fillRect(0, 0, W, H);
+      g.fillStyle = REDC; g.fillRect(56, 150, 420, 212);
+      g.fillStyle = WHT; g.textAlign = 'center'; g.font = `170px ${DISPLAY_FONT}`; g.fillText('LIVE', 266, 262);
+      g.textAlign = 'left'; fit('NOBODY PAYS', 940, 300); g.fillText('NOBODY PAYS', 540, H * 0.36);
+      g.fillStyle = YEL; fit('EVERYBODY RUNS', 940, 200); g.fillText('EVERYBODY RUNS', 540, H * 0.74);
+      break;
+    }
+  }
+  return tex(c);
+}
+
+// Tone-on-tone department supergraphic painted on the partition walls.
+export function superTex(dept: number): THREE.Texture {
+  const [c, g] = canvas(256, 256);
+  g.clearRect(0, 0, 256, 256);
+  const col = dept === 4 ? 'rgba(30,30,34,0.5)' : hsl(DEPT_HUE[dept], 70, 42, 0.62);
+  icon(g, ['games', 'plush', 'wheels', 'building', 'rocket', 'sports', 'dolls', 'checkouts', 'party'][dept], 128, 128, 236, col, 'rgba(0,0,0,0)');
+  return tex(c);
+}
+
 export function fasciaTex(dept: number): THREE.Texture {
   const [c, g] = canvas(512, 64);
   const hue = DEPT_HUE[dept];

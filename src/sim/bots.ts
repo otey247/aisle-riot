@@ -30,7 +30,7 @@ interface Brain {
   reactT: number;
   binTried: number; wallTried: number;
   stole: boolean;
-  lastSeen: number; hurtSeen: number;
+  lastSeen: number; hurtSeen: number; hesT: number; hesOn: boolean;
   aimX: number; aimY: number; aimErr: number; aimErrT: number;
   avoid: number;
   stealAt: number; scrapAt: number; snatchAt: number; rideAt: number; // earliest time for the next attempt
@@ -49,7 +49,7 @@ export function initBot(w: World, s: Shopper) {
   const r = w.rng;
   const roll = r.next();
   const lss = w.mode === 'lss';
-  const persona: Brain['persona'] = w.mode === 'practice' ? 'dummy' : lss ? (roll < 0.45 ? 'brawler' : roll < 0.75 ? 'raider' : 'builder') : roll < 0.36 ? 'sweeper' : roll < 0.62 ? 'raider' : roll < 0.84 ? 'builder' : 'brawler';
+  const persona: Brain['persona'] = w.mode === 'practice' ? 'dummy' : lss ? (roll < 0.45 ? 'brawler' : roll < 0.75 ? 'raider' : 'builder') : roll < 0.34 ? 'sweeper' : roll < 0.6 ? 'raider' : roll < 0.8 ? 'builder' : 'brawler';
   const skill = clamp(w.opts.skill + r.range(-0.12, 0.12), 0.05, 1);
   const b: Brain = {
     persona,
@@ -59,8 +59,8 @@ export function initBot(w: World, s: Shopper) {
     path: [], pi: 0, pathT: 0, destX: 0, destY: 0, pathCart: false, pathOk: false, segX: s.x, segY: s.y, planAt: -9, navKey: -1,
     stuckT: 0, lastX: s.x, lastY: s.y, stuckN: 0, reverseT: 0, esc: 0, wedgeN: 0, wedgeAt: -99, wedgeX: 0, wedgeY: 0, watchX: 0, watchY: 0, watchT: 0, jitterT: 0, jx: 0, jy: 0,
     tapT: 0, holdFocus: null,
-    wantGear: lss ? r.chance(0.92) : persona === 'brawler' ? r.chance(0.95) : persona === 'raider' ? r.chance(0.6) : r.chance(0.1), gearTried: 0,
-    hurtBy: -1, hurtT: -99, strafe: r.chance(0.5) ? 1 : -1, strafeT: 0, reactT: 0, binTried: 0, wallTried: 0, stole: false, lastSeen: -99, hurtSeen: -99,
+    wantGear: lss ? r.chance(0.92) : persona === 'brawler' ? true : persona === 'raider' ? r.chance(0.75) : r.chance(0.15), gearTried: 0,
+    hurtBy: -1, hurtT: -99, strafe: r.chance(0.5) ? 1 : -1, strafeT: 0, reactT: 0, binTried: 0, wallTried: 0, stole: false, lastSeen: -99, hurtSeen: -99, hesT: 0, hesOn: false,
     aimX: s.x, aimY: s.y, aimErr: 0, aimErrT: 0, avoid: -1,
     stealAt: r.range(25, 70), scrapAt: r.range(30, 80), snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
@@ -442,7 +442,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
     if (!gone && !final) {
       const theirs = power(o);
       // break off when it is going badly and there is somewhere to go
-      const bail = 22 + (1 - lust) * 26 - b.aggr * 8;
+      const bail = (22 + (1 - lust) * 26 - b.aggr * 8) * (0.55 + 0.75 * b.skill);
       if (s.comp < bail && theirs > mine * 0.8 && d > 1.2) { const p = quietPoint(w, s, o, true); b.goal = G('roam', o.id, p.x, p.y); b.flee = true; return; }
       // defenders do not give chase; hunters lose interest when the pace is already ahead
       if (g.step === 2 && d > 9 && lust < 0.65) { b.goal = G('none'); return; }
@@ -468,7 +468,8 @@ function decideLss(w: World, s: Shopper, b: Brain) {
   const ed = e ? Math.hypot(e.x - s.x, e.y - s.y) : 99;
 
   // --- start something ---
-  if (time > b.scrapAt && lust > 0.25) {
+  // sharp shoppers only pick a fight on a healthy bar
+  if (time > b.scrapAt && lust > 0.25 && (final || s.comp > lerp(20, 58, b.skill))) {
     let best: Shopper | null = null, bs = 0;
     const cap = final ? 3 : P > 2.5 ? 2 : 1;
     for (const o of w.shoppers) {
@@ -477,7 +478,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
       if (d > 24 || !sees(w, s, o.x, o.y, 24)) continue;
       if (attackersOn(w, o.id, s) >= cap) continue; // no pile-ons
       const theirs = power(o);
-      const edge = mine / Math.max(20, theirs);
+      const edge = mine / Math.max(20, theirs) * (1 + (w.rng.next() - 0.5) * (1 - b.skill) * 0.9); // poor judges misread the odds
       if (!final && edge < 1.25 - lust * 0.6) continue;
       const sc = edge / (d + 6);
       if (sc > bs) { bs = sc; best = o; }
@@ -486,7 +487,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
     if (!best) b.scrapAt = time + 1.5;
   }
   // --- keep away from someone who would win ---
-  if (e && ed < 7 && power(e) > mine * 1.1 && !final) { const p = quietPoint(w, s, e, true); b.goal = G('roam', e.id, p.x, p.y); b.flee = true; return; }
+  if (e && ed < 6 + b.skill * 7 && power(e) > mine * 1.1 && !final && (ed < 6 || sees(w, s, e.x, e.y, 20))) { const p = quietPoint(w, s, e, true); b.goal = G('roam', e.id, p.x, p.y); b.flee = true; return; }
 
   // --- kit ---
   if (!armed && b.wantGear && b.gearTried < 10 && ed > 6) {
@@ -649,7 +650,7 @@ function decide(w: World, s: Shopper, b: Brain) {
       else if (s.gadget && d < 13 && o.state !== 'ride' && (o.tote.length >= 2 || (b.persona === 'brawler' && o.score >= s.score))) { sc = (0.3 + o.tote.length * 0.1) / (d + 5); k = 0; }
       if (sc > bs) { bs = sc; best = o; kind = k; }
     }
-    if (best) { b.scrapAt = time + lerp(90, 26, b.skill) * (b.persona === 'brawler' ? 0.55 : 1.1) * w.rng.range(0.7, 1.4); b.goal = G('fight', best.id); b.goal.step = kind; return; }
+    if (best) { b.scrapAt = time + lerp(80, 22, b.skill) * (b.persona === 'brawler' ? 0.55 : 1.1) * w.rng.range(0.7, 1.4); b.goal = G('fight', best.id); b.goal.step = kind; return; }
     b.scrapAt = time + 2.5;
   }
   // the restock is announced: go if there is room for small boxes
@@ -761,7 +762,7 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   b.aimX += ((o.x + o.vx * lead * b.skill) - b.aimX) * k;
   b.aimY += ((o.y + o.vy * lead * b.skill) - b.aimY) * k;
   b.aimErrT -= dt;
-  if (b.aimErrT <= 0) { b.aimErrT = 0.25 + w.rng.next() * 0.4; b.aimErr = (w.rng.next() - 0.5) * 2 * (1 - b.skill) * 0.2; }
+  if (b.aimErrT <= 0) { b.aimErrT = 0.25 + w.rng.next() * 0.4; b.aimErr = (w.rng.next() - 0.5) * 2 * (1 - b.skill) * 0.3; }
   const aim = Math.atan2(b.aimY - s.y, b.aimX - s.x) + (g && g.kind !== 'bat' ? b.aimErr : 0);
   b.strafeT -= dt;
   if (b.strafeT <= 0) { b.strafeT = 0.6 + w.rng.next() * 1.2; b.strafe = -b.strafe; }
@@ -782,7 +783,8 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
     cmd.attack = Math.abs(angleDiff(aim, s.yaw)) < 0.2;
     return;
   }
-  const range = g && g.kind === 'bat' ? T.batRange - 0.25 : T.shoveRange - 0.2;
+  // sure of the distance when sharp; clumsier shoppers swing early and hit air
+  const range = (g && g.kind === 'bat' ? T.batRange : T.shoveRange + 0.05) - 0.25 + Math.max(0, 0.55 - b.skill) * 1.2;
   // against a driver, come at the flank: a front shove will not shake the handle loose
   let tx = o.x, ty = o.y;
   if (o.state === 'cart' && !g) {
@@ -802,13 +804,18 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   } else {
     cmd.mx = -uy * b.strafe * 0.5; cmd.my = ux * b.strafe * 0.5;
     cmd.aimYaw = Math.atan2(dy, dx);
-    cmd.attack = Math.abs(angleDiff(cmd.aimYaw, s.yaw)) < 0.5 || d < 1;
+    // a beat of hesitation before each swing, shorter the sharper the shopper
+    if (s.atkCd <= 0 && s.atkT <= 0) {
+      if (!b.hesOn) { b.hesOn = true; b.hesT = lerp(0.75, 0.02, b.skill) * w.rng.range(0.5, 1.5); }
+      b.hesT -= dt;
+      if (b.hesT <= 0) cmd.attack = Math.abs(angleDiff(cmd.aimYaw, s.yaw)) < 0.5 || d < 1;
+    } else b.hesOn = false;
   }
   // reactions: sidestep a bat wind-up, brace against a shove
   if (o.atkT > 0 && d < 2.4 && s.state === 'foot') {
     b.reactT += dt;
     if (b.reactT > 0.34 - b.skill * 0.26) {
-      if (o.atkKind === 'bat' && s.dodgeCd <= 0 && w.rng.chance(0.2 + b.skill * 0.7)) { cmd.dodge = true; cmd.mx = -ux; cmd.my = -uy; }
+      if (o.atkKind === 'bat' && s.dodgeCd <= 0 && b.skill > 0.45 && w.rng.chance(b.skill * 0.9)) { cmd.dodge = true; cmd.mx = -ux; cmd.my = -uy; }
       else if (!g && o.atkKind === 'shove' && b.skill > 0.4) { cmd.brace = true; cmd.attack = false; cmd.aimYaw = Math.atan2(dy, dx); }
     }
   } else b.reactT = 0;
@@ -1225,7 +1232,9 @@ export function botThink(w: World, s: Shopper) {
   if (s.lastHurt > b.hurtSeen) {
     b.hurtSeen = s.lastHurt;
     const drained = w.closed[deptAt(s.x, s.y)] || (w.carpetR !== Infinity && Math.hypot(s.x - 42, s.y - 42) > Math.max(0, w.carpetR));
-    if (s.lastAttacker >= 0 && !drained) { b.hurtBy = s.lastAttacker; b.hurtT = w.time; }
+    // the dimmer the shopper, the likelier a hit from out of sight goes unplaced
+    const o = w.shoppers[s.lastAttacker];
+    if (s.lastAttacker >= 0 && !drained && (b.skill > 0.5 || Math.hypot(o.x - s.x, o.y - s.y) < 3 || w.rng.chance(0.25 + b.skill))) { b.hurtBy = s.lastAttacker; b.hurtT = w.time; }
   }
   if (b.persona === 'dummy') {
     dummy(w, s, b);

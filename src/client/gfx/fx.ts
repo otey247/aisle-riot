@@ -133,7 +133,10 @@ export class FxGfx {
   private dust(x: number, y: number, z: number, n: number, spread: number, size = 0.5) {
     for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + Math.random(); this.puff(x, y, z, Math.cos(a) * spread, 0.3 + Math.random() * 0.5, Math.sin(a) * spread, size * (0.7 + Math.random() * 0.6), 0.45 + Math.random() * 0.3); }
   }
+  private camAt = new THREE.Vector3(1e9, 0, 0);
   private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1) {
+    // words are local colour: nothing pops for a scuffle three departments away
+    if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return;
     let best = this.words[0];
     for (const wd of this.words) if (wd.t > best.t) best = wd;
     const key = text + fill;
@@ -183,7 +186,7 @@ export class FxGfx {
         break;
       }
       case 'cartLand': { const c = rs.carts[ev.a!]; if (c) this.dust(c.x, 0.15, c.y, 6, 1.8, 0.5); const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(0.35); break; }
-      case 'buildDone': { this.dust(ev.x!, 0.3, ev.y!, 10, 2.4, 0.8); this.burst(ev.x!, 0.8, ev.y!, 8, 3, 0xc9a26f, 0.07); this.word('BUILT!', ev.x!, 2.2, ev.y!, '#ffffff', 1.0); break; }
+      case 'buildDone': { this.dust(ev.x!, 0.3, ev.y!, 10, 2.4, 0.8); this.burst(ev.x!, 0.8, ev.y!, 8, 3, 0xc9a26f, 0.07); if (mine(ev.a)) this.word('BUILT!', ev.x!, 2.2, ev.y!, '#ffffff', 1.0); break; }
       case 'pieceHit': { this.burst(ev.x!, 0.8, ev.y!, 5, 3, 0xc9a26f, 0.07); const pc = this.pieces.get(ev.b!); if (pc) pc.hitT = 0; break; }
       case 'pieceBreak': { this.burst(ev.x!, 0.8, ev.y!, 24, 5.5, 0xc9a26f, 0.12); this.dust(ev.x!, 0.4, ev.y!, 8, 2.6, 0.9); if (ev.s === 'break') this.word('SMASH!', ev.x!, 2.2, ev.y!, '#f5c400', 1.2); break; }
       case 'retagDone': {
@@ -285,6 +288,7 @@ export class FxGfx {
 
   // ---------- frame ----------
   update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number) {
+    this.camAt.copy(cam.position);
     this.me = me;
     const camQ = cam.quaternion;
     // chips

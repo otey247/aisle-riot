@@ -20,6 +20,7 @@ const BY = 0, LEAN = 1, ROLL = 2, TP = 3, TW = 4, HY = 5, HP = 6, ALS = 7, ALA =
 interface Shared {
   torso: THREE.BufferGeometry; hips: THREE.BufferGeometry; head: THREE.BufferGeometry; upper: THREE.BufferGeometry; fore: THREE.BufferGeometry;
   hand: THREE.BufferGeometry; thigh: THREE.BufferGeometry; shin: THREE.BufferGeometry; shoe: THREE.BufferGeometry; eye: THREE.BufferGeometry;
+  brow: THREE.BufferGeometry; smile: THREE.BufferGeometry; mouthO: THREE.BufferGeometry;
   tote: THREE.BufferGeometry; ring: THREE.BufferGeometry; plate: THREE.BufferGeometry;
   bat: THREE.BufferGeometry; blaster: THREE.BufferGeometry; ball: THREE.BufferGeometry;
   hair: THREE.BufferGeometry[];
@@ -68,7 +69,11 @@ function makeShared(): Shared {
     thigh: new THREE.CapsuleGeometry(0.09, 0.24, 4, 8).translate(0, -0.2, 0),
     shin: new THREE.CapsuleGeometry(0.075, 0.24, 4, 8).translate(0, -0.19, 0),
     shoe: new THREE.CapsuleGeometry(0.08, 0.14, 4, 8).rotateZ(Math.PI / 2).scale(1, 0.85, 1).translate(0.05, 0, 0),
-    eye: new THREE.SphereGeometry(0.03, 8, 6),
+    eye: new THREE.SphereGeometry(0.027, 10, 8).scale(0.6, 1.3, 1),
+    brow: new THREE.BoxGeometry(0.016, 0.013, 0.062),
+    // the grin is a half torus wrapped onto the face, facing +X
+    smile: new THREE.TorusGeometry(0.046, 0.0085, 5, 12, Math.PI).rotateZ(Math.PI).rotateY(Math.PI / 2).translate(0, 0.02, 0),
+    mouthO: new THREE.SphereGeometry(0.03, 10, 8).scale(0.5, 1.15, 0.9),
     tote: tb.geometry(), ring: new THREE.RingGeometry(0.4, 0.47, 32).rotateX(-Math.PI / 2), plate: new THREE.PlaneGeometry(0.3, 0.3),
     bat: bat.geometry(), blaster: bl.geometry(), ball: new THREE.SphereGeometry(0.15, 14, 10), hair,
     skin: SKIN.map(c => std(c, 0.62)), hairM: HAIR.map(c => std(c, 0.8)), ink: std(INK, 0.75), white: std(0xf4f2ec, 0.5),
@@ -88,6 +93,8 @@ class Rig {
   cur = new Float32Array(NJ); tgt = new Float32Array(NJ);
   phase = 0; anim = ''; animT = 9; recoil = 0; hurtT = 9; grabT = 9; grabArm = 0; landT = 9; cheer = 0;
   vis = 1; lastState = ''; blink = 0; idleSeed: number;
+  eyeL!: THREE.Mesh; eyeR!: THREE.Mesh; browL!: THREE.Mesh; browR!: THREE.Mesh; mouth!: THREE.Mesh; mouthO!: THREE.Mesh;
+  face = 0; // -1 dazed .. 0 neutral .. 1 effort
   mats: THREE.Material[] = [];
 
   constructor(id: number, sh: Shared, isMe: boolean) {
@@ -116,7 +123,13 @@ class Rig {
     add(sh.torso, jersey, this.torso);
     this.head.position.set(0.01, 0.74, 0); this.torso.add(this.head);
     add(sh.head, skin, this.head);
-    add(sh.eye, sh.ink, this.head, 0.178, 0.02, -0.075); add(sh.eye, sh.ink, this.head, 0.178, 0.02, 0.075);
+    this.eyeL = add(sh.eye, sh.ink, this.head, 0.18, -0.018, -0.076); this.eyeR = add(sh.eye, sh.ink, this.head, 0.18, -0.018, 0.076);
+    this.eyeL.castShadow = this.eyeR.castShadow = false;
+    // brows and mouth carry the expression: grin, gritted effort, shocked O
+    this.browL = add(sh.brow, sh.ink, this.head, 0.186, 0.034, -0.078); this.browR = add(sh.brow, sh.ink, this.head, 0.186, 0.034, 0.078);
+    this.mouth = add(sh.smile, sh.ink, this.head, 0.176, -0.098, 0); this.mouthO = add(sh.mouthO, sh.ink, this.head, 0.172, -0.1, 0);
+    for (const m of [this.browL, this.browR, this.mouth, this.mouthO]) m.castShadow = false;
+    this.mouthO.visible = false;
     const style = isMe ? 0 : (id * 3 + 1) % sh.hair.length;
     const hm = style === 0 ? jersey : sh.hairM[(id * 5 + 1) % sh.hairM.length];
     add(sh.hair[style], hm, this.head, 0, 0.012, 0);
@@ -464,6 +477,23 @@ export class ActorsGfx {
       r.root.scale.setScalar(scale);
       this.pose(s, r, w, time, dt);
       r.apply();
+      // face: blink, flinch, dazed, effort
+      {
+        const dazed = s.state === 'ko' || s.stun > 0, flinch = r.hurtT < 0.45;
+        const effort = !!s.act || s.speed > 6.2;
+        r.blink -= dt; if (r.blink < -0.11) r.blink = 1.6 + ((s.id * 37 + Math.floor(time * 3)) % 23) * 0.13;
+        const lid = dazed ? 0.16 : flinch ? 0.3 : r.blink < 0 ? 0.12 : 1;
+        r.eyeL.scale.set(1, lid, dazed || flinch ? 1.5 : 1); r.eyeR.scale.copy(r.eyeL.scale);
+        const shock = flinch || dazed;
+        r.mouthO.visible = shock; r.mouth.visible = !shock;
+        if (shock) r.mouthO.scale.setScalar(dazed ? 0.8 + 0.12 * Math.sin(time * 5 + s.id) : 1.15);
+        // brows: angry-determined when working or fighting, raised when hit
+        const tb = shock ? -0.5 : effort || s.gadget ? 0.42 : 0.08;
+        r.face += (tb - r.face) * Math.min(1, dt * 12);
+        r.browL.rotation.x = -r.face; r.browR.rotation.x = r.face;
+        r.browL.position.y = r.browR.position.y = 0.034 + (shock ? 0.014 : 0) - Math.max(0, r.face) * 0.008;
+        r.mouth.scale.set(1, effort ? 0.45 : 1, effort ? 0.8 : 1);
+      }
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
       r.body.visible = !prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3;
