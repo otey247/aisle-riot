@@ -110,6 +110,6 @@ export const MODE_INFO: Record<Mode, { name: string; tag: string; rules: string[
   },
   practice: {
     name: 'Practice Aisle', tag: 'Three minutes, one rival, every verb',
-    rules: ['Sweep a shelf.', 'Unfold a wall.', 'Take your cart back.', 'Read the receipt.'],
+    rules: ['Sweep a shelf.', 'Unfold a wall.', 'Take your cart back.', 'Jab, tackle and taunt.'],
   },
 };

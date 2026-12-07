@@ -480,6 +480,8 @@ function boot() {
 
   frameInfo.w = null as unknown as World;
   toTitle();
+  // an embedded frame can deny controllers outright: say so once, up front, instead of leaving a dead pad unexplained
+  if (input.padStatus() === 'blocked') padBlocked();
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
