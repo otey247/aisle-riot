@@ -116,7 +116,7 @@ export class View implements ViewApi {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.0;
+    r.toneMappingExposure = 0.9;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
@@ -125,9 +125,9 @@ export class View implements ViewApi {
     this.scene.background = new THREE.Color(HAZE);
     this.scene.fog = new THREE.FogExp2(HAZE, 0.0105);
 
-    this.hemi = new THREE.HemisphereLight(0xe6eeff, 0xa39a8c, 1.5);
+    this.hemi = new THREE.HemisphereLight(0xe6eeff, 0xa39a8c, 1.05);
     this.scene.add(this.hemi);
-    const key = this.key = new THREE.DirectionalLight(0xfff0d8, 2.5);
+    const key = this.key = new THREE.DirectionalLight(0xfff0d8, 2.1);
     key.castShadow = true;
     key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
     this.scene.add(key, key.target);

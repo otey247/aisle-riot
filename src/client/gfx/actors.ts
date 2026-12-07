@@ -76,6 +76,7 @@ class Rig {
   face = 0; // -1 dazed .. 0 neutral .. 1 effort
   tagY = 2.2; browY = K.browY;
   mats: { dispose(): void }[] = [];
+  casters: THREE.Mesh[] = []; shadowOn = true;
 
   constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
     this.idleSeed = id * 1.731;
@@ -83,7 +84,7 @@ class Rig {
     const g = buildKid(look, col);
     this.mats.push(g.pelvis, g.thigh, g.shin, g.torso, g.upper, g.fore, g.head);
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0, shadow = true) => {
-      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; parent.add(m); return m;
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; if (shadow) this.casters.push(m); parent.add(m); return m;
     };
     this.root.add(this.body);
     // hips and legs
@@ -493,7 +494,7 @@ export class ActorsGfx {
 
     if (s.dodgeT > 0) { t[LEAN] = 0.95; t[BY] = -0.22; t[LLS] = 1.1; t[LRS] = 0.9; t[KL] = t[KR] = 1.7; t[ALS] = t[ARS] = -0.9; t[SQ] = -0.12; rate = 55; }
     if (s.vaultT > 0) { t[LEAN] = 0.55; t[LLS] = 1.3; t[LRS] = 1.0; t[KL] = t[KR] = 1.7; t[ALS] = t[ARS] = 1.05; t[EL] = t[ER] = 0.3; rate = 34; }
-    else if (s.state === 'foot' && s.vz < -1.5) { t[ALS] = t[ARS] = 2.4; t[ALA] = t[ARA] = 0.95; t[KL] = t[KR] = 0.5; }
+    else if (s.state === 'foot' && s.vz < -1.5) { t[ALS] = t[ARS] = 2.4; t[ALA] = t[ARA] = -0.75; t[KL] = t[KR] = 0.5; }
     if (s.stun > 0 && s.state !== 'ko') {
       t[ROLL] += Math.sin(time * 11) * 0.16; t[TP] += 0.2; t[HP] = 0.35; t[HY] = Math.sin(time * 7) * 0.5;
       t[ALA] = t[ARA] = 0.5; t[ALS] = Math.sin(time * 9) * 0.3; t[ARS] = -Math.sin(time * 9) * 0.3;
@@ -545,6 +546,9 @@ export class ActorsGfx {
       r.body.visible = camD < 48 || s.id === watch;
       const faceOn = camD < 15;
       r.eyes.visible = r.browL.visible = r.browR.visible = faceOn; r.number.visible = camD < 34;
+      // far shoppers keep their blob but drop out of the shadow pass
+      const shadowOn = camD < 30 || s.id === watch;
+      if (shadowOn !== r.shadowOn) { r.shadowOn = shadowOn; for (const c of r.casters) c.castShadow = shadowOn; }
       r.root.position.set(p.x, p.z, p.y);
       r.root.rotation.y = -p.yaw;
       r.root.scale.setScalar(scale);
@@ -553,7 +557,7 @@ export class ActorsGfx {
       // face: blink, flinch, dazed, effort
       {
         if (!faceOn) { r.mouth.visible = r.mouthO.visible = false; }
-        const dazed = s.state === 'ko' || s.stun > 0, flinch = r.hurtT < 0.45;
+        const dazed = s.state === 'ko' || s.state === 'out' || s.stun > 0, flinch = r.hurtT < 0.45;
         const effort = !!s.act || s.speed > 6.2;
         r.blink -= dt; if (r.blink < -0.11) r.blink = 1.6 + ((s.id * 37 + Math.floor(time * 3)) % 23) * 0.13;
         const lid = dazed ? 0.16 : flinch ? 0.3 : r.blink < 0 ? 0.12 : 1;

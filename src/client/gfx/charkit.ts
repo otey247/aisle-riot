@@ -47,7 +47,7 @@ export const cap = (r: number, len: number, rs = 12) => new THREE.CapsuleGeometr
 export const cyl = (rt: number, rb: number, h: number, rs = 14, open = false) => new THREE.CylinderGeometry(rt, rb, h, rs, 1, open);
 export const cone = (r: number, h: number, rs = 12) => new THREE.ConeGeometry(r, h, rs);
 export const tor = (R: number, t: number, ts = 8, rs = 20, arc = Math.PI * 2) => new THREE.TorusGeometry(R, t, ts, rs, arc);
-export const rbox = (w: number, h: number, d: number, r = 0.02) => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
+export const rbox = (w: number, h: number, d: number, r = 0.02, seg = 2) => new RoundedBoxGeometry(w, h, d, seg, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
 export const lathe = (pts: [number, number][], seg = 20, phi0 = 0, phiLen = Math.PI * 2) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg, phi0, phiLen);
 export const shade = (c: Col, k: number) => new THREE.Color(c).multiplyScalar(k);
 export const mix = (a: Col, b: Col, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t);
@@ -145,10 +145,10 @@ export function buildKid(L: Look, colIn: THREE.Color): KidGeo {
     else m.add(tor(0.078, 0.024, 6, 14), shade(legCol, 0.82), X(0, -0.255, 0, Math.PI / 2, 0, 0));
     // chunky sneaker: upper, rubber toe cap, thick sole, strap
     const shoe = onesie ? col : L.shoe;
-    m.add(cap(0.074, 0.105, 12), shoe, X(0.04, -0.332, 0, 0, 0, Math.PI / 2, 1, 1, 1.08));
-    m.add(sph(0.076, 12, 10), onesie ? L.alt : WHITE, X(0.128, -0.347, 0, 0, 0, 0, 0.85, 0.78, 1.04));
+    m.add(cap(0.074, 0.105, 10), shoe, X(0.04, -0.332, 0, 0, 0, Math.PI / 2, 1, 1, 1.08));
+    m.add(sph(0.076, 10, 8), onesie ? L.alt : WHITE, X(0.128, -0.347, 0, 0, 0, 0, 0.85, 0.78, 1.04));
     m.add(rbox(0.29, 0.05, 0.168, 0.022), suit ? 0x70757d : WHITE, X(0.05, -0.385, 0));
-    m.add(rbox(0.07, 0.03, 0.158, 0.012), mix(shoe, INK, 0.4), X(0.03, -0.268, 0, 0, 0, -0.1));
+    m.add(rbox(0.07, 0.03, 0.158, 0.012, 1), mix(shoe, INK, 0.4), X(0.03, -0.268, 0, 0, 0, -0.1));
     out.shin = m.geometry();
   }
   // ----- upper arm -----
@@ -214,13 +214,13 @@ export function buildKid(L: Look, colIn: THREE.Color): KidGeo {
       m.add(tor(0.186, 0.026, 8, 24), 0x8d939c, X(0, -0.01, 0, Math.PI / 2, 0, 0, 0.9, 1.1, 1));
       m.add(tor(0.15, 0.05, 8, 22), WHITE, X(0, 0.46, 0, Math.PI / 2, 0, 0, 1, 1.12, 1));
       m.add(tor(0.15, 0.052, 6, 22), L.alt, X(0, 0.44, 0, Math.PI / 2, 0, 0, 1.02, 1.14, 0.3));
-      m.add(rbox(0.04, 0.085, 0.13, 0.012), 0x8d939c, X(0.185, 0.115, 0));
+      m.add(rbox(0.04, 0.085, 0.13, 0.012, 1), 0x8d939c, X(0.185, 0.115, 0));
       for (let i = 0; i < 3; i++) m.add(sph(0.014, 8, 6), [0xe0392b, 0x2f7de0, 0xffd23a][i], X(0.208, 0.125, (i - 1) * 0.038));
     }
     if (L.hat === 'bobble') {
       m.add(tor(0.14, 0.052, 8, 20), L.alt, X(0, 0.462, 0, Math.PI / 2, 0, 0, 1, 1.15, 1));
       m.add(rbox(0.04, 0.2, 0.09, 0.018), L.alt, X(0.15, 0.36, 0.085, 0, 0, 0.15));
-      for (const y of [0.3, 0.38]) m.add(rbox(0.044, 0.03, 0.094, 0.012), col, X(0.15 + (0.36 - y) * 0.15, y, 0.085, 0, 0, 0.15));
+      for (const y of [0.3, 0.38]) m.add(rbox(0.044, 0.03, 0.094, 0.012, 1), col, X(0.15 + (0.36 - y) * 0.15, y, 0.085, 0, 0, 0.15));
     }
     // backpack basket: open-topped so the haul shows; straps over both shoulders
     {

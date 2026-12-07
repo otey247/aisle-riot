@@ -12,7 +12,7 @@ const { chromium } = require('playwright');
   for (const s of JSON.parse(shotsJson)) {
     const t0 = Date.now();
     try { const r = await p.evaluate(s.js); if (r !== undefined) console.log(s.name, '→', JSON.stringify(r)); } catch (e) { console.log('ERR in', s.name, e.message); }
-    await p.screenshot({ path: `${prefix}-${s.name}.png` });
+    await p.screenshot({ path: `${prefix}-${s.name}.png`, timeout: 180000 });
     console.log(s.name, Date.now() - t0, 'ms');
   }
   if (errs.length) console.log([...new Set(errs)].slice(0, 12).join('\n'));

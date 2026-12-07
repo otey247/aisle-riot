@@ -17,7 +17,7 @@ const { chromium } = require('playwright');
       else if (s.up) await p.keyboard.up(s.up);
       else if (s.mouse) await p.mouse.move(640 + s.mouse[0], 360 + s.mouse[1]);
       else if (s.click) await p.mouse.click(s.click[0], s.click[1]);
-      else if (s.shot) await p.screenshot({ path: `${prefix}-${s.shot}.png` });
+      else if (s.shot) await p.screenshot({ path: `${prefix}-${s.shot}.png`, timeout: 180000 });
     } catch (e) { console.log('step failed', JSON.stringify(s), e.message.split('\n')[0]); }
   }
   if (errs.length) console.log('--- console ---\n' + [...new Set(errs)].slice(0, 15).join('\n'));
