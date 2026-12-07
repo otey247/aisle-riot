@@ -1,0 +1,377 @@
+// Renderer, lighting, post chain and the camera rig.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { World } from '../../sim/world';
+import type { SimEvent } from '../../sim/state';
+import { buildMap, StoreMap } from '../../sim/map';
+import { clamp, wrapAngle, segAabb } from '../../sim/util';
+import type { Settings, Profile } from '../settings';
+import type { ViewApi } from '../api';
+import { buildStore, StoreGfx, CEIL } from './store';
+import { cutUniforms } from './batch';
+import { Interp } from './interp';
+import { ItemsGfx } from './items';
+import { ActorsGfx } from './actors';
+import { FxGfx } from './fx';
+import { FloorMirror } from './mirror';
+
+export type Quality = 'low' | 'medium' | 'high';
+export type CamMode = 'chase' | 'orbit' | 'still';
+
+const FxShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 },
+    uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade;
+    varying vec2 vUv;
+    void main(){
+      vec2 c = vUv - 0.5; float r2 = dot(c, c);
+      vec3 col;
+      if (uBlur > 0.002) {
+        vec3 acc = vec3(0.0);
+        for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, vUv - c * uBlur * t * r2 * 3.2).rgb; }
+        col = acc / 8.0;
+      } else col = texture2D(tDiffuse, vUv).rgb;
+      float ca = uCA * r2;
+      col.r = mix(col.r, texture2D(tDiffuse, vUv + c * ca).r, 0.6);
+      col.b = mix(col.b, texture2D(tDiffuse, vUv - c * ca).b, 0.6);
+      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(l), col, uSat);
+      float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
+      col *= mix(1.0, vig, uVig);
+      col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
+      col += uFlash;
+      float n = fract(sin(dot(gl_FragCoord.xy + uTime * 61.0, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (n - 0.5) * 0.014;
+      col *= 1.0 - uFade;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+};
+
+const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
+
+export class View implements ViewApi {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(72, 1, 0.12, 260);
+  private composer: EffectComposer | null = null;
+  private bloom: UnrealBloomPass | null = null;
+  private fxPass: ShaderPass | null = null;
+  private key: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
+  map: StoreMap;
+  store: StoreGfx;
+  items: ItemsGfx | null = null;
+  actors: ActorsGfx | null = null;
+  fx: FxGfx | null = null;
+  interp = new Interp();
+  private mirror = new FloorMirror(4, 4);
+  quality: Quality = 'high';
+  width = 1; height = 1;
+  private dpr = 1;
+  private hard: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
+
+  // ----- camera state -----
+  mode: CamMode = 'orbit';
+  camYaw = 0; // sim yaw the camera looks along
+  camPitch = 0.3; // radians below the horizon
+  shoulder = 1;
+  private shoulderK = 1;
+  private dist = 4.4;
+  private tgt = new THREE.Vector3(42, 1.5, 42);
+  private fovK = 0;
+  private trauma = 0;
+  private flash = 0;
+  private danger = 0;
+  private sat = 1.08;
+  private fade = 0; fadeTarget = 0;
+  private blendT = 0; private blendDur = 0;
+  private fromPos = new THREE.Vector3(); private fromLook = new THREE.Vector3(); private fromFov = 72;
+  private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
+  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58 };
+  still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
+  idleLook = 0;
+  // aim solution for the local player (sim space)
+  aim = { yaw: 0, x: 0, y: 0, bx: 0, by: 0 };
+  settings: Settings;
+  time = 0;
+
+  constructor(private host: HTMLElement, settings: Settings) {
+    this.settings = settings;
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.NeutralToneMapping;
+    r.toneMappingExposure = 1.0;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFShadowMap;
+    r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    host.appendChild(r.domElement);
+    this.scene.background = new THREE.Color(0x0d0e11);
+
+    this.hemi = new THREE.HemisphereLight(0xfdfbf5, 0x8d877a, 1.55);
+    this.scene.add(this.hemi);
+    const key = this.key = new THREE.DirectionalLight(0xfff4e2, 2.3);
+    key.castShadow = true;
+    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035;
+    this.scene.add(key, key.target);
+
+    this.map = buildMap();
+    const aniso = r.capabilities.getMaxAnisotropy();
+    const maxTex = r.capabilities.maxTextureSize;
+    this.store = buildStore(this.map, aniso, maxTex >= 4096 ? 4096 : 2048, this.mirror);
+    this.scene.add(this.store.group);
+    for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
+
+    // image-based light from the store itself: the polished floor picks up the ceiling panels
+    try {
+      const pm = new THREE.PMREMGenerator(r);
+      const env = pm.fromScene(this.scene, 0.03, 0.3, 200, { position: new THREE.Vector3(42, 2.2, 20) } as any);
+      this.scene.environment = env.texture;
+      this.scene.environmentIntensity = 0.55;
+      pm.dispose();
+    } catch { /* direct light only */ }
+
+    this.setQuality(settings.quality === 'auto' ? 'high' : settings.quality);
+    this.resize();
+  }
+
+  setQuality(q: Quality) {
+    this.quality = q;
+    const r = this.renderer;
+    const shadows = q !== 'low';
+    r.shadowMap.enabled = shadows;
+    this.key.castShadow = shadows;
+    const sz = q === 'high' ? 2048 : 1024;
+    if (this.key.shadow.mapSize.x !== sz) { this.key.shadow.mapSize.set(sz, sz); this.key.shadow.map?.dispose(); (this.key.shadow as any).map = null; }
+    const range = q === 'high' ? 30 : 24;
+    const sc = this.key.shadow.camera; sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 60; sc.updateProjectionMatrix();
+    this.store.setShadows(shadows);
+    this.mirror.enabled = q === 'high';
+    this.composer?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null;
+    this.resize();
+  }
+
+  private buildComposer() {
+    const r = this.renderer;
+    const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.quality === 'high' ? 4 : 2 });
+    const c = this.composer = new EffectComposer(r, rt);
+    c.setPixelRatio(1); c.setSize(w, h);
+    c.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.26, 0.6, 1.05);
+    c.addPass(this.bloom);
+    this.fxPass = new ShaderPass(FxShader);
+    c.addPass(this.fxPass);
+    c.addPass(new OutputPass());
+  }
+
+  resize() {
+    const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
+    this.width = w; this.height = h;
+    const cap = this.quality === 'high' ? 2 : this.quality === 'medium' ? 1.25 : 1;
+    let dpr = Math.min(window.devicePixelRatio || 1, cap);
+    const maxPx = this.quality === 'high' ? 2560 * 1440 : 1920 * 1080;
+    if (w * h * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (w * h));
+    this.dpr = dpr;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    this.mirror.setSize(Math.round(w * dpr * 0.5), Math.round(h * dpr * 0.5));
+    if (this.quality !== 'low') {
+      if (!this.composer) this.buildComposer();
+      else this.composer.setSize(Math.round(w * dpr), Math.round(h * dpr));
+    }
+  }
+
+  // ---------- match lifecycle ----------
+  setWorld(w: World | null, me: number, profile: Profile) {
+    if (this.items) { this.scene.remove(this.items.group); this.items.dispose(); this.items = null; }
+    if (this.actors) { this.scene.remove(this.actors.group); this.actors.dispose(); this.actors = null; }
+    if (this.fx) { this.scene.remove(this.fx.group); this.fx.dispose(); this.fx = null; }
+    if (!w) return;
+    this.interp.reset(w);
+    this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
+    this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group);
+    this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
+    this.trauma = 0; this.flash = 0; this.danger = 0; this.sat = 1.08;
+  }
+
+  event(ev: SimEvent, w: World, me: number) {
+    this.actors?.event(ev, w, me);
+    this.fx?.event(ev, w, this.interp, me, this);
+  }
+
+  // ---------- camera control ----------
+  look(dx: number, dy: number) {
+    this.camYaw = wrapAngle(this.camYaw + dx);
+    this.camPitch = clamp(this.camPitch + dy, -0.42, 1.25);
+    if (dx || dy) this.idleLook = 0;
+  }
+  shake(amount: number) { this.trauma = Math.min(1, this.trauma + amount * this.settings.shake * (this.settings.reduceMotion ? 0 : 1)); }
+  hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
+  setMode(m: CamMode, blend = 0) {
+    if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
+    this.mode = m;
+  }
+  snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.3; }
+
+  private hardHit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+    let best = 1;
+    for (const s of this.hard) {
+      const t = segAabb(x0, y0, x1, y1, s.x0, s.y0, s.x1, s.y1);
+      if (t >= 0 && t < best && z0 + (z1 - z0) * t < s.top) best = t;
+    }
+    return best;
+  }
+
+  private chase(w: World, watch: number, dt: number, pos: THREE.Vector3, look: THREE.Vector3): number {
+    const s = w.shoppers[watch], p = this.interp.shoppers[watch];
+    const driving = s.state === 'cart', riding = s.state === 'ride';
+    const aiming = s.aiming || !!s.preview;
+    const speed = s.speed;
+    const sprintK = clamp((speed - 5.6) / 5, 0, 1);
+    this.fovK += (sprintK - this.fovK) * Math.min(1, dt * 4);
+    const head = riding ? 1.1 : 1.52;
+    // follow target: tight horizontally, softer vertically so vaults and stairs do not jolt
+    const k = 1 - Math.exp(-dt * 22), kz = 1 - Math.exp(-dt * 9);
+    if (Math.abs(this.tgt.x - p.x) + Math.abs(this.tgt.z - p.y) > 6) this.tgt.set(p.x, p.z + head, p.y);
+    this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
+    this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
+    const wantDist = (driving ? 4.3 : riding ? 4.8 : aiming ? 2.7 : 3.5) + sprintK * 0.7 + (s.state === 'ko' ? 1.2 : 0);
+    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    const fx = Math.cos(this.camYaw) * cp, fz = Math.sin(this.camYaw) * cp, fy = -sp;
+    const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
+    let so = (driving ? 0.42 : aiming ? 0.72 : 0.58) * this.shoulderK;
+    // keep the shoulder pivot out of walls
+    const ts = this.hardHit(this.tgt.x, this.tgt.z, this.tgt.y, this.tgt.x + rx * so * 1.6, this.tgt.z + rz * so * 1.6, this.tgt.y);
+    if (ts < 1) so *= Math.max(0, ts * 1.6 - 0.35);
+    const px = this.tgt.x + rx * so, pz = this.tgt.z + rz * so, py = this.tgt.y + 0.22;
+    let d = wantDist;
+    const t = this.hardHit(px, pz, py, px - fx * (d + 0.4), pz - fz * (d + 0.4), py - fy * (d + 0.4));
+    if (t < 1) d = Math.max(0.7, t * (d + 0.4) - 0.4);
+    // floor and ceiling
+    if (py - fy * d > CEIL - 1.6) d = Math.min(d, (CEIL - 1.6 - py) / Math.max(1e-3, -fy));
+    if (py - fy * d < 0.35) d = Math.min(d, (py - 0.35) / Math.max(1e-3, fy));
+    this.dist += (d - this.dist) * Math.min(1, dt * (d < this.dist ? 30 : 5));
+    pos.set(px - fx * this.dist, py - fy * this.dist, pz - fz * this.dist);
+    look.set(pos.x + fx * 10, pos.y + fy * 10, pos.z + fz * 10);
+
+    // --- aim solution ---
+    const a = this.aim;
+    const hAim = p.z + 1.0;
+    let ok = false;
+    if (fy < -0.02) {
+      const tt = (hAim - pos.y) / fy;
+      const ax = pos.x + fx * tt, ay = pos.z + fz * tt;
+      const dd = Math.hypot(ax - p.x, ay - p.y);
+      const fwd = (ax - p.x) * Math.cos(this.camYaw) + (ay - p.y) * Math.sin(this.camYaw);
+      if (dd < 7.5 && fwd > -0.6) { a.x = ax; a.y = ay; ok = true; }
+      else if (fwd > 0) { a.x = p.x + (ax - p.x) / dd * 7.5; a.y = p.y + (ay - p.y) / dd * 7.5; ok = true; }
+    }
+    if (!ok) { a.x = p.x + Math.cos(this.camYaw) * 3.2 + rx * so * 0.5; a.y = p.y + Math.sin(this.camYaw) * 3.2 + rz * so * 0.5; }
+    if (fy < -0.02) { const tt = (p.z + 0.02 - pos.y) / fy; a.bx = pos.x + fx * tt; a.by = pos.z + fz * tt; } else { a.bx = p.x + Math.cos(this.camYaw) * 4.5; a.by = p.y + Math.sin(this.camYaw) * 4.5; }
+    // shots converge on the reticle a dozen metres out
+    const far = this.dist + 13;
+    a.yaw = Math.atan2(pos.z + fz * far - p.y, pos.x + fx * far - p.x);
+    if (Math.hypot(a.x - p.x, a.y - p.y) < 0.5) a.yaw = this.camYaw;
+
+    cutUniforms.uCutR.value = driving ? 1.55 : 1.2;
+    return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0);
+  }
+
+  // ---------- frame ----------
+  render(w: World | null, watch: number, me: number, dt: number, paused: boolean) {
+    this.time += dt;
+    const time = this.time;
+    this.idleLook += dt;
+    const pos = _p, look = _q;
+    let fov = this.settings.fov;
+    let cut = 0;
+    if (this.mode === 'chase' && w && w.shoppers[watch]) { fov = this.chase(w, watch, dt, pos, look); cut = 1; }
+    else if (this.mode === 'orbit') {
+      const o = this.orbit; o.a += o.speed * dt;
+      pos.set(o.x + Math.cos(o.a) * o.r, o.h, o.y + Math.sin(o.a) * o.r); look.set(o.x, o.z, o.y); fov = o.fov;
+    } else { const s = this.still; pos.set(s.px, s.pz, s.py); look.set(s.lx, s.lz, s.ly); fov = s.fov; }
+    if (this.blendDur > 0) {
+      this.blendT += dt;
+      let k = clamp(this.blendT / this.blendDur, 0, 1);
+      k = k * k * k * (k * (k * 6 - 15) + 10);
+      pos.lerpVectors(this.fromPos, pos, k); look.lerpVectors(this.fromLook, look, k); fov = this.fromFov + (fov - this.fromFov) * k;
+      if (this.blendT >= this.blendDur) this.blendDur = 0; else cut = 0;
+    }
+    this.lastPos.copy(pos); this.lastLook.copy(look); this.lastFov = fov;
+    const cam = this.camera;
+    cam.position.copy(pos); cam.lookAt(look);
+    if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+    // shake
+    this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    if (this.trauma > 0.001) {
+      const tr = this.trauma * this.trauma;
+      cam.rotation.x += Math.sin(time * 71.3) * 0.018 * tr; cam.rotation.y += Math.sin(time * 59.1 + 2) * 0.018 * tr; cam.rotation.z += Math.sin(time * 83.7 + 4) * 0.03 * tr;
+      cam.position.y += Math.sin(time * 97) * 0.05 * tr;
+    }
+    cam.updateMatrixWorld();
+
+    // cut-out towards the watched shopper
+    const local = w ? w.shoppers[watch] : null;
+    if (cut && local) {
+      const p = this.interp.shoppers[watch];
+      _v.set(p.x, p.z + 0.95, p.y).applyMatrix4(cam.matrixWorldInverse);
+      cutUniforms.uCutView.value.copy(_v); cutUniforms.uCutOn.value = 1;
+    } else cutUniforms.uCutOn.value = 0;
+
+    // key light follows the action; snapped to shadow texels so edges do not crawl
+    const cx = cut ? this.tgt.x : look.x, cz = cut ? this.tgt.z : look.z;
+    const range = this.quality === 'high' ? 30 : 24, texel = (range * 2) / this.key.shadow.mapSize.x;
+    const sx = Math.round(cx / texel) * texel, sz = Math.round(cz / texel) * texel;
+    this.key.target.position.set(sx, 0, sz); this.key.position.set(sx - 9, 30, sz - 6.5);
+    this.key.target.updateMatrixWorld();
+
+    this.store.update(w, time, dt);
+    if (w) {
+      this.actors?.update(w, this.interp, time, paused ? 0 : dt, cam, me, watch);
+      this.items?.update(w, this.interp, this.actors!, time);
+      this.fx?.update(w, this.interp, time, paused ? 0 : dt, cam, me);
+    }
+
+    // screen feedback
+    const calm = this.settings.reduceMotion;
+    this.flash = Math.max(0, this.flash - dt * 2.4);
+    let danger = 0, sat = 1.08, blur = 0;
+    if (local && cut) {
+      if (local.state !== 'ko' && local.state !== 'out' && local.comp < 35) danger = (1 - local.comp / 35) * (0.5 + (calm ? 0 : 0.2 * Math.sin(time * 6)));
+      if (local.state === 'ko' || local.state === 'out') sat = 0.25;
+      if (!calm) blur = clamp((local.speed - 7.2) / 5.5, 0, 1) * 0.55 + (local.dodgeT > 0 ? 0.5 : 0);
+    }
+    this.danger += (danger - this.danger) * Math.min(1, dt * 5);
+    this.sat += (sat - this.sat) * Math.min(1, dt * 4);
+    this.fade += (this.fadeTarget - this.fade) * Math.min(1, dt * 5);
+    { const on = cutUniforms.uCutOn.value; cutUniforms.uCutOn.value = 0; this.mirror.render(this.renderer, this.scene, cam, this.store.mirrorHide); cutUniforms.uCutOn.value = on; }
+    if (this.composer && this.fxPass) {
+      const u = this.fxPass.uniforms;
+      u.uTime.value = time % 100; u.uBlur.value = blur; u.uDanger.value = this.danger; u.uFlash.value = this.flash * 0.35; u.uSat.value = this.sat; u.uFade.value = this.fade;
+      u.uCA.value = calm ? 0 : 0.012 + blur * 0.03;
+      this.composer.render(dt);
+    } else this.renderer.render(this.scene, cam);
+  }
+
+  // ---------- ViewApi ----------
+  project(x: number, y: number, z: number, out: { x: number; y: number }): boolean {
+    _f.set(x, z, y).applyMatrix4(this.camera.matrixWorldInverse);
+    const behind = _f.z > -0.05;
+    _f.applyMatrix4(this.camera.projectionMatrix);
+    out.x = (_f.x * 0.5 + 0.5) * this.width; out.y = (-_f.y * 0.5 + 0.5) * this.height;
+    if (behind) { out.x = this.width - out.x; out.y = this.height - out.y; }
+    return !behind;
+  }
+
+  info() { const i = this.renderer.info; return { calls: i.render.calls, tris: i.render.triangles }; }
+}

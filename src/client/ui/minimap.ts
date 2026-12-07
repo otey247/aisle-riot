@@ -1,0 +1,154 @@
+// Store schematic drawn on canvas: a compact corner map and the full-store overlay.
+// Only information the shopper legitimately has: own position, own cart, own bin, closures, restocks.
+import type { World } from '../../sim/world';
+import { DEPT_SHORT, DEPT_HUE, D, STORE } from '../../sim/defs';
+
+const ORG = -7.5, SPAN = 99; // world metres shown
+const MINI_NAME = ['GAMES', 'PLUSH', 'WHEELS', 'BUILD', '', 'SPORTS', 'DOLLS', 'TILLS', 'PARTY'];
+// labels are baked into a cached canvas, so rebake once the web fonts are really there
+let fontEpoch = 0;
+if (typeof document !== 'undefined' && document.fonts) {
+  void document.fonts.ready.then(() => { fontEpoch++; });
+  document.fonts.addEventListener?.('loadingdone', () => { fontEpoch++; });
+}
+const INK = '#0b0c0f', FLOOR = '#262a31', COURT = '#343943', WALL = '#7b828f', FIX = '#434954', TEXT = '#c9cdd6', YEL = '#f5c400', RED = '#d5202c';
+
+export class StoreMapView {
+  canvas: HTMLCanvasElement;
+  private g: CanvasRenderingContext2D;
+  private base: HTMLCanvasElement | null = null; private fontEpoch = -1;
+  private px = 0;
+  private builtFor: World | null = null;
+  constructor(parent: HTMLElement, private big: boolean) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = big ? 'map-canvas' : 'mini-canvas';
+    parent.appendChild(this.canvas);
+    this.g = this.canvas.getContext('2d')!;
+  }
+  private fit(): boolean {
+    const r = this.canvas.clientWidth;
+    if (r < 8) return false;
+    const px = Math.round(r * Math.min(2, window.devicePixelRatio || 1));
+    if (px !== this.px) { this.px = px; this.canvas.width = this.canvas.height = px; this.base = null; }
+    return true;
+  }
+  private buildBase(w: World) {
+    const c = document.createElement('canvas');
+    c.width = c.height = this.px;
+    const g = c.getContext('2d')!;
+    const k = this.px / SPAN;
+    g.fillStyle = INK; g.fillRect(0, 0, this.px, this.px);
+    g.save(); g.scale(k, k); g.translate(-ORG, -ORG);
+    g.fillStyle = FLOOR;
+    for (const p of w.map.pads) g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
+    g.fillRect(0, 0, STORE, STORE);
+    g.fillStyle = COURT; g.fillRect(D, D, D, D);
+    if (this.big) {
+      // marked aisles
+      g.fillStyle = '#2f343d';
+      for (const l of w.map.lanes) g.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
+      g.fillStyle = '#5c1620'; g.beginPath(); g.arc(42, 42, 10, 0, 7); g.fill();
+    } else { g.fillStyle = '#4a1a22'; g.beginPath(); g.arc(42, 42, 10, 0, 7); g.fill(); }
+    for (const s of w.map.solids) {
+      if (s.kind === 'outer' || s.kind === 'partition') continue;
+      if (!this.big && (s.x1 - s.x0) * (s.y1 - s.y0) < 5) continue;
+      g.fillStyle = this.big ? FIX : '#30353e'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
+    }
+    g.fillStyle = WALL;
+    for (const s of w.map.solids) if (s.kind === 'outer' || s.kind === 'partition') {
+      const pad = this.big ? 0 : 0.25; // keep walls visible at corner-map scale
+      g.fillRect(s.x0 - pad, s.y0 - pad, s.x1 - s.x0 + pad * 2, s.y1 - s.y0 + pad * 2);
+    }
+    // department names
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let d = 0; d < 9; d++) {
+      const cx = (d % 3) * D + D / 2, cy = Math.floor(d / 3) * D + (this.big ? 3.4 : D / 2);
+      if (this.big) {
+        g.font = `600 2.5px "Barlow Condensed", sans-serif`;
+        const name = DEPT_SHORT[d].toUpperCase();
+        const tw = g.measureText(name).width;
+        g.fillStyle = INK; g.fillRect(cx - tw / 2 - 2.6, cy - 1.7, tw + 4.2, 3.4);
+        g.fillStyle = d === 4 ? RED : `hsl(${DEPT_HUE[d]} 80% 55%)`; g.fillRect(cx - tw / 2 - 1.8, cy - 0.7, 1.4, 1.4);
+        g.fillStyle = '#fff'; g.fillText(name, cx + 0.8, cy + 0.15);
+      } else if (d !== 4) {
+        const nm = MINI_NAME[d];
+        g.font = `700 6.4px "Barlow Condensed", sans-serif`;
+        const tw = g.measureText(nm).width, fit = D - 5;
+        if (tw > fit) g.font = `700 ${(6.4 * fit / tw).toFixed(2)}px "Barlow Condensed", sans-serif`;
+        g.lineWidth = 2.2; g.strokeStyle = FLOOR; g.lineJoin = 'round';
+        g.strokeText(nm, cx, cy + 0.4);
+        g.fillStyle = TEXT;
+        g.fillText(nm, cx, cy + 0.4);
+      }
+    }
+    g.restore();
+    this.base = c; this.builtFor = w; this.fontEpoch = fontEpoch;
+  }
+
+  draw(w: World, me: number, watch: number, camYaw: number, now: number) {
+    if (!this.fit()) return;
+    if (!this.base || this.builtFor !== w || this.fontEpoch !== fontEpoch) this.buildBase(w);
+    const g = this.g, k = this.px / SPAN;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(this.base!, 0, 0);
+    g.setTransform(k, 0, 0, k, -ORG * k, -ORG * k);
+    const big = this.big;
+    const lw = big ? 0.28 : 0.7;
+    // closures
+    for (let d = 0; d < 9; d++) {
+      const x0 = (d % 3) * D, y0 = Math.floor(d / 3) * D;
+      if (w.closed[d]) {
+        g.fillStyle = INK; g.fillRect(x0 + 0.5, y0 + 0.5, D - 1, D - 1);
+        g.save(); g.beginPath(); g.rect(x0 + 0.5, y0 + 0.5, D - 1, D - 1); g.clip();
+        g.strokeStyle = '#3a3f49'; g.lineWidth = big ? 0.5 : 1;
+        g.beginPath(); for (let t = -D; t < D; t += big ? 2.4 : 4) { g.moveTo(x0 + t, y0 + D); g.lineTo(x0 + t + D, y0); } g.stroke();
+        g.restore();
+        lock(g, x0 + D / 2, y0 + D / 2, big ? 5 : 9, '#fff');
+      } else if (w.warn[d] > 0) {
+        const pulse = 0.5 + 0.5 * Math.sin(now * 6);
+        g.strokeStyle = RED; g.lineWidth = lw * (1.6 + pulse * 1.6);
+        g.strokeRect(x0 + 1, y0 + 1, D - 2, D - 2);
+        g.fillStyle = RED; g.font = `${big ? 5 : 10}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(Math.ceil(w.warn[d])), x0 + D / 2, y0 + D / 2 + 0.6);
+      }
+    }
+    // final carpet
+    if (w.carpetR !== Infinity && w.carpetR > 0) { g.strokeStyle = '#fff'; g.lineWidth = lw * 1.4; g.beginPath(); g.arc(42, 42, w.carpetR, 0, 7); g.stroke(); }
+    // restock marker
+    if (w.ms.restockIn >= 0) {
+      const r = (big ? 3 : 5) + Math.sin(now * 5) * 0.6;
+      g.fillStyle = YEL; g.beginPath(); g.arc(42, 42, r, 0, 7); g.fill();
+      g.fillStyle = '#000'; g.font = `${big ? 3.4 : 6.5}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('R', 42, 42.3);
+    }
+    const s = w.shoppers[me];
+    // own bin
+    const bin = w.binOf(me);
+    if (bin) { const r = big ? 1.3 : 2.4; g.fillStyle = '#fff'; g.fillRect(bin.x - r, bin.y - r, r * 2, r * 2); g.fillStyle = INK; g.fillRect(bin.x - r * 0.5, bin.y - r * 0.5, r, r); }
+    // own cart when it is not in hand
+    if (s.cartId >= 0 && s.state !== 'cart') {
+      const c = w.carts[s.cartId], r = big ? 1.2 : 2.3;
+      g.strokeStyle = INK; g.lineWidth = lw * 3; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
+      g.strokeStyle = '#fff'; g.lineWidth = lw * 1.6; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
+    }
+    // camera wedge + self
+    const sub = w.shoppers[watch] ?? s;
+    if (sub.state !== 'out') {
+      const L = big ? 7 : 12;
+      g.fillStyle = 'rgba(255,255,255,0.16)';
+      g.beginPath(); g.moveTo(sub.x, sub.y); g.arc(sub.x, sub.y, L, camYaw - 0.55, camYaw + 0.55); g.closePath(); g.fill();
+      const r = big ? 1.9 : 3.6, a = sub.state === 'cart' || sub.state === 'ride' ? sub.yaw : camYaw;
+      g.save(); g.translate(sub.x, sub.y); g.rotate(a);
+      g.fillStyle = INK; g.beginPath(); g.moveTo(r * 1.35, 0); g.lineTo(-r * 1.05, r * 1.05); g.lineTo(-r * 0.45, 0); g.lineTo(-r * 1.05, -r * 1.05); g.closePath(); g.fill();
+      g.fillStyle = watch === me ? YEL : '#fff'; g.beginPath(); g.moveTo(r, 0); g.lineTo(-r * 0.75, r * 0.72); g.lineTo(-r * 0.3, 0); g.lineTo(-r * 0.75, -r * 0.72); g.closePath(); g.fill();
+      g.restore();
+    }
+  }
+}
+
+function lock(g: CanvasRenderingContext2D, x: number, y: number, s: number, col: string) {
+  g.save(); g.translate(x - s / 2, y - s / 2); g.scale(s, s);
+  g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 0.1; g.lineCap = 'round';
+  g.beginPath(); g.arc(0.5, 0.4, 0.19, Math.PI, 0); g.lineTo(0.69, 0.5); g.moveTo(0.31, 0.4); g.lineTo(0.31, 0.5); g.stroke();
+  g.beginPath(); g.roundRect(0.2, 0.46, 0.6, 0.42, 0.05); g.fill();
+  g.restore();
+}

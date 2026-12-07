@@ -243,6 +243,15 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.lineWidth = 0.08; g.beginPath(); g.arc(42, 42, 9.2, 0, 7); g.stroke();
   icon(g, 'star', 42, 42, 5.2, 'rgba(245,196,0,0.9)', '#000');
   icon(g, 'rocket', 42, 42, 2.6, '#8f1220', '#f5c400');
+  // contact shadows: fixtures and walls ground themselves on the floor
+  g.save();
+  g.shadowColor = 'rgba(20,14,6,0.55)'; g.shadowBlur = 0.55 * k; g.fillStyle = 'rgba(30,24,16,0.22)';
+  for (const s of map.solids) {
+    if (s.base > 0.01) continue;
+    if (s.kind === 'outer') { g.fillRect(s.x0 - 0.05, s.y0 - 0.05, s.x1 - s.x0 + 0.1, s.y1 - s.y0 + 0.1); continue; }
+    g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
+  }
+  g.restore();
   // door thresholds + names
   for (const d of map.doors) {
     g.fillStyle = '#16181c'; g.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
@@ -255,7 +264,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
       const off = side ? -1 : 1;
       g.save();
       g.translate(d.cx + (d.axis === 0 ? off * 2.6 : 0), d.cy + (d.axis === 1 ? off * 2.6 : 0));
-      g.rotate(d.axis === 0 ? (side ? -Math.PI / 2 : Math.PI / 2) : (side ? 0 : Math.PI));
+      g.rotate(d.axis === 0 ? (side ? Math.PI / 2 : -Math.PI / 2) : (side ? Math.PI : 0));
       g.fillStyle = hsl(DEPT_HUE[dept], dept === 4 ? 0 : 80, dept === 4 ? 95 : 36, 0.85);
       g.font = `1.5px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(DEPT_SHORT[dept].toUpperCase(), 0, 0);
@@ -286,8 +295,8 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   const rk = rs / WORLD;
   rg.fillStyle = '#b0b0b0'; rg.fillRect(0, 0, rs, rs);
   rg.save(); rg.scale(rk, rk); rg.translate(-ORG, -ORG);
-  rg.fillStyle = '#4e4e4e'; rg.fillRect(0, 0, STORE, STORE);
-  rg.fillStyle = '#383838'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
+  rg.fillStyle = '#3c3c3c'; rg.fillRect(0, 0, STORE, STORE);
+  rg.fillStyle = '#262626'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
   rg.fillStyle = '#c8c8c8'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
   rg.fillStyle = '#8a8a8a'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
   rg.strokeStyle = '#8a8a8a'; rg.lineWidth = 0.06; rg.beginPath(); for (let v = 0; v <= STORE; v += 2) { rg.moveTo(v, 0); rg.lineTo(v, STORE); rg.moveTo(0, v); rg.lineTo(STORE, v); } rg.stroke();

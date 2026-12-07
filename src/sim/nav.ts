@@ -2,7 +2,7 @@
 import { StoreMap, deptAt } from './map';
 import type { Piece } from './state';
 
-const CELL = 0.5, ORG = -8, N = 200;
+const CELL = 0.5, ORG = -8, N = 200, HEAP = 1 << 17;
 const idx = (c: number, r: number) => r * N + c;
 
 export class Nav {
@@ -17,8 +17,13 @@ export class Nav {
   private stamp = new Uint32Array(N * N);
   private state = new Uint8Array(N * N);
   private gen = 0;
-  private heap: number[] = [];
-  private heapF: number[] = [];
+  private heap = new Int32Array(HEAP);
+  private heapF = new Float32Array(HEAP);
+  private hn = 0;
+  private compPed = new Int32Array(N * N); // static connected regions, for instant "no route" answers
+  private compCart = new Int32Array(N * N);
+  version = 0; // bumps whenever a build piece changes the grid
+  searches = 0; expanded = 0; // profiling counters
 
   constructor(map: StoreMap) {
     for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
@@ -44,6 +49,26 @@ export class Nav {
     // pedestals standing on platforms still block
     for (const s of map.solids) if (s.base > 0) mark(this.ped, s.x0, s.y0, s.x1, s.y1, 0.36);
     for (const s of map.slopes) mark(this.cart, s.x0, s.y0, s.x1, s.y1, 0.8);
+    this.label(this.ped, this.compPed);
+    this.label(this.cart, this.compCart);
+  }
+
+  private label(layer: Uint8Array, comp: Int32Array) {
+    comp.fill(0);
+    let next = 0;
+    const q = new Int32Array(N * N);
+    for (let i = 0; i < N * N; i++) {
+      if (layer[i] || comp[i]) continue;
+      comp[i] = ++next;
+      let h = 0, t = 0; q[t++] = i;
+      while (h < t) {
+        const cur = q[h++], c = cur % N, r = (cur / N) | 0;
+        if (c > 0 && !layer[cur - 1] && !comp[cur - 1]) { comp[cur - 1] = next; q[t++] = cur - 1; }
+        if (c < N - 1 && !layer[cur + 1] && !comp[cur + 1]) { comp[cur + 1] = next; q[t++] = cur + 1; }
+        if (r > 0 && !layer[cur - N] && !comp[cur - N]) { comp[cur - N] = next; q[t++] = cur - N; }
+        if (r < N - 1 && !layer[cur + N] && !comp[cur + N]) { comp[cur + N] = next; q[t++] = cur + N; }
+      }
+    }
   }
 
   setPiece(p: Piece, add: boolean) {
@@ -56,6 +81,7 @@ export class Nav {
       }
     };
     upd(this.dynPed, 0.3); upd(this.dynCart, 0.75);
+    this.version++;
   }
 
   blocked(x: number, y: number, cart: boolean): boolean {
@@ -104,16 +130,17 @@ export class Nav {
 
   private push(i: number, f: number) {
     const h = this.heap, hf = this.heapF;
-    let k = h.length; h.push(i); hf.push(f);
+    if (this.hn >= HEAP) return;
+    let k = this.hn++;
     while (k > 0) { const p = (k - 1) >> 1; if (hf[p] <= f) break; h[k] = h[p]; hf[k] = hf[p]; k = p; }
     h[k] = i; hf[k] = f;
   }
   private pop(): number {
     const h = this.heap, hf = this.heapF;
     const top = h[0];
-    const li = h.pop()!, lf = hf.pop()!;
-    const n = h.length;
+    const n = --this.hn;
     if (n > 0) {
+      const li = h[n], lf = hf[n];
       let k = 0;
       for (;;) {
         let c = 2 * k + 1; if (c >= n) break;
@@ -137,12 +164,12 @@ export class Nav {
       const cur = q[h], c = cur % N, r = (cur / N) | 0;
       const px = ORG + (c + 0.5) * CELL, py = ORG + (r + 0.5) * CELL;
       if (Math.hypot(px - x, py - y) > maxDist) continue;
-      if (this.cart[cur] === 0) { out.x = px; out.y = py; return true; }
+      if (this.free(cur, true)) { out.x = px; out.y = py; return true; }
       for (let k = 0; k < 4; k++) {
         const nc = c + (k === 0 ? 1 : k === 1 ? -1 : 0), nr = r + (k === 2 ? 1 : k === 3 ? -1 : 0);
         if (nc < 0 || nr < 0 || nc >= N || nr >= N) continue;
         const ni = idx(nc, nr);
-        if (this.stamp[ni] === gen || this.ped[ni] !== 0 || this.cost[ni] !== 0) continue;
+        if (this.stamp[ni] === gen || !this.free(ni, false) || this.cost[ni] !== 0) continue;
         this.stamp[ni] = gen; q.push(ni);
       }
     }
@@ -158,12 +185,17 @@ export class Nav {
     const sc = Math.floor((sx - ORG) / CELL), sr = Math.floor((sy - ORG) / CELL);
     const tc = Math.floor((tx - ORG) / CELL), tr = Math.floor((ty - ORG) / CELL);
     const start = idx(sc, sr), goal = idx(tc, tr);
+    // instant rejections: different static regions, or a closed department that can only be left, never entered
+    const comp = cart ? this.compCart : this.compPed;
+    if (comp[start] !== comp[goal]) return false;
+    if (closed[this.dept[goal]] && !closed[this.dept[start]]) return false;
+    this.searches++;
     const gen = ++this.gen;
-    this.heap.length = 0; this.heapF.length = 0;
+    this.hn = 0;
     this.g[start] = 0; this.from[start] = -1; this.stamp[start] = gen; this.state[start] = 1;
     this.push(start, 0);
     let found = false, iter = 0;
-    while (this.heap.length && iter++ < 30000) {
+    while (this.hn > 0 && iter++ < 24000) {
       const cur = this.pop();
       if (this.state[cur] === 2) continue;
       this.state[cur] = 2;
@@ -186,9 +218,10 @@ export class Nav {
         if (this.stamp[ni] === gen) { if (this.state[ni] === 2 || ng >= this.g[ni]) continue; }
         this.stamp[ni] = gen; this.state[ni] = 1; this.g[ni] = ng; this.from[ni] = cur;
         const hx = Math.abs(nc - tc), hy = Math.abs(nr - tr);
-        this.push(ni, ng + (hx + hy) + (1.4142 - 2) * Math.min(hx, hy));
+        this.push(ni, ng + ((hx + hy) + (1.4142 - 2) * Math.min(hx, hy)) * 1.3);
       }
     }
+    this.expanded += iter;
     if (!found) return false;
     // reconstruct
     const cells: number[] = [];
