@@ -168,7 +168,7 @@ export class FxGfx {
         break;
       }
       case 'spill': { const c = rs.carts[ev.a!]; if (c) { this.burst(c.x, c.z + 0.9, c.y, 16, 4.5, 0xc9a26f); this.dust(c.x, c.z + 0.2, c.y, 6, 1.6); this.word('SPILL!', c.x, c.z + 1.9, c.y, '#ffffff', 1.1); } break; }
-      case 'shoveHit': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 1.1, v.y, 4, 1.2, 0.35); if (ev.n === 2 || mine(ev.b) || mine(ev.a)) this.word('OOF!', v.x, v.z + 2.0, v.y, '#ffffff', 0.8); } if (mine(ev.a)) fb.shake(0.16); break; }
+      case 'shoveHit': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 1.1, v.y, 4, 1.2, 0.35); if (ev.n === 2 || mine(ev.b) || mine(ev.a)) this.word('OOF!', v.x, v.z + 2.4, v.y, '#ffffff', 0.8); } if (mine(ev.a)) fb.shake(0.16); break; }
       case 'batHit': { this.burst(ev.x!, 1.3, ev.y!, 8, 3.2, 0xf5c400, 0.07); this.word('BONK!', ev.x!, 2.1, ev.y!); if (mine(ev.a)) fb.shake(0.3); break; }
       case 'dartHit': if (ev.b !== undefined && ev.b >= 0) { this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 4, 2, 0xff7a1a, 0.05); if (mine(ev.b) || mine(ev.a)) this.word('THWIP!', ev.x!, 2.0, ev.y!, '#ffffff', 0.7); } else this.puff(ev.x!, ev.z ?? 1.2, ev.y!, 0, 0.3, 0, 0.3, 0.3); break;
       case 'ballHit': this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 6, 3, 0xd5202c, 0.07); this.word('BOING!', ev.x!, 2.1, ev.y!, '#ffffff', 0.9); if (mine(ev.a)) fb.shake(0.2); break;
@@ -203,8 +203,8 @@ export class FxGfx {
         if (ev.k === String(me) && ev.a !== me) { fb.shake(0.4); fb.hitFlash(0.4); }
         break;
       }
-      case 'snatch': case 'binTake': { const v = S(ev.a); if (v && (ev.k === String(me) || mine(ev.a))) this.word('SNATCH!', v.x, v.z + 2.2, v.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 0.9); break; }
-      case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.1, v.y, '#ffffff', 0.9); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
+      case 'snatch': case 'binTake': { const v = S(ev.a); if (v && (ev.k === String(me) || mine(ev.a))) this.word('SNATCH!', v.x, v.z + 2.5, v.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 0.9); break; }
+      case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.4, v.y, '#ffffff', 0.9); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
       case 'respawn': this.dust(ev.x!, 0.4, ev.y!, 10, 2.2, 0.7); this.burst(ev.x!, 1, ev.y!, 10, 3, null, 0.06); break;
       case 'eliminated': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 0.5, v.y, 12, 2.6, 1.0); } break; }
       case 'land': { const v = S(ev.a); if (v && (ev.n ?? 0) > 6) { this.dust(v.x, v.z + 0.1, v.y, 5, 1.6, 0.45); if (mine(ev.a)) fb.shake(0.18); } break; }

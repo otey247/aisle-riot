@@ -38,7 +38,7 @@ export class FloorMirror {
             refl += texture2D(tMirror, muv + vec2(-sp * 0.6, -sp * 1.9)).rgb * 0.16;
             float ndv = saturate(dot(normalize(vViewPosition), normal));
             float fres = 0.05 + 0.62 * pow(1.0 - ndv, 3.0);
-            outgoingLight += refl * fres * gloss * gloss * uMirrorK;
+            outgoingLight += min(refl, vec3(0.85)) * fres * gloss * gloss * uMirrorK;
           }
           #include <opaque_fragment>`);
     };

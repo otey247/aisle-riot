@@ -8,6 +8,8 @@ A third-person action game set in a televised shopping spree in one oversized to
 
 This build is offline: one player and fifteen bots. Keyboard and mouse, controller, or touch.
 
+The camera sits over the shoulder. Number keys 1–5 pick hotbar slots (hands, the gadget in hand, kits within reach); the gear wheel still works. The compass at the top carries markers for your cart and bin.
+
 ## Build
 
 ```bash
@@ -27,7 +29,7 @@ The output is a single self-contained file, `dist/index.html` (scripts, styles a
 | Path | Contents |
 | --- | --- |
 | `src/sim` | Deterministic 60 Hz simulation: world, shoppers, carts, interactions, bots, navigation, map |
-| `src/client/gfx` | Three.js rendering: store, actors, items, effects, camera, post-processing |
+| `src/client/gfx` | Three.js rendering: store, characters (`charkit.ts`), carts, items, effects, camera, ambient occlusion and post-processing |
 | `src/client/ui` | HUD, menus, gear wheel, minimap, results |
 | `src/client/audio.ts` | Synthesized sound and music |
 | `src/client/input.ts` | Keyboard, mouse, gamepad and touch |

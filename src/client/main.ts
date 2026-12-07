@@ -1,6 +1,7 @@
 // Aisle Riot — match shell. Owns the World, the fixed-tick loop, the camera direction and every hand-off
 // between simulation, renderer, interface and audio.
 import { World } from '../sim/world';
+import { initBot } from '../sim/bots';
 import { TICK, CONTESTANTS, Mode } from '../sim/defs';
 import { emptyCmd, WheelAction } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
@@ -373,7 +374,9 @@ function boot() {
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, view, input, ui, audio, host, startMatch, pause, resume, finish, toTitle, get state() { return state; }, emptyCmd },
+    __game: { get w() { return w; }, view, input, ui, audio, host, startMatch, pause, resume, finish, toTitle, get state() { return state; }, emptyCmd,
+      // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
+      autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
 }
 

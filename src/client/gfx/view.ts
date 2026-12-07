@@ -115,6 +115,7 @@ export class View implements ViewApi {
     this.settings = settings;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace;
+    r.info.autoReset = false; // counted per frame across every pass, see render()
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 0.9;
     r.shadowMap.enabled = true;
@@ -322,6 +323,7 @@ export class View implements ViewApi {
 
   // ---------- frame ----------
   render(w: World | null, watch: number, me: number, dt: number, paused: boolean) {
+    this.renderer.info.reset();
     this.time += dt;
     const time = this.time;
     this.idleLook += dt;

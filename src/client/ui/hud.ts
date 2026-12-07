@@ -890,6 +890,13 @@ export class Hud {
       // stay clear of the reticle itself
       if (Math.abs(tx) < em * 2.2 && Math.abs(ty + em * 0.9) < em * 1.6) tx = em * 2.2;
     }
+    // ...and of the player's own shopper, who stands just off-centre in the over-the-shoulder view
+    if (s.state !== 'ko' && f.view.project(s.x, s.y, s.z + 1.15, this.prj)) {
+      const px = this.prj.x - W / 2, py = this.prj.y - H / 2;
+      const halfW = em * 3.4, top = py - em * 6.5;
+      if (ty > top - em * 2.5 && tx > px - halfW - em * 9 && tx < px + halfW) tx = tx + em * 4.5 >= px ? px + halfW : px - halfW - em * 9;
+      tx = clamp(tx, -W * 0.3, W * 0.3);
+    }
     if (!this.anchored || this.host.settings.reduceMotion) { this.ax = tx; this.ay = ty; this.anchored = true; }
     else { const k = 1 - Math.exp(-f.dt * 14); this.ax += (tx - this.ax) * k; this.ay += (ty - this.ay) * k; }
     this.promptPos.set(`translate(${this.ax.toFixed(0)}px,${this.ay.toFixed(0)}px)`);

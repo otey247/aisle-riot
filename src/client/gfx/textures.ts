@@ -625,14 +625,15 @@ export function fasciaTex(dept: number): THREE.Texture {
 
 export function standeeTex(i: number): THREE.Texture {
   const [c, g] = canvas(256, 512);
-  const hue = [48, 208, 322, 142][i % 4];
+  // store palette only: brand yellow, royal blue, signal red, orange
+  const hue = [48, 222, 356, 26][i % 4];
   g.clearRect(0, 0, 256, 512);
   // cut-out mascot silhouette on a starburst
   g.fillStyle = hsl(hue, 90, 52); g.beginPath();
   for (let k = 0; k < 28; k++) { const a = k * Math.PI / 14, r = k % 2 ? 118 : 92; g.lineTo(128 + Math.cos(a) * r, 150 + Math.sin(a) * r * 1.15); }
   g.closePath(); g.fill();
-  g.fillStyle = '#111'; rr(g, 34, 250, 188, 250, 16); g.fill();
-  icon(g, ['star', 'rocket', 'plush', 'cart'][i % 4], 128, 150, 150, '#111', hsl(hue, 90, 52));
+  g.fillStyle = '#131c3d'; rr(g, 34, 250, 188, 250, 16); g.fill();
+  icon(g, ['star', 'rocket', 'plush', 'cart'][i % 4], 128, 150, 150, '#131c3d', hsl(hue, 90, 52));
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = `60px ${DISPLAY_FONT}`;
   const lines = [['AISLE', 'RIOT', 'LIVE'], ['GRAB', 'IT', 'ALL'], ['TAG', 'YOUR', 'CART'], ['BUILD', 'RAID', 'WIN']][i % 4];
   lines.forEach((l, k) => { g.fillStyle = k === 1 ? hsl(hue, 90, 56) : '#fff'; g.fillText(l, 128, 330 + k * 66); });
