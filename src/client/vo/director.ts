@@ -46,6 +46,7 @@ const INDEX = VOICE_PATH + 'vo-index.json';
 const STALE = { pbp: 1.5, set: 5, pa: 8 };
 const DECODE_WAIT = { pbp: 0.35, set: 0.9, pa: 1.2 };
 const LEAD = 0.06; // scheduling lead on the audio clock
+const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
 const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
 const readTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055));
 
@@ -224,9 +225,14 @@ class Director {
     if (hi >= 0) this.queue.splice(hi, 0, job); else this.queue.push(job);
     this.warm(job);
     this.note('offered', plan.line, plan.caption, job);
-    // the host gives way: a host line still talking when the chime ends is faded out under it
+    // the host gives way: a host line that would still be talking when the chime ends stops at the end of the word it
+    // is on (by the chime's end at the latest)
     const c = this.cur, now = this.eng.out.ctx.currentTime;
-    if (c && c.src === 'host' && c.end > at + 0.4) this.cut(Math.max(now, at - 0.2), 0.18, 'cut-by-pa');
+    if (c && c.src === 'host' && c.end > at + 0.4) {
+      const tc = Math.min(Math.max(now, at - 0.2), wordEnd(c, now + 0.12));
+      this.cut(tc, 0.1, 'cut-by-pa');
+      this.eng.out.duck('pa', tc, at); // the music stays down through the rest of the chime
+    }
     else if (c && c.src === 'host' && c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId, Math.max(now, at)); c.end = Math.min(c.end, Math.max(now, at)); }
     this.pump();
     return true;
@@ -281,7 +287,7 @@ class Director {
     if (h.length < j.plan.parts.length - p0) { for (const x of h) x.stop(0.03); this.captionOnly(j, e.out.ctx.currentTime); return; }
     j.h = h;
     j.start = t0; j.end = base + j.plan.dur; j.from = undefined;
-    e.out.duck(j.plan.voice, t0, j.end);
+    e.out.duck(j.plan.voice, t0, j.end + DUCK_HOLD);
     this.cur = j;
     const words = this.post(j, base, t0);
     this.note('scheduled', j.plan.line, j.plan.caption, j);
@@ -397,6 +403,13 @@ class Director {
       frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
+}
+
+/** The end (audio clock) of the first word of a playing line that is still being spoken at `t`, plus a breath. */
+function wordEnd(j: Job, t: number): number {
+  const base = j.end - j.plan.dur; // line time 0
+  for (const [, , b] of j.plan.words) if (base + b >= t) return base + b + 0.04;
+  return j.end;
 }
 
 /** Where to pick a paused line up: the start of the word that was being spoken (part index, seconds into it). */
