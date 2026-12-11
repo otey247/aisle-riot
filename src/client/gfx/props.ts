@@ -1,7 +1,6 @@
 // Store props: CC0 models (Poly Haven, assets/env/props) where a real store would have them.
 //
 // Decorative only. Every spot is either a solid footprint in the sim or out of reach, never walkable floor:
-//   registers        on the checkout kiosk tops (kiosk solids, 1.5 m; the vaultable belts stay bare)
 //   cameras          on the interior columns and the wall pilasters at the partition ends, 4.5 m up
 //   crates, boxes    in the empty bays of the perimeter pallet racking (above the wall shelves, 2.4 m and 3.7 m)
 //   hand truck,      on the studio's west camera platform and the jib platform (4.9 m decks)
@@ -10,8 +9,10 @@
 // No wet-floor signs: a sign stands on open floor, and every open floor tile in this store is play space.
 //
 // One InstancedMesh per prop part and per 28 m cell, inside an LOD that drops it past a distance, so frustum and
-// distance culling both work per area. Only the registers cast shadows. Nothing shows until the models are
-// loaded, their textures uploaded and their programs compiled (materials.ts whenReady); low shows none.
+// distance culling both work per area. None casts shadows (a kind with cast set is baked into plain meshes that
+// do). Nothing shows until the models are loaded, their textures uploaded and their programs compiled
+// (materials.ts whenReady); high and ultra show them, medium and low do not. The checkout registers are not
+// models: early-90s cash registers and pole displays are built with the kiosks (store.ts).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { assets } from '../assets';
@@ -44,15 +45,13 @@ export class PropsGfx {
   count = 0;
   tris = 0;
 
-  constructor(map: StoreMap, rack: RackSpot[]) {
+  constructor(_map: StoreMap, rack: RackSpot[]) {
     this.group.name = 'props';
     const K = (id: string, far: number, cast = false, centre = true): Place[] => { const k = { id, places: [] as Place[], far, cast, centre }; this.kinds.push(k); return k.places; };
-    const register = K('CashRegister_01', 42, true), camera = K('security_camera_02', 34, false, false), tv = K('television_02', 80);
+    const camera = K('security_camera_02', 34, false, false), tv = K('television_02', 80);
     const crate = K('wooden_crate_01', 38), plastic = K('plastic_crate_02', 38), box = K('cardboard_box_01', 38);
     const truck = K('hand_truck', 60), ladder = K('wooden_ladder', 60), horn = K('Megaphone_01', 60);
 
-    // registers: on each kiosk top, behind the customer screen (north edge) and clear of the card reader
-    for (const s of map.solids) if (s.kind === 'kiosk') register.push({ x: (s.x0 + s.x1) / 2 + 0.2, y: s.y0 + 0.66, z: s.top, yaw: Math.PI });
     // cameras: the eight columns between departments, each watching one side, and the pilasters where the
     // partitions meet the outer wall, turned toward the department beside them
     const H = 4.5, C = 0.28, h = Math.PI / 2;
@@ -81,7 +80,7 @@ export class PropsGfx {
     });
 
     this.unsub = MT.onTier(q => {
-      const on = MT.levelOf(q) >= 1;
+      const on = MT.levelOf(q) >= MT.PROPS_LEVEL;
       this.group.visible = on;
       if (on && !this.started) { this.started = true; this.loading = this.load(); }
     });
@@ -91,6 +90,8 @@ export class PropsGfx {
     await MT.afterBoot().catch(() => null);
     const kinds = this.kinds.filter(k => k.places.length && assets.has(pathOf(k.id)));
     const models = await Promise.all(kinds.map(k => assets.gltf(pathOf(k.id)).catch(() => null)));
+    // the models are decoded: their files' bytes (the loader keeps the texture files raw) can go
+    for (const k of kinds) for (const f of assets.list(`env/props/${k.id}/`)) assets.release(f);
     if (this.gone) return;
     const content = new THREE.Group();
     const textures: THREE.Texture[] = [];
@@ -148,7 +149,7 @@ export class PropsGfx {
       }
     }
     if (!content.children.length) return;
-    const job = MT.whenReady(content, textures, () => { if (!this.gone) this.group.add(content); }, [content]);
+    const job = MT.whenReady(content, textures, () => { if (!this.gone) this.group.add(content); }, { owner: this });
     await job.promise;
   }
 
@@ -157,7 +158,7 @@ export class PropsGfx {
   update() { /* LODs update themselves during render */ }
   setShadows(on: boolean) { this.shadowsOn = on; for (const m of this.casters) m.castShadow = on; }
   dispose() {
-    this.gone = true; this.unsub();
+    this.gone = true; this.unsub(); MT.cancelSwaps(this);
     for (const o of this.own) o.dispose();
     this.group.clear();
   }

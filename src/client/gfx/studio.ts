@@ -91,6 +91,7 @@ export class StudioGfx {
   private pop = 0; private hold = 0; private applause = 0;
   private w: World | null = null; private me = -1;
   private quality: Quality = 'high';
+  private carpetSlot: MT.Slot;
   private pops: Pop[] = [];
 
   constructor(_map: StoreMap, aniso: number) {
@@ -288,12 +289,12 @@ export class StudioGfx {
     // the gallery tiers are carpeted: the carpet scan swaps in by tier (materials.ts), plain colour on low
     const carpetMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
     const carpetMesh = add(carpet.mesh(carpetMat, false));
-    MT.slot([carpetMesh], carpetMat, () => ['carpet'], (_lvl, sets) => {
+    this.carpetSlot = MT.slot([carpetMesh], carpetMat, () => ['carpet'], (_lvl, sets) => {
       const sm = sets.carpet;
       if (!sm) return null;
       const m = new THREE.MeshStandardMaterial({ vertexColors: true });
       return { mat: m, own: MT.applySet(m, sm, { rough: 0.92, ao: 0.8 }) };
-    });
+    }, { owner: this });
     add(glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }), false));
     add(sign.mesh(new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: 0.78, metalness: 0 }), false));
     this.applauseMat = new THREE.MeshBasicMaterial({ map: atlas, toneMapped: false, fog: false });
@@ -388,8 +389,6 @@ export class StudioGfx {
   }
 
   setQuality(q: Quality) {
-    // View calls this first on every tier change: the store's materials and props follow it from here
-    MT.setTier(q);
     this.quality = q;
     if (this.crowd) this.crowd.count = this.crowdRows[atLeast(q, 'high') ? 0 : q === 'medium' ? 1 : 2];
     // the floor mirror toggles `visible` on everything it hides, so tiers are done with the draw range instead
@@ -436,6 +435,10 @@ export class StudioGfx {
   }
 
   update(w: World | null, time: number, dt: number, _cam: THREE.Camera) {
+    // texture upgrades (materials.ts) hold their big uploads and new programs while a contestant's match is being
+    // played (dt is 0 while paused; the title's attract match has no contestant), and go ahead between frames otherwise
+    MT.setPlaying(this.me >= 0 && !!w && w.ms.phase !== 'ended' && dt > 0);
+    MT.pumpSwaps();
     this.uTime.value = time;
     for (let i = this.pops.length - 1; i >= 0; i--) { const p = this.pops[i]; p.t -= dt; if (p.t <= 0) { this.pops.splice(i, 1); this.react(p.amt); } }
     if (this.hold > 0) this.hold -= dt; else this.pop = Math.max(0, this.pop - dt * 0.55);
@@ -472,5 +475,17 @@ export class StudioGfx {
         }
       }
     }
+  }
+
+  dispose() {
+    this.carpetSlot.dispose(); MT.cancelSwaps(this);
+    this.group.traverse(o => {
+      const i = MIRROR_HIDE.indexOf(o); if (i >= 0) MIRROR_HIDE.splice(i, 1);
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) { (mat as THREE.MeshStandardMaterial).map?.dispose(); mat.dispose(); }
+      if ((m as THREE.InstancedMesh).isInstancedMesh) (m as THREE.InstancedMesh).dispose();
+    });
   }
 }

@@ -391,11 +391,12 @@ function frontFor(k: ItemKind): Promise<ImageBitmap | null> {
 export function preloadFronts(): Promise<void> {
   return assets.init().then(() => assets.when('title')).then(() => Promise.all(ITEM_ORDER.filter(k => assets.has(frontPath(k))).map(frontFor))).then(() => undefined, () => undefined);
 }
-export function boxArt(kind: ItemKind): BoxTex {
+/** The faces of a product box. `H` is the front's height in pixels: 512 on high and ultra, 320 below (a third of the memory). */
+export function boxArt(kind: ItemKind, H = 512): BoxTex {
   const def = ITEMS[kind];
   const [w, h] = [def.size[0], def.size[1]];
   const ar = w / h;
-  const H = 512, Wd = Math.max(112, Math.round(H * ar / 16) * 16), u = H / 320;
+  const Wd = Math.max(112, Math.round(H * ar / 16) * 16), u = H / 320;
   const [c, g] = canvas(Wd, H);
   const hue = def.hue;
   const dark = hsl(hue, 78, 22), main = hsl(hue, 84, 50), light = hsl(hue, 96, 66), pop = hsl((hue + 180) % 360, 96, 58);
@@ -427,14 +428,18 @@ export function boxArt(kind: ItemKind): BoxTex {
 
 // Sponsor posters (assets/packaging/posters, made for this game) packed into one atlas: one material, one draw.
 export const POSTERS = ['pocket-blip', 'turbo-laces', 'kapow-discs', 'glorp', 'sugar-orbits', 'foam-fury'];
-export async function posterAtlas(): Promise<{ tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } | null> {
+/** The posters in a 3 × 2 atlas of 480 × 640 cells (the size they ship at) times `scale`. */
+export async function posterAtlas(scale = 1): Promise<{ tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } | null> {
   await assets.init().then(() => assets.when('boot')).catch(() => null);
-  const imgs = await Promise.all(POSTERS.map(p => (assets.has(`packaging/posters/${p}.webp`) ? assets.image(`packaging/posters/${p}.webp`) : Promise.resolve(null))));
-  const got = imgs.filter((b): b is ImageBitmap => !!b);
+  const paths = POSTERS.map(p => `packaging/posters/${p}.webp`).filter(p => assets.has(p));
+  const got = (await Promise.all(paths.map(p => assets.image(p)))).filter((b): b is ImageBitmap => !!b);
   if (!got.length) return null;
-  const CW = 480, CH = 640, cols = 3, rows = 2;
+  const CW = Math.round(480 * scale), CH = Math.round(640 * scale), cols = 3, rows = 2;
   const [c, g] = canvas(CW * cols, CH * rows);
   got.forEach((b, j) => g.drawImage(b, (j % cols) * CW, Math.floor(j / cols) * CH, CW, CH));
+  // the atlas holds what is needed: the files and their decoded copies go (a later atlas fetches them again)
+  for (const p of paths) assets.release(p);
+  for (const b of got) b.close();
   const e = 2, n = got.length;
   const uv = (i: number): [number, number, number, number] => {
     const j = i % n, cx = j % cols, cy = Math.floor(j / cols);
@@ -611,6 +616,19 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   for (const d of map.doors) rg.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
   rg.globalCompositeOperation = 'source-over';
   rg.restore();
+  // B below 0.35: grime against the fixtures and walls (materials.ts floorDetail; the base material reads G only).
+  // Each footprint is drawn as its blurred shadow alone (the shape itself lands off the canvas), so where two
+  // overlap the coverage saturates instead of adding up into the rubber range; rubber's B = 1 stays 1.
+  const [hc, hg] = canvas(rs, rs), OFF = 300;
+  hg.save(); hg.scale(rk, rk); hg.translate(-ORG, -ORG);
+  hg.shadowColor = 'rgb(0,0,89)'; hg.shadowBlur = 0.6 * rk; hg.shadowOffsetX = -OFF * rk;
+  for (const s of map.solids) {
+    if (s.base > 0.01) continue;
+    const e = 0.12; // the dirt line sits a hand's width out from the kick plate
+    hg.fillRect(s.x0 - e + OFF, s.y0 - e, s.x1 - s.x0 + 2 * e, s.y1 - s.y0 + 2 * e);
+  }
+  hg.restore();
+  rg.globalCompositeOperation = 'lighter'; rg.drawImage(hc, 0, 0); rg.globalCompositeOperation = 'source-over';
   const rt = tex(rc, false, 4);
   return { color: tex(c, true, 16), rough: rt };
 }

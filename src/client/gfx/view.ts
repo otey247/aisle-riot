@@ -11,6 +11,7 @@ import { clamp, wrapAngle, segAabb } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import type { ViewApi } from '../api';
 import { buildStore, StoreGfx, CEIL } from './store';
+import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
 import { ItemsGfx } from './items';
@@ -183,6 +184,7 @@ export class View implements ViewApi {
     const maxTex = r.capabilities.maxTextureSize;
     this.store = buildStore(this.map, aniso, maxTex >= 4096 ? 4096 : 2048, this.mirror);
     this.scene.add(this.store.group);
+    MT.attach(r, this.scene, this.camera, () => !!(this.composer && this.fxPass)); // env: texture upgrades compile for the main pass
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
@@ -202,6 +204,7 @@ export class View implements ViewApi {
 
   setQuality(q: Quality) {
     this.studio.setQuality(q);
+    MT.setTier(q); // env: store materials, props and packaging follow the tier
     this.quality = q;
     const r = this.renderer;
     const shadows = q !== 'low';
