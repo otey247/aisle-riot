@@ -157,6 +157,7 @@ class Rig {
       const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; if (shadow) this.casters.push(m); parent.add(m); return m;
     };
     this.root.add(this.body);
+    this.root.matrixWorldAutoUpdate = false; // ActorsGfx.update refreshes every visible rig once a frame
     // hips and legs
     add(g.pelvis, sh.char, this.body, 0, K.pelvis, 0);
     for (const side of [-1, 1]) {
@@ -266,6 +267,16 @@ class Rig {
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color();
 const _fr = new THREE.Frustum(), _sp = new THREE.Sphere(new THREE.Vector3(), 1.3);
+// A rig root opts out of the renderer's matrix walk (matrixWorldAutoUpdate = false), so the shopper loop's own
+// refresh is the only one each frame: half the matrix work for a cast of skinned kids.
+function refreshRoot(o: THREE.Object3D) {
+  o.updateMatrix();
+  if (o.parent) o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix); else o.matrixWorld.copy(o.matrix);
+  o.matrixWorldNeedsUpdate = false;
+  for (const c of o.children) c.updateMatrixWorld(true);
+}
+// skinned kids outlive a match: the next one (or the title's attract loop) takes them back already built
+const kidPool = new Map<string, SkinnedKid>();
 
 const CART_CAP = 96;
 
@@ -313,7 +324,7 @@ export class ActorsGfx {
   private disposed = false;
   // renderer, scene and camera from the first frame that draws this group: skinned kids build their shaders
   // against them before they are shown, so a kid swapping in never stalls a frame
-  private gl: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null = null;
+  private gl: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera; target: THREE.WebGLRenderTarget | null } | null = null;
   private kf: KidFrame = { s: null!, r: null!, w: null!, time: 0, dt: 0, every: 1, lod1: false, face: true, shadow: true, cart: null };
 
   constructor(w: World, me: number, settings: Settings, profile: Profile) {
@@ -444,7 +455,12 @@ export class ActorsGfx {
     const blobTex = softBlob();
     this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.42, depthWrite: false, color: 0x000000 }), w.shoppers.length + CART_CAP + w.rides.length);
     this.blob.frustumCulled = false; this.blob.renderOrder = 3; this.blob.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.blob.onBeforeRender = (renderer, scene, camera) => { if (!this.gl && (scene as THREE.Scene).isScene) this.gl = { renderer, scene: scene as THREE.Scene, camera }; };
+    // (and the target it draws into: the program variant depends on it, linear and untonemapped for the post chain)
+    this.blob.onBeforeRender = (renderer, scene, camera) => {
+      if (!(scene as THREE.Scene).isScene) return;
+      const g = this.gl ??= { renderer, scene: scene as THREE.Scene, camera, target: null };
+      g.camera = camera; g.target = renderer.getRenderTarget();
+    };
     this.group.add(this.blob);
     this.disposables.push(blobTex);
     this.loadKids();
@@ -462,7 +478,9 @@ export class ActorsGfx {
     }
   }
   private attach(r: Rig, pack: KidPack) {
-    const k = r.kid = new SkinnedKid(pack, r.id);
+    const key = pack.name + '#' + r.id;
+    const k = r.kid = kidPool.get(key) ?? new SkinnedKid(pack, r.id);
+    kidPool.delete(key);
     k.holder.visible = false;
     r.root.add(k.holder);
     // the show's backpack basket in the contestant's colour, the race number on its back
@@ -473,7 +491,7 @@ export class ActorsGfx {
     const ng = nb.geometry(), nm = new THREE.Mesh(ng, r.numberM);
     k.back.add(pm, nm);
     r.kidMeshes = [pm, nm]; r.mats.push(pg, ng);
-    this.warm(k);
+    if (!k.compiled) this.warm(k);
   }
   private warming = new Set<SkinnedKid>();
   private warm(k: SkinnedKid) {
@@ -482,13 +500,15 @@ export class ActorsGfx {
     this.warming.add(k);
     k.holder.updateMatrixWorld(true);
     const done = () => { k.compiled = true; this.warming.delete(k); };
-    try { g.renderer.compileAsync(k.holder, g.camera, g.scene).then(done, done); } catch { done(); }
+    const prev = g.renderer.getRenderTarget();
+    try { g.renderer.setRenderTarget(g.target); g.renderer.compileAsync(k.holder, g.camera, g.scene).then(done, done); } catch { done(); }
+    finally { g.renderer.setRenderTarget(prev); }
   }
   /** Swap the procedural body for the skinned one: the gadgets move to its fist, the haul and spares to its back. */
   private goLive(r: Rig) {
     const k = r.kid!;
     k.live = true;
-    r.body.visible = false;
+    r.body.visible = false; r.body.removeFromParent(); // out of the per-frame matrix walk
     for (const o of [r.bat, r.blaster, r.ball, r.noodle, r.balloon, r.bag]) k.handR.add(o);
     for (const o of r.spare) k.back.add(o);
     k.back.add(r.tote);
@@ -992,11 +1012,13 @@ export class ActorsGfx {
         f.s = s; f.r = r; f.w = w; f.time = time; f.dt = dt;
         r.far = low || camD > (r.far ? 9.5 : 11);
         f.lod1 = r.far; f.face = faceOn;
-        f.shadow = camD < 24 || s.id === watch;
+        f.shadow = camD < 20 || s.id === watch;
         _sp.center.set(p.x, p.z + 0.8, p.y);
         const key = s.id === watch || s.id === me;
         f.every = key ? 1 : !_fr.intersectsSphere(_sp) ? 4 : camD > 28 ? 3 : camD > 14 ? 2 : 1;
         f.cart = s.state === 'cart' && s.cartId >= 0 && s.cartId < this.cartMat.length ? this.cartMat[s.cartId] : null;
+        // the root's own world matrix now (it opts out of the lazy walk): hand IK reads bones in world space
+        r.root.updateMatrix(); r.root.matrixWorld.multiplyMatrices(this.group.matrixWorld, r.root.matrix);
         sk.update(f);
       }
       // face: blink, flinch, dazed, effort
@@ -1046,7 +1068,7 @@ export class ActorsGfx {
         r.tag.position.y = (s.state === 'ko' ? 1.25 : r.tagY) + (hurtShow ? 0.08 : 0);
       }
       blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw);
-      r.root.updateMatrixWorld(true);
+      refreshRoot(r.root);
       if (sk) sk.updateBounds();
     }
     // ----- rides -----
@@ -1061,7 +1083,7 @@ export class ActorsGfx {
 
   dispose() {
     this.disposed = true;
-    for (const r of this.rigs) { r.kid?.dispose(); r.kid = null; }
+    for (const r of this.rigs) if (r.kid) { r.kid.reset(); kidPool.set(r.kid.pack.name + '#' + r.id, r.kid); r.kid = null; }
     for (const r of this.rigs) for (const m of r.mats) m.dispose();
     for (const d of this.disposables) d.dispose();
     this.cartChrome.dispose(); this.cartPlastic.dispose(); this.blob.dispose();

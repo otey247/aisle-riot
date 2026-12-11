@@ -49,7 +49,19 @@ const FACE = ['eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'e
   'browOuterUpLeft', 'browOuterUpRight', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel', 'mouthPucker',
   'mouthStretchLeft', 'mouthStretchRight', 'cheekPuff'] as const;
 type FaceKey = typeof FACE[number];
+/** Resting face on top of the mesh: for packs with a neutral basis, and for packs whose basis already smiles. Dev-tunable. */
+export const REST_PLAIN: Partial<Record<FaceKey, number>> = { mouthSmileLeft: 0.22, mouthSmileRight: 0.22, eyeSquintLeft: 0.08, eyeSquintRight: 0.08 };
+export const REST_BAKED: Partial<Record<FaceKey, number>> = { eyeWideLeft: 0.15, eyeWideRight: 0.15 }; // bright eyes
 const F = Object.fromEntries(FACE.map((k, i) => [k, i])) as Record<FaceKey, number>;
+
+// Clean kids of one pack draw with one shared material set (consecutive draws skip the uniform refresh); a kid
+// switches to its own copies (same programs) only while it carries gunk, whose amount is a per-kid uniform.
+const cleanSets = new WeakMap<KidPack, Map<THREE.Material, THREE.Material>>();
+function cleanSet(pack: KidPack): Map<THREE.Material, THREE.Material> {
+  let m = cleanSets.get(pack);
+  if (!m) { m = new Map(); cleanSets.set(pack, m); }
+  return m;
+}
 
 interface Slot { act: THREE.AnimationAction; meta: ClipMeta; w: number; tgt: number; t: number; free: boolean; rate: number; playing: boolean }
 
@@ -67,7 +79,8 @@ const ATTACK: Record<string, { clip: string; alt?: string; wind: number; rec: nu
   lob: { clip: 'overhandthrow', wind: T.gunkWind, rec: 0.32, end: T.gunkWind + 0.32 },
   scatter: { clip: 'throw-ball', wind: T.marblesWind, rec: 0.3, end: T.marblesWind + 0.3 },
 };
-const TAUNT = ['insult', 'dance-simple', 'victory-fist-pump', 'dab'];
+// taunts are show-offs, never put-downs (no 'insult' or 'angry': this is a kids' show)
+const TAUNT = ['dance-arm-pump', 'dance-simple', 'victory-fist-pump', 'dab'];
 
 export class SkinnedKid {
   /** child of the rig root: turns the pack's +Z-forward into the rig's +X-forward, carries spin and squash */
@@ -82,6 +95,8 @@ export class SkinnedKid {
   readonly tagY: number;
   readonly pack: KidPack;
   compiled = false; // shaders built (the swap waits for it, so nothing hitches)
+  /** dev review: hold this clip at this time instead of what the state machine picks */
+  forceClip: { name: string; t: number } | null = null;
   live = false;     // shown instead of the procedural body
   posed = false;
   private scene: THREE.Object3D;
@@ -93,6 +108,8 @@ export class SkinnedKid {
   private flinch = new Map<string, THREE.AnimationAction>();
   private layers = new Map<string, PoseLayer>();
   private mats: THREE.Material[] = [];
+  private swaps: { mesh: THREE.SkinnedMesh; clean: THREE.Material; own: THREE.Material }[] = [];
+  private gunkOn = false;
   private sphere = new THREE.Sphere(new THREE.Vector3(0, 0.75, 0), 1.15);
   private id: number;
   private fade = 12;
@@ -113,17 +130,19 @@ export class SkinnedKid {
     this.holder.rotation.y = Math.PI / 2;
     this.holder.add(this.scene);
     this.gunkU = gunkUniforms(pack.headTop);
-    this.tagY = Math.max(1.95, pack.headTop + 0.55);
-    // skin, hair and cloth get a per-kid copy for the gunk uniform (same program); eyes and lashes are shared
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    const inst = (m: THREE.Material) => {
-      let c = matMap.get(m);
-      if (!c) {
-        const part = partOf(m);
-        if (part === 'skin' || part === 'hair' || part === 'cloth') { c = copyPatches(m, m.clone()); addGunk(c, this.gunkU); this.mats.push(c); }
-        else c = m;
-        matMap.set(m, c);
-      }
+    this.tagY = Math.max(1.85, pack.headTop + 0.42);
+    // skin, hair and cloth: the pack's clean set, plus a per-kid copy for the gunk uniform (same program); eyes and
+    // lashes are always shared
+    const clean = cleanSet(pack), own = new Map<THREE.Material, THREE.Material>();
+    const gunkable = (m: THREE.Material) => { const part = partOf(m); return part === 'skin' || part === 'hair' || part === 'cloth'; };
+    const cleanOf = (m: THREE.Material) => {
+      let c = clean.get(m);
+      if (!c) { c = gunkable(m) ? addGunk(copyPatches(m, m.clone()), gunkUniforms(pack.headTop)) : m; clean.set(m, c); }
+      return c;
+    };
+    const ownOf = (m: THREE.Material) => {
+      let c = own.get(m);
+      if (!c) { c = gunkable(m) ? addGunk(copyPatches(m, m.clone()), this.gunkU) : cleanOf(m); if (c !== cleanOf(m)) this.mats.push(c); own.set(m, c); }
       return c;
     };
     let skel: THREE.Skeleton | null = null;
@@ -131,13 +150,15 @@ export class SkinnedKid {
       if ((o as THREE.Bone).isBone) this.bones.set(o.name, o);
       const m = o as THREE.SkinnedMesh;
       if (!m.isSkinnedMesh) return;
-      m.material = Array.isArray(m.material) ? m.material.map(inst) : inst(m.material);
+      const src = m.material as THREE.Material; // glTF primitives carry one material each
+      this.swaps.push({ mesh: m, clean: cleanOf(src), own: ownOf(src) });
+      m.material = cleanOf(src);
       const path = (m.parent ? m.parent.name : '') + '/' + m.name;
       (/LOD1/i.test(path) ? this.lod1 : this.lod0).push(m);
       // one skeleton for every primitive: one bone-texture upload a frame instead of one per material
       if (!skel) skel = m.skeleton; else m.skeleton = skel;
       m.boundingSphere = this.sphere; // follows the pelvis: culling that never pops a limb, no per-frame vertex scan
-      const part = partOf(Array.isArray(m.material) ? m.material[0] : m.material);
+      const part = partOf(src);
       m.castShadow = part === 'skin' || part === 'cloth' || part === 'hair';
       if (m.castShadow) this.casters.push(m);
       m.receiveShadow = true;
@@ -263,6 +284,8 @@ export class SkinnedKid {
     this.setLod(c.lod1 ? 1 : 0);
     if (c.shadow !== this.shadowOn) { this.shadowOn = c.shadow; for (const m of this.casters) m.castShadow = c.shadow; }
     this.gunkU.kidGunk.value = r.gunk;
+    const gunked = r.gunk > 0.002;
+    if (gunked !== this.gunkOn) { this.gunkOn = gunked; for (const x of this.swaps) x.mesh.material = gunked ? x.own : x.clean; }
     this.holderPose(c);
     if (this.posed && (this.frame + this.id) % Math.max(1, c.every) !== 0) return false;
     const dt = this.dtAcc; this.dtAcc = 0;
@@ -309,6 +332,7 @@ export class SkinnedKid {
 
   // ---------- choosing the base pose ----------
   private choose(c: KidFrame, dt: number) {
+    if (this.forceClip) { this.fade = 1000; this.want(this.forceClip.name, 1, this.forceClip.t); return; }
     const { s, r, w, time } = c;
     const ended = w.ms.phase === 'ended';
     const down = s.downT > 0 && s.state !== 'ko' && s.state !== 'out';
@@ -609,8 +633,9 @@ export class SkinnedKid {
     const down = s.downT > 0 || r.prone > 0.05;
     const ended = w.ms.phase === 'ended';
     const taunt = s.tauntT > 0 || r.tauntT >= 0;
-    // resting: a gentle smile, soft eyes, relaxed brows
-    both('mouthSmileLeft', 'mouthSmileRight', 0.22); both('eyeSquintLeft', 'eyeSquintRight', 0.08);
+    // resting: a gentle smile, soft eyes, relaxed brows (a pack that bakes its own resting face gets only REST_BAKED)
+    const rest = this.pack.restBaked ? REST_BAKED : REST_PLAIN;
+    for (const k in rest) t[F[k as FaceKey]] = rest[k as FaceKey]!;
     const effort = !!s.act || s.speed > 6.2 || s.charge > 0 || s.comboT > 0 || s.tackleT > 0 || (r.anim in ATTACK && r.animT < 0.5);
     if (s.state === 'ko') { both('eyeBlinkLeft', 'eyeBlinkRight', 0.92); set('jawOpen', 0.22); set('browInnerUp', 0.3); both('mouthSmileLeft', 'mouthSmileRight', 0); }
     else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) {
@@ -626,7 +651,7 @@ export class SkinnedKid {
       both('mouthSmileLeft', 'mouthSmileRight', 0);
     } else if (taunt) {
       const n = (s.tauntT > 0 ? s.tauntN : r.tauntN) & 3;
-      if (n === 0) { set('cheekPuff', 0.7); set('mouthFunnel', 0.35); both('eyeSquintLeft', 'eyeSquintRight', 0.6); both('mouthSmileLeft', 'mouthSmileRight', 0); }
+      if (n === 0) { set('mouthSmileLeft', 0.85); set('mouthSmileRight', 0.6); set('browOuterUpLeft', 0.5); both('eyeSquintLeft', 'eyeSquintRight', 0.3); }
       else if (n === 3) { both('mouthSmileLeft', 'mouthSmileRight', 0.9); set('jawOpen', 0.45); both('eyeSquintLeft', 'eyeSquintRight', 0.6); }
       else { both('mouthSmileLeft', 'mouthSmileRight', 0.8); both('browOuterUpLeft', 'browOuterUpRight', 0.35); }
     } else if (effort) {
@@ -647,6 +672,21 @@ export class SkinnedKid {
       if (!inf) continue;
       for (let i = 0; i < this.faceIdx.length; i++) { const j = this.faceIdx[i]; if (j >= 0) inf[j] = cur[i]; }
     }
+  }
+
+  /** Ready for the next match: nothing playing, nothing attached, shaders still built. */
+  reset() {
+    this.live = false; this.posed = false;
+    this.mixer.stopAllAction();
+    for (const s of this.slots.values()) { s.w = 0; s.tgt = 0; s.t = 0; s.playing = false; s.act.weight = 0; }
+    for (const a of this.flinch.values()) a.weight = 0;
+    this.handR.clear(); this.back.clear();
+    this.holder.removeFromParent(); this.holder.visible = false;
+    this.holder.position.set(0, 0, 0); this.holder.rotation.set(0, Math.PI / 2, 0); this.holder.scale.set(1, 1, 1);
+    this.faceCur.fill(0); this.gunkU.kidGunk.value = 0;
+    if (this.gunkOn) { this.gunkOn = false; for (const x of this.swaps) x.mesh.material = x.clean; }
+    this.lastState = ''; this.stateT = 0; this.endT = -1; this.shotT = 9; this.lastRecoil = 0;
+    this.idleVar = ''; this.idleVarT = 0; this.happyT = 9; this.hipYaw = 0; this.squash = 0; this.phase = 0; this.dtAcc = 0;
   }
 
   dispose() {
