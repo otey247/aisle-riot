@@ -118,6 +118,8 @@ function makeShared(): Shared {
 
 // The local player's headgear follows the outfit worn.
 const OUTFIT_HAT: Record<string, Hat> = { 'outfit-nightshift': 'lamp', 'outfit-mint': 'bobble', 'outfit-royal': 'crown', 'outfit-gold': 'crown' };
+// The cartoon body's crown (about 1.73 m) brought down to the skinned kids' (Jules 1.39 m, Nell 1.41 m) in a mixed cast.
+const MIXED_SCALE = 0.81;
 
 class Rig {
   root = new THREE.Group();
@@ -140,7 +142,9 @@ class Rig {
   prop: THREE.Mesh | null = null; tails: THREE.Mesh | null = null;
   face = 0; // -1 dazed .. 0 neutral .. 1 effort
   tagY = 2.2; browY = K.browY;
-  mats: { dispose(): void }[] = [];
+  /** body scale: below 1 when skinned kids share the floor, so the cartoon body stands as tall as a real kid */
+  scale = 1; hatTop = 0;
+  mats: { dispose(): void }[] = []; geos: THREE.BufferGeometry[] = []; // this rig's own (not shared) resources
   casters: THREE.Mesh[] = []; shadowOn = true;
   // the skinned body, once its pack has loaded (null: procedural)
   kid: SkinnedKid | null = null; kidMeshes: THREE.Mesh[] = []; far = false;
@@ -227,6 +231,7 @@ class Rig {
     // the haul stacks inside the backpack
     this.tote.position.set(K.toteX, K.toteY, 0); this.torso.add(this.tote);
     this.toteAnchor.position.set(-0.02, 0.03, 0); this.tote.add(this.toteAnchor);
+    this.hatTop = g.hatTop;
     this.tagY = Math.max(2.2, K.torso + K.headY + g.hatTop + 0.3);
     // ground ring
     const ringM = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: isMe ? 0.95 : 0.7, depthWrite: false, toneMapped: false });
@@ -244,17 +249,26 @@ class Rig {
       const bg = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.07), new THREE.MeshBasicMaterial({ color: 0x0c0d10, depthWrite: false }));
       const fill = this.barFill = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.04).translate(0.33, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, toneMapped: false }));
       fill.position.set(-0.33, 0, 0.001); bg.renderOrder = 6; fill.renderOrder = 7;
+      for (const m of [bg, fill]) { this.mats.push(m.material); this.geos.push(m.geometry); }
       this.bar.add(bg, fill); this.root.add(this.bar);
     }
     this.cur[BY] = 0; this.tgt.fill(0);
   }
 
+  /** Scale the cartoon body (about the feet) and float the name tag the same hand's width over it. */
+  setScale(f: number) {
+    this.scale = f;
+    this.tagY = f === 1 ? Math.max(2.2, K.torso + K.headY + this.hatTop + 0.3) : f * (K.torso + K.headY + this.hatTop) + 0.3;
+    if (this.tag) this.tag.position.y = this.tagY;
+    if (this.bar) this.bar.position.y = this.tagY - 0.2;
+  }
+
   apply() {
-    const j = this.cur;
-    this.body.position.set(j[BX], j[BY], 0);
+    const j = this.cur, f = this.scale;
+    this.body.position.set(j[BX] * f, j[BY] * f, 0);
     this.body.rotation.set(j[ROLL], j[SPIN] + this.spin, -j[LEAN]);
     const sq = j[SQ];
-    this.body.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
+    this.body.scale.set((1 + sq * 0.5) * f, (1 - sq) * f, (1 + sq * 0.5) * f);
     this.torso.rotation.set(0, j[TW], -j[TP]);
     this.head.rotation.set(0, j[HY], -j[HP]);
     this.armL.rotation.set(j[ALA], 0, j[ALS]); this.foreL.rotation.z = j[EL];
@@ -313,6 +327,7 @@ export class ActorsGfx {
     }
     this.cartChrome.count = this.cartPlastic.count = Math.min(n, CART_CAP);
   }
+  private mixed = false; // the cast is scaled to stand with skinned kids
   private cartMat: THREE.Matrix4[] = []; private sway: number[] = []; private cartTilt: { roll: number; pitch: number; bounce: number; bv: number }[] = [];
   private flags: THREE.Mesh[] = []; private trims: THREE.Mesh[] = []; private cartOwner: number[] = [];
   private rides: THREE.Group[] = [];
@@ -334,6 +349,10 @@ export class ActorsGfx {
       if (s.id === me) look = { ...CAST[0], hat: OUTFIT_HAT[profile.outfit] ?? 'cap' };
       const r = new Rig(s.id, this.sh, s.id === me, look); this.rigs.push(r); this.group.add(r.root);
     }
+    // A cast with skinned kids in it: the cartoon bodies of everyone without a pack stand at a real kid's height
+    // (about 1.4 m to the crown, not 1.73), so nobody towers over the realistic kids. The whole cast is scaled from
+    // the start, so nothing shrinks in front of the camera when the packs come in.
+    if (this.rigs.some(r => kidLib.nameFor(r.id))) { this.mixed = true; for (const r of this.rigs) r.setScale(MIXED_SCALE); }
 
     // ----- carts: two instanced meshes (chrome wire, plastic) + per-cart owner trim and flag -----
     const chrome = new Batch(), plastic = new Batch(), trim = new Batch(), flag = new Batch();
@@ -494,15 +513,43 @@ export class ActorsGfx {
     if (!k.compiled) this.warm(k);
   }
   private warming = new Set<SkinnedKid>();
+  private linked = new Set<SkinnedKid>(); // programs built: the warm-up draws are next
+  private warmStage = new Map<string, number>(); // per pack: how many of its meshes have had their warm-up draw
+  private warmedThisFrame = false;
+  private warmRT: THREE.WebGLRenderTarget | null = null;
   private warm(k: SkinnedKid) {
     const g = this.gl;
     if (!g || this.warming.has(k)) return; // tried again each frame until something has been drawn
     this.warming.add(k);
     k.holder.updateMatrixWorld(true);
-    const done = () => { k.compiled = true; this.warming.delete(k); };
+    const done = () => { this.linked.add(k); this.warming.delete(k); };
     const prev = g.renderer.getRenderTarget();
     try { g.renderer.setRenderTarget(g.target); g.renderer.compileAsync(k.holder, g.camera, g.scene).then(done, done); } catch { done(); }
     finally { g.renderer.setRenderTarget(prev); }
+  }
+  /** A built program still stalls on its first real draw: ANGLE compiles the D3D variant for the mesh's vertex layout,
+   *  the textures and the morph-target texture upload, and the shadow pass builds its own depth programs. That is
+   *  20-90 ms a mesh, mid-match, the first time a kid nears the camera or the key light. So before a pack's kids go
+   *  live (in the intro), each of its meshes (both LODs) is drawn once, one a frame, with the scene's own lights and
+   *  shadow, into a 4x4 target. */
+  private warmDraw(r: Rig) {
+    const k = r.kid!, g = this.gl, i = this.warmStage.get(k.pack.name) ?? 0;
+    if (i >= k.meshCount) { this.linked.delete(k); k.compiled = true; return; }
+    if (!g || this.warmedThisFrame) return; // one mesh a frame, whichever kid of the pack asks first
+    for (let o: THREE.Object3D | null = r.root; o; o = o.parent) if (!o.visible) return; // once its rig is on show
+    this.warmedThisFrame = true; this.warmStage.set(k.pack.name, i + 1);
+    const R = g.renderer, cam = g.camera, L = 31, mask = cam.layers.mask, lights: THREE.Object3D[] = [];
+    g.scene.traverse(o => { if ((o as THREE.Light).isLight && !o.layers.isEnabled(L)) { o.layers.enable(L); lights.push(o); } });
+    const undo = k.expose(i, L), prev = R.getRenderTarget();
+    try {
+      cam.layers.set(L);
+      R.setRenderTarget(this.warmRT ??= new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }));
+      R.render(g.scene, cam);
+    } catch { /* the kid pays on its first real frame instead */ } finally {
+      R.setRenderTarget(prev); undo(); cam.layers.mask = mask;
+      for (const o of lights) o.layers.disable(L);
+      R.shadowMap.needsUpdate = true; // it drew the key light's map with one mesh alone: the floor mirror reads it next
+    }
   }
   /** Swap the procedural body for the skinned one: the gadgets move to its fist, the haul and spares to its back. */
   private goLive(r: Rig) {
@@ -522,7 +569,13 @@ export class ActorsGfx {
   toteMatrix(id: number) { return this.rigs[id].toteAnchor.matrixWorld; }
   cartMatrix(id: number) { return this.cartMat[id]; }
   cartSway(id: number) { return this.sway[id]; }
-  headPos(id: number, out: THREE.Vector3) { const r = this.rigs[id]; return out.setFromMatrixPosition(r.kid?.live ? r.kid.headC.matrixWorld : r.head.matrixWorld); }
+  // the effects that circle or drip off a head were tuned on the big cartoon head (the dizzy stars ring 0.36 over this
+  // point): on a real kid the point sits so the ring passes just over the top of the head or hat
+  headPos(id: number, out: THREE.Vector3) {
+    const r = this.rigs[id];
+    if (r.kid?.live) { out.setFromMatrixPosition(r.kid.headC.matrixWorld); out.y += r.kid.crown - 0.27; return out; }
+    return out.setFromMatrixPosition(r.head.matrixWorld);
+  }
 
   event(ev: SimEvent, w: World, me: number) {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
@@ -638,7 +691,7 @@ export class ActorsGfx {
       {
         const ln = t[LEAN], sy = K.torso + K.shoulderY;
         const sx = Math.sin(ln) * sy + t[BX], shy = Math.cos(ln) * sy + t[BY];
-        const dx = 0.375 - sx, dy = 1.03 - shy;
+        const dx = 0.375 / r.scale - sx, dy = 1.03 / r.scale - shy; // the handle is where it is: reach further when small
         const a = -K.elbow, b = -K.hand - 0.02, D = Math.min(a + b - 0.004, Math.hypot(dx, dy));
         const phi = Math.atan2(dx, -dy);
         const A2 = Math.acos(clamp((a * a + D * D - b * b) / (2 * a * D), -1, 1));
@@ -914,6 +967,9 @@ export class ActorsGfx {
 
   update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number, watch: number) {
     let bi = 0;
+    this.warmedThisFrame = false;
+    // the packs turned out to be missing (no clip files): back to the cartoon cast's own size
+    if (this.mixed && kidLib.failed) { this.mixed = false; for (const r of this.rigs) r.setScale(1); }
     const blob = this.blob;
     const blobAt = (x: number, y: number, z: number, sx: number, sz: number, yaw: number) => {
       if (bi >= blob.instanceMatrix.count) return;
@@ -953,7 +1009,7 @@ export class ActorsGfx {
     const low = this.quality === 'low';
     for (const s of w.shoppers) {
       const r = this.rigs[s.id], p = rs.shoppers[s.id];
-      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else this.warm(r.kid); }
+      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (this.linked.has(r.kid)) this.warmDraw(r); else this.warm(r.kid); }
       const sk = r.kid?.live ? r.kid : null;
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat
@@ -1084,9 +1140,12 @@ export class ActorsGfx {
   dispose() {
     this.disposed = true;
     for (const r of this.rigs) if (r.kid) { r.kid.reset(); kidPool.set(r.kid.pack.name + '#' + r.id, r.kid); r.kid = null; }
-    for (const r of this.rigs) for (const m of r.mats) m.dispose();
+    for (const r of this.rigs) { for (const m of r.mats) m.dispose(); for (const g of r.geos) g.dispose(); }
     for (const d of this.disposables) d.dispose();
-    this.cartChrome.dispose(); this.cartPlastic.dispose(); this.blob.dispose();
+    this.warmRT?.dispose();
+    for (const m of [...this.trims, ...this.flags]) (m.material as THREE.Material).dispose();
+    // an InstancedMesh's dispose() leaves its geometry alone
+    for (const im of [this.cartChrome, this.cartPlastic, this.blob]) { im.geometry.dispose(); im.dispose(); }
     for (const d of Object.values(this.sh)) (d as { dispose(): void }).dispose();
   }
 }

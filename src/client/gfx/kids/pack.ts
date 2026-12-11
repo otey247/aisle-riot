@@ -23,7 +23,8 @@ const CLIPS = 'characters/anims/kid_clips.json', LIST = 'characters/anims/kid_cl
 export interface ClipMeta {
   dur: number; loop: boolean;
   speed: number;   // authored ground speed, m/s (locomotion), else 0
-  phase0: number;  // normalised time at which the left foot is furthest forward (locomotion sync)
+  stride: number;  // ground covered per cycle, metres (locomotion: two steps), else 0
+  phase0: number;  // normalised time at the middle of the stances (locomotion sync: blended cycles plant together)
   contact: number; // seconds: the strike/release frame of an attack, the deepest point of a crouch
   pelvisY: number; // pelvis height at t = 0, metres
 }
@@ -38,6 +39,8 @@ export interface KidPack {
   morphs: string[];
   /** The face at rest is baked into the mesh (<name>.meta.json lists a resting_expression): the runtime adds none. */
   restBaked: boolean;
+  /** That baked resting face (ARKit unit -> weight): face morphs move away from it, not from a neutral face. */
+  rest: Record<string, number>;
 }
 
 export function kidName(id: number): string { return CONTESTANTS[((id % 16) + 16) % 16].name.toLowerCase(); }
@@ -59,6 +62,8 @@ class KidLibrary {
   override: ((id: number) => string | null) | null = null;
   /** dev: force procedural kids */
   off = false;
+  /** the shared clip files failed to load (assets/ missing or unreachable): every kid stays procedural from then on */
+  private clipsFailed = false;
 
   /** Folder names that have a pack in the manifest. */
   available(): string[] {
@@ -70,10 +75,12 @@ class KidLibrary {
     return out;
   }
   hasClips(): boolean { return assets.has(CLIPS) && assets.has(LIST) && assets.has(RETARGET); }
+  /** True once the clip files have failed to load: no kid will ever wear a pack in this session. */
+  get failed(): boolean { return this.clipsFailed; }
   /** The pack name contestant `id` should wear, or null to stay procedural. */
   nameFor(id: number): string | null {
     this.readSwitch();
-    if (this.off || !this.hasClips()) return null;
+    if (this.off || this.clipsFailed || !this.hasClips()) return null;
     const want = this.override?.(id) ?? kidName(id);
     return assets.has(`${KIDS_DIR}${want}/${want}.gltf`) ? want : null;
   }
@@ -112,7 +119,9 @@ class KidLibrary {
         for (const c of lj.clips) list.set(c.name, c);
         return { ref, list, rt };
       });
-      void this.clipSrc.then(v => { if (!v) this.clipSrc = null; });
+      // no clips, no kids: remember it, so a missing assets/ folder costs three requests once and not a pack per
+      // contestant per match
+      void this.clipSrc.then(v => { if (!v) this.clipsFailed = true; });
     }
     return this.clipSrc;
   }
@@ -120,9 +129,12 @@ class KidLibrary {
   private async build(name: string): Promise<KidPack | null> {
     const path = `${KIDS_DIR}${name}/${name}.gltf`;
     const metaPath = `${KIDS_DIR}${name}/${name}.meta.json`;
-    const [gltf, src, info] = await Promise.all([assets.gltf(path), this.clips(),
+    // the clips first: without them no pack is any use, so the models are not even requested
+    const src = await this.clips();
+    if (!src) return null;
+    const [gltf, info] = await Promise.all([assets.gltf(path),
       assets.has(metaPath) ? assets.json<{ resting_expression?: Record<string, number> }>(metaPath) : Promise.resolve(null)]);
-    if (!gltf || !src) return null;
+    if (!gltf) return null;
     const scene = gltf.scene;
     // the bytes of every image are no longer needed once decoded (the loader keeps raw files it was not asked to decode)
     // (only this kid's own files: a shared texture may still be on its way to the next kid's loader)
@@ -149,8 +161,10 @@ class KidLibrary {
       const c = clips.get(n);
       if (c) { const a = c.clone(); a.name = n + '+add'; THREE.AnimationUtils.makeClipAdditive(a, 0); additive.set(n, a); }
     }
-    const restBaked = !!info?.resting_expression && Object.keys(info.resting_expression).length > 0;
-    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked };
+    const rest: Record<string, number> = {};
+    for (const [k, v] of Object.entries(info?.resting_expression ?? {})) if (typeof v === 'number' && isFinite(v)) rest[k] = v;
+    const restBaked = Object.keys(rest).length > 0;
+    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked, rest };
     if (!this.analysing) this.analysing = analyse(pack, src.list, this.meta);
     await this.analysing;
     return pack;
@@ -242,25 +256,34 @@ async function analyse(pack: KidPack, list: Map<string, any>, out: Map<string, C
   const bones = new Map<string, THREE.Object3D>();
   root.traverse(o => { if ((o as THREE.Bone).isBone) bones.set(o.name, o); });
   const mixer = new THREE.AnimationMixer(root);
-  const pel = bones.get('pelvis'), footL = bones.get('foot_l');
+  const pel = bones.get('pelvis'), footL = bones.get('ball_l') ?? bones.get('foot_l'), footR = bones.get('ball_r') ?? bones.get('foot_r');
   const a = new THREE.Vector3(), b = new THREE.Vector3(), prev = new THREE.Vector3();
   let n = 0;
   for (const [name, clip] of pack.clips) {
     const L = list.get(name) ?? {};
-    const meta: ClipMeta = { dur: clip.duration, loop: !!L.loop, speed: +L.authoredSpeed || 0, phase0: 0, contact: clip.duration * 0.4, pelvisY: 0.72 };
+    const meta: ClipMeta = { dur: clip.duration, loop: !!L.loop, speed: +L.authoredSpeed || 0, stride: +L.distancePerCycle || 0, phase0: 0, contact: clip.duration * 0.4, pelvisY: 0.72 };
     const act = mixer.clipAction(clip);
     act.play();
     const at = (t: number) => { act.time = Math.min(t, clip.duration - 1e-4); mixer.update(0); root.updateMatrixWorld(true); };
     at(0);
     if (pel) meta.pelvisY = pel.getWorldPosition(a).y;
     const rule = CONTACT[name];
-    if (LOCO.has(name) && footL && pel) {
-      let best = -1e9;
-      for (let i = 0; i < 48; i++) {
-        const t = (i / 48) * clip.duration; at(t);
-        const f = footL.getWorldPosition(a).z - pel.getWorldPosition(b).z;
-        if (f > best) { best = f; meta.phase0 = i / 48; }
-      }
+    if (LOCO.has(name) && footL && footR && pel) {
+      // Locomotion cycles are blended at the same phase, so each is anchored at the middle of its two stances (the
+      // left one, and the right one half a cycle on): the planted feet of a walk and a jog, or a jog and a sprint,
+      // then touch down together and the blend keeps them planted. (Anchoring on the left foot's forward reach put
+      // a sprint's footfalls a tenth of a cycle after a jog's.)
+      const N = 48, yl: number[] = [], yr: number[] = [];
+      for (let i = 0; i < N; i++) { at((i / N) * clip.duration); yl.push(footL.getWorldPosition(a).y); yr.push(footR.getWorldPosition(a).y); }
+      const centre = (y: number[]) => {
+        const lo = Math.min(...y); let sx = 0, sy = 0;
+        y.forEach((v, i) => { if (v < lo + 0.02) { sx += Math.cos((i / N) * Math.PI * 2); sy += Math.sin((i / N) * Math.PI * 2); } });
+        return [sx, sy];
+      };
+      const [lx, ly] = centre(yl), [rx, ry] = centre(yr);
+      // the right stance's centre moved back half a cycle is a second estimate of the left one
+      const ang = Math.atan2(ly / Math.hypot(lx, ly) - ry / Math.hypot(rx, ry), lx / Math.hypot(lx, ly) - rx / Math.hypot(rx, ry));
+      meta.phase0 = ((ang / (Math.PI * 2)) % 1 + 1) % 1;
     } else if (rule && bones.get(rule[0]) && pel) {
       const bone = bones.get(rule[0])!, N = 60;
       let best = -1e9;

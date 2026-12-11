@@ -5,11 +5,17 @@
 //      idles, phase-synced locomotion, one-shot actions retimed so their strike frame lands on the sim's
 //      window, knockdowns, KOs, results. Weights fade per frame and always sum to one.
 //   2. additive flinches (hit-chest, hit-head) through the same mixer.
-//   3. override layers sampled outside the mixer for the arms: blaster aim and shot, cart push, grabs, a fist
-//      round whatever gadget is in the hand.
-//   4. procedural: hips toward the direction of travel, spine aim, head look-at, two-bone IK onto the cart
-//      handle and off the floor, spin and squash at the holder (never inside the skeleton).
-// Time comes from the same dt the procedural rig gets, so hit-stop freezes these kids too.
+//   3. override layers sampled outside the mixer for the arms: blaster aim and shot, cart push, grabs, fists
+//      round whatever is held and on the cart bar.
+//   4. procedural: hips toward the direction of travel, chest and head toward the aim (never twisted further than
+//      a kid can turn), two-bone IK onto the cart handle and off the floor, the gunk trudge, a short stun's
+//      wobble, the boost kick, the marbles bowl, the KO's pedalling legs, the skirt hinges; spin and squash at the
+//      holder (never inside the skeleton).
+// Every posed frame starts again from the mixer's clean output. three's PropertyMixer writes a bone only when its
+// mixed value changed since the last frame, so whatever layers 3 and 4 rotate would otherwise stay rotated and
+// stack up under a held clip. Layer weights and procedural angles ride on springs: nothing switches on or off
+// within one frame.
+// Time comes from the same dt the procedural rig gets: a frame with dt = 0 (hit-stop, pause) holds the pose.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Shopper } from '../../../sim/state';
@@ -19,7 +25,7 @@ import { clamp, wrapAngle } from '../../../sim/util';
 import { copyPatches } from '../patch';
 import { kidLib, type KidPack, type ClipMeta } from './pack';
 import { addGunk, gunkUniforms, partOf, type GunkUniforms } from './look';
-import { PoseLayer, armMask, fingerMask, rotateWorld, twoBoneIK } from './pose';
+import { PoseLayer, Spring, armMask, fingerMask, rotateWorld, twoBoneIK } from './pose';
 
 /** The procedural rig's bookkeeping that the skinned kid reads (timers and slapstick state). */
 export interface RigState {
@@ -40,18 +46,32 @@ export interface KidFrame {
 
 const UP = new THREE.Vector3(0, 1, 0);
 const SPIN = 19; // procedural channel (actors.ts)
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion();
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion();
 const _hl = new THREE.Vector3(), _hr = new THREE.Vector3();
-const DEF_META: ClipMeta = { dur: 1, loop: true, speed: 0, phase0: 0, contact: 0.3, pelvisY: 0.72 };
+const DEF_META: ClipMeta = { dur: 1, loop: true, speed: 0, stride: 0, phase0: 0, contact: 0.3, pelvisY: 0.72 };
+
+// limits for what the procedural layers add (radians)
+const HIP_MAX = 1.83;                   // hips follow the travel direction up to 105 deg off the facing...
+const BACK_IN = 1.83, BACK_OUT = 1.31;  // ...beyond that the kid backpedals, until the direction is back under 75
+const TWIST_MAX = 1.22;                 // the spine unwinds at most 70 deg of a hip turn
+const CHEST_MAX = 1.31;                 // the chest ends no more than 75 deg round from the legs...
+const HEAD_MAX = 1.66;                  // ...and the head no more than 95 (unless the clip itself goes further)
+const LAYER = 14;                       // spring rate of the arm layers, the chest aim and the cart IK (about 0.3 s)
+const CART_BACK = 0.1;                  // a cart's driver stands this much further back than the sim's spot (m)
 
 // face shapes (ARKit names); a pack may carry any subset
 const FACE = ['eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'eyeSquintLeft', 'eyeSquintRight', 'browDownLeft', 'browDownRight', 'browInnerUp',
   'browOuterUpLeft', 'browOuterUpRight', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel', 'mouthPucker',
   'mouthStretchLeft', 'mouthStretchRight', 'cheekPuff'] as const;
 type FaceKey = typeof FACE[number];
-/** Resting face on top of the mesh: for packs with a neutral basis, and for packs whose basis already smiles. Dev-tunable. */
+/** Resting face for packs with a neutral basis. Dev-tunable. */
 export const REST_PLAIN: Partial<Record<FaceKey, number>> = { mouthSmileLeft: 0.22, mouthSmileRight: 0.22, eyeSquintLeft: 0.08, eyeSquintRight: 0.08 };
-export const REST_BAKED: Partial<Record<FaceKey, number>> = { eyeWideLeft: 0.15, eyeWideRight: 0.15 }; // bright eyes
+/** Added to the resting face a pack bakes into its mesh (empty: the art track's rest is the look). Dev-tunable. */
+export const REST_BAKED: Partial<Record<FaceKey, number>> = {};
+/** How much of a baked lopsided smile the runtime evens out at rest (any bigger expression evens it out fully); the
+ *  baked dimples and cheeks keep a cheeky kid's hint of a smirk. */
+export const SMILE_EVEN = { k: 0.8 };
 const F = Object.fromEntries(FACE.map((k, i) => [k, i])) as Record<FaceKey, number>;
 
 // Clean kids of one pack draw with one shared material set (consecutive draws skip the uniform refresh); a kid
@@ -64,6 +84,8 @@ function cleanSet(pack: KidPack): Map<THREE.Material, THREE.Material> {
 }
 
 interface Slot { act: THREE.AnimationAction; meta: ClipMeta; w: number; tgt: number; t: number; free: boolean; rate: number; playing: boolean }
+type Side = 'l' | 'r';
+interface Skirt { sides: Side[]; axis: THREE.Vector3; d0: Record<Side, THREE.Vector3>; sign: number; rest: Partial<Record<Side, THREE.Quaternion>>; axisLocal: Partial<Record<Side, THREE.Vector3>> }
 
 // Each attack: its clip and the sim's wind-up (the strike lands at its end) and recovery, from the procedural timings.
 const ATTACK: Record<string, { clip: string; alt?: string; wind: number; rec: number; end: number }> = {
@@ -77,10 +99,12 @@ const ATTACK: Record<string, { clip: string; alt?: string; wind: number; rec: nu
   noodle: { clip: 'two-handed-horizontal-swing', alt: 'two-handed-overhead-slam', wind: T.noodleWind, rec: 0.24, end: T.noodleWind + 0.24 },
   homer: { clip: 'two-handed-horizontal-swing', wind: 0.1, rec: 0.5, end: 0.6 },
   lob: { clip: 'overhandthrow', wind: T.gunkWind, rec: 0.32, end: T.gunkWind + 0.32 },
-  scatter: { clip: 'throw-ball', wind: T.marblesWind, rec: 0.3, end: T.marblesWind + 0.3 },
+  // marbles are bowled underhand: the dip of a pick-up, the arm swung through by post()
+  scatter: { clip: 'pick-up', wind: T.marblesWind, rec: 0.3, end: T.marblesWind + 0.3 },
 };
 // taunts are show-offs, never put-downs (no 'insult' or 'angry': this is a kids' show)
 const TAUNT = ['dance-arm-pump', 'dance-simple', 'victory-fist-pump', 'dab'];
+const TIPS = ['thumb_03', 'index_03', 'middle_03', 'ring_03', 'pinky_03'];
 
 export class SkinnedKid {
   /** child of the rig root: turns the pack's +Z-forward into the rig's +X-forward, carries spin and squash */
@@ -91,6 +115,8 @@ export class SkinnedKid {
   readonly back = new THREE.Group();
   /** centre of the head (fx: dizzy stars, gunk drips) */
   readonly headC = new THREE.Object3D();
+  /** how far the top of the head (hat included) stands over headC, bind pose (m) */
+  crown = 0.12;
   readonly gunkU: GunkUniforms;
   readonly tagY: number;
   readonly pack: KidPack;
@@ -106,6 +132,7 @@ export class SkinnedKid {
   private B: Record<string, THREE.Object3D> = {};
   private slots = new Map<string, Slot>();
   private flinch = new Map<string, THREE.AnimationAction>();
+  private flinchOn = new Set<string>();
   private layers = new Map<string, PoseLayer>();
   private mats: THREE.Material[] = [];
   private swaps: { mesh: THREE.SkinnedMesh; clean: THREE.Material; own: THREE.Material }[] = [];
@@ -118,9 +145,27 @@ export class SkinnedKid {
   private lastState = ''; private stateT = 0; private endT = -1; private shotT = 9; private lastRecoil = 0;
   private idleVar = ''; private idleVarT = 0; private nextVar: number;
   private faceCur = new Float32Array(FACE.length); private faceTgt = new Float32Array(FACE.length);
+  private faceRest = new Float32Array(FACE.length); // the face baked into the mesh: the morphs move away from it
   private faceIdx: number[] = [];
   private blinkT = 0; private blinkNext: number; private happyT = 9; private squash = 0;
-  private hipYaw = 0;
+  // the mixer's clean output, put back before every mixer update (see the top of the file)
+  private boneArr: THREE.Object3D[] = [];
+  private clean = new Float32Array(0);
+  private cleanOk = false;
+  // bind-pose axes of every bone in its own frame: the pack's forward (+Z) for yaws, its left (+X) for bends
+  private fwdL = new Map<THREE.Object3D, THREE.Vector3>();
+  private leftL = new Map<THREE.Object3D, THREE.Vector3>();
+  private tips: Record<Side, THREE.Object3D[]> = { l: [], r: [] };
+  private skirt: Skirt | null = null;
+  // procedural angles and layer weights
+  private hip = new Spring(); private hipTgt = 0; private backMode = false;
+  private lookS = new Spring(); private wChest = new Spring(); private wAim = new Spring(); private wFist = new Spring();
+  private wCart = new Spring(); private wTrudge = new Spring(); private wWobble = new Spring(); private wPedal = new Spring();
+  private wBack = new Spring(1); private wSwing = new Spring();
+  private cartL = new THREE.Vector3(); private cartR = new THREE.Vector3(); private cartSeen = false; // handle points, rig frame
+  private backScale = new THREE.Vector3(1, 1, 1);
+  // what choose() decided this frame, for post()
+  private dizzy = false; private onBack = false; private koLying = false; private lying = false; private wasLying = false; private koFromFloor = false;
 
   constructor(pack: KidPack, id: number) {
     this.pack = pack; this.id = id;
@@ -130,7 +175,8 @@ export class SkinnedKid {
     this.holder.rotation.y = Math.PI / 2;
     this.holder.add(this.scene);
     this.gunkU = gunkUniforms(pack.headTop);
-    this.tagY = Math.max(1.85, pack.headTop + 0.42);
+    // the name tag floats a hand's width above the head (hat included)
+    this.tagY = pack.headTop + 0.3;
     // skin, hair and cloth: the pack's clean set, plus a per-kid copy for the gunk uniform (same program); eyes and
     // lashes are always shared
     const clean = cleanSet(pack), own = new Map<THREE.Material, THREE.Material>();
@@ -163,11 +209,17 @@ export class SkinnedKid {
       if (m.castShadow) this.casters.push(m);
       m.receiveShadow = true;
     });
-    for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r']) {
+    for (const n of ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r',
+      'thigh_l', 'thigh_r', 'calf_l', 'calf_r']) {
       const b = this.bones.get(n); if (b) this.B[n] = b;
     }
+    for (const sd of ['l', 'r'] as const) for (const t of TIPS) { const b = this.bones.get(`${t}_${sd}`); if (b) this.tips[sd].push(b); }
+    this.boneArr = [...this.bones.values()];
+    this.clean = new Float32Array(this.boneArr.length * 4);
     const faceMesh = this.lod0.find(m => m.morphTargetDictionary && Object.keys(m.morphTargetDictionary).length);
     if (faceMesh) for (const k of FACE) this.faceIdx.push(faceMesh.morphTargetDictionary![k] ?? -1);
+    for (let i = 0; i < FACE.length; i++) this.faceRest[i] = pack.rest[FACE[i]] ?? 0;
+    this.faceCur.set(this.faceRest);
     this.mixer = new THREE.AnimationMixer(this.scene);
     for (const [n, c] of pack.additive) {
       const a = this.mixer.clipAction(c); a.blendMode = THREE.AdditiveAnimationBlendMode; a.weight = 0; a.timeScale = 0; this.flinch.set(n, a);
@@ -176,9 +228,12 @@ export class SkinnedKid {
     for (const n of ['pistol-aim-neutral', 'pistol-shoot', 'push', 'pickup-table']) {
       const c = pack.clips.get(n); if (c) this.layers.set(n, new PoseLayer(c, this.bones, arms));
     }
+    // fists from the guard of the fighting idle: the right one round whatever is held, both on the cart bar
     const fist = pack.clips.get('fighting-idle');
-    if (fist) this.layers.set('fist', new PoseLayer(fist, this.bones, fingerMask('r')));
+    if (fist) { this.layers.set('fist', new PoseLayer(fist, this.bones, fingerMask('r'))); this.layers.set('fistL', new PoseLayer(fist, this.bones, fingerMask('l'))); }
     this.mountFrames();
+    this.bindAxes();
+    this.setupSkirt();
     this.setLod(0);
   }
 
@@ -220,14 +275,70 @@ export class SkinnedKid {
         }
         if (zb < 1e8) backZ = zb;
       }
-      // procedural torso frame: +X forward (+Z here), +Y up, +Z the kid's right (-X here); the pack is scaled to the
-      // kid and its front face (0.158 behind the frame origin) rests on the back
-      const S = 0.66;
+      // procedural torso frame: +X forward (+Z here), +Y up, +Z the kid's right (-X here). The basket is scaled to a
+      // child's day pack and hangs from the shoulder blades toward the small of the back, its top well below the
+      // neck (so it clears the head of a kid lying face down); its front face (0.158 behind the frame origin)
+      // rests on the back.
+      const S = 0.56;
       const R = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0));
-      const o = new THREE.Vector3(0, s1.y + 0.035, backZ - 0.008 + 0.158 * S);
+      const o = new THREE.Vector3(0, s1.y + 0.005, backZ - 0.008 + 0.158 * S);
       local(sp, new THREE.Matrix4().compose(o, new THREE.Quaternion().setFromRotationMatrix(R), new THREE.Vector3(S, S, S)), this.back);
+      this.backScale.copy(this.back.scale);
     }
-    if (this.B.head) { this.headC.position.set(0, 0.09, 0.02); this.B.head.add(this.headC); }
+    if (this.B.head) {
+      this.headC.position.set(0, 0.09, 0.02); this.B.head.add(this.headC); this.headC.updateMatrixWorld(true);
+      this.crown = this.pack.headTop - new THREE.Vector3().setFromMatrixPosition(this.headC.matrixWorld).applyMatrix4(inv).y;
+    }
+  }
+
+  /** The pack's forward and left (bind pose) in each bone's own frame. */
+  private bindAxes() {
+    this.scene.getWorldQuaternion(_qs).invert();
+    for (const b of this.bones.values()) {
+      b.getWorldQuaternion(_q).premultiply(_qs).invert(); // pack frame -> bone frame
+      this.fwdL.set(b, new THREE.Vector3(0, 0, 1).applyQuaternion(_q));
+      this.leftL.set(b, new THREE.Vector3(1, 0, 0).applyQuaternion(_q));
+    }
+  }
+
+  // Skirt hinges (Nell's apron, future tutus: bones skirt_l / skirt_r under the pelvis), as the art track's
+  // kidmat.js updateKid(): each half swings forward about the pelvis' lateral axis with its thigh's forward flexion
+  // from the bind pose, and tents after the other thigh at 0.7 of its flexion, up to 92 degrees.
+  private setupSkirt() {
+    const b = this.bones, P = b.get('pelvis');
+    const sides = (['l', 'r'] as const).filter(s => b.get('skirt_' + s));
+    const th = { l: b.get('thigh_l'), r: b.get('thigh_r') }, ca = { l: b.get('calf_l'), r: b.get('calf_r') };
+    if (!sides.length || !P || !th.l || !th.r || !ca.l || !ca.r || th.l.parent !== P || th.r.parent !== P) return;
+    this.scene.updateMatrixWorld(true);
+    const toPelvis = P.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(this.scene.getWorldQuaternion(new THREE.Quaternion()));
+    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(toPelvis).normalize(); // the kid's lateral axis, pelvis frame
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(toPelvis);
+    const d0 = { l: ca.l.position.clone().applyQuaternion(th.l.quaternion), r: ca.r.position.clone().applyQuaternion(th.r.quaternion) };
+    const sign = Math.sign(axis.dot(d0.l.clone().cross(fwd))) || 1; // forward flexion counts positive
+    const sk: Skirt = { sides, axis, d0, sign, rest: {}, axisLocal: {} };
+    for (const s of sides) {
+      const k = b.get('skirt_' + s)!;
+      sk.rest[s] = k.quaternion.clone();
+      sk.axisLocal[s] = axis.clone().applyQuaternion(k.quaternion.clone().invert());
+    }
+    this.skirt = sk;
+  }
+  private skirtUpdate() {
+    const S = this.skirt;
+    if (!S) return;
+    const phi = { l: 0, r: 0 }, max = THREE.MathUtils.degToRad(92);
+    for (const s of ['l', 'r'] as const) {
+      // the signed angle about the axis from the bind direction of the shin to this one, both seen along the axis
+      _v.copy(this.B['calf_' + s].position).applyQuaternion(this.B['thigh_' + s].quaternion);
+      _v2.copy(S.d0[s]).addScaledVector(S.axis, -S.d0[s].dot(S.axis));
+      _v3.copy(_v).addScaledVector(S.axis, -_v.dot(S.axis));
+      phi[s] = Math.atan2(S.axis.dot(_v4.crossVectors(_v2, _v3)), _v2.dot(_v3)) * S.sign;
+    }
+    for (const s of S.sides) {
+      const o = s === 'l' ? 'r' : 'l';
+      const a = Math.min(max, Math.max(0, phi[s], 0.7 * phi[o]));
+      this.bones.get('skirt_' + s)!.quaternion.copy(S.rest[s]!).multiply(_q.setFromAxisAngle(S.axisLocal[s]!, a * S.sign));
+    }
   }
 
   private setLod(l: number) {
@@ -237,6 +348,17 @@ export class SkinnedKid {
     for (const m of this.lod1) m.visible = l === 1;
   }
   get lodLevel() { return this.lod; }
+  /** Meshes of both LODs, for the warm-up draws. */
+  get meshCount() { return this.lod0.length + this.lod1.length; }
+  /** For a one-off warm-up draw: mesh i (of both LODs) shown and never culled, casting if it is a caster, on `layer`;
+   *  the returned function puts it all back. */
+  expose(i: number, layer: number): () => void {
+    const m = [...this.lod0, ...this.lod1][i], was = [m.visible, m.castShadow, m.frustumCulled] as const, hv = this.holder.visible;
+    this.holder.visible = true;
+    m.visible = true; m.frustumCulled = false; m.layers.enable(layer);
+    if (this.casters.includes(m)) m.castShadow = true;
+    return () => { [m.visible, m.castShadow, m.frustumCulled] = was; m.layers.disable(layer); this.holder.visible = hv; };
+  }
 
   // ---------- clips ----------
   private meta(n: string): ClipMeta { return kidLib.meta.get(n) ?? { ...DEF_META, dur: this.pack.clips.get(n)?.duration ?? 1 }; }
@@ -275,25 +397,35 @@ export class SkinnedKid {
   update(c: KidFrame): boolean {
     const { s, r } = c;
     this.frame++;
-    this.dtAcc += c.dt;
-    if (s.state !== this.lastState) { this.lastState = s.state; this.stateT = 0; } else this.stateT += c.dt;
-    if (c.w.ms.phase === 'ended') this.endT = this.endT < 0 ? 0 : this.endT + c.dt; else this.endT = -1;
-    if (r.recoil > this.lastRecoil + 0.5) this.shotT = 0; else this.shotT += c.dt;
-    this.lastRecoil = r.recoil;
-    this.happyT += c.dt;
     this.setLod(c.lod1 ? 1 : 0);
     if (c.shadow !== this.shadowOn) { this.shadowOn = c.shadow; for (const m of this.casters) m.castShadow = c.shadow; }
     this.gunkU.kidGunk.value = r.gunk;
     const gunked = r.gunk > 0.002;
     if (gunked !== this.gunkOn) { this.gunkOn = gunked; for (const x of this.swaps) x.mesh.material = gunked ? x.own : x.clean; }
     this.holderPose(c);
+    // hit-stop and pause: the pose holds exactly where it is
+    if (this.posed && c.dt <= 0) return false;
+    this.dtAcc += c.dt;
+    if (s.state !== this.lastState) { this.lastState = s.state; this.stateT = 0; this.koFromFloor = this.wasLying; } else this.stateT += c.dt;
+    if (c.w.ms.phase === 'ended') this.endT = this.endT < 0 ? 0 : this.endT + c.dt; else this.endT = -1;
+    if (r.recoil > this.lastRecoil + 0.5) this.shotT = 0; else this.shotT += c.dt;
+    this.lastRecoil = r.recoil;
+    this.happyT += c.dt;
     if (this.posed && (this.frame + this.id) % Math.max(1, c.every) !== 0) return false;
     const dt = this.dtAcc; this.dtAcc = 0;
+    // back to the mixer's clean pose first: actions stopped below put their bones back from there, and the mixer
+    // then rewrites only what changed
+    if (this.cleanOk) for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.fromArray(this.clean, i * 4);
     this.choose(c, dt);
+    this.wasLying = this.lying;
+    this.hip.to(this.hipTgt, 11, dt, 6); // keeps up with a steadily turning travel direction (no lag, no skate)
     this.blend(dt);
     this.flinches(c);
     this.mixer.update(0);
-    this.post(c);
+    for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.toArray(this.clean, i * 4);
+    this.cleanOk = true;
+    this.post(c, dt);
+    this.skirtUpdate();
     if (c.face && this.lod === 0) this.faceUpdate(c, dt);
     this.posed = true;
     return true;
@@ -324,6 +456,7 @@ export class SkinnedKid {
     if (s.state === 'ride') { y = 0.47 - this.meta(s.speed > 0.6 ? 'driving' : 'sitting-idle').pelvisY; x = -0.16; }
     else if (this.isDiving(c)) y = 0.38 - this.meta('flying-forward-super').pelvisY;
     else if (r.anim === 'blast' && r.animT < 0.46) x = 0.25 * Math.sin(Math.min(1, r.animT / 0.3) * Math.PI);
+    else if (s.state === 'cart') x = -CART_BACK; // the bar is at a kid's shoulder: stand back so the arms reach out to it
     const k = Math.min(1, c.dt * 18);
     this.holder.position.x += (x - this.holder.position.x) * k;
     this.holder.position.y += (y - this.holder.position.y) * k;
@@ -332,6 +465,7 @@ export class SkinnedKid {
 
   // ---------- choosing the base pose ----------
   private choose(c: KidFrame, dt: number) {
+    this.hipTgt = 0; this.dizzy = false; this.onBack = false; this.koLying = false; this.lying = false;
     if (this.forceClip) { this.fade = 1000; this.want(this.forceClip.name, 1, this.forceClip.t); return; }
     const { s, r, w, time } = c;
     const ended = w.ms.phase === 'ended';
@@ -339,16 +473,16 @@ export class SkinnedKid {
     this.fade = 12;
     this.idleTick(dt);
 
-    // knocked out, eliminated
-    if (s.state === 'ko') {
-      const clip = this.id % 2 ? 'death-b' : 'death-a', m = this.meta(clip);
-      this.fade = 10; this.want(clip, 1, Math.min(m.dur - 1e-3, this.stateT * 1.25));
-      return;
-    }
-    if (s.state === 'out') {
-      const m = this.meta('death-b');
-      if (this.stateT < m.dur + 0.3) { this.fade = 10; this.want('death-b', 1, Math.min(m.dur - 1e-3, this.stateT)); }
-      else { this.fade = 4; this.want('sit-ground-crying', 1); }
+    // knocked out: thrown onto the back, then flat out and seeing stars, legs pedalling in the air (post()); the
+    // eliminated sit up and sulk before they leave
+    if (s.state === 'ko' || s.state === 'out') {
+      const fall = this.meta('hit-knockback'), t = this.stateT, fell = this.koFromFloor;
+      this.lying = true;
+      if (!fell && t < fall.dur) { this.fade = 16; this.want('hit-knockback', 1, Math.min(fall.dur - 1e-3, t)); this.onBack = t > 0.12; }
+      else if (s.state === 'ko' || t < (fell ? 0 : fall.dur) + 0.7) {
+        this.fade = 5; this.want('sleeping', 1); this.onBack = true;
+        this.koLying = s.state === 'ko' && t > (fell ? 0.35 : fall.dur + 0.25);
+      } else { this.fade = 3; this.lying = false; this.want('sit-ground-crying', 1); }
       return;
     }
     // results: winners celebrate, the podium claps, everyone else sulks
@@ -369,13 +503,14 @@ export class SkinnedKid {
     if (r.prone > 0 || (down && r.downKind === 'face')) {
       const left = down ? s.downT : r.prone;
       this.fade = 14;
-      if (left > 0.28) this.want('death-a', 1, this.meta('death-a').dur - 1e-3);
+      if (left > 0.28) { this.lying = true; this.want('death-a', 1, this.meta('death-a').dur - 1e-3); }
       else this.want('tired-hunched', 1);
       return;
     }
     if (down) {
       const age = r.downAge, left = s.downT;
       if (left < 0.32 && age > 0.3) { this.getUp(1 - left / 0.32, 0); return; }
+      this.lying = true; this.onBack = age > 0.12; // thrown onto the back, or sliding along on the backside
       if (r.downKind === 'slip') {
         const ms = this.meta('slide-start');
         this.fade = 18;
@@ -388,10 +523,9 @@ export class SkinnedKid {
       }
       return;
     }
-    if (r.upT < 0.4 && s.speed < 1.2) { this.getUp(1, r.upT); return; }
 
-    // a broken guard, a long stun
-    if (r.staggerT < T.guardBreakStun || (s.stun > 0.4 && s.state === 'foot')) { this.fade = 14; this.want('dizzy', 1, undefined, 1.4); return; }
+    // a broken guard, a long stun (a short one only wobbles: post())
+    if (r.staggerT < T.guardBreakStun || (s.stun > 0.4 && s.state === 'foot')) { this.dizzy = true; this.fade = 14; this.want('dizzy', 1, undefined, 1.4); return; }
 
     // riding, pushing
     if (s.state === 'ride') { this.fade = 8; this.want(s.speed > 0.6 ? 'driving' : 'sitting-idle', 1); return; }
@@ -406,13 +540,13 @@ export class SkinnedKid {
       return;
     }
 
-    // one-shot attacks, retimed onto the sim's windows
+    // one-shot attacks, retimed onto the sim's windows (also straight out of a get-up)
     const atk = ATTACK[r.anim];
     if (atk && r.animT < atk.end) {
       const a = r.animT;
       let clip = atk.alt && r.side < 0 ? atk.alt : atk.clip;
       if (!this.pack.clips.has(clip)) clip = atk.clip;
-      this.fade = r.anim === 'homer' || r.anim === 'bat' ? 24 : 30;
+      this.fade = r.anim === 'homer' || r.anim === 'bat' ? 24 : r.anim === 'scatter' ? 18 : 30;
       if (r.anim === 'hay' && a > atk.wind + 0.16 && this.pack.clips.has('melee-hook-rec')) {
         const mr = this.meta('melee-hook-rec');
         this.want('melee-hook-rec', 1, ((a - atk.wind - 0.16) / Math.max(0.1, atk.end - atk.wind - 0.16)) * mr.dur);
@@ -447,6 +581,8 @@ export class SkinnedKid {
     if (s.vaultT > 0) { this.fade = 24; const m = this.meta('jump-start'); this.want('jump-start', 1, m.dur * (0.45 + 0.35 * (1 - s.vaultT / T.vaultTime))); return; }
     if (s.state === 'foot' && s.vz < -1.5) { this.fade = 10; this.want('freefall', 1); return; }
     if (s.brace) { this.fade = 14; if (s.speed > 0.5) this.loco(s.speed, wrapAngle(s.moveYaw - s.yaw), dt); else this.want('defend', 1); return; }
+    // the end of a get-up, unless something above wants the kid (a kid can swing straight up off the floor)
+    if (r.upT < 0.4 && s.speed < 1.2) { this.getUp(1, r.upT); return; }
 
     // moving and standing
     const fight = (!!s.gadget && !s.hands) || s.comboT > 0 || r.hurtT < 1.6 || (r.anim in ATTACK && r.animT < 1.4) || s.aiming;
@@ -480,24 +616,26 @@ export class SkinnedKid {
 
   /** Walk / jog / sprint blended by speed, their cycles phase-locked so the feet never stutter between them. */
   private loco(v: number, rel: number, dt: number, cart = false) {
-    const back = Math.abs(rel) > 2.2;
-    this.hipYaw = cart || v < 0.5 ? 0 : clamp(back ? wrapAngle(rel - Math.PI) : rel, -1.0, 1.0);
-    const sp = (n: string, d: number) => this.meta(n).speed || d;
-    const vw = sp('walk', 0.62), vj = sp('jog', 3.65), vs = sp('sprint', 5.47);
+    // the hips follow the travel direction (post() turns them); past 105 degrees off the facing the kid backpedals
+    // instead, until the direction is back under 75 (no flip-flopping round 90)
+    const ar = Math.abs(rel);
+    if (v < 0.5) this.backMode = ar > Math.PI / 2;
+    else if (this.backMode ? ar < BACK_OUT : ar > BACK_IN) this.backMode = !this.backMode;
+    const back = this.backMode && !cart;
+    const k = clamp((v - 0.3) / 0.5, 0, 1); // ease out of standing over the first half metre per second
+    this.hipTgt = cart ? 0 : clamp(back ? wrapAngle(rel - Math.PI) : rel, -HIP_MAX, HIP_MAX) * k;
     let ww = 0, wj = 0, ws = 0;
     if (v < 1.1) ww = 1; else if (v < 1.9) { wj = (v - 1.1) / 0.8; ww = 1 - wj; }
     else if (v < 3.9) wj = 1; else if (v < 4.8) { ws = (v - 3.9) / 0.9; wj = 1 - ws; } else ws = 1;
-    const rate = (vv: number) => clamp(v / vv, 0.55, 1.6);
-    const f = (ww ? ww * rate(vw) / this.meta('walk').dur : 0) + (wj ? wj * rate(vj) / this.meta('jog').dur : 0) + (ws ? ws * rate(vs) / this.meta('sprint').dur : 0);
+    // one cadence for the whole blend: the blend's stride is the weighted mix of the clips' strides (ground covered
+    // per cycle), so the planted foot keeps pace with the floor at any speed
+    const L = (n: string, d: number) => { const m = this.meta(n); return m.stride || m.speed * m.dur || d; };
+    const stride = ww * L('walk', 1.0) + wj * L('jog', 4.26) + ws * L('sprint', 4.33);
+    const f = v / Math.max(0.2, stride);
     this.phase = (this.phase + (back ? -f : f) * dt + 4) % 1;
     const at = (n: string) => { const m = this.meta(n); return ((this.phase + m.phase0) % 1) * m.dur; };
     this.fade = 9;
-    const idleW = clamp(1 - (v - 0.3) / 0.5, 0, 1); // ease out of standing over the first half metre per second
-    if (idleW > 0) {
-      if (cart) this.want('push', idleW, 0.4);
-      else this.want('idle-a', idleW);
-    }
-    const k = 1 - idleW;
+    if (k < 1) this.want('idle-a', 1 - k); // at a cart too: standing at the bar (post() puts the hands on it)
     if (ww && k) this.want('walk', ww * k, at('walk'));
     if (wj && k) this.want('jog', wj * k, at('jog'));
     if (ws && k) this.want('sprint', ws * k, at('sprint'));
@@ -533,85 +671,187 @@ export class SkinnedKid {
       const d = a.getClip().duration;
       const on = !down && r.hurtT < d && (n === 'hit-head') === head;
       const wgt = on ? Math.min(1, (d - r.hurtT) / 0.12) : 0;
-      if (wgt > 0) { if (!a.isRunning()) a.play(); a.weight = wgt * 0.9; a.time = Math.min(r.hurtT, d - 1e-3); }
-      else if (a.isRunning()) a.stop();
+      // held actions (timeScale 0) never count as running, so whether each one plays is tracked here
+      if (wgt > 0) {
+        if (!this.flinchOn.has(n)) { a.play(); this.flinchOn.add(n); }
+        a.weight = wgt * 0.9; a.time = Math.min(r.hurtT, d - 1e-3);
+      } else if (this.flinchOn.has(n)) { a.stop(); a.weight = 0; this.flinchOn.delete(n); }
     }
   }
 
   // ---------- layers after the mixer ----------
-  private post(c: KidFrame) {
-    const { s, r } = c;
+  private post(c: KidFrame, dt: number) {
+    const { s, r, time } = c;
     const B = this.B;
-    const down = s.downT > 0 || r.prone > 0 || s.state === 'ko' || s.state === 'out' || this.isDiving(c);
-    // hips toward the direction of travel, the chest stays on the facing
-    if (Math.abs(this.hipYaw) > 0.01 && B.pelvis && !down) {
-      const h = -this.hipYaw;
-      rotateWorld(B.pelvis, UP, h);
-      if (B.spine_01) rotateWorld(B.spine_01, UP, -h * 0.4);
-      if (B.spine_02) rotateWorld(B.spine_02, UP, -h * 0.3);
-      if (B.spine_03) rotateWorld(B.spine_03, UP, -h * 0.3);
-    }
-    this.hipYaw *= 0.9;
-
+    const ko = s.state === 'ko' || s.state === 'out';
+    const down = s.downT > 0 || r.prone > 0 || ko || this.isDiving(c);
     const armed = s.gadget && !s.hands ? s.gadget.kind : '';
     const inAttack = r.anim in ATTACK && r.animT < (ATTACK[r.anim]?.end ?? 0);
     const busy = s.state !== 'foot' || down || inAttack || s.charge > 0 || !!s.act || s.tauntT > 0;
-    // whatever is in the hand is held in a fist
-    if (armed && armed !== 'blaster' && !down) this.layers.get('fist')?.apply(0, 1);
+    const upright = !down && s.state !== 'ride' && !this.forceClip;
+    const cart = s.state === 'cart';
+    this.scene.getWorldQuaternion(_qs).invert(); // yaws below are measured in the pack's frame
+    // the clip's own twist, before anything here adds to it: the limits never undo what a clip does by itself
+    const p0 = upright ? this.yaw(B.pelvis) : null;
+    const c0 = p0 !== null ? this.yaw(B.spine_03) : null, h0 = p0 !== null ? this.yaw(B.head) : null;
+
+    // 1. hips toward the direction of travel, the spine unwinding most of it
+    const H = this.hip.x;
+    if (Math.abs(H) > 0.003 && upright && B.pelvis) {
+      this.turn(B.pelvis, H);
+      const tw = clamp(H, -TWIST_MAX, TWIST_MAX);
+      this.turn(B.spine_01, -tw * 0.3); this.turn(B.spine_02, -tw * 0.35); this.turn(B.spine_03, -tw * 0.35);
+    }
+    // 2. the chest toward the aim: all the way with a blaster ready, a little when idle on foot...
+    const cw = this.wChest.to(armed === 'blaster' && !busy ? 1 : s.state === 'foot' && !busy ? 0.35 : 0, LAYER, dt);
+    if (cw > 0.001) {
+      const a = clamp(wrapAngle(s.aimYaw - s.yaw), -0.9, 0.9) * 0.5 * cw;
+      this.turn(B.spine_02, a * 0.45); this.turn(B.spine_03, a * 0.55);
+    }
+    // ...and never further round from the legs than a spine goes
+    if (p0 !== null && c0 !== null) {
+      const p1 = this.yaw(B.pelvis), c1 = this.yaw(B.spine_03);
+      if (p1 !== null && c1 !== null) {
+        const lim = Math.max(CHEST_MAX, Math.abs(wrapAngle(c0 - p0))), d = wrapAngle(c1 - p1);
+        if (Math.abs(d) > lim) { const e = d - Math.sign(d) * lim; this.turn(B.spine_02, -e * 0.4); this.turn(B.spine_03, -e * 0.6); }
+      }
+    }
+
+    // 3. arm layers
+    // a fist round whatever is held, and round the cart bar
+    const fw = this.wFist.to((armed && armed !== 'blaster' && !down) || cart ? 1 : 0, LAYER, dt);
+    if (fw > 0.001) this.layers.get('fist')?.apply(0, fw);
     // blaster: arms up on the aim, a kick on every shot
-    if (armed === 'blaster' && !busy) {
-      const up = s.aiming || s.fireCd > 0 || s.cmd.attack ? 1 : 0.45;
-      this.layers.get('pistol-aim-neutral')?.apply(0, up);
+    const aw = this.wAim.to(armed === 'blaster' && !busy ? (s.aiming || s.fireCd > 0 || s.cmd.attack ? 1 : 0.45) : 0, LAYER, dt);
+    if (aw > 0.001) {
+      this.layers.get('pistol-aim-neutral')?.apply(0, aw);
       const shoot = this.layers.get('pistol-shoot');
-      if (shoot && this.shotT < 0.45) shoot.apply(this.shotT, Math.min(1, (0.45 - this.shotT) / 0.15));
-      this.aim(c, 1);
-    } else if (s.state === 'foot' && !busy) this.aim(c, 0.35);
+      if (shoot && this.shotT < 0.45) shoot.apply(this.shotT, Math.min(1, (0.45 - this.shotT) / 0.15) * Math.min(1, aw / 0.45));
+    }
     // grab: a quick reach
     if (!s.act && r.grabT < 0.25 && s.state === 'foot' && !down) {
       const L = this.layers.get('pickup-table'), m = this.meta('pickup-table');
       L?.apply(m.contact, Math.sin((r.grabT / 0.25) * Math.PI) * 0.8);
     }
-    // cart: arms forward, weight into the bar, then the hands onto the real handle
-    if (s.state === 'cart' && c.cart) {
-      const lean = clamp(s.speed / 8, 0, 1);
-      this.layers.get('push')?.apply(0.4, 1);
-      if (B.spine_02) this.pitch(B.spine_02, 0.1 + 0.16 * lean + (r.boostT < 0.42 ? 0.12 : 0) + (r.lurchT < 0.34 ? 0.25 * (1 - r.lurchT / 0.34) : 0));
-      // wrists just behind and above the bar so the fingers wrap it
+    // cart: arms forward, weight into the bar, both fists round the real handle; letting go is as smooth
+    const root = this.holder.parent;
+    if (cart && c.cart && root) {
+      // wrists just behind and above the bar so the fingers wrap it, kept in the rig's frame for letting go
       _hr.set(-0.62 - 0.07, 1.016 + 0.03, 0.15).applyMatrix4(c.cart);
       _hl.set(-0.62 - 0.07, 1.016 + 0.03, -0.15).applyMatrix4(c.cart);
-      if (B.upperarm_r && B.lowerarm_r && B.hand_r) twoBoneIK(B.upperarm_r, B.lowerarm_r, B.hand_r, _hr, this.pole('r'), 1);
-      if (B.upperarm_l && B.lowerarm_l && B.hand_l) twoBoneIK(B.upperarm_l, B.lowerarm_l, B.hand_l, _hl, this.pole('l'), 1);
+      _m.copy(root.matrixWorld).invert();
+      this.cartR.copy(_hr).applyMatrix4(_m); this.cartL.copy(_hl).applyMatrix4(_m); this.cartSeen = true;
+    } else if (this.cartSeen && root) {
+      _hr.copy(this.cartR).applyMatrix4(root.matrixWorld); _hl.copy(this.cartL).applyMatrix4(root.matrixWorld);
     }
-    // hands never sink into the floor (slides, getting up, lying about)
+    const kw = this.wCart.to(cart && this.cartSeen ? 1 : 0, LAYER, dt);
+    if (kw > 0.001 && this.cartSeen) {
+      const lean = clamp(s.speed / 8, 0, 1), boost = r.boostT < 0.42 ? Math.sin(Math.min(1, r.boostT / 0.42) * Math.PI) : 0;
+      this.layers.get('push')?.apply(0.4, kw);
+      this.layers.get('fistL')?.apply(0, kw);
+      if (B.spine_02) this.pitch(B.spine_02, (0.1 + 0.16 * lean + 0.12 * boost + (r.lurchT < 0.34 ? 0.25 * (1 - r.lurchT / 0.34) : 0)) * kw);
+      if (B.upperarm_r && B.lowerarm_r && B.hand_r) twoBoneIK(B.upperarm_r, B.lowerarm_r, B.hand_r, _hr, this.pole('r'), kw);
+      if (B.upperarm_l && B.lowerarm_l && B.hand_l) twoBoneIK(B.upperarm_l, B.lowerarm_l, B.hand_l, _hl, this.pole('l'), kw);
+    } else if (kw <= 0.001) this.cartSeen = false;
+
+    // 4. procedural extras
+    // boost: a scooter kick off the floor, the right foot pushing back
+    if (cart && r.boostT < 0.42) {
+      const u = Math.sin(Math.min(1, r.boostT / 0.42) * Math.PI);
+      this.bend(B.thigh_r, 0.95 * u); this.bend(B.calf_r, 0.3 * u);
+      this.bend(B.thigh_l, -0.25 * u); this.bend(B.calf_l, 0.5 * u);
+    }
+    // marbles: bowled underhand out of the dip, the arm swinging from behind to out in front
+    const sc = ATTACK.scatter, sw = this.wSwing.to(r.anim === 'scatter' && r.animT < sc.end && !down ? 1 : 0, 30, dt);
+    if (sw > 0.001) {
+      const wind = r.animT < sc.wind, u = wind ? r.animT / sc.wind : Math.min(1, (r.animT - sc.wind) / 0.18);
+      const a = wind ? 0.8 * u : 0.8 - 1.9 * (1 - (1 - u) * (1 - u)); // back, then through and up to the front
+      this.bend(B.upperarm_r, a * sw); this.bend(B.lowerarm_r, -0.25 * sw);
+    }
+    // gunked: arms held away from the mess, a sticky side-to-side trudge, head down
+    const gk = this.wTrudge.to(s.gunkT > 0 && s.state === 'foot' && !down ? 1 : 0, 6, dt);
+    if (gk > 0.001) {
+      this.abduct(B.upperarm_l, 0.5 * gk); this.abduct(B.upperarm_r, -0.5 * gk);
+      if (s.speed > 0.5) this.abduct(B.spine_01, Math.sin(this.phase * Math.PI * 2) * 0.08 * gk);
+      if (B.head) this.pitch(B.head, 0.15 * gk);
+    }
+    // a short stun: a wobble on the spot (a long one plays the dizzy clip)
+    const wb = this.wWobble.to(s.stun > 0 && s.state === 'foot' && !down && !this.dizzy ? 1 : 0, 10, dt);
+    if (wb > 0.001) {
+      this.abduct(B.spine_02, Math.sin(time * 11 + this.id) * 0.1 * wb);
+      if (B.spine_02) this.pitch(B.spine_02, 0.1 * wb);
+    }
+    // out cold, cartoon style: flat on the back, legs pedalling in the air, arms waving
+    const pd = this.wPedal.to(this.koLying ? 1 : 0, 3, dt);
+    if (pd > 0.001) {
+      const a = time * 4.4 + this.id * 1.7, sn = Math.sin(a), cs = Math.cos(a), wa = Math.sin(time * 2.6 + this.id);
+      this.bend(B.thigh_l, -(1.05 + 0.32 * sn) * pd); this.bend(B.thigh_r, -(1.05 - 0.32 * sn) * pd);
+      this.bend(B.calf_l, (0.95 + 0.42 * cs) * pd); this.bend(B.calf_r, (0.95 - 0.42 * cs) * pd);
+      this.bend(B.upperarm_l, -(0.45 + 0.3 * wa) * pd); this.bend(B.upperarm_r, -(0.45 - 0.3 * wa) * pd);
+    }
+    // the basket, haul and spares come off while the kid lies on its back, and are back the moment it sits up
+    const bv = this.wBack.to(this.onBack ? 0 : 1, 22, dt);
+    this.back.scale.copy(this.backScale).multiplyScalar(Math.max(1e-3, bv));
+    this.back.visible = bv > 0.02;
+    // hands and fingers never sink into the floor (slides, getting up, lying about)
     if (down || r.upT < 0.5) {
-      const floor = this.holder.parent ? this.holder.parent.getWorldPosition(_v2).y : 0;
+      const floor = root ? root.getWorldPosition(_v2).y : 0;
       for (const sd of ['l', 'r'] as const) {
         const hand = B['hand_' + sd], fore = B['lowerarm_' + sd], up = B['upperarm_' + sd];
         if (!hand || !fore || !up) continue;
-        hand.getWorldPosition(_v);
-        if (_v.y < floor + 0.035) { _v.y = floor + 0.035; twoBoneIK(up, fore, hand, _v, null, 1); }
+        let low = hand.getWorldPosition(_v).y;
+        for (const t of this.tips[sd]) low = Math.min(low, t.getWorldPosition(_v3).y - 0.012); // the pad is past the last joint
+        if (low < floor + 0.02) { hand.getWorldPosition(_v); _v.y += floor + 0.02 - low; twoBoneIK(up, fore, hand, _v, null, 1); }
       }
     }
-    // the head turns toward the aim
-    if (!down && B.head && B.neck_01 && s.state !== 'ride') {
-      const rel = -clamp(wrapAngle(s.aimYaw - s.yaw), -1.1, 1.1) * 0.8;
-      const k = s.tauntT > 0 || inAttack ? 0.3 : 1;
-      rotateWorld(B.neck_01, UP, rel * 0.4 * k);
-      rotateWorld(B.head, UP, rel * 0.6 * k);
+
+    // 5. the head toward the aim (a short stun shakes it), never further round from the legs than a neck turns
+    const want = upright ? clamp(wrapAngle(s.aimYaw - s.yaw), -1.1, 1.1) * 0.8 * (s.tauntT > 0 || inAttack ? 0.3 : 1) : 0;
+    const L = this.lookS.to(want, 12, dt) + Math.sin(time * 7 + this.id) * 0.35 * wb;
+    if (upright && B.head && B.neck_01) {
+      let t = L;
+      if (p0 !== null && h0 !== null) {
+        const p2 = this.yaw(B.pelvis), hc = this.yaw(B.head);
+        if (p2 !== null && hc !== null) {
+          const lim = Math.max(HEAD_MAX, Math.abs(wrapAngle(h0 - p0))), d = wrapAngle(hc + L - p2);
+          if (Math.abs(d) > lim) t = L - (d - Math.sign(d) * lim);
+        }
+      }
+      t = clamp(t, -1.4, 1.4);
+      this.turn(B.neck_01, t * 0.4); this.turn(B.head, t * 0.6);
     }
   }
 
-  /** Turn the chest toward the aim (the blaster's upper-body aim). */
-  private aim(c: KidFrame, k: number) {
-    const rel = -clamp(wrapAngle(c.s.aimYaw - c.s.yaw), -0.9, 0.9) * 0.5 * k;
-    if (Math.abs(rel) < 0.005) return;
-    if (this.B.spine_02) rotateWorld(this.B.spine_02, UP, rel * 0.45);
-    if (this.B.spine_03) rotateWorld(this.B.spine_03, UP, rel * 0.55);
+  /** Yaw of a bone's bind-pose forward in the pack's frame (radians, the sim's sense; _qs holds the frame), or null
+   *  while that forward points steeply up or down (lying, bent double: more than 58 degrees off level). */
+  private yaw(b: THREE.Object3D | undefined): number | null {
+    const f = b && this.fwdL.get(b);
+    if (!b || !f) return null;
+    b.getWorldQuaternion(_q).premultiply(_qs);
+    _v.copy(f).applyQuaternion(_q);
+    if (Math.abs(_v.y) > 0.85) return null;
+    return Math.atan2(-_v.x, _v.z);
   }
+  /** Turn a bone about the vertical by a (the sim's sense: positive turns the kid's front toward its right). */
+  private turn(b: THREE.Object3D | undefined, a: number) { if (b && a) rotateWorld(b, UP, -a); }
   /** Bend a spine bone forward by angle a (radians): about the kid's left axis (+X in the pack). */
   private pitch(bone: THREE.Object3D, a: number) {
     this.scene.getWorldQuaternion(_q);
     rotateWorld(bone, _v3.set(1, 0, 0).applyQuaternion(_q).normalize(), a);
+  }
+  /** Swing a limb about the pelvis' own left axis (lying down too): positive takes a hanging limb backwards. */
+  private bend(b: THREE.Object3D | undefined, a: number) {
+    const p = this.B.pelvis, l = p && this.leftL.get(p);
+    if (!b || !l || !a) return;
+    p.getWorldQuaternion(_q);
+    rotateWorld(b, _v3.copy(l).applyQuaternion(_q).normalize(), a);
+  }
+  /** Roll a bone about the chest's forward axis: positive lifts a hanging left arm out to the side. */
+  private abduct(b: THREE.Object3D | undefined, a: number) {
+    const ch = this.B.spine_03, f = ch && this.fwdL.get(ch);
+    if (!b || !f || !a) return;
+    ch.getWorldQuaternion(_q);
+    rotateWorld(b, _v3.copy(f).applyQuaternion(_q).normalize(), a);
   }
   private pole(sd: 'l' | 'r'): THREE.Vector3 {
     this.B['upperarm_' + sd].getWorldPosition(_v2);
@@ -624,35 +864,50 @@ export class SkinnedKid {
   /** Something good happened (scored, grabbed loot): smile for a moment. */
   cheer() { this.happyT = 0; }
 
+  // Targets are whole faces. A pack's baked resting face counts as already there (the morphs carry the difference,
+  // negative where an expression takes some of it away), so a frown drops the baked smile and a grin does not pile
+  // on top of it.
   private faceUpdate(c: KidFrame, dt: number) {
     if (!this.faceIdx.length) return;
     const { s, r, w } = c;
-    const t = this.faceTgt; t.fill(0);
+    const R = this.faceRest, t = this.faceTgt;
+    t.set(R);
     const set = (k: FaceKey, v: number) => { t[F[k]] = v; };
     const both = (a: FaceKey, b: FaceKey, v: number) => { t[F[a]] = v; t[F[b]] = v; };
     const down = s.downT > 0 || r.prone > 0.05;
     const ended = w.ms.phase === 'ended';
     const taunt = s.tauntT > 0 || r.tauntT >= 0;
-    // resting: a gentle smile, soft eyes, relaxed brows (a pack that bakes its own resting face gets only REST_BAKED)
-    const rest = this.pack.restBaked ? REST_BAKED : REST_PLAIN;
-    for (const k in rest) t[F[k as FaceKey]] = rest[k as FaceKey]!;
+    // resting: a neutral pack gets a gentle smile and soft eyes; a baked one keeps its own face, a lopsided smile
+    // evened out most of the way (a cheeky kid keeps a hint of the smirk)
+    if (!this.pack.restBaked) { for (const k in REST_PLAIN) t[F[k as FaceKey]] = REST_PLAIN[k as FaceKey]!; }
+    else {
+      for (const k in REST_BAKED) t[F[k as FaceKey]] += REST_BAKED[k as FaceKey]!;
+      const d = R[F.mouthSmileLeft] - R[F.mouthSmileRight];
+      if (d > 0.04) t[F.mouthSmileRight] += SMILE_EVEN.k * d; else if (d < -0.04) t[F.mouthSmileLeft] -= SMILE_EVEN.k * d;
+    }
     const effort = !!s.act || s.speed > 6.2 || s.charge > 0 || s.comboT > 0 || s.tackleT > 0 || (r.anim in ATTACK && r.animT < 0.5);
-    if (s.state === 'ko') { both('eyeBlinkLeft', 'eyeBlinkRight', 0.92); set('jawOpen', 0.22); set('browInnerUp', 0.3); both('mouthSmileLeft', 'mouthSmileRight', 0); }
-    else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) {
+    // The packs have no teeth or mouth material yet (the mouth inside is fully occluded and reads as dark glass), so
+    // every expression keeps the lips nearly together: jawOpen stays at 0.16 or less.
+    if (s.state === 'ko') {
+      // out cold, cartoon style: seeing stars, eyes half open and rolling, mouth agape (never eyes shut and still)
+      const wob = Math.sin(c.time * 3 + this.id);
+      set('eyeBlinkLeft', 0.3 + 0.12 * wob); set('eyeBlinkRight', 0.26 - 0.1 * wob); set('jawOpen', 0.12); set('mouthFunnel', 0.2);
+      set('browInnerUp', 0.55); both('mouthSmileLeft', 'mouthSmileRight', 0.08); both('eyeSquintLeft', 'eyeSquintRight', 0);
+    } else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) {
       both('mouthFrownLeft', 'mouthFrownRight', 0.75); set('browInnerUp', 0.85); both('eyeBlinkLeft', 'eyeBlinkRight', 0.22); both('mouthSmileLeft', 'mouthSmileRight', 0);
     } else if (ended) {
-      both('mouthSmileLeft', 'mouthSmileRight', 1); set('jawOpen', 0.32); both('eyeSquintLeft', 'eyeSquintRight', 0.4); both('browOuterUpLeft', 'browOuterUpRight', 0.45);
+      both('mouthSmileLeft', 'mouthSmileRight', 1); set('jawOpen', 0.14); both('eyeSquintLeft', 'eyeSquintRight', 0.4); both('browOuterUpLeft', 'browOuterUpRight', 0.45);
     } else if (r.hurtT < 0.45) {
-      both('eyeSquintLeft', 'eyeSquintRight', 0.8); both('mouthFrownLeft', 'mouthFrownRight', 0.6); set('jawOpen', 0.25); set('browInnerUp', 0.6);
+      both('eyeSquintLeft', 'eyeSquintRight', 0.8); both('mouthFrownLeft', 'mouthFrownRight', 0.6); set('jawOpen', 0.1); set('browInnerUp', 0.6);
       both('mouthSmileLeft', 'mouthSmileRight', 0); both('eyeBlinkLeft', 'eyeBlinkRight', 0.3);
     } else if (down || s.stun > 0 || r.staggerT < T.guardBreakStun) {
       const wob = Math.sin(c.time * 5 + this.id);
-      set('eyeBlinkLeft', 0.42 + 0.15 * wob); set('eyeBlinkRight', 0.42 - 0.1 * wob); set('jawOpen', 0.18); set('mouthFunnel', 0.25); set('browInnerUp', 0.5);
+      set('eyeBlinkLeft', 0.42 + 0.15 * wob); set('eyeBlinkRight', 0.42 - 0.1 * wob); set('jawOpen', 0.1); set('mouthFunnel', 0.25); set('browInnerUp', 0.5);
       both('mouthSmileLeft', 'mouthSmileRight', 0);
     } else if (taunt) {
       const n = (s.tauntT > 0 ? s.tauntN : r.tauntN) & 3;
       if (n === 0) { set('mouthSmileLeft', 0.85); set('mouthSmileRight', 0.6); set('browOuterUpLeft', 0.5); both('eyeSquintLeft', 'eyeSquintRight', 0.3); }
-      else if (n === 3) { both('mouthSmileLeft', 'mouthSmileRight', 0.9); set('jawOpen', 0.45); both('eyeSquintLeft', 'eyeSquintRight', 0.6); }
+      else if (n === 3) { both('mouthSmileLeft', 'mouthSmileRight', 0.9); set('jawOpen', 0.16); both('eyeSquintLeft', 'eyeSquintRight', 0.6); }
       else { both('mouthSmileLeft', 'mouthSmileRight', 0.8); both('browOuterUpLeft', 'browOuterUpRight', 0.35); }
     } else if (effort) {
       both('browDownLeft', 'browDownRight', 0.65); both('mouthStretchLeft', 'mouthStretchRight', 0.4); set('jawOpen', 0.08); both('eyeSquintLeft', 'eyeSquintRight', 0.3);
@@ -670,7 +925,7 @@ export class SkinnedKid {
     for (const m of this.lod0) {
       const inf = m.morphTargetInfluences;
       if (!inf) continue;
-      for (let i = 0; i < this.faceIdx.length; i++) { const j = this.faceIdx[i]; if (j >= 0) inf[j] = cur[i]; }
+      for (let i = 0; i < this.faceIdx.length; i++) { const j = this.faceIdx[i]; if (j >= 0) inf[j] = cur[i] - R[i]; }
     }
   }
 
@@ -680,13 +935,19 @@ export class SkinnedKid {
     this.mixer.stopAllAction();
     for (const s of this.slots.values()) { s.w = 0; s.tgt = 0; s.t = 0; s.playing = false; s.act.weight = 0; }
     for (const a of this.flinch.values()) a.weight = 0;
+    this.flinchOn.clear();
     this.handR.clear(); this.back.clear();
+    this.back.scale.copy(this.backScale); this.back.visible = true;
     this.holder.removeFromParent(); this.holder.visible = false;
     this.holder.position.set(0, 0, 0); this.holder.rotation.set(0, Math.PI / 2, 0); this.holder.scale.set(1, 1, 1);
-    this.faceCur.fill(0); this.gunkU.kidGunk.value = 0;
+    this.faceCur.set(this.faceRest); this.gunkU.kidGunk.value = 0;
     if (this.gunkOn) { this.gunkOn = false; for (const x of this.swaps) x.mesh.material = x.clean; }
     this.lastState = ''; this.stateT = 0; this.endT = -1; this.shotT = 9; this.lastRecoil = 0;
-    this.idleVar = ''; this.idleVarT = 0; this.happyT = 9; this.hipYaw = 0; this.squash = 0; this.phase = 0; this.dtAcc = 0;
+    this.idleVar = ''; this.idleVarT = 0; this.happyT = 9; this.squash = 0; this.phase = 0; this.dtAcc = 0;
+    this.cleanOk = false; this.cartSeen = false; this.backMode = false; this.hipTgt = 0;
+    this.wasLying = false; this.koFromFloor = false;
+    for (const sp of [this.hip, this.lookS, this.wChest, this.wAim, this.wFist, this.wCart, this.wTrudge, this.wWobble, this.wPedal, this.wSwing]) sp.set(0);
+    this.wBack.set(1);
   }
 
   dispose() {

@@ -7,6 +7,31 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const _ac = new THREE.Vector3(), _ab = new THREE.Vector3(), _at = new THREE.Vector3(), _ax0 = new THREE.Vector3(), _ax1 = new THREE.Vector3();
 const _ga = new THREE.Quaternion(), _gb = new THREE.Quaternion(), _inv = new THREE.Quaternion(), _ba = new THREE.Vector3(), _bc = new THREE.Vector3(), _tmp = new THREE.Vector3();
 
+/**
+ * A value that follows its target on a critically damped spring: it starts and stops smoothly and never
+ * overshoots. The step is exact, so it stays stable for any dt (a kid posed every 4th frame gets dt = 4/60).
+ * `rate` (1/s) sets the speed: about 4/rate seconds to settle. With `lead`, a target that moves steadily (up to
+ * `lead` per second) is followed without lagging behind it; a jump is still eased.
+ */
+export class Spring {
+  x: number; v = 0;
+  private last = NaN;
+  constructor(x = 0) { this.x = x; }
+  to(target: number, rate: number, dt: number, lead = 0): number {
+    if (dt <= 0) return this.x;
+    let tv = 0;
+    if (lead > 0 && this.last === this.last) { const d = target - this.last; if (Math.abs(d) < lead * dt) tv = d / dt; }
+    this.last = target;
+    // the step in the frame of a target moving at tv
+    const y = this.x - target, w = this.v - tv, e = Math.exp(-rate * dt), j = w + rate * y;
+    this.x = target + (y + j * dt) * e;
+    this.v = tv + (w - rate * j * dt) * e;
+    if (!tv && Math.abs(this.x - target) < 1e-5 && Math.abs(this.v) < 1e-4) { this.x = target; this.v = 0; }
+    return this.x;
+  }
+  set(x: number) { this.x = x; this.v = 0; this.last = NaN; }
+}
+
 /** Rotate a bone by `angle` about a world-space axis (unit), keeping its parent's frame. */
 export function rotateWorld(bone: THREE.Object3D, axis: THREE.Vector3, angle: number) {
   if (!angle || !bone.parent) return;
@@ -25,7 +50,7 @@ const angleBetween = (u: THREE.Vector3, v: THREE.Vector3) => {
 
 /**
  * Analytic two-bone IK (shoulder a, elbow b, wrist c) toward a world target, blended by `weight`.
- * `pole` (world point) picks the bend plane when the chain is nearly straight.
+ * `pole` (world point) picks the bend plane: the middle joint ends on its side of the root-target line.
  * Reads world transforms through getWorld*() (which refreshes the chain), writes local rotations only.
  */
 export function twoBoneIK(a: THREE.Object3D, b: THREE.Object3D, c: THREE.Object3D, target: THREE.Vector3, pole: THREE.Vector3 | null, weight = 1) {
@@ -57,6 +82,21 @@ export function twoBoneIK(a: THREE.Object3D, b: THREE.Object3D, c: THREE.Object3
     _ax1.normalize();
     _inv.copy(_ga).invert();
     a.quaternion.multiply(_q.setFromAxisAngle(_tmp.copy(_ax1).applyQuaternion(_inv), ac_at0));
+  }
+  // with a pole: swing the chain round the root-target line so the middle joint points at the pole's side (the
+  // bend plane of the incoming pose can put an elbow up by the ear)
+  if (pole) {
+    b.getWorldPosition(_b);
+    _at.subVectors(_t, _a);
+    if (_at.lengthSq() < 1e-8) return;
+    _at.normalize();
+    _ab.subVectors(_b, _a); _ab.addScaledVector(_at, -_ab.dot(_at));
+    _tmp.subVectors(pole, _a); _tmp.addScaledVector(_at, -_tmp.dot(_at));
+    if (_ab.lengthSq() < 1e-8 || _tmp.lengthSq() < 1e-8) return;
+    let ang = _ab.angleTo(_tmp);
+    if (_ax1.crossVectors(_ab, _tmp).dot(_at) < 0) ang = -ang;
+    a.getWorldQuaternion(_ga); _inv.copy(_ga).invert();
+    a.quaternion.multiply(_q.setFromAxisAngle(_tmp.copy(_at).applyQuaternion(_inv), ang * weight));
   }
 }
 
