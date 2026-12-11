@@ -1,0 +1,1349 @@
+{
+ "format": "aisle-riot-clips/1",
+ "loader": "THREE.AnimationClip.parse(each of clips[])",
+ "skeleton": "MPFB 2.0.18 game_engine (53 bones)",
+ "reference": "jules",
+ "source": "Mesh2Motion human animation library (CC0 1.0), github.com/Mesh2Motion/mesh2motion-app",
+ "retargetTable": "kid_retarget.json",
+ "notes": "In place: source root motion removed (rootMotion per clip, metres, glTF axes, scaled to the reference kid). Kids face +Z. pelvis.position is in Root space (Z-up).",
+ "clips": [
+  {
+   "name": "idle-a",
+   "category": "idle",
+   "duration": 3.0833,
+   "loop": true,
+   "keys": 75,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0.1,
+   "loopSeamDeg": 0.2,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 246
+  },
+  {
+   "name": "idle-shakeoff",
+   "category": "idle",
+   "duration": 2.4583,
+   "loop": true,
+   "keys": 60,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.2,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 317
+  },
+  {
+   "name": "idle-foldarms",
+   "category": "idle",
+   "duration": 2.4583,
+   "loop": true,
+   "keys": 60,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.6,
+   "sourcePlantedDriftCm": 0.4,
+   "loopSeamDeg": 0.2,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 239
+  },
+  {
+   "name": "fighting-idle",
+   "category": "idle",
+   "duration": 1.6667,
+   "loop": true,
+   "keys": 40,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.003,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0.5,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 1.4,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 335
+  },
+  {
+   "name": "walk",
+   "category": "locomotion",
+   "duration": 1.6667,
+   "loop": true,
+   "keys": 40,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": 0,
+   "authoredVelocity": [
+    -0.003,
+    0.617
+   ],
+   "authoredSpeed": 0.617,
+   "distancePerCycle": 1.003,
+   "stanceSamples": 30,
+   "stanceSlipCmPerS": 2.3,
+   "loopSeamDeg": 7.3,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 595
+  },
+  {
+   "name": "walk-happy",
+   "category": "locomotion",
+   "duration": 1.0833,
+   "loop": true,
+   "keys": 26,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.006,
+   "sourceMinFootY": -0.009,
+   "authoredVelocity": [
+    -0.005,
+    1.012
+   ],
+   "authoredSpeed": 1.012,
+   "distancePerCycle": 1.054,
+   "stanceSamples": 22,
+   "stanceSlipCmPerS": 6.2,
+   "loopSeamDeg": 13.8,
+   "loopClosed": "appended first frame",
+   "boundaryWarning": [
+    "end-1"
+   ],
+   "tracks": 53,
+   "keysStored": 576
+  },
+  {
+   "name": "jog",
+   "category": "locomotion",
+   "duration": 1.2083,
+   "loop": true,
+   "keys": 29,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.02,
+   "sourceMinFootY": 0,
+   "authoredVelocity": [
+    -0.033,
+    3.652
+   ],
+   "authoredSpeed": 3.652,
+   "distancePerCycle": 4.261,
+   "stanceSamples": 10,
+   "stanceSlipCmPerS": 8.3,
+   "loopSeamDeg": 0.7,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 529
+  },
+  {
+   "name": "sprint",
+   "category": "locomotion",
+   "duration": 0.8333,
+   "loop": true,
+   "keys": 20,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.028,
+   "sourceMinFootY": 0,
+   "authoredVelocity": [
+    -0.001,
+    5.469
+   ],
+   "authoredSpeed": 5.469,
+   "distancePerCycle": 4.33,
+   "stanceSamples": 7,
+   "stanceSlipCmPerS": 19.9,
+   "loopSeamDeg": 17.5,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 412
+  },
+  {
+   "name": "run-anime",
+   "category": "locomotion",
+   "duration": 0.75,
+   "loop": true,
+   "keys": 18,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.007,
+   "sourceMinFootY": -0.01,
+   "authoredVelocity": [
+    -0.094,
+    3.505
+   ],
+   "authoredSpeed": 3.507,
+   "distancePerCycle": 2.484,
+   "stanceSamples": 9,
+   "stanceSlipCmPerS": 95.9,
+   "loopSeamDeg": 43.9,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 447
+  },
+  {
+   "name": "push",
+   "category": "cart",
+   "duration": 3.3333,
+   "loop": true,
+   "keys": 80,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.031,
+   "sourceMinFootY": -0.003,
+   "authoredVelocity": [
+    0.001,
+    0.185
+   ],
+   "authoredSpeed": 0.185,
+   "distancePerCycle": 0.609,
+   "stanceSamples": 110,
+   "stanceSlipCmPerS": 2.2,
+   "loopSeamDeg": 1.7,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 648
+  },
+  {
+   "name": "driving",
+   "category": "cart",
+   "duration": 2,
+   "loop": true,
+   "keys": 39,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.002,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.1,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 136
+  },
+  {
+   "name": "sitting-idle",
+   "category": "cart",
+   "duration": 2.0417,
+   "loop": true,
+   "keys": 43,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.015,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 183
+  },
+  {
+   "name": "pick-up",
+   "category": "interact",
+   "duration": 2.3333,
+   "loop": false,
+   "keys": 57,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.003,
+   "plantedDriftCm": 0.5,
+   "sourcePlantedDriftCm": 4,
+   "tracks": 53,
+   "keysStored": 1152
+  },
+  {
+   "name": "pickup-table",
+   "category": "interact",
+   "duration": 1,
+   "loop": false,
+   "keys": 25,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 2,
+   "sourcePlantedDriftCm": 0,
+   "boundaryWarning": [
+    "start+1"
+   ],
+   "tracks": 53,
+   "keysStored": 442
+  },
+  {
+   "name": "interact",
+   "category": "interact",
+   "duration": 2.4583,
+   "loop": false,
+   "keys": 60,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 433
+  },
+  {
+   "name": "walk-carry",
+   "category": "interact",
+   "duration": 2,
+   "loop": true,
+   "keys": 48,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.022,
+   "sourceMinFootY": 0,
+   "authoredVelocity": [
+    -0.001,
+    0.515
+   ],
+   "authoredSpeed": 0.515,
+   "distancePerCycle": 1.009,
+   "stanceSamples": 45,
+   "stanceSlipCmPerS": 1.1,
+   "loopSeamDeg": 6.5,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 553
+  },
+  {
+   "name": "fighting-left-jab",
+   "category": "melee",
+   "duration": 0.875,
+   "loop": false,
+   "keys": 22,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.002,
+   "sourceMinFootY": -0.005,
+   "plantedDriftCm": 5,
+   "sourcePlantedDriftCm": 3.9,
+   "tracks": 53,
+   "keysStored": 464
+  },
+  {
+   "name": "fighting-right-jab",
+   "category": "melee",
+   "duration": 0.8333,
+   "loop": false,
+   "keys": 21,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.001,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 2.8,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 368
+  },
+  {
+   "name": "punch-jab",
+   "category": "melee",
+   "duration": 1.0417,
+   "loop": false,
+   "keys": 26,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.017,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 1,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 357
+  },
+  {
+   "name": "punch-cross",
+   "category": "melee",
+   "duration": 1.2083,
+   "loop": false,
+   "keys": 29,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.017,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 2.6,
+   "sourcePlantedDriftCm": 2.8,
+   "tracks": 53,
+   "keysStored": 404
+  },
+  {
+   "name": "melee-hook",
+   "category": "melee",
+   "duration": 0.4583,
+   "loop": false,
+   "keys": 12,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.013,
+   "sourceMinFootY": -0.004,
+   "plantedDriftCm": 14.4,
+   "sourcePlantedDriftCm": 20.9,
+   "tracks": 53,
+   "keysStored": 315
+  },
+  {
+   "name": "melee-hook-rec",
+   "category": "melee",
+   "duration": 0.5833,
+   "loop": false,
+   "keys": 15,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.018,
+   "sourceMinFootY": -0.011,
+   "plantedDriftCm": 22.3,
+   "sourcePlantedDriftCm": 27.9,
+   "tracks": 53,
+   "keysStored": 309
+  },
+  {
+   "name": "two-hand-blast",
+   "category": "melee",
+   "duration": 0.4167,
+   "loop": false,
+   "keys": 11,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.009,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 219
+  },
+  {
+   "name": "power-up",
+   "category": "melee",
+   "duration": 0.6667,
+   "loop": false,
+   "keys": 17,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.003,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 207
+  },
+  {
+   "name": "shield-dash-rm",
+   "category": "tackle",
+   "duration": 1.0833,
+   "loop": false,
+   "keys": 27,
+   "rootMotion": [
+    0,
+    0,
+    0.777
+   ],
+   "rootMotionCurve": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0.042,
+     0,
+     0
+    ],
+    [
+     0.083,
+     0,
+     0.129
+    ],
+    [
+     0.125,
+     0,
+     0.453
+    ],
+    [
+     0.167,
+     0,
+     0.777
+    ],
+    [
+     0.208,
+     0,
+     0.777
+    ],
+    [
+     0.25,
+     0,
+     0.777
+    ],
+    [
+     0.292,
+     0,
+     0.777
+    ],
+    [
+     0.333,
+     0,
+     0.777
+    ],
+    [
+     0.375,
+     0,
+     0.777
+    ],
+    [
+     0.417,
+     0,
+     0.777
+    ],
+    [
+     0.458,
+     0,
+     0.777
+    ],
+    [
+     0.5,
+     0,
+     0.777
+    ],
+    [
+     0.542,
+     0,
+     0.777
+    ],
+    [
+     0.583,
+     0,
+     0.777
+    ],
+    [
+     0.625,
+     0,
+     0.777
+    ],
+    [
+     0.667,
+     0,
+     0.777
+    ],
+    [
+     0.708,
+     0,
+     0.777
+    ],
+    [
+     0.75,
+     0,
+     0.777
+    ],
+    [
+     0.792,
+     0,
+     0.777
+    ],
+    [
+     0.833,
+     0,
+     0.777
+    ],
+    [
+     0.875,
+     0,
+     0.777
+    ],
+    [
+     0.917,
+     0,
+     0.777
+    ],
+    [
+     0.958,
+     0,
+     0.777
+    ],
+    [
+     1,
+     0,
+     0.777
+    ],
+    [
+     1.042,
+     0,
+     0.777
+    ],
+    [
+     1.083,
+     0,
+     0.777
+    ]
+   ],
+   "minFootY": -0.009,
+   "sourceMinFootY": -0.01,
+   "plantedDriftCm": 35.6,
+   "sourcePlantedDriftCm": 34.7,
+   "tracks": 53,
+   "keysStored": 529
+  },
+  {
+   "name": "jump-start",
+   "category": "tackle",
+   "duration": 1.5833,
+   "loop": false,
+   "keys": 39,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "trimmedFrames": [
+    2,
+    0
+   ],
+   "minFootY": -0.066,
+   "sourceMinFootY": -0.069,
+   "plantedDriftCm": 5,
+   "sourcePlantedDriftCm": 4.9,
+   "boundaryWarning": [
+    "start+1"
+   ],
+   "tracks": 53,
+   "keysStored": 648
+  },
+  {
+   "name": "flying-forward-super",
+   "category": "tackle",
+   "duration": 0.4583,
+   "loop": true,
+   "keys": 11,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.997,
+   "sourceMinFootY": 0.939,
+   "plantedDriftCm": 0.4,
+   "sourcePlantedDriftCm": 0.4,
+   "loopSeamDeg": 2.3,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 186
+  },
+  {
+   "name": "slide-start",
+   "category": "tackle",
+   "duration": 0.6667,
+   "loop": false,
+   "keys": 17,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "trimmedFrames": [
+    0,
+    3
+   ],
+   "minFootY": -0.011,
+   "sourceMinFootY": -0.009,
+   "plantedDriftCm": 4.2,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 494
+  },
+  {
+   "name": "slide",
+   "category": "tackle",
+   "duration": 2,
+   "loop": true,
+   "keys": 48,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.022,
+   "sourceMinFootY": 0.05,
+   "plantedDriftCm": 4.6,
+   "sourcePlantedDriftCm": 5.4,
+   "loopSeamDeg": 1.2,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 1105
+  },
+  {
+   "name": "slide-exit",
+   "category": "tackle",
+   "duration": 0.5,
+   "loop": false,
+   "keys": 13,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.02,
+   "sourceMinFootY": -0.019,
+   "plantedDriftCm": 78,
+   "sourcePlantedDriftCm": 30.1,
+   "tracks": 53,
+   "keysStored": 481
+  },
+  {
+   "name": "roll",
+   "category": "evade",
+   "duration": 1.8333,
+   "loop": false,
+   "keys": 45,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.008,
+   "sourceMinFootY": -0.005,
+   "plantedDriftCm": 1.5,
+   "sourcePlantedDriftCm": 48.7,
+   "boundaryWarning": [
+    "start+1"
+   ],
+   "tracks": 53,
+   "keysStored": 1341
+  },
+  {
+   "name": "dodge-left",
+   "category": "evade",
+   "duration": 1,
+   "loop": false,
+   "keys": 22,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.002,
+   "sourceMinFootY": -0.015,
+   "plantedDriftCm": 6,
+   "sourcePlantedDriftCm": 9.4,
+   "tracks": 53,
+   "keysStored": 451
+  },
+  {
+   "name": "defend",
+   "category": "evade",
+   "duration": 0.9583,
+   "loop": true,
+   "keys": 23,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.028,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.6,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 241
+  },
+  {
+   "name": "hit-chest",
+   "category": "hit",
+   "duration": 0.375,
+   "loop": false,
+   "keys": 10,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.011,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.4,
+   "sourcePlantedDriftCm": 0.2,
+   "tracks": 53,
+   "keysStored": 398
+  },
+  {
+   "name": "hit-head",
+   "category": "hit",
+   "duration": 0.5,
+   "loop": false,
+   "keys": 13,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 487
+  },
+  {
+   "name": "hit-knockback",
+   "category": "hit",
+   "duration": 0.6667,
+   "loop": false,
+   "keys": 17,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "trimmedFrames": [
+    0,
+    3
+   ],
+   "minFootY": 0.02,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 22.8,
+   "sourcePlantedDriftCm": 22.6,
+   "tracks": 53,
+   "keysStored": 698
+  },
+  {
+   "name": "dizzy",
+   "category": "hit",
+   "duration": 2.375,
+   "loop": true,
+   "keys": 58,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.015,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 0.6,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.2,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 575
+  },
+  {
+   "name": "idle-hurt",
+   "category": "hit",
+   "duration": 1.625,
+   "loop": true,
+   "keys": 40,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": -0.002,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.3,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 260
+  },
+  {
+   "name": "death-a",
+   "category": "down",
+   "duration": 4.5833,
+   "loop": false,
+   "keys": 110,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.01,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 3.5,
+   "sourcePlantedDriftCm": 8.4,
+   "boundaryWarning": [
+    "start+1"
+   ],
+   "tracks": 53,
+   "keysStored": 1723
+  },
+  {
+   "name": "death-b",
+   "category": "down",
+   "duration": 2,
+   "loop": false,
+   "keys": 47,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.003,
+   "sourceMinFootY": -0.02,
+   "plantedDriftCm": 12,
+   "sourcePlantedDriftCm": 3.1,
+   "tracks": 53,
+   "keysStored": 932
+  },
+  {
+   "name": "sleeping",
+   "category": "down",
+   "duration": 1.5833,
+   "loop": true,
+   "keys": 28,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": 0.024,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 129
+  },
+  {
+   "name": "laytoidle",
+   "category": "down",
+   "duration": 1.5417,
+   "loop": false,
+   "keys": 38,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.025,
+   "sourceMinFootY": -0.026,
+   "plantedDriftCm": 2.9,
+   "sourcePlantedDriftCm": 1.5,
+   "tracks": 53,
+   "keysStored": 1419
+  },
+  {
+   "name": "freefall",
+   "category": "down",
+   "duration": 1.5,
+   "loop": true,
+   "keys": 36,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.025,
+   "sourceMinFootY": -0.028,
+   "plantedDriftCm": 7.2,
+   "sourcePlantedDriftCm": 5.1,
+   "loopSeamDeg": 1.7,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 524
+  },
+  {
+   "name": "dab",
+   "category": "taunt",
+   "duration": 1.9167,
+   "loop": false,
+   "keys": 47,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.7,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 856
+  },
+  {
+   "name": "insult",
+   "category": "taunt",
+   "duration": 2.7667,
+   "loop": false,
+   "keys": 167,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.001,
+   "sourceMinFootY": 0.002,
+   "plantedDriftCm": 1,
+   "sourcePlantedDriftCm": 0.1,
+   "tracks": 53,
+   "keysStored": 1456
+  },
+  {
+   "name": "angry",
+   "category": "taunt",
+   "duration": 0.75,
+   "loop": false,
+   "keys": 19,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.008,
+   "sourceMinFootY": -0.004,
+   "plantedDriftCm": 0.6,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 343
+  },
+  {
+   "name": "victory",
+   "category": "taunt",
+   "duration": 1.8333,
+   "loop": false,
+   "keys": 41,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.017,
+   "sourceMinFootY": -0.021,
+   "plantedDriftCm": 5.8,
+   "sourcePlantedDriftCm": 5.3,
+   "tracks": 53,
+   "keysStored": 829
+  },
+  {
+   "name": "victory-fist-pump",
+   "category": "taunt",
+   "duration": 2.4583,
+   "loop": false,
+   "keys": 55,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 5.8,
+   "sourcePlantedDriftCm": 16.5,
+   "tracks": 53,
+   "keysStored": 870
+  },
+  {
+   "name": "cheer-two-arms",
+   "category": "taunt",
+   "duration": 1.5667,
+   "loop": false,
+   "keys": 95,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.009,
+   "sourceMinFootY": -0.009,
+   "plantedDriftCm": 1,
+   "sourcePlantedDriftCm": 0.8,
+   "tracks": 53,
+   "keysStored": 570
+  },
+  {
+   "name": "clapping",
+   "category": "taunt",
+   "duration": 1.5,
+   "loop": true,
+   "keys": 36,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.002,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.4,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 12.8,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 486
+  },
+  {
+   "name": "dance-simple",
+   "category": "taunt",
+   "duration": 1.25,
+   "loop": true,
+   "keys": 30,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.003,
+   "sourceMinFootY": 0,
+   "plantedDriftCm": 2.9,
+   "sourcePlantedDriftCm": 0.1,
+   "loopSeamDeg": 3.2,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 544
+  },
+  {
+   "name": "dance-arm-pump",
+   "category": "taunt",
+   "duration": 2,
+   "loop": true,
+   "keys": 48,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.001,
+   "sourceMinFootY": -0.005,
+   "plantedDriftCm": 1.9,
+   "sourcePlantedDriftCm": 1.5,
+   "loopSeamDeg": 16,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 861
+  },
+  {
+   "name": "throw-ball",
+   "category": "throw",
+   "duration": 1.8333,
+   "loop": false,
+   "keys": 45,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": -0.003,
+   "plantedDriftCm": 1.3,
+   "sourcePlantedDriftCm": 3.9,
+   "tracks": 53,
+   "keysStored": 887
+  },
+  {
+   "name": "overhandthrow",
+   "category": "throw",
+   "duration": 1.2917,
+   "loop": false,
+   "keys": 32,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.008,
+   "sourceMinFootY": -0.002,
+   "plantedDriftCm": 1.2,
+   "sourcePlantedDriftCm": 0.3,
+   "tracks": 53,
+   "keysStored": 1353
+  },
+  {
+   "name": "pistol-aim-neutral",
+   "category": "throw",
+   "duration": 0.125,
+   "loop": true,
+   "keys": 2,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 106
+  },
+  {
+   "name": "pistol-shoot",
+   "category": "throw",
+   "duration": 0.75,
+   "loop": false,
+   "keys": 19,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.004,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "tracks": 53,
+   "keysStored": 238
+  },
+  {
+   "name": "two-handed-horizontal-swing",
+   "category": "swing",
+   "duration": 1.625,
+   "loop": false,
+   "keys": 40,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0,
+   "sourceMinFootY": -0.001,
+   "plantedDriftCm": 12,
+   "sourcePlantedDriftCm": 16.7,
+   "tracks": 53,
+   "keysStored": 705
+  },
+  {
+   "name": "two-handed-overhead-slam",
+   "category": "swing",
+   "duration": 1.7917,
+   "loop": false,
+   "keys": 44,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": -0.014,
+   "sourceMinFootY": -0.003,
+   "plantedDriftCm": 0.9,
+   "sourcePlantedDriftCm": 18.7,
+   "tracks": 53,
+   "keysStored": 727
+  },
+  {
+   "name": "sit-ground-crying",
+   "category": "lose",
+   "duration": 2.5,
+   "loop": true,
+   "keys": 60,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.064,
+   "sourceMinFootY": 0.059,
+   "plantedDriftCm": 0,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 1,
+   "loopClosed": "appended first frame",
+   "tracks": 53,
+   "keysStored": 557
+  },
+  {
+   "name": "tired-hunched",
+   "category": "lose",
+   "duration": 0.9583,
+   "loop": true,
+   "keys": 23,
+   "rootMotion": [
+    0,
+    0,
+    0
+   ],
+   "minFootY": 0.068,
+   "sourceMinFootY": 0.026,
+   "plantedDriftCm": 0.1,
+   "sourcePlantedDriftCm": 0,
+   "loopSeamDeg": 0.3,
+   "loopClosed": "closed",
+   "tracks": 53,
+   "keysStored": 179
+  }
+ ]
+}

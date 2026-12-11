@@ -1,0 +1,428 @@
+[
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "MakeHuman hm08 base mesh, body modifier targets and 'game_engine' skeleton with skin weights (generated with MPFB 2.0.18; the GPL-3.0 add-on code is a build tool only and is not shipped)",
+    "author": "MakeHuman team and MakeHuman Community (MPFB by Joel Palmius and contributors)",
+    "source_url": "https://extensions.blender.org/add-ons/mpfb/",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "MakeHuman hm08 base mesh, body modifier targets and 'game_engine' skeleton with skin weights (generated with MPFB 2.0.18; the GPL-3.0 add-on code is a build tool only and is not shipped)",
+    "author": "MakeHuman team and MakeHuman Community (MPFB by Joel Palmius and contributors)",
+    "source_url": "https://extensions.blender.org/add-ons/mpfb/",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_skin_bc.webp",
+    "title": "young_caucasian_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_skin_n.webp",
+    "title": "young_caucasian_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_skin_orm.webp",
+    "title": "young_caucasian_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_skin_bc.webp",
+    "title": "young_african_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_skin_n.webp",
+    "title": "young_african_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_skin_orm.webp",
+    "title": "young_african_female skin texture (MakeHuman system assets), re-toned for a child",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_eyes_bc.webp",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_eyes_bc.webp",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_eyes_orm.webp",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_eyes_orm.webp",
+    "title": "HighPolyEyes eye mesh with brown / brownlight eye materials (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Eyebrow cards eyebrow001 (Jules) and eyebrow011 (Nell), eyelashes01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Eyebrow cards eyebrow001 (Jules) and eyebrow011 (Nell), eyelashes01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_lashes_bc.webp",
+    "title": "Eyebrow cards eyebrow001 (Jules) and eyebrow011 (Nell), eyelashes01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_lashes_bc.webp",
+    "title": "Eyebrow cards eyebrow001 (Jules) and eyebrow011 (Nell), eyelashes01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Mouth interior: teeth_base and tongue01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Mouth interior: teeth_base and tongue01 (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "short04 hair (MakeHuman system assets); the spikes on top are procedural, from gen_kid.py",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_hair_bc.webp",
+    "title": "short04 hair (MakeHuman system assets); the spikes on top are procedural, from gen_kid.py",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_hair_n.webp",
+    "title": "short04 hair (MakeHuman system assets); the spikes on top are procedural, from gen_kid.py",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_hair_orm.webp",
+    "title": "short04 hair (MakeHuman system assets); the spikes on top are procedural, from gen_kid.py",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_hair_bc.webp",
+    "title": "afro01 hair texture (MakeHuman system assets), used on Nell's procedural hair puffs",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_hair_n.webp",
+    "title": "afro01 hair texture (MakeHuman system assets), used on Nell's procedural hair puffs",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_hair_orm.webp",
+    "title": "afro01 hair texture (MakeHuman system assets), used on Nell's procedural hair puffs",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_bc.webp",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_bc.webp",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_n.webp",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_n.webp",
+    "title": "Sneakers shoes05 (Jules) and shoes06 (Nell) (MakeHuman system assets)",
+    "author": "makehuman_system (MakeHuman team)",
+    "source_url": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_bc.webp",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_bc.webp",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_n.webp",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_n.webp",
+    "title": "Basic tucked T-shirt (toigo_basic_tucked_t-shirt, MakeHuman shirts01 pack), recoloured to the contestant colour",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1203",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_bc.webp",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_bc.webp",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_n.webp",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_n.webp",
+    "title": "Wool pants (toigo_wool_pants, MakeHuman pants01 pack), cut to shorts for Jules and tapered to joggers for Nell",
+    "author": "MargaretToigo",
+    "source_url": "http://www.makehumancommunity.org/node/1194",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "faceunits01 ARKit-style face units (21 of them used as morph targets)",
+    "author": "Mika Suominen",
+    "source_url": "https://files.makehumancommunity.org/functional/faceunits01.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "faceunits01 ARKit-style face units (21 of them used as morph targets)",
+    "author": "Mika Suominen",
+    "source_url": "https://files.makehumancommunity.org/functional/faceunits01.zip",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Number bib digits rasterised from the Inter typeface (the font file is not shipped)",
+    "author": "Rasmus Andersson",
+    "source_url": "https://github.com/rsms/inter",
+    "license": "OFL-1.1"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Number bib digits rasterised from the Inter typeface (the font file is not shipped)",
+    "author": "Rasmus Andersson",
+    "source_url": "https://github.com/rsms/inter",
+    "license": "OFL-1.1"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_bc.webp",
+    "title": "Number bib digits rasterised from the Inter typeface (the font file is not shipped)",
+    "author": "Rasmus Andersson",
+    "source_url": "https://github.com/rsms/inter",
+    "license": "OFL-1.1"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_bc.webp",
+    "title": "Number bib digits rasterised from the Inter typeface (the font file is not shipped)",
+    "author": "Rasmus Andersson",
+    "source_url": "https://github.com/rsms/inter",
+    "license": "OFL-1.1"
+  },
+  {
+    "file": "characters/anims/kid_clips.json",
+    "title": "Mesh2Motion human animation library (60 clips), retargeted to the MPFB game_engine skeleton by scripts/build_clips.mjs",
+    "author": "Mesh2Motion contributors",
+    "source_url": "https://github.com/Mesh2Motion/mesh2motion-app",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/anims/kid_clips_list.json",
+    "title": "Mesh2Motion human animation library (60 clips), retargeted to the MPFB game_engine skeleton by scripts/build_clips.mjs",
+    "author": "Mesh2Motion contributors",
+    "source_url": "https://github.com/Mesh2Motion/mesh2motion-app",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/anims/kid_retarget.json",
+    "title": "Mesh2Motion human animation library (60 clips), retargeted to the MPFB game_engine skeleton by scripts/build_clips.mjs",
+    "author": "Mesh2Motion contributors",
+    "source_url": "https://github.com/Mesh2Motion/mesh2motion-app",
+    "license": "CC0-1.0"
+  },
+  {
+    "file": "characters/kids/jules/jules.gltf",
+    "title": "Jules: kid character assembled for Aisle Riot (body shaping, outfit, hair, face rig, LODs and packing by the character pipeline)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/kids/jules/jules.meta.json",
+    "title": "Jules: kid character assembled for Aisle Riot (body shaping, outfit, hair, face rig, LODs and packing by the character pipeline)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/kids/nell/nell.gltf",
+    "title": "Nell: kid character assembled for Aisle Riot (body shaping, outfit, hair, face rig, LODs and packing by the character pipeline)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/kids/nell/nell.meta.json",
+    "title": "Nell: kid character assembled for Aisle Riot (body shaping, outfit, hair, face rig, LODs and packing by the character pipeline)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/anims/kid_retarget.json",
+    "title": "Per-kid retarget tables and clip metadata computed by the character pipeline",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/anims/kid_clips_list.json",
+    "title": "Per-kid retarget tables and clip metadata computed by the character pipeline",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/kids/jules/jules_cloth_orm.webp",
+    "title": "Texture map baked by the character pipeline (gen_kid.py)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  },
+  {
+    "file": "characters/kids/nell/nell_cloth_orm.webp",
+    "title": "Texture map baked by the character pipeline (gen_kid.py)",
+    "author": "Aisle Riot team",
+    "license": "ORIGINAL"
+  }
+]
