@@ -10,6 +10,7 @@ import { Batch } from './batch';
 import { addPatch } from './patch';
 import { Quality, atLeast } from './quality';
 import { MIRROR_HIDE } from './store';
+import * as MT from './materials';
 import { studioAtlas, Scoreboard, BANNER_CELLS, LOGO_CELL, GUNK_CELL, HOST_CELL, APPLAUSE_CELL, ONAIR_CELL, Cell, BoardRow } from './studiotex';
 
 const STEEL = 0x596373, STEEL_DK = 0x343c49, INK = 0x14161b, ROYAL = 0x2452c4, ROYAL_DK = 0x1b3a8f, YELLOW = 0xf5c400, CARPET = 0x232a3a;
@@ -93,6 +94,7 @@ export class StudioGfx {
   private pops: Pop[] = [];
 
   constructor(_map: StoreMap, aniso: number) {
+    const carpet = new Batch(1); // gallery tiers: stage carpet, UVs in metres for the carpet scan
     const st = new Batch(), glow = new Batch(), sign = new Batch(), lit = new Batch(), air = new Batch(), jibB = new Batch(), beam = new Batch();
     const atlas = studioAtlas(); atlas.anisotropy = Math.min(8, aniso);
     const seats: { p: [number, number, number]; fx: number; fz: number; row: number }[] = [];
@@ -103,7 +105,7 @@ export class StudioGfx {
       const [nx, nz] = NRM(s);
       for (const [u0, u1] of [[30.0, 36.6], [47.4, 54.0]]) {
         sbox(st, s, u0 - 0.05, u1 + 0.05, -0.75, 1.9, H0 - 0.14, H0, STEEL_DK);
-        for (let k = 0; k < 3; k++) sbox(st, s, u0, u1, -0.7 + k * 0.85, 1.9, H0, H0 + 0.1 + k * 0.45, CARPET, 0.8);
+        for (let k = 0; k < 3; k++) sbox(carpet, s, u0, u1, -0.7 + k * 0.85, 1.9, H0, H0 + 0.1 + k * 0.45, CARPET, 0.8);
         // front board with a rail and a light strip under it
         sbox(st, s, u0 - 0.06, u1 + 0.06, -0.82, -0.72, H0 - 0.5, H0 + 0.6, ROYAL);
         sbox(st, s, u0 - 0.08, u1 + 0.08, -0.85, -0.69, H0 + 0.6, H0 + 0.67, YELLOW);
@@ -283,6 +285,15 @@ export class StudioGfx {
     const stMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.12 });
     const add = (m: THREE.Mesh, hide = true) => { m.castShadow = false; m.receiveShadow = false; m.matrixAutoUpdate = false; this.group.add(m); if (hide) MIRROR_HIDE.push(m); return m; };
     add(st.mesh(stMat, false));
+    // the gallery tiers are carpeted: the carpet scan swaps in by tier (materials.ts), plain colour on low
+    const carpetMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+    const carpetMesh = add(carpet.mesh(carpetMat, false));
+    MT.slot([carpetMesh], carpetMat, () => ['carpet'], (_lvl, sets) => {
+      const sm = sets.carpet;
+      if (!sm) return null;
+      const m = new THREE.MeshStandardMaterial({ vertexColors: true });
+      return { mat: m, own: MT.applySet(m, sm, { rough: 0.92, ao: 0.8 }) };
+    });
     add(glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }), false));
     add(sign.mesh(new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: 0.78, metalness: 0 }), false));
     this.applauseMat = new THREE.MeshBasicMaterial({ map: atlas, toneMapped: false, fog: false });
@@ -377,6 +388,8 @@ export class StudioGfx {
   }
 
   setQuality(q: Quality) {
+    // View calls this first on every tier change: the store's materials and props follow it from here
+    MT.setTier(q);
     this.quality = q;
     if (this.crowd) this.crowd.count = this.crowdRows[atLeast(q, 'high') ? 0 : q === 'medium' ? 1 : 2];
     // the floor mirror toggles `visible` on everything it hides, so tiers are done with the draw range instead
