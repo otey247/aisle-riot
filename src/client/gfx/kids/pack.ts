@@ -36,6 +36,8 @@ export interface KidPack {
   additive: Map<string, THREE.AnimationClip>;    // flinches, made additive against their first frame
   headTop: number;                               // metres, bind pose
   morphs: string[];
+  /** The face at rest is baked into the mesh (<name>.meta.json lists a resting_expression): the runtime adds none. */
+  restBaked: boolean;
 }
 
 export function kidName(id: number): string { return CONTESTANTS[((id % 16) + 16) % 16].name.toLowerCase(); }
@@ -117,7 +119,9 @@ class KidLibrary {
 
   private async build(name: string): Promise<KidPack | null> {
     const path = `${KIDS_DIR}${name}/${name}.gltf`;
-    const [gltf, src] = await Promise.all([assets.gltf(path), this.clips()]);
+    const metaPath = `${KIDS_DIR}${name}/${name}.meta.json`;
+    const [gltf, src, info] = await Promise.all([assets.gltf(path), this.clips(),
+      assets.has(metaPath) ? assets.json<{ resting_expression?: Record<string, number> }>(metaPath) : Promise.resolve(null)]);
     if (!gltf || !src) return null;
     const scene = gltf.scene;
     // the bytes of every image are no longer needed once decoded (the loader keeps raw files it was not asked to decode)
@@ -145,7 +149,8 @@ class KidLibrary {
       const c = clips.get(n);
       if (c) { const a = c.clone(); a.name = n + '+add'; THREE.AnimationUtils.makeClipAdditive(a, 0); additive.set(n, a); }
     }
-    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs };
+    const restBaked = !!info?.resting_expression && Object.keys(info.resting_expression).length > 0;
+    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked };
     if (!this.analysing) this.analysing = analyse(pack, src.list, this.meta);
     await this.analysing;
     return pack;
