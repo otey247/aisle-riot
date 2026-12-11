@@ -17,6 +17,10 @@
 //   samples    sample peak, clipped samples (|x| >= 1), NaN / Inf / denormal counts, DC offset, silence gaps
 //   engine     decoded audio memory (MB), voices, which music cue and stems were up, gain reduction of the glue
 //              compressor and the limiter, duck levels, main-thread cost of audio.frame + audio.event per frame
+//   memory     decoded audio (MB, float32 buffers: banks + music) on the title, in play and on the results, and the
+//              peak, for the quality setting the run used and whether the engine's low-memory policy was on (lean:
+//              --settings '{"quality":"low"}', a touch device, or 4 GB or less); plus the sprite banks' calibration
+//              shifts and the synth lifts for failed banks
 //   voice      a speech-like test line normalised to the host-line delivery spec (-18 LUFS-I mono) played through
 //              audio.voice() on the title and 20 s into play: the duck levels, and every bus before and under it
 //   sliders    the settings sliders still move the buses, and come back
@@ -441,10 +445,17 @@ async function plot(browser, file, frames, marks, total, summary) {
   killSrv();
 
   const peakMem = stats.reduce((m, s) => Math.max(m, (s.sfxMB || 0) + (s.musicMB || 0)), 0);
+  const memBy = (f) => +stats.filter(f).reduce((m, s) => Math.max(m, (s.sfxMB || 0) + (s.musicMB || 0)), 0).toFixed(1);
+  const lastSt = stats[stats.length - 1] || {};
+  const memory = {
+    quality: settings.quality ?? 'auto', lean: !!lastSt.lean, sampleRate: sr,
+    titleMB: memBy(s => s.state === 'title'), playMB: memBy(s => s.state === 'play'), resultsMB: memBy(s => s.state === 'ending' || s.state === 'results'), peakMB: +peakMem.toFixed(1),
+    lastSfxMB: lastSt.sfxMB, lastMusicMB: lastSt.musicMB, shifts: lastSt.shifts, lift: lastSt.lift,
+  };
   const report = {
     html: htmlRel, settings, sampleRate: sr, seconds: +total.toFixed(1), marks, loudness: loud, buses, samples, silenceGapsInPlay: gaps, silenceGapsOnTitle: gapsTitle,
     engine: { peakDecodedMB: +peakMem.toFixed(1), last: stats[stats.length - 1], maxVoices: Math.max(...stats.map(s => s.voices || 0)), maxChains: Math.max(...stats.map(s => s.chains || 0)), audioMainThread: cost, timeline: stats.map(s => ({ t: s.t, state: s.state, phase: s.phase, music: s.music, produced: s.produced, layers: s.layers, sting: s.sting, intensity: s.intensity, voices: s.voices, chains: s.chains, mb: +((s.sfxMB || 0) + (s.musicMB || 0)).toFixed(1), glue: +(s.reduction?.glue ?? 0).toFixed(1), limiter: +(s.reduction?.limiter ?? 0).toFixed(1), ducks: s.ducks })) },
-    voiceLines, sliders, dynamics, console: consoleLog,
+    memory, voiceLines, sliders, dynamics, console: consoleLog,
     images: ['spectrogram', 'loudness', 'final-minute', 'waveform'].map(P).filter(f => fs.existsSync(f)).map(f => path.relative(root, f).replace(/\\/g, '/')),
   };
   fs.writeFileSync(path.join(outDir, label + '.json'), JSON.stringify(report, null, 1) + '\n');
@@ -456,6 +467,7 @@ async function plot(browser, file, frames, marks, total, summary) {
   console.log('  silence gaps in play (> 0.4 s under -60 dB):', gaps.length ? JSON.stringify(gaps) : 'none', '| on title after 3 s:', gapsTitle.length ? JSON.stringify(gapsTitle) : 'none');
   console.log('  marks', marks.map(m => `${m.name}@${m.t}`).join(' '));
   console.log('  decoded audio peak', report.engine.peakDecodedMB, 'MB; last', JSON.stringify({ sfxMB: report.engine.last?.sfxMB, musicMB: report.engine.last?.musicMB, banks: report.engine.last?.banks, cues: report.engine.last?.cues, stingers: report.engine.last?.stingers }));
+  console.log(`  memory (decoded audio, MB) quality ${memory.quality}, lean ${memory.lean}, ${memory.sampleRate} Hz: title ${memory.titleMB}, play ${memory.playMB}, ending+results ${memory.resultsMB}, peak ${memory.peakMB} | blip shifts ${JSON.stringify(memory.shifts)} | lifts ${JSON.stringify(memory.lift)}`);
   console.log('  voices max', report.engine.maxVoices, 'chains max', report.engine.maxChains, '| audio main thread per frame', JSON.stringify(cost), '| anticipation', JSON.stringify(report.engine.last?.anticipation));
   for (const [k, v] of Object.entries(voiceLines)) if (v) console.log(`  voice line (${v.kind}, ${v.line.I} LUFS mono, TP ${v.line.TP}) on the ${k} at ${v.span.start}s: ducks during ${JSON.stringify(v.during)} after ${JSON.stringify(v.after)}\n    buses before ${JSON.stringify(v.before)}\n    buses under  ${JSON.stringify(v.under)}`);
   console.log('  sliders (master 0.45, effects 0, music 1, voice 0.3, then back)', JSON.stringify(sliders));
