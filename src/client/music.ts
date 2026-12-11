@@ -9,15 +9,23 @@
 //
 // Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
 // (match drums+bass, and the four final stems, which always play together), the menu is released during a
-// match, the match stems after the final minute starts, the final after the results begin. The raw MP3 bytes stay
-// in the asset loader so a cue can be decoded again without a download.
+// match, the match stems after the final minute starts, the final after the results begin. Only the two stingers
+// that open a match decode on the title; the rest decode when a match starts.
+// full: cues decode at the context's rate and the raw MP3 bytes stay in the asset loader, so a released cue decodes
+//   again without a download.
+// lean (low quality, touch devices, 4 GB or less; see audio.ts): cues and stingers decode at 32 kHz (the MP3s stop
+//   near 16 kHz), the four match stems are summed into one layer (no intensity layering), and the raw bytes are let
+//   go (a cue decoded again comes from the HTTP cache).
 import { assets } from './assets';
 import type { Mixer } from './mixer';
 
 const DIR = 'audio/music/';
+const LEAN_RATE = 32000;
 export type Cue = 'menu' | 'match' | 'final' | 'results';
 export type Sting = 'show_intro' | 'round_start' | 'score' | 'big_hit' | 'knockout' | 'last_minute' | 'final_buzzer' | 'winner' | 'loser' | 'restock' | 'leader_change';
 export const STINGS: Sting[] = ['show_intro', 'round_start', 'score', 'big_hit', 'knockout', 'last_minute', 'final_buzzer', 'winner', 'loser', 'restock', 'leader_change'];
+/** the stingers a match opens with: decoded on the title so the first one is ready on the first frame */
+export const STINGS_EARLY: Sting[] = ['show_intro', 'round_start'];
 
 interface StemDef { name: string; file: string; enableAboveIntensity: number; }
 export interface TrackDef { track: string; bpm: number; loopStart: number; loopEnd: number; stems: StemDef[]; file: string | null; }
@@ -38,6 +46,10 @@ const HYST = 0.06, HOLD = 8; // intensity hysteresis and the shortest time a lay
 /** Cue levels on the music bus. The menu and results themes play on their own, so they sit higher than the match
  *  beds, which play under the action (tools/audio-qa.cjs measures each scene). */
 export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1, final: 1, results: 1.6 };
+// Lean summed match stems: all four play all the time (-19.0 LUFS as files) where the layered bed spends most of a
+// match on drums and bass (-22.0) or with the harmony (-21.0); 2 dB down puts the lean bed at the layered bed's
+// typical level (music bus before the final minute: -25.5 LUFS layered, -23.4 summed untrimmed).
+const LEAN_MATCH_TRIM = 0.79;
 
 function sumInto(acc: AudioBuffer, b: AudioBuffer) {
   const n = Math.min(acc.length, b.length);
@@ -50,20 +62,24 @@ function sumInto(acc: AudioBuffer, b: AudioBuffer) {
 export class Music {
   readonly ctx: AudioContext;
   private mix: Mixer;
+  /** the low-memory policy (see the header); read when a cue decodes */
+  lean: boolean;
   private man: Manifest | null = null;
   private manP: Promise<boolean> | null = null;
   private cues = new Map<Cue, Layer[]>();
+  private trims = new Map<Cue, number>(); // per decoded cue: LEAN_MATCH_TRIM when its stems were summed lean
   private pending = new Map<Cue, Promise<boolean>>();
   private gen = new Map<Cue, number>();
   private stings = new Map<Sting, { def: StingDef; buf: AudioBuffer }>();
-  private stingP: Promise<void> | null = null;
+  private stingP = new Map<Sting, Promise<void>>();
+  private dec: BaseAudioContext | null = null;
   cur: Playing | null = null;
   private st: StingPlay | null = null;
   private stingLast = new Map<Sting, number>();
   private lastReactiveEnd = -99;
   intensity = 0;
 
-  constructor(ctx: AudioContext, mix: Mixer) { this.ctx = ctx; this.mix = mix; }
+  constructor(ctx: AudioContext, mix: Mixer, lean = false) { this.ctx = ctx; this.mix = mix; this.lean = lean; }
 
   /** true once it is known that the build ships without produced music (the band plays at once) */
   missing = false;
@@ -82,6 +98,13 @@ export class Music {
   hasSting(name: Sting): boolean { return this.stings.has(name); }
 
   private async decode(path: string): Promise<AudioBuffer | null> {
+    if (this.lean) {
+      // decoded at 32 kHz; the loader's memoised copy and the raw bytes go at once (a release must free the memory)
+      if (!this.dec) { try { this.dec = typeof OfflineAudioContext !== 'undefined' && this.ctx.sampleRate !== LEAN_RATE ? new OfflineAudioContext(2, 1, LEAN_RATE) : this.ctx; } catch { this.dec = this.ctx; } }
+      const buf = await assets.audio(path, this.dec);
+      assets.release(path);
+      return buf;
+    }
     const raw = await assets.buffer(path); // keeps the raw bytes cached, so a released cue can decode again offline
     if (!raw) return null;
     try { return await this.ctx.decodeAudioData(raw); } catch { return null; }
@@ -97,8 +120,9 @@ export class Music {
         if (!(await this.init())) return false;
         const def = this.def(cue); if (!def) return false;
         const groups = new Map<number, string[]>();
-        // the final minute always plays at full intensity: one summed layer
-        if (def.stems.length) for (const s of def.stems) { const thr = cue === 'final' ? 0 : s.enableAboveIntensity; if (!groups.has(thr)) groups.set(thr, []); groups.get(thr)!.push(s.file); }
+        // the final minute always plays at full intensity, and lean mode keeps one layer per cue: one summed layer
+        const lean = this.lean, one = cue === 'final' || lean;
+        if (def.stems.length) for (const s of def.stems) { const thr = one ? 0 : s.enableAboveIntensity; if (!groups.has(thr)) groups.set(thr, []); groups.get(thr)!.push(s.file); }
         else if (def.file) groups.set(0, [def.file]);
         const layers: Layer[] = [];
         for (const [thr, files] of [...groups].sort((a, b) => a[0] - b[0])) {
@@ -112,9 +136,9 @@ export class Music {
           if (acc) layers.push({ buf: acc, thr, name: files.join('+') });
         }
         if (!layers.length || layers[0].thr > 0) return false;
-        this.cues.set(cue, layers);
+        this.cues.set(cue, layers); this.trims.set(cue, lean && cue === 'match' && def.stems.length > 1 ? LEAN_MATCH_TRIM : 1);
         return true;
-      })().catch(() => false).finally(() => this.pending.delete(cue));
+      })().catch(() => false).finally(() => { if (this.pending.get(cue) === p) this.pending.delete(cue); }); // not a newer decode's entry
       this.pending.set(cue, p);
     }
     return p;
@@ -125,17 +149,21 @@ export class Music {
     this.gen.set(cue, (this.gen.get(cue) ?? 0) + 1);
     this.cues.delete(cue); this.pending.delete(cue);
   }
-  /** Decode every stinger (about 21 MB). */
-  loadStingers(): Promise<void> {
-    if (!this.stingP) this.stingP = (async () => {
-      if (!(await this.init()) || !this.man) return;
-      for (const name of STINGS) {
-        const def = this.man.stingers.find(s => s.track === 'stinger_' + name); if (!def) continue;
-        const buf = await this.decode(DIR + def.file);
-        if (buf) this.stings.set(name, { def, buf });
+  /** Decode stingers, one at a time in the order given (all eleven: 18 MB at 48 kHz, 12 MB lean). */
+  async loadStingers(names: Sting[] = STINGS): Promise<void> {
+    for (const name of names) {
+      let p = this.stingP.get(name);
+      if (!p) {
+        p = (async () => {
+          if (!(await this.init()) || !this.man) return;
+          const def = this.man.stingers.find(s => s.track === 'stinger_' + name); if (!def) return;
+          const buf = await this.decode(DIR + def.file);
+          if (buf) this.stings.set(name, { def, buf });
+        })().catch(() => { /* this stinger stays synthesized */ });
+        this.stingP.set(name, p);
       }
-    })().catch(() => { /* stingers stay synthesized */ });
-    return this.stingP;
+      await p;
+    }
   }
 
   // ---------- beds ----------
@@ -146,7 +174,7 @@ export class Music {
     const c = this.ctx;
     when = Math.max(c.currentTime + 0.01, when);
     this.stop(fadeOut, when);
-    const out = c.createGain(), lvl = CUE_GAIN[cue]; out.connect(this.mix.music);
+    const out = c.createGain(), lvl = CUE_GAIN[cue] * (this.trims.get(cue) ?? 1); out.connect(this.mix.music);
     out.gain.setValueAtTime(0, c.currentTime);
     out.gain.setValueAtTime(fadeIn > 0 ? 0 : lvl, when);
     if (fadeIn > 0) out.gain.linearRampToValueAtTime(lvl, when + fadeIn);
@@ -235,6 +263,14 @@ export class Music {
     const t = Math.max(this.ctx.currentTime, at ?? 0);
     try { s.g.gain.cancelScheduledValues(t); s.g.gain.setTargetAtTime(0, t, fade / 3); s.src.stop(t + fade + 0.05); } catch { /* ended */ }
     this.mix.stingerDuck(t, t + 0.01);
+  }
+  /** Cut the stinger if it is one of `names` and its hit is still ahead (it was timed to a sim moment that a pause
+   *  has now put off). True when one was cut. */
+  cutAhead(names: Sting[]): boolean {
+    const s = this.st, now = this.ctx.currentTime;
+    if (!s || !names.includes(s.name) || s.hit <= now) return false;
+    this.cutSting(now, 0.08);
+    return true;
   }
   /** Seconds until the playing stinger reaches its tail (0 = free). */
   stingBusy(): number { return this.st ? Math.max(0, this.st.tail - this.ctx.currentTime) : 0; }

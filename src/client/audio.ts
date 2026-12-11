@@ -11,9 +11,9 @@ import type { SimEvent } from '../sim/state';
 import { CARPET_AT } from '../sim/modes';
 import type { Settings } from './settings';
 import type { AudioCtl, UiSound } from './api';
-import { Mixer, type VoiceKind } from './mixer';
+import { Mixer, SYNTH_LIFT, type VoiceKind } from './mixer';
 import { SoundBank, EAGER, LAZY, type Cat } from './audiobank';
-import { Music, type Cue, type Sting } from './music';
+import { Music, STINGS_EARLY, type Cue, type Sting } from './music';
 
 type TrackName = 'menu' | 'match' | 'final' | 'results' | 'off';
 type Dest = AudioNode;
@@ -33,6 +33,18 @@ const SYNTH_GAIN: Record<Exclude<TrackName, 'off'>, number> = { menu: 1.4, match
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/**
+ * The low-memory decode policy (audiobank.ts, music.ts): the low quality setting, a touch device (phones and tablets,
+ * where 'auto' starts on medium), or a device that reports 4 GB of memory or less. Decoded audio peaks at about 112 MB
+ * in a match instead of 253 (notes/wave3-audio-report.md, "Review fixes").
+ */
+export function leanAudio(s: Pick<Settings, 'quality'>): boolean {
+  if (s.quality === 'low') return true;
+  try { if (window.matchMedia('(pointer: coarse)').matches) return true; } catch { /* no matchMedia */ }
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return typeof mem === 'number' && mem > 0 && mem <= 4;
+}
 
 // ---------- harmony (E minor / G major) ----------
 interface Chord { root: number; tones: number[]; }
@@ -84,8 +96,8 @@ interface Chain { a: AudioNode; b: AudioNode | null; c: AudioNode | null; d: Aud
 interface SxOpts { cat?: Cat; pri?: number; rate?: number; delay?: number; maxDur?: number; jitter?: number; offset?: number; bus?: AudioNode; }
 interface Loop { lv: ReturnType<SoundBank['loop']>; }
 interface PoolVoice { lv: NonNullable<ReturnType<SoundBank['loop']>> | null; pan: StereoPannerNode | null; lp: BiquadFilterNode; out: GainNode; cart: number; }
-interface MatchSeq { intro: boolean; buzz: boolean; buzzTail: number; ended: boolean; stung: boolean; finalAsked: boolean; resultsAsked: boolean; }
-const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ended: false, stung: false, finalAsked: false, resultsAsked: false });
+interface MatchSeq { intro: boolean; buzz: boolean; buzzTail: number; ended: boolean; stung: boolean; finalAsked: boolean; resultsAsked: boolean; retried: boolean; }
+const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ended: false, stung: false, finalAsked: false, resultsAsked: false, retried: false });
 
 /**
  * How the host voice-over plugs in. Get it with `(audio as AudioCtlEx).voice()` after unlock (null before).
@@ -115,6 +127,16 @@ export interface VoiceOut {
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
   voices: number; chains: number; music: string; produced: string | null; layers: string; sting: string | null; intensity: number; reduction: { glue: number; limiter: number }; ducks: { game: number; sting: number; voMusic: number; voCrowd: number }; anticipation: { started: number; paid: number };
+  /** the low-memory decode policy is on (leanAudio) */
+  lean: boolean;
+  /** synth stand-in lifts for banks that failed to decode (1 = none) */
+  lift: { game: number; crowd: number; bed: number };
+  /** calibration-blip shifts applied per sprite file, seconds (0 = the decoder matched the tables) */
+  shifts: Record<string, number>;
+  /** when the produced cue started or is scheduled to start, on the audio clock (null: none) */
+  bedStart: number | null;
+  /** live one-shot voices per category */
+  voiceCats: Partial<Record<Cat, number>>;
 }
 export type AudioCtlEx = AudioCtl & {
   voice(): VoiceOut | null;
@@ -128,7 +150,7 @@ class Engine {
   out: AudioNode; // final node before the destination (for metering)
   // aliases the synth recipes write into
   sfxKill: AudioNode; uiBus: AudioNode; voice: AudioNode; revIn: AudioNode; crowdIn: GainNode;
-  crowdPan: StereoPannerNode | null = null; crowdLp: BiquadFilterNode;
+  crowdPan: StereoPannerNode | null = null; crowdLp: BiquadFilterNode; crowdSend!: GainNode;
   rev: ConvolverNode;
   white: AudioBuffer; pink: AudioBuffer;
   lx = 42; ly = 42; lyaw = 0;
@@ -161,12 +183,18 @@ class Engine {
   prod: Cue | null = null; synthWait = 0; bandAt = 0; armed = false; armedAt = 0; lastFrame = -9;
   seq: MatchSeq = freshSeq();
   sceneId = 0; trackScene = -1;
+  held = false; // a pause (or the pause menu) is holding the match: nothing new is scheduled against the sim
+  lean: boolean;
+  // synth stand-ins for a bank that failed to decode (the rest of the mix is sampled) are lifted like synthOnly()
+  // lifts a build without banks: game = effects one-shots and cart loops, crowd = reactions, bed = the murmur loop
+  lift = { game: 1, crowd: 1, bed: 1 };
   // voice
   pending = 0; speaking = 0; voicePick: SpeechSynthesisVoice | null = null; utter: SpeechSynthesisUtterance[] = [];
-  hostIn!: AudioNode; paIn!: AudioNode; voSrc: AudioBufferSourceNode[] = [];
+  hostIn!: AudioNode; paIn!: AudioNode; voSrc: { src: AudioBufferSourceNode; g: GainNode }[] = [];
 
   constructor(ctx: AudioContext, s: Settings) {
     this.ctx = ctx; this.s = s;
+    this.lean = leanAudio(s);
     this.mx = new Mixer(ctx);
     this.mx.apply(s);
     this.out = this.mx.out;
@@ -177,7 +205,7 @@ class Engine {
     if (typeof ctx.createStereoPanner === 'function') { this.crowdPan = ctx.createStereoPanner(); this.crowdIn.connect(this.crowdPan); this.crowdPan.connect(this.crowdLp); }
     else this.crowdIn.connect(this.crowdLp);
     this.crowdLp.connect(this.mx.crowd);
-    const cs = ctx.createGain(); cs.gain.value = 0.12; this.crowdIn.connect(cs); cs.connect(this.revIn);
+    const cs = ctx.createGain(); cs.gain.value = 0.12; this.crowdIn.connect(cs); cs.connect(this.revIn); this.crowdSend = cs;
 
     // noise beds
     const sr = ctx.sampleRate, len = sr * 2;
@@ -201,19 +229,31 @@ class Engine {
     this.mx.hall(this.rev);
     this.buildLoops();
     this.buildVoice();
-    this.sb = new SoundBank(ctx);
-    this.mus = new Music(ctx, this.mx);
+    this.sb = new SoundBank(ctx, this.lean);
+    this.sb.onBank = (b, ok) => this.bankDone(b, ok);
+    this.mus = new Music(ctx, this.mx, this.lean);
     this.timer = setInterval(() => { try { this.tick(); } catch { /* keep the clock alive */ } }, 25);
   }
 
-  /** Decode in the order the player needs things: the cue on screen, the UI and gameplay banks, then the rest. */
+  /** Decode in the order the player needs things: the cue on screen, the UI and gameplay banks, then the rest. The
+   *  stingers a match opens with decode here; the others when a match starts (startTrack). */
   async warm() {
     void this.sb.init().then(ok => { if (!ok) this.mx.synthOnly(); }); // no sound assets in this build
     const first: Cue | null = this.want === 'menu' || this.want === 'results' ? this.want : this.want === 'match' || this.want === 'final' ? 'match' : null;
     if (first) await this.mus.prepare(first);
     await this.sb.load(EAGER);
     await this.sb.load(LAZY);
-    await this.mus.loadStingers();
+    await this.mus.loadStingers(STINGS_EARLY);
+  }
+  /** A bank's decode settled. Failed while the others are sampled: its family's synth stand-ins get synthOnly()'s
+   *  lift. Folded to mono (lean): the crowd's hall send is shared with the stereo original's level, and a mono source
+   *  into the convolver returns 3 dB more, so the send comes down by as much. */
+  bankDone(b: string, ok: boolean) {
+    if (ok) { if (b === 'crowd' && this.sb.folded.has(b)) this.crowdSend.gain.value = 0.12 / Math.SQRT2; return; }
+    if (!this.sb.ok) return; // no sound assets at all: synthOnly() lifts the buses instead
+    if (b === 'crowd') this.lift.crowd = SYNTH_LIFT.crowd;
+    else if (b === 'beds') this.lift.bed = SYNTH_LIFT.crowd;
+    else if (b !== 'ui') this.lift.game = SYNTH_LIFT.game; // ui sounds were never lifted (menu bus)
   }
 
   // ---------- primitives ----------
@@ -263,12 +303,14 @@ class Engine {
   // Listener: the watched shopper's position, oriented by the camera. Distance: inverse-square-like roll-off
   // (half level at 7 m) faded to nothing over the last 30 % of the range, air absorption, a duller back hemisphere,
   // equal-power panning that narrows in the near field, and more hall the further away it is.
-  spot(x: number, y: number, local: boolean, dur: number, vol = 1): Dest | null {
-    const c = this.ctx, now = c.currentTime;
+  // `sampled` marks a chain for a recorded sound; synth chains carry the failed-bank lift (dry only, as synthOnly()'s
+  // bus lift leaves the hall sends alone).
+  spot(x: number, y: number, local: boolean, dur: number, vol = 1, sampled = false): Dest | null {
+    const c = this.ctx, now = c.currentTime, k = sampled ? 1 : this.lift.game;
     if (local) {
-      const g = c.createGain(); g.gain.value = vol;
+      const g = c.createGain(); g.gain.value = vol * k;
       g.connect(this.sfxKill);
-      const send = c.createGain(); send.gain.value = 0.1; g.connect(send); send.connect(this.revIn);
+      const send = c.createGain(); send.gain.value = 0.1 / k; g.connect(send); send.connect(this.revIn);
       this.chains.push({ a: g, b: send, c: null, d: null, end: now + dur + 0.4 });
       this.lastLevel = vol;
       return g;
@@ -281,9 +323,9 @@ class Engine {
     const fx = Math.cos(this.lyaw), fy = Math.sin(this.lyaw);
     const side = (dx * -fy + dy * fx) / Math.max(d, 2.5), front = (dx * fx + dy * fy) / Math.max(d, 0.001);
     const g = c.createGain(), lp = c.createBiquadFilter(), send = c.createGain();
-    g.gain.value = lvl; this.lastLevel = lvl;
+    g.gain.value = lvl * k; this.lastLevel = lvl;
     lp.type = 'lowpass'; lp.frequency.value = clamp(17000 * Math.exp(-d / 9) * (front < -0.2 ? 0.6 : 1), 700, 17000);
-    send.gain.value = clamp(0.18 + d * 0.03, 0, 0.8);
+    send.gain.value = clamp(0.18 + d * 0.03, 0, 0.8) / k;
     g.connect(lp);
     let pan: AudioNode | null = null;
     if (typeof c.createStereoPanner === 'function') { const p = c.createStereoPanner(); p.pan.value = clamp(side, -1, 1) * 0.85; lp.connect(p); p.connect(this.sfxKill); pan = p; }
@@ -292,8 +334,9 @@ class Engine {
     this.chains.push({ a: g, b: lp, c: send, d: pan, end: now + dur + 0.5 });
     return g;
   }
-  flat(dur: number, vol = 1, bus?: AudioNode): Dest {
-    const g = this.ctx.createGain(); g.gain.value = vol; g.connect(bus ?? this.sfxKill);
+  flat(dur: number, vol = 1, bus?: AudioNode, sampled = false): Dest {
+    const k = sampled ? 1 : !bus || bus === this.sfxKill ? this.lift.game : bus === this.crowdIn ? this.lift.crowd : 1;
+    const g = this.ctx.createGain(); g.gain.value = vol * k; g.connect(bus ?? this.sfxKill);
     this.chains.push({ a: g, b: null, c: null, d: null, end: this.ctx.currentTime + dur + 0.4 });
     this.lastLevel = vol;
     return g;
@@ -321,9 +364,9 @@ class Engine {
     const rate = o.rate ?? 1, delay = o.delay ?? 0;
     const len = Math.min(p.clip.dur, o.maxDur ?? Infinity) / rate + delay;
     let d: Dest | null;
-    if (o.bus) d = this.flat(len, vol, o.bus);
-    else if (local || x === undefined || y === undefined) d = local ? this.spot(0, 0, true, len, vol) : this.flat(len, vol);
-    else d = this.spot(x, y, false, len, vol);
+    if (o.bus) d = this.flat(len, vol, o.bus, true);
+    else if (local || x === undefined || y === undefined) d = local ? this.spot(0, 0, true, len, vol, true) : this.flat(len, vol, undefined, true);
+    else d = this.spot(x, y, false, len, vol, true);
     if (!d) return true;
     this.sb.start(p, d, { cat: o.cat ?? (local ? 'player' : 'world'), pri: o.pri, when: this.ctx.currentTime + delay, rate, level: this.lastLevel, jitter: o.jitter, maxDur: o.maxDur, offset: o.offset });
     return true;
@@ -335,7 +378,7 @@ class Engine {
     this.cheerT = now; this.excite = Math.min(1, this.excite + 0.5);
     if (this.crowdClip('cheer', vol)) return;
     const d = this.flat(2.2, vol, this.crowdIn);
-    const send = this.ctx.createGain(); send.gain.value = 0.5; d.connect(send); send.connect(this.revIn);
+    const send = this.ctx.createGain(); send.gain.value = 0.5 / this.lift.crowd; d.connect(send); send.connect(this.revIn);
     this.chains[this.chains.length - 1].b = send;
     this.noise(d, now, true, 1.7, 0.5, 'bandpass', 900, 1500, 0.6, 0.3);
     this.noise(d, now + 0.05, false, 1.4, 0.12, 'bandpass', 2600, 3200, 0.8, 0.35);
@@ -354,7 +397,7 @@ class Engine {
     const p = this.sb.pick(`crowd.${kind}.${tier}`); if (!p) return false;
     const near = this.courtNear();
     const g = (0.62 + 0.38 * clamp(vol, 0, 1)) * (0.5 + 0.5 * near);
-    const d = this.flat(p.clip.dur + delay, g, this.crowdIn);
+    const d = this.flat(p.clip.dur + delay, g, this.crowdIn, true);
     this.sb.start(p, d, { cat: 'crowd', pri: kind === 'roar' ? 2 : 1, when: this.ctx.currentTime + delay, jitter: 0.015, level: g, fadeIn: fadeIn || undefined });
     return true;
   }
@@ -399,7 +442,7 @@ class Engine {
     if (this.crowdClip(kind, vol, delay)) return;
     const dur = kind === 'roar' ? 3.6 : kind === 'clap' || kind === 'clapalong' ? 2.4 : kind === 'chant' ? 0.5 : 1.8;
     const d = this.flat(dur + delay, Math.min(1, vol) * 0.9, this.crowdIn);
-    const send = c.createGain(); send.gain.value = 0.55; d.connect(send); send.connect(this.revIn);
+    const send = c.createGain(); send.gain.value = 0.55 / this.lift.crowd; d.connect(send); send.connect(this.revIn);
     this.chains[this.chains.length - 1].b = send;
     const t = now + delay;
     switch (kind) {
@@ -459,7 +502,7 @@ class Engine {
     const p = this.sb.pick(strength > 0.7 ? 'crowd.ooh.m' : 'crowd.ooh.s');
     if (p) {
       const g = (0.45 + 0.4 * strength) * (0.5 + 0.5 * this.courtNear());
-      const d = this.flat(p.clip.dur + 0.2, g, this.crowdIn);
+      const d = this.flat(p.clip.dur + 0.2, g, this.crowdIn, true);
       const v = this.sb.start(p, d, { cat: 'crowd', pri: 1, rate: 0.97, jitter: 0.01, fadeIn: Math.min(window * 0.7, p.clip.dur * 0.5), level: g });
       if (v) stop = () => { const t = this.ctx.currentTime; try { v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(0, t, 0.05); v.src.stop(t + 0.3); } catch { /* ended */ } };
     } else this.crowd('ooh', 0.3 * strength);
@@ -618,7 +661,8 @@ class Engine {
     const sRoll = this.loopAt(this.roll, 'loop.roll', roll > 0 ? 0.25 + 0.95 * Math.sqrt(k) * (cart?.air ? 0 : 1) : 0, this.sfxKill, 0.78 + 0.42 * k);
     const sRat = this.loopAt(this.rattleL, 'loop.rattle', cart && !cart.air ? 0.12 * k + 0.9 * cart.rattle : 0, this.sfxKill, 0.9 + 0.2 * k, 0.05);
     const sSkid = this.loopAt(this.skidL, 'loop.skid', cart && !cart.air ? 1.1 * cart.skid * clamp(sp / 4, 0, 1) : 0, this.sfxKill, 0.92 + 0.12 * k, 0.04);
-    this.setG(0, this.gRoll.gain, sRoll ? 0 : roll); this.setG(1, this.gRattle.gain, sRat ? 0 : rat, 0.05); this.setG(2, this.gSkid.gain, sSkid ? 0 : skid, 0.05);
+    const kg = this.lift.game; // the cart loops stand in for the carts bank
+    this.setG(0, this.gRoll.gain, sRoll ? 0 : roll * kg); this.setG(1, this.gRattle.gain, sRat ? 0 : rat * kg, 0.05); this.setG(2, this.gSkid.gain, sSkid ? 0 : skid * kg, 0.05);
     this.setG(3, this.gMotor.gain, motor); if (motor > 0) { this.setG(10, this.oMotor.frequency, mf, 0.08); this.setG(11, this.fMotor.frequency, 320 + sp * 90, 0.1); }
     this.excite = Math.max(0, this.excite - dt * 0.25);
     this.setG(6, this.gTense.gain, tense, 0.3);
@@ -704,7 +748,7 @@ class Engine {
       const target = clamp(0.62 * clamp(prog, 0, 1) + 0.5 * this.excite + lowComp, 0, 1);
       this.inten += (target - this.inten) * Math.min(1, dt * (target > this.inten ? 0.8 : 0.25));
     } else if (ms.phase !== 'ended') this.inten = 0;
-    this.musicFrame(w, me, now);
+    this.musicFrame(w, me, now, paused);
   }
 
   /** Store ambience and air handling everywhere; the audience murmur from the Demo Court, louder near it and as the show heats up. */
@@ -723,7 +767,7 @@ class Engine {
     const sHot = this.loopAt(this.bedHot, 'bed.crowd.excited', on * near * clamp(0.1 + 0.75 * heat, 0, 1.1), this.crowdIn, undefined, 0.35);
     // synth stand-ins while the beds decode
     this.setG(4, this.gAmb.gain, sStore || sRoom ? 0 : on * 0.07, 0.4);
-    this.setG(5, this.gCrowd.gain, sCalm || sHot ? 0 : on * (0.04 + 0.07 * this.excite), 0.4);
+    this.setG(5, this.gCrowd.gain, sCalm || sHot ? 0 : on * (0.04 + 0.07 * this.excite) * this.lift.bed, 0.4);
     // the galleries are behind walls once you leave the court: darker and from its direction
     const t = this.ctx.currentTime;
     this.crowdLp.frequency.setTargetAtTime(lerp(2600, 18000, (near - 0.25) / 0.75), t, 0.3);
@@ -814,10 +858,18 @@ class Engine {
     if (inMatch(name)) {
       if (!inMatch(prev) || fresh) {
         // entering a match: the menu goes, the match decodes, the produced flow waits for the match phases
-        this.seq = freshSeq();
+        this.seq = freshSeq(); this.held = false;
         this.mus.stop(0.8); this.mus.cutSting(now, 0.2); this.prod = null; this.stopSynth();
+        this.mus.intensity = 0; // the bed opens on its base layers, not on the last match's final-minute intensity
         void this.mus.prepare('match'); void this.sb.load(LAZY); void this.mus.loadStingers();
-        setTimeout(() => { if (this.playing === 'match' || this.playing === 'final') { this.mus.release('menu'); this.mus.release('results'); } }, 2000);
+        // the menu and results go once the fade is over; so does a final minute left over from a restarted match
+        // (asked for again at 150 s left), unless this match is short enough to have asked for it already
+        const sid = this.sceneId;
+        setTimeout(() => {
+          if (this.sceneId !== sid || !(this.playing === 'match' || this.playing === 'final')) return;
+          this.mus.release('menu'); this.mus.release('results');
+          if (!this.seq.finalAsked && this.prod !== 'final') this.mus.release('final');
+        }, 2000);
         this.armed = true; this.armedAt = now;
         if (name === 'final') void this.mus.prepare('final');
         return;
@@ -826,8 +878,13 @@ class Engine {
         // the last-minute switch on the produced stems: wait (still on the match, flat out) until the final is in
         void this.mus.prepare('final');
         // the match stems go once the crossfade is over (the results decode at 40 s left, after they are gone)
-        if (this.mus.ready('final') && this.mus.toFinal()) { this.prod = 'final'; setTimeout(() => this.mus.release('match'), 6000); }
-        else this.playing = 'match';
+        // (only if the final is still on in the same match: a restart inside those 6 s has already re-armed the match
+        // stems, and releasing them under the new match's intro left it on the band; notes/wave3-audio-report.md)
+        if (this.mus.ready('final') && this.mus.toFinal()) {
+          this.prod = 'final';
+          const sid = this.sceneId;
+          setTimeout(() => { if (this.sceneId === sid && this.prod === 'final') this.mus.release('match'); }, 6000);
+        } else this.playing = 'match';
         return;
       }
       if (this.armed || this.prod) return;
@@ -864,15 +921,35 @@ class Engine {
       } else if (this.prod !== name && !this.track && (now >= this.synthWait || this.mus.missing)) this.startSynth(name);
     }
     // a match armed but no frames coming (a test driving music() on its own): start the bed right away
-    if (this.armed && now - this.armedAt > 0.5 && now - this.lastFrame > 0.5) {
+    if (this.armed && !this.held && now - this.armedAt > 0.5 && now - this.lastFrame > 0.5 && !document.hidden) {
       const cue: Cue = name === 'final' ? 'final' : 'match';
       if (this.mus.ready(cue)) { this.mus.play(cue, now + 0.05, 0); this.prod = cue; this.armed = false; }
-      else if (!this.mus.loading(cue)) { this.armed = false; this.startSynth(name); }
+      else if (!this.mus.loading(cue) && !this.retry(cue)) { this.armed = false; this.startSynth(name); }
     }
   }
+  /** An armed match whose cue is neither decoded nor decoding (released under it, or a decode that failed): decode it
+   *  again, once per match, before the band stands in. True while that retry is the answer. */
+  retry(cue: Cue): boolean {
+    if (this.seq.retried || this.mus.missing) return false;
+    this.seq.retried = true;
+    void this.mus.prepare(cue);
+    return true;
+  }
+  /** A pause holds the sim, not the audio clock: what was scheduled ahead against the sim (the match bed and the
+   *  round-start stinger waiting for the horn, the buzzer stinger waiting for the buzzer) comes off, and the armed flow
+   *  sets it up again from where the sim stands when play resumes. */
+  hold(now: number) {
+    this.held = true;
+    const m = this.mus.cur;
+    if (m && m.start > now + 0.005 && (m.cue === 'match' || m.cue === 'final')) { this.mus.stop(0.02); this.prod = null; this.armed = true; this.armedAt = now; }
+    if (this.mus.cutAhead(['round_start', 'final_buzzer'])) { this.seq.buzz = false; this.seq.buzzTail = 0; }
+  }
   /** The match flow, frame by frame: show intro, round start on the horn, final minute, the buzzer, results. */
-  musicFrame(w: World, me: number, now: number) {
+  musicFrame(w: World, me: number, now: number, paused: boolean) {
     const ms = w.ms;
+    const held = paused && ms.phase !== 'ended' && this.want === 'match';
+    if (held && !this.held) this.hold(now);
+    this.held = held;
     let eff = this.want;
     if (eff === 'match' && ms.phase === 'play' && ((w.mode === 'toyrun' && ms.duration - w.time <= 60) || ms.carpetOn)) eff = 'final';
     if (this.want === 'match' && ms.phase === 'play') {
@@ -884,12 +961,12 @@ class Engine {
     if (eff !== this.playing && !(eff === 'match' && this.playing === 'final')) this.startTrack(eff);
     if (this.want !== 'match') return;
     const cue: Cue = eff === 'final' ? 'final' : 'match';
-    if (this.armed) {
+    if (this.armed && !held) {
       if (ms.phase === 'intro' && !this.seq.intro) {
         this.seq.intro = true;
         if (this.mus.stinger('show_intro', now + 0.35)) this.crowd('cheer', 0.8, 2.9); else this.crowd('cheer', 0.7, 0.4);
       }
-      if (!this.mus.ready(cue) && !this.mus.loading(cue)) { this.armed = false; this.startSynth(eff); } // nothing produced: the band
+      if (!this.mus.ready(cue) && !this.mus.loading(cue)) { if (!this.retry(cue)) { this.armed = false; this.startSynth(eff); } } // nothing produced: the band
       else if (ms.phase === 'countdown' && this.mus.ready(cue)) {
         if (this.mus.roundStart(cue, now + Math.max(0.05, 3 - ms.t))) { this.prod = cue; this.armed = false; }
       } else if (ms.phase === 'play' || ms.phase === 'ended') {
@@ -901,7 +978,7 @@ class Engine {
       this.stopSynth(0.35); this.mus.play(cue, now + 0.05, 0, 1.0); this.prod = cue;
     }
     // Toy Run: the buzzer stinger is scheduled so its hit lands on the buzzer
-    if (w.mode === 'toyrun' && ms.phase === 'play' && this.prod && !this.seq.buzz) {
+    if (w.mode === 'toyrun' && ms.phase === 'play' && this.prod && !this.seq.buzz && !held) {
       const sd = this.mus.stingDef('final_buzzer'), left = ms.duration - w.time;
       if (sd && this.mus.hasSting('final_buzzer') && left <= sd.hitAt + 0.05) {
         const T = now + left - sd.hitAt, r = this.mus.stinger('final_buzzer', Math.max(now, T), Math.max(0, now - T));
@@ -1651,15 +1728,27 @@ class Engine {
           src.start(t);
           const end = t + buf.duration;
           this.mx.voDuck(kind, t, end);
-          this.voSrc.push(src);
-          src.onended = () => { try { src.disconnect(); g.disconnect(); } catch { /* gone */ } const i = this.voSrc.indexOf(src); if (i >= 0) this.voSrc.splice(i, 1); };
+          const v = { src, g };
+          this.voSrc.push(v);
+          src.onended = () => { try { src.disconnect(); g.disconnect(); } catch { /* gone */ } const i = this.voSrc.indexOf(v); if (i >= 0) this.voSrc.splice(i, 1); };
           return { start: t, end };
         } catch { return null; }
       },
       duck: (kind, start, end) => this.mx.voDuck(kind, start, end),
       busy: () => this.mx.voBusy(),
-      stop: (fade = 0.15) => { const t = this.ctx.currentTime; for (const s of this.voSrc) { try { s.stop(t + fade); } catch { /* stopped */ } } this.mx.voCut(t + fade); },
+      stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
     };
+  }
+  /** Fade the voice clips out, a linear ramp from wherever each one is, then stop it: a line cut mid-word
+   *  does not click (the voice bus is not under the stopAll gate). */
+  voFade(fade: number) {
+    const t = this.ctx.currentTime, f = Math.max(0.01, fade);
+    for (const { src, g } of this.voSrc) {
+      try {
+        g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + f);
+        src.stop(t + f + 0.02);
+      } catch { /* stopped */ }
+    }
   }
 
   // ---------- menu sounds ----------
@@ -1813,6 +1902,9 @@ class Engine {
   apply(s: Settings) {
     this.s = s;
     this.mx.apply(s);
+    // the low-memory policy follows the quality setting for what decodes from now on (decoded banks stay as they are)
+    const lean = leanAudio(s);
+    if (lean !== this.lean) { this.lean = lean; this.sb.lean = lean; this.mus.lean = lean; }
     if (!s.announcer) { try { window.speechSynthesis?.cancel(); } catch { /* none */ } this.pending = 0; while (this.speaking > 0) { this.speaking--; this.mx.voRelease(); } }
   }
   stopAll() {
@@ -1828,7 +1920,7 @@ class Engine {
     this.mus.cutSting(now, 0.2);
     try { window.speechSynthesis?.cancel(); } catch { /* none */ }
     this.pending = 0; this.speaking = 0;
-    for (const s of this.voSrc) { try { s.stop(now + 0.1); } catch { /* stopped */ } }
+    this.voFade(0.1);
     this.mx.resetDucks();
   }
   stats(): AudioStats {
@@ -1838,6 +1930,7 @@ class Engine {
       banks: this.sb.loaded(), cues: this.mus.decoded(), stingers: (['show_intro', 'round_start', 'score', 'big_hit', 'knockout', 'last_minute', 'final_buzzer', 'winner', 'loser', 'restock', 'leader_change'] as Sting[]).filter(s => this.mus.hasSting(s)).length,
       voices: this.sb.count(), chains: this.chains.length, music: this.playing, produced: this.prod, layers: this.mus.layers(), sting: this.mus.stingName(),
       intensity: +this.inten.toFixed(3), reduction: this.mx.reduction(), ducks: this.mx.ducks(), anticipation: { started: this.anticN, paid: this.payN },
+      lean: this.lean, lift: { ...this.lift }, shifts: { ...this.sb.shifts }, bedStart: this.mus.cur ? +this.mus.cur.start.toFixed(3) : null, voiceCats: this.sb.byCat(),
     };
   }
 }
@@ -1849,6 +1942,13 @@ export function createAudio(settings: Settings): AudioCtlEx {
   let want: TrackName = 'off';
   let lx = 42, ly = 42, lyaw = 0;
   const safe = (fn: (e: Engine) => void) => { if (!eng) return; try { fn(eng); } catch { /* audio must never break the frame */ } };
+  // a hidden tab stops the frames (main.ts pauses the match): take off what was scheduled against the sim now,
+  // not when the frames come back
+  try {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) safe(e => { if (e.want === 'match' && !e.seq.ended && e.ctx.state === 'running') e.hold(e.ctx.currentTime); });
+    });
+  } catch { /* no document */ }
   const ctl: AudioCtlEx = {
     unlock() {
       if (dead) return;
@@ -1856,9 +1956,9 @@ export function createAudio(settings: Settings): AudioCtlEx {
         if (!eng) {
           const AC: typeof AudioContext | undefined = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
           if (!AC) { dead = true; return; }
-          // 48 kHz is what the music is mastered at; a device that refuses it gets its own rate
-          let ctx: AudioContext;
-          try { ctx = new AC({ latencyHint: 'interactive', sampleRate: 48000 }); } catch { ctx = new AC({ latencyHint: 'interactive' }); }
+          // the device's own rate: the output runs without a resampler, and every decode targets the rate it needs
+          // (audiobank.ts, music.ts)
+          const ctx = new AC({ latencyHint: 'interactive' });
           eng = new Engine(ctx, s);
           eng.lx = lx; eng.ly = ly; eng.lyaw = lyaw;
           eng.want = want;

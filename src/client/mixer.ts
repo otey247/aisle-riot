@@ -56,7 +56,7 @@ const DRIVE = 1.06;
 // -26 dB of wander under 8 Hz into the master without it. Web Audio reads a highpass Q in dB: the two stages are
 // Q 0.541 and 1.307.
 const SUBSONIC = { hz: 25, qDb: [-5.33, 2.32] };
-const SYNTH_LIFT = { game: 1.33, crowd: 1.8 }; // see synthOnly()
+export const SYNTH_LIFT = { game: 1.33, crowd: 1.8 }; // see synthOnly(); audio.ts lifts a single failed bank's stand-ins by the same
 const CEIL = 1; // output trim after the limiter: 1 leaves the limiter's threshold as the ceiling
 
 export type VoiceKind = 'host' | 'pa';
