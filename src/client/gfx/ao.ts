@@ -9,8 +9,11 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
-const AO_FRAG = (n: number) => `
-  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar;
+// The tap count is a uniform, not a constant: medium, high and ultra then share one AO program, so a tier change
+// compiles nothing here (the loop's bound is uniform across the frame, so the break costs nothing measurable).
+const MAX_TAPS = 16;
+const AO_FRAG = `
+  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar; uniform int uTaps;
   varying vec2 vUv;
   vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
   void main(){
@@ -28,9 +31,11 @@ const AO_FRAG = (n: number) => `
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     float biasL = 0.012 + 0.0022 * z, biasS = 0.004 + 0.0009 * z;
     float r2L = uRadius * uRadius, r2S = uContact * uContact, sumL = 0.0, sumS = 0.0;
-    for (int i = 0; i < ${n}; i++) {
+    float pairs = float(max(1, uTaps / 2));
+    for (int i = 0; i < ${MAX_TAPS}; i++) {
+      if (i >= uTaps) break;
       bool near = (i - (i / 2) * 2) == 1;
-      float a = (float(i / 2) + 0.5) / ${Math.max(1, n >> 1)}.0;
+      float a = (float(i / 2) + 0.5) / pairs;
       float ang = a * 6.2831853 * 3.0 + noise * 6.2831853 + (near ? 2.4 : 0.0);
       float rad = near ? radS : radL, r2 = near ? r2S : r2L, bias = near ? biasS : biasL;
       vec2 o = vec2(cos(ang) * uAspectInv, sin(ang)) * a * rad;
@@ -41,7 +46,7 @@ const AO_FRAG = (n: number) => `
       float c = f * f * f * max((vn - bias) / (vv + 0.06 * r2), 0.0) * sqrt(r2);
       if (near) sumS += c; else sumL += c;
     }
-    float k = uIntensity * 10.0 / ${n}.0;
+    float k = uIntensity * 10.0 / float(max(1, uTaps));
     float ao = max(0.0, 1.0 - sumL * k) * max(0.0, 1.0 - sumS * k);
     // the estimate gets noisy where a pixel covers a lot of ground: fade it out with distance
     ao = mix(ao, 1.0, smoothstep(45.0, 80.0, z));
@@ -129,8 +134,8 @@ export class ScenePass extends Pass {
       const mk = () => new THREE.WebGLRenderTarget(aw, ah, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       this.aoA = mk(); this.aoB = mk();
       this.aoMat = new THREE.ShaderMaterial({
-        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 } },
-        vertexShader: VERT, fragmentShader: AO_FRAG(taps), depthTest: false, depthWrite: false,
+        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
+        vertexShader: VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false,
       });
       this.blurMat = new THREE.ShaderMaterial({ uniforms: { tAo: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
     }
@@ -175,6 +180,9 @@ export class ScenePass extends Pass {
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.fsq.render(renderer);
   }
+
+  /** Frees the GPU buffers now; the materials (whose programs a replacement pass may share) go with dispose(). */
+  releaseTargets() { this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose(); }
 
   dispose() {
     this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose();

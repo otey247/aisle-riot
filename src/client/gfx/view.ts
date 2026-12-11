@@ -15,7 +15,7 @@ import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
-import { PostChain } from './post';
+import { PostChain, warmFxaa } from './post';
 import { LightRig, LOOK } from './lighting';
 import { StudioGfx } from './studio';
 import { Quality, probeGpu, autoStartQuality, GpuInfo, tierRender } from './quality';
@@ -96,6 +96,10 @@ export class View implements ViewApi {
   camera = new THREE.PerspectiveCamera(72, 1, 0.12, 260);
   private composer: EffectComposer | null = null;
   private post: PostChain | null = null;
+  /** the chain a tier change replaced: its materials live until the new chain has drawn once (see setQuality) */
+  private retired: PostChain | null = null;
+  /** holds the FXAA program compiled ahead for the watchdog's step down to medium (post.ts warmFxaa) */
+  private warmAA: THREE.Material | null = null;
   private fxPass: ShaderPass | null = null;
   /** key light, the Demo Court's show lights and the store probe (gfx/lighting.ts) */
   rig: LightRig;
@@ -204,8 +208,12 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
-    this.post?.dispose(); this.post = null; this.composer = null; this.fxPass = null;
+    // the old chain's buffers go now, its materials after the new chain's first frame (end of render()): the
+    // programs both chains use are then shared, and only what the tier really changes compiles
+    if (this.post) { this.post.releaseTargets(); this.retired?.dispose(); this.retired = this.post; }
+    this.post = null; this.composer = null; this.fxPass = null;
     this.resize();
+    if (t.post && t.aa !== 'fxaa' && !this.warmAA) this.warmAA = warmFxaa(this.renderer);
   }
 
   private buildComposer() {
@@ -491,6 +499,7 @@ export class View implements ViewApi {
       u.uTube.value = this.settings.tube ? 1 : 0; (u.uRes.value as THREE.Vector2).set(this.width * this.dpr, this.height * this.dpr);
       this.composer.render(dt);
     } else this.renderer.render(this.scene, cam);
+    if (this.retired) { this.retired.dispose(); this.retired = null; }
     // the low tier has no post chain: the tube look falls back to a flat overlay of scanlines and soft corners
     const flat = this.settings.tube && !(this.composer && this.fxPass);
     if (flat && !this.tubeEl) {

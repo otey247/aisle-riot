@@ -1,6 +1,9 @@
 // The post chain for medium and up (low draws straight to the canvas):
 //   scene + AO (ScenePass, MSAA)  ->  bloom  ->  screen feedback and grade (view.ts FxShader)
-//   ->  SMAA (high, ultra; linear, before tone mapping)  ->  tone mapping + sRGB (OutputPass)  ->  FXAA (medium)
+//   ->  tone mapping + sRGB (OutputPass)  ->  FXAA (medium; on the display image, where its edge threshold means
+//   what it says)
+// High and ultra rely on 4x MSAA alone: a post AA pass there cost three passes and ~75 KiB of bundled lookup
+// textures for edges MSAA already resolves.
 // Bloom is the camera's veiling glare, not a glow filter: only what is brighter than a white card under the
 // store's light (the lamp lenses, the skylights, hot reflections of them) spreads, and only a little.
 import * as THREE from 'three';
@@ -9,7 +12,6 @@ import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { ScenePass } from './ao';
 import { Quality, tierRender } from './quality';
@@ -43,13 +45,43 @@ export class PostChain {
       hp.needsUpdate = true;
     }
     this.fx = add(new ShaderPass(fxShader));
-    if (t.aa === 'smaa') add(new SMAAPass());
     add(new OutputPass());
     if (t.aa === 'fxaa') add(new FXAAPass());
   }
 
   setSize(w: number, h: number) { this.composer.setSize(w, h); }
 
+  /**
+   * Frees the chain's buffers now and keeps its materials until dispose(). A chain built to replace this one (a
+   * tier change) then shares every program both use (bloom, grade, output, AO composite) at its first frame,
+   * instead of compiling each again once this one's materials have released them.
+   */
+  releaseTargets() {
+    this.scenePass.releaseTargets();
+    const b = this.bloom;
+    for (const t of [...b.renderTargetsHorizontal, ...b.renderTargetsVertical, b.renderTargetBright]) t.dispose();
+    this.composer.renderTarget1.dispose(); this.composer.renderTarget2.dispose();
+  }
+
   // the composer frees only its own buffers and copy pass; every pass added here is freed with it
   dispose() { for (const p of this.passes) p.dispose(); this.composer.dispose(); }
+}
+
+/**
+ * The frame-rate watchdog steps high down to medium, whose chain adds the one program high and ultra lack: FXAA.
+ * Start its compile now, in the background (compile() issues it without waiting; a draw would wait), so the step
+ * finds it ready. Returns the material that holds the program: keep it as long as the renderer.
+ */
+export function warmFxaa(renderer: THREE.WebGLRenderer): THREE.Material {
+  const pass = new FXAAPass();
+  // the composer's own full-screen triangle (position and uv, no normals): the program key depends on it
+  const tri = new THREE.BufferGeometry();
+  tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+  tri.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+  const scene = new THREE.Scene();
+  scene.add(new THREE.Mesh(tri, pass.material));
+  const prev = renderer.getRenderTarget();
+  renderer.setRenderTarget(null); // it draws last in the chain, to the canvas
+  try { renderer.compile(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)); } finally { renderer.setRenderTarget(prev); }
+  return pass.material;
 }
