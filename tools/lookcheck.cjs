@@ -194,6 +194,51 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
   const row = [0.002, 0.005, 0.01, 0.03, 0.1, 0.3, 1].map(l => `${l}: ${(grade(l, L.LOOK.contrast) / l).toFixed(3)} (was ${(grade(l, L.LOOK.contrast, false) / l).toFixed(3)})`);
   console.log('     grade gain by luminance (output / input), now and with the full contrast:', row.join(', '));
 
+  // ---- the floor's worked-out fixture reflection (mirror.ts LAMP_FN lampRow, the same steps in JS) ----
+  // A row of lenses seen through a gaussian footprint: the near ones exactly, the rest at the row's mean density.
+  // Against the exact sum over every lens of the row, for footprints from a pixel to the whole store, and for steps.
+  {
+    const E = (x) => Math.tanh(Math.max(-9, Math.min(9, 1.2025 * x)));
+    const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    const lampRow = (h, s, [T, c0, n, a], [g0, g1]) => {
+      const k = 0.70711 / Math.max(s, 1e-3), rho = 2 * a / T, u = (h - c0) / T, i0 = Math.floor(u + 0.5);
+      let fx = 0.5 * rho * (E((c0 + (n - 0.5) * T - h) * k) - E((c0 - 0.5 * T - h) * k));
+      let fy = 0.5 * rho * (E((c0 + (g1 + 0.5) * T - h) * k) - E((c0 + (g0 - 0.5) * T - h) * k));
+      let eb = E((c0 + (i0 - 1.5) * T - h) * k);
+      for (let d = -1; d <= 1; d++) {
+        const i = i0 + d, c = c0 + i * T, ee = E((c + 0.5 * T - h) * k);
+        const w = (E((c + a - h) * k) - E((c - a - h) * k) - rho * (ee - eb)) * (1 - sstep(0.5, 1.5, Math.abs(u - i))) * (i >= -0.5 ? 1 : 0) * (n - 0.5 >= i ? 1 : 0);
+        fx += 0.5 * w; fy += 0.5 * w * (i >= g0 - 0.5 && g1 + 0.5 >= i ? 1 : 0);
+        eb = ee;
+      }
+      return [fx, fy];
+    };
+    const exact = (h, s, [T, c0, n, a], [g0, g1]) => {
+      const k = 0.70711 / s; let x = 0, y = 0;
+      for (let i = 0; i < n; i++) { const c = c0 + i * T, v = 0.5 * (E((c + a - h) * k) - E((c - a - h) * k)); x += v; if (i >= g0 && i <= g1) y += v; }
+      return [x, y];
+    };
+    const ROWS = { 'high bays along x': [[14, 7, 6, 1.7], [2, 3]], 'high bays along z': [[7, 3.5, 12, 0.16], [5, 6]], 'skylights along x': [[14, 7, 6, 2.6], [2, 3]], 'skylights along z': [[14, 7, 6, 1.25], [2, 3]] };
+    let worst = 0, worstAt = null, sum = 0, cnt = 0, jump = 0, jumpAt = null;
+    for (const [name, [g, gap]] of Object.entries(ROWS)) {
+      const rho = 2 * g[3] / g[0];
+      for (const s of [0.02, 0.05, 0.1, 0.3, 1, 2, 4, 8, 16, 40, 120]) {
+        let prev = null;
+        for (let h = -12; h <= 96; h += 0.002) {
+          const f = lampRow(h, s, g, gap), b = exact(h, s, g, gap);
+          const e = Math.max(Math.abs(f[0] - b[0]), Math.abs(f[1] - b[1])) / Math.max(rho, Math.abs(b[0]));
+          sum += e; cnt++; if (e > worst) { worst = e; worstAt = [name, s, +h.toFixed(3)]; }
+          const d = [f[0] - b[0], f[1] - b[1]];
+          if (prev) { const j = Math.max(Math.abs(d[0] - prev[0]), Math.abs(d[1] - prev[1])) / rho; if (j > jump) { jump = j; jumpAt = [name, s, +h.toFixed(3)]; } }
+          prev = d;
+        }
+      }
+    }
+    console.log(`     fixture reflection rows vs every lens: mean |err| ${(100 * sum / cnt).toFixed(3)}%, worst ${(100 * worst).toFixed(2)}% at ${JSON.stringify(worstAt)} (of the row's mean density or the value); largest step of the error between 2 mm samples ${(100 * jump).toFixed(3)}% at ${JSON.stringify(jumpAt)}`);
+    check(sum / cnt < 0.01 && worst < 0.05, 'fixture reflection: the near-lens-exact, far-mean row matches the sum over every lens (mean < 1%, worst < 5%)');
+    check(jump < 0.002, 'fixture reflection: continuous as the nearest lens changes (no step over 0.2% of the mean density)');
+  }
+
   console.log(fails.length ? `\n${fails.length} check(s) failed` : '\nall look checks passed');
   process.exit(fails.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
