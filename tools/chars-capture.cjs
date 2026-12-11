@@ -1,4 +1,4 @@
-// Drives the skinned-kid harness (out/chars.html, tools/chars-harness.ts) on the GPU and saves stills.
+// Drives the skinned-kid harness (out/chars.html, tools/chars-harness.ts), or the dev game page, on the GPU and saves stills.
 //   node tools/chars-capture.cjs <url> <outDir> <script.js> [w=1600] [h=900]     (CAPTURE_GL=swiftshader for the CPU rasterizer)
 // <script.js> exports async (h) => { ... } where h = { page, ev(fn, ...args), shot(name), log(...) }.
 // Every frame is drawn by the harness (no requestAnimationFrame loop), so stills are reproducible.
@@ -17,7 +17,9 @@ const fs = require('fs');
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', e => errs.push('PAGEERROR: ' + e.message + '\n' + (e.stack || '').split('\n').slice(0, 5).join('\n')));
   await page.goto(url);
-  await page.waitForFunction(() => window.ready === true, null, { timeout: 120000 });
+  // CAPTURE_READY: the page expression to wait for (the harness sets window.ready; for the game page use
+  // "window.__game && window.__game.state === 'title'")
+  await page.waitForFunction(process.env.CAPTURE_READY || 'window.ready === true', null, { timeout: 120000 });
   const hlp = {
     page,
     ev: (fn, ...args) => page.evaluate(fn, ...args),

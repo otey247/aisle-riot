@@ -1015,7 +1015,7 @@ export class ActorsGfx {
         f.shadow = camD < 20 || s.id === watch;
         _sp.center.set(p.x, p.z + 0.8, p.y);
         const key = s.id === watch || s.id === me;
-        f.every = key ? 1 : !_fr.intersectsSphere(_sp) ? 4 : camD > 28 ? 3 : camD > 14 ? 2 : 1;
+        f.every = key ? 1 : !_fr.intersectsSphere(_sp) ? 4 : camD > 28 ? 3 : camD > 14 || low ? 2 : 1; // low tier: others pose every 2nd frame
         f.cart = s.state === 'cart' && s.cartId >= 0 && s.cartId < this.cartMat.length ? this.cartMat[s.cartId] : null;
         // the root's own world matrix now (it opts out of the lazy walk): hand IK reads bones in world space
         r.root.updateMatrix(); r.root.matrixWorld.multiplyMatrices(this.group.matrixWorld, r.root.matrix);
