@@ -319,7 +319,8 @@ export class FxGfx {
    * The world side of tiered hits (impact.ts): a small flash at the point of contact, sparks thrown along the blow,
    * a shock ring, squash on the victim and a stretch on a heavy hitter. The camera side lives in the view.
    * Flashes are capped for photosensitivity: at most three bright ones in any second, never more than a fifth of
-   * the frame, none at all with reduce motion.
+   * the frame, none at all with reduce motion. A hit with no point of contact (closing time, a hazard) gets no
+   * flash, sparks or air ring: a knockout of that kind keeps only its floor ring.
    */
   impacts(hits: Hit[], w: World, rs: Interp, me: number, cam: THREE.Camera) {
     const pc = cam as THREE.PerspectiveCamera;
@@ -328,11 +329,11 @@ export class FxGfx {
       const v = rs.shoppers[h.b], vs = w.shoppers[h.b]; if (!v || !vs) continue;
       const a = h.a >= 0 && h.a !== h.b ? rs.shoppers[h.a] : null;
       let ux = h.ux, uy = h.uy;
-      if (!ux && !uy && a) { const dx = v.x - a.x, dy = v.y - a.y, d = Math.hypot(dx, dy) || 1; ux = dx / d; uy = dy / d; }
+      if (!ux && !uy && a && h.contact) { const dx = v.x - a.x, dy = v.y - a.y, d = Math.hypot(dx, dy) || 1; ux = dx / d; uy = dy / d; }
       // contact: the side of the victim facing the blow, chest high (render space)
       const px = v.x - ux * 0.3, pz = v.y - uy * 0.3, py = v.z + (vs.state === 'cart' ? 1.05 : 1.12);
       const near = h.a === me || h.b === me;
-      if (!h.trip) {
+      if (h.contact) {
         if (!this.calm && f.flash > 0) {
           while (this.bright.length && this.rclock - this.bright[0] > 1) this.bright.shift();
           const bright = f.bright && this.bright.length < 3;
@@ -354,8 +355,8 @@ export class FxGfx {
           const d = cam.position.distanceTo(_p.set(px, py, pz)), cap = d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * 0.34;
           this.ringP.spawn(px, py, pz, 0.1, Math.min(f.ring, cap), 0.16 + 0.025 * h.tier, h.tier >= HEAVY ? _c.setRGB(1.25, 1.15, 0.92) : _c.setRGB(0.95, 0.9, 0.78), false, h.tier >= HEAVY ? 0.3 : 0.24);
         }
-        if (h.tier >= KO) this.ringP.spawn(v.x, v.z + 0.05, v.y, 0.3, 2.9, 0.45, 0xffffff, true, 0.16);
       }
+      if (h.tier >= KO) this.ringP.spawn(v.x, v.z + 0.05, v.y, 0.3, 2.9, 0.45, 0xffffff, true, 0.16);
       // squash the one who took it; a heavy hitter stretches into the follow-through
       if (h.b < this.sq.length) { this.sq[h.b] = Math.max(this.sq[h.b], f.squash); this.sqv[h.b] = 0; }
       if (h.tier >= HEAVY && h.a >= 0 && h.a < this.sq.length && h.a !== h.b) { this.sq[h.a] = Math.min(this.sq[h.a], -f.squash * 0.45); this.sqv[h.a] = 0; }

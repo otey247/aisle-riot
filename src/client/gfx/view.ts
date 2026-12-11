@@ -13,7 +13,7 @@ import type { ViewApi } from '../api';
 import { buildStore, StoreGfx, CEIL } from './store';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
-import { Impacts, TIERS, ATTACKER, HEAVY, type Hit } from './impact';
+import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
 import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
@@ -487,10 +487,11 @@ export class View implements ViewApi {
     let beatFov = 0;
     const bk = this.impact.beatK();
     if (bk > 0.001) {
-      const b = this.impact.beat, dealt = b.kind === 'dealt';
+      const b = this.impact.beat, dealt = b.kind === 'dealt', drained = b.kind === 'drained';
       if (dealt) { const push = Math.max(0, Math.min(0.45, this.dist - 1.2)) * bk; pos.set(pos.x + fx * push, pos.y + fy * push, pos.z + fz * push); }
-      beatFov = (dealt ? -6 : -3) * bk;
-      const fid = dealt ? b.id : b.by;
+      beatFov = (dealt ? -6 : drained ? -2 : -3) * bk;
+      // (drained: nobody did it, so there is nobody to turn toward)
+      const fid = dealt ? b.id : drained ? -1 : b.by;
       if (fid >= 0 && fid !== watch && w.shoppers[fid]) {
         const q = this.interp.shoppers[fid];
         _v.set(q.x - pos.x, q.z + 0.9 - pos.y, q.y - pos.z);
@@ -519,8 +520,13 @@ export class View implements ViewApi {
     for (const h of hits) {
       const f = TIERS[h.tier];
       if (!f || !h.tier) continue;
+      if (!h.contact) {
+        // nothing struck them (closing time, a hazard): the lens settles with the fall, softly, and only for them
+        if (h.b === watch) { this.lastHit = this.time; this.feel.addTrauma(f.trauma * NO_CONTACT.trauma); this.feel.dip(NO_CONTACT.dip + f.kick); this.feel.punch(f.fov * NO_CONTACT.fov); }
+        continue;
+      }
       let ux = h.ux, uy = h.uy;
-      if (!ux && !uy && h.a >= 0 && h.a !== h.b && !h.trip) { const a = w.shoppers[h.a], b = w.shoppers[h.b], d = Math.hypot(b.x - a.x, b.y - a.y) || 1; ux = (b.x - a.x) / d; uy = (b.y - a.y) / d; }
+      if (!ux && !uy && h.a >= 0 && h.a !== h.b) { const a = w.shoppers[h.a], b = w.shoppers[h.b], d = Math.hypot(b.x - a.x, b.y - a.y) || 1; ux = (b.x - a.x) / d; uy = (b.y - a.y) / d; }
       if (h.b === watch) {
         this.lastHit = this.time;
         this.feel.addTrauma(f.trauma);
@@ -574,7 +580,8 @@ export class View implements ViewApi {
     // feel (camfeel.ts): tiered hits kick and punch the lens; trauma shake, landing dips, idle drift and speed lines
     const hits = this.impact.drain();
     if (hits.length && w && w.shoppers[watch]) this.hitCam(hits, w, watch, cam);
-    this.impact.update(dt, this.hold);
+    // (paused, the knockout beat waits behind the menu: its slow motion and push-in resume with the game)
+    this.impact.update(paused ? 0 : dt, this.hold);
     const subj = w ? w.shoppers[watch] : null;
     const still = !!subj && subj.state === 'foot' && subj.speed < 0.4 && this.lockId < 0 && time - this.lastHit > 3;
     this.feel.attach(this.scene, cam);

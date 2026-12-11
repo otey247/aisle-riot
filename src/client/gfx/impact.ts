@@ -51,11 +51,16 @@ export const TIERS: TierFeel[] = [
 ];
 /** what the attacker's own camera gets, as a fraction of the victim's (FOV is negated: a tightening punch) */
 export const ATTACKER = { trauma: 0.55, kick: 0.45, fov: -0.7 };
-/** knockout beat: time scale, ramp in, hold, ramp out (real seconds). Taken is the local player's own KO. */
+/** knockout beat: time scale, ramp in, hold, ramp out (real seconds). Taken is the local player's own KO;
+ *  drained is our own KO with nothing touching us (closing time, a hazard): a shorter, gentler beat. */
 export const SLOWMO = {
   dealt: { scale: 0.38, in: 0.05, hold: 0.36, out: 0.26 },
   taken: { scale: 0.3, in: 0.05, hold: 0.48, out: 0.32 },
+  drained: { scale: 0.55, in: 0.06, hold: 0.2, out: 0.3 },
 };
+/** what a hit with no point of contact (closing time, a hazard) keeps of its tier's camera response */
+export const NO_CONTACT = { trauma: 0.35, fov: 0.35, dip: 6 };
+export type BeatKind = 'dealt' | 'taken' | 'drained';
 /** a second hit-stop this soon after the last one is cut down, so a flurry still flows */
 const STOP_RECOVER = 0.16, STOP_REPEAT = 0.55;
 
@@ -78,8 +83,12 @@ export interface Hit {
   ux: number; uy: number;
   cause: string; dmg: number;
   blocked: boolean; down: boolean; ko: boolean; out: boolean;
-  /** a pratfall on a hazard (marbles, gunk): no contact, so no flash or sparks, and only a light hit-stop */
+  /** a pratfall on a hazard (marbles, gunk) */
   trip: boolean;
+  /** something physically struck the victim this tick (a hurt with a direction, a guard break, a knockdown by a
+   *  shopper). Without contact (closing time draining composure, a hazard) there is no flash, no sparks and no air
+   *  ring, the hit-stop is a light one and the camera only gets a soft cue. */
+  contact: boolean;
 }
 
 export class Impacts {
@@ -88,7 +97,7 @@ export class Impacts {
   /** real time → sim time multiplier (1, or less during a knockout beat). */
   timeScale = 1;
   /** id of the shopper the knockout beat is about, its kind and how far into it we are (real seconds) */
-  beat = { id: -1, by: -1, kind: 'dealt' as 'dealt' | 'taken', t: 9, dur: 0 };
+  beat = { id: -1, by: -1, kind: 'dealt' as BeatKind, t: 9, dur: 0 };
   private open: Hit[] = [];
   private done: Hit[] = [];
   private tick = -1;
@@ -104,7 +113,7 @@ export class Impacts {
   private find(tick: number, b: number): Hit | null { for (const h of this.open) if (h.tick === tick && h.b === b) return h; return null; }
   private add(w: World, a: number, b: number, tier: Tier, ux: number, uy: number, cause: string, dmg: number): Hit {
     let h = this.find(w.tick, b);
-    if (!h) { h = { tick: w.tick, a, b, tier, ux, uy, cause, dmg, blocked: false, down: false, ko: false, out: false, trip: false }; this.open.push(h); }
+    if (!h) { h = { tick: w.tick, a, b, tier, ux, uy, cause, dmg, blocked: false, down: false, ko: false, out: false, trip: false, contact: false }; this.open.push(h); }
     else { if (tier > h.tier) h.tier = tier; if (h.a < 0 && a >= 0) h.a = a; if (!h.ux && !h.uy) { h.ux = ux; h.uy = uy; } }
     return h;
   }
@@ -119,10 +128,12 @@ export class Impacts {
         const dmg = ev.n ?? 0;
         h = this.add(w, ev.a ?? -1, ev.b, hurtTier(ev.k ?? '', dmg), ev.x ?? 0, ev.y ?? 0, ev.k ?? '', dmg);
         h.dmg = Math.max(h.dmg, dmg);
+        // blows, shots and carts report the direction they came from; hazards report none
+        if (ev.x || ev.y) h.contact = true;
         break;
       }
       case 'braceBlock': { if (ev.b === undefined || ev.b < 0) return; h = this.find(w.tick, ev.b); if (h) { h.blocked = true; h.tier = Math.min(h.tier, MEDIUM) as Tier; } break; }
-      case 'guardBreak': { if (ev.b === undefined || ev.b < 0) return; h = this.add(w, ev.a ?? -1, ev.b, MEDIUM, 0, 0, 'charge', 0); h.blocked = false; break; }
+      case 'guardBreak': { if (ev.b === undefined || ev.b < 0) return; h = this.add(w, ev.a ?? -1, ev.b, MEDIUM, 0, 0, 'charge', 0); h.blocked = false; h.contact = true; break; }
       case 'knockdown': {
         if (ev.a === undefined || ev.a < 0) return;
         // going down is a heavy moment; a slip on a hazard is a medium one (and has no point of contact)
@@ -131,14 +142,16 @@ export class Impacts {
         if (!trip && by >= 0 && by !== ev.a) { const o = w.shoppers[by], d = Math.hypot(v.x - o.x, v.y - o.y) || 1; ux = (v.x - o.x) / d; uy = (v.y - o.y) / d; }
         h = this.add(w, by, ev.a, trip ? MEDIUM : HEAVY, ux, uy, ev.k ?? '', 0); h.down = true;
         if (trip) h.trip = true; else h.tier = Math.max(h.tier, HEAVY) as Tier;
+        if (!trip && by >= 0 && by !== ev.a) h.contact = true;
         break;
       }
       case 'ko': case 'eliminated': {
         if (ev.b === undefined || ev.b < 0) return;
         // (an elimination is reported after the KO of the same tick: it only marks that hit)
         if (ev.type === 'eliminated') { const k = this.find(w.tick, ev.b); if (k && k.ko) { k.out = true; return; } }
+        // (the hurt that emptied their composure came first in this tick, so `contact` is already known)
         h = this.add(w, ev.a ?? -1, ev.b, KO, 0, 0, ev.k ?? '', 0); h.tier = KO; h.ko = true; if (ev.type === 'eliminated') h.out = true;
-        if (!this.calm() && me >= 0 && (h.b === me || h.a === me)) this.startBeat(h.b === me ? 'taken' : 'dealt', h.b, h.a);
+        if (!this.calm() && me >= 0 && (h.b === me || h.a === me)) this.startBeat(h.b !== me ? 'dealt' : h.contact ? 'taken' : 'drained', h.b, h.a);
         break;
       }
       default: return;
@@ -147,7 +160,7 @@ export class Impacts {
       // the request for this tick is the strongest reading so far; a quick second stop is shortened
       const since = this.clock - this.lastStop;
       const k = since < STOP_RECOVER && h.tier < HEAVY ? STOP_REPEAT : 1;
-      const s = TIERS[h.trip && !h.ko ? LIGHT : h.tier].stop * k;
+      const s = TIERS[h.contact ? h.tier : LIGHT].stop * k;
       if (s > this.hitStop) { this.hitStop = s; this.lastStop = this.clock; }
     }
   }
@@ -168,13 +181,14 @@ export class Impacts {
     const out = this.done; this.done = []; return out;
   }
 
-  private startBeat(kind: 'dealt' | 'taken', id: number, by: number) {
+  private startBeat(kind: BeatKind, id: number, by: number) {
     this.slow = SLOWMO[kind];
     this.slowT = 0;
     const b = this.beat; b.id = id; b.by = by; b.kind = kind; b.t = 0; b.dur = this.slow.in + this.slow.hold + this.slow.out + 0.25;
   }
 
-  /** Advance the knockout beat on real time. held: a hit-stop is holding the world (the slow motion waits for it). */
+  /** Advance the knockout beat on real time. held: a hit-stop is holding the world (the slow motion waits for it).
+   *  The view passes dt 0 while the game is paused, so a beat waits behind the pause menu instead of running out. */
   update(dt: number, held = false) {
     this.clock += dt;
     if (this.calm()) { this.slowT = 99; this.timeScale = 1; this.beat.t = 9; return; }
