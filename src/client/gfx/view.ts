@@ -19,7 +19,7 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK, updateFixtureLight } from './lighting';
+import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight } from './lighting';
 import { tierRender } from './quality';
 import { StudioGfx } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
@@ -39,6 +39,7 @@ const FxShader = {
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
     varying vec2 vUv;
+    ${GRADE_GLSL}
     void main(){
       vec2 uv = vUv;
       vec2 c = uv - 0.5; float r2 = dot(c, c);
@@ -68,12 +69,9 @@ const FxShader = {
         col = max(vec3(0.0), vec3(y0) + chroma * 1.06);
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, uSat);
-      // contrast about a mid grey, on luminance (hue and saturation stay): l -> 0.3 (l / 0.3)^uCon
-      col *= pow(max(l, 1e-4) / 0.3, uCon - 1.0);
-      // grade: cool shadows, warm highlights, neutral mid-tones. (The cool side used to reach up to l = 0.9, so faces
-      // and every mid-tone took ~6% of blue: skin read grey under the store's lamps.)
-      col *= mix(mix(vec3(0.93, 0.98, 1.08), vec3(1.0), smoothstep(0.0, 0.12, l)), vec3(1.05, 1.0, 0.94), smoothstep(0.35, 0.9, l));
+      // the grade (gfx/lighting.ts GRADE_GLSL): saturation, contrast about a mid grey eased off in the deep shadows,
+      // cool shadows and warm highlights; low runs the same in its tone curve
+      col = lookGrade(col, uSat, uCon);
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -96,16 +94,8 @@ const FxShader = {
     }`,
 };
 
-// Low has no post chain and so no grade: its materials tone-map straight to the screen. Its tone curve
-// (CustomToneMapping, set on low only) applies the grade's saturation, contrast and split tone first, then the same
-// Neutral curve, so low keeps the look of the tiers above it at no cost (the curve runs in every lit shader anyway).
-THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
-	float l = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
-	color = mix( vec3( l ), color, ${FxShader.uniforms.uSat.value.toFixed(3)} );
-	color *= pow( max( l, 1e-4 ) / 0.3, ${(LOOK.contrast - 1).toFixed(3)} );
-	color *= mix( mix( vec3( 0.93, 0.98, 1.08 ), vec3( 1.0 ), smoothstep( 0.0, 0.12, l ) ), vec3( 1.05, 1.0, 0.94 ), smoothstep( 0.35, 0.9, l ) );
-	return NeutralToneMapping( color );
-}`);
+// Low has no post chain and so no grade: its tone curve runs the grade (gfx/lighting.ts installLowToneCurve).
+installLowToneCurve(FxShader.uniforms.uSat.value);
 
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
 // chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag

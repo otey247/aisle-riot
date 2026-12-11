@@ -10,6 +10,7 @@
 // exposed for the floor and lets the fixtures clip and bloom.
 import * as THREE from 'three';
 import { Quality, tierRender } from './quality';
+import { inject } from './patch';
 
 declare const DEV: boolean;
 
@@ -81,8 +82,9 @@ export const LOOK = {
    */
   fogColor: 0xc3c6c9, fogDensity: 0.0042,
   /**
-   * The grade's contrast (view.ts FxShader): luminance l -> 0.3 (l / 0.3)^contrast before the tone curve. A
-   * broadcast camera's gamma is steeper than the eye's; shadows under fixtures go deep, highlights stay crisp.
+   * The grade's contrast (GRADE_GLSL): luminance l -> 0.3 (l / 0.3)^contrast before the tone curve. A broadcast
+   * camera's gamma is steeper than the eye's; shadows under fixtures go deep, highlights stay crisp. It eases off
+   * in the deepest shadows (below l = 0.1), which it would otherwise crush to black.
    */
   contrast: 1.12,
   /** lens fall-off toward the corners (FxShader uVig): about half a stop, a real wide zoom's worth */
@@ -376,7 +378,7 @@ export function updateFixtureLight(keyDir = KEY_DIR) {
 }
 
 /** What the chunk changes below found in three's chunks: false means three changed shape and that change is off. */
-export const CHUNKS = { fixture: false };
+export const CHUNKS = { fixture: false, toneCurve: false };
 const chunkWarn = (msg: string) => { if (typeof DEV !== 'undefined' && DEV) console.error('[lighting] ' + msg); };
 const FIX_GUARD = '#if defined( STANDARD ) && ! defined( TONE_MAPPING ) && ! defined( NO_FIXTURE_LIGHT )';
 // installed once, for every program three builds from its physical shader (MeshStandardMaterial and
@@ -394,6 +396,42 @@ const FIX_GUARD = '#if defined( STANDARD ) && ! defined( TONE_MAPPING ) && ! def
   Object.assign(THREE.ShaderLib.physical.uniforms, FIX_U);
   CHUNKS.fixture = true;
 })();
+
+/**
+ * The grade, on luminance (hue and saturation stay): saturation; contrast about a mid grey, l -> 0.3 (l / 0.3)^con,
+ * eased off below l = 0.1 so it does not crush the deepest shadows to black (the curve stays monotonic); cool
+ * shadows, warm highlights, neutral mid-tones. view.ts's post chain runs it on medium and up; on low it is part of
+ * the tone curve (installLowToneCurve).
+ */
+export const GRADE_GLSL = /* glsl */`
+vec3 lookGrade( vec3 col, float sat, float con ) {
+	float l = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
+	col = mix( vec3( l ), col, sat );
+	col *= pow( max( l, 1e-4 ) / 0.3, ( con - 1.0 ) * smoothstep( 0.0, 0.1, l ) );
+	// cool shadows, warm highlights, neutral mid-tones (the cool side used to reach up to l = 0.9, so faces and every
+	// mid-tone took ~6% of blue: skin read grey under the store's lamps)
+	col *= mix( mix( vec3( 0.93, 0.98, 1.08 ), vec3( 1.0 ), smoothstep( 0.0, 0.12, l ) ), vec3( 1.05, 1.0, 0.94 ), smoothstep( 0.35, 0.9, l ) );
+	return col;
+}`;
+const TONE_ANCHOR = 'vec3 CustomToneMapping( vec3 color ) { return color; }';
+/**
+ * Low has no post chain and so no grade: its materials tone-map straight to the screen. Its tone curve
+ * (CustomToneMapping, set on low only) runs the grade first, at its resting saturation, then the same Neutral curve,
+ * so low keeps the look of the tiers above it at no cost (the curve runs in every lit shader anyway).
+ */
+export function installLowToneCurve(saturation: number): boolean {
+  const C = THREE.ShaderChunk as unknown as Record<string, string>;
+  if (CHUNKS.toneCurve) return true;
+  if (!C.tonemapping_pars_fragment.includes(TONE_ANCHOR) || !C.tonemapping_pars_fragment.includes('vec3 NeutralToneMapping(')) {
+    chunkWarn('three\'s tone mapping chunk changed shape: low has no grade');
+    return false;
+  }
+  C.tonemapping_pars_fragment = inject(C.tonemapping_pars_fragment, TONE_ANCHOR, `${GRADE_GLSL}
+vec3 CustomToneMapping( vec3 color ) {
+	return NeutralToneMapping( lookGrade( color, ${saturation.toFixed(3)}, ${LOOK.contrast.toFixed(3)} ) );
+}`, 'replace');
+  return (CHUNKS.toneCurve = true);
+}
 
 // Demo Court show rig: these mirror the ring and the cans studio.ts builds (RING_R, RING_Y, CX/CZ, CAN colours).
 const RING_R = 9.6, RING_Y = 9.0, CX = 42, CZ = 42;
