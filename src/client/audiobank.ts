@@ -41,9 +41,13 @@ export const LAZY = ['crowd', 'show', 'beds'];
 /** Where a decoder put the calibration blip, as a shift from where the tables expect it (0 = as expected or no blip). */
 export function blipShift(buf: AudioBuffer): number {
   const n = Math.min(buf.length, Math.ceil(BLIP_WINDOW * buf.sampleRate));
+  // copy out the first 100 ms only: reading the whole channel through getChannelData makes Chromium count the bank in
+  // the JS heap (94 MB more for all six on the title), though the process memory stays the same
+  const d = new Float32Array(n);
   let first = -1;
   for (let c = 0; c < buf.numberOfChannels; c++) {
-    const d = buf.getChannelData(c), m = first < 0 ? n : first;
+    if (typeof buf.copyFromChannel === 'function') buf.copyFromChannel(d, c, 0); else d.set(buf.getChannelData(c).subarray(0, n));
+    const m = first < 0 ? n : first;
     for (let i = 0; i < m; i++) if (d[i] > BLIP_LEVEL || d[i] < -BLIP_LEVEL) { first = i; break; }
   }
   if (first < 0) return 0;
