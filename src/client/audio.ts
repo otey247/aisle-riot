@@ -119,6 +119,8 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  *   release(at) ends it early (a line cut short).
  * - stop(fade): cuts every clip started through play(), e.g. on pause or skip, and releases the duck after the fade
  *   (with nothing playing it does nothing). stopAll() (scene changes) does too.
+ * - chime(kind, when): the store chime (a recorded one, or the synth bells) on the voice bus; returns the time the PA
+ *   voice comes in. The voice director rings it for the PA lines it voices; announce() rings it for the rest.
  * The voice bus is the HOST & STORE PA slider. Browser speech for the PA (announcer setting) ducks the same way and
  * holds the duck while it speaks, so check busy() before starting a host line.
  */
@@ -132,6 +134,9 @@ export interface VoiceOut {
   release(at: number): void;
   busy(): number;
   stop(fade?: number): void;
+  /** the store chime ahead of a PA line, at `when` (default now); returns when the voice comes in (its last note has
+   *  rung down) */
+  chime(kind: string, when?: number): number;
 }
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
@@ -1660,26 +1665,27 @@ class Engine {
   }
 
   // ---------- PA voice ----------
-  announce(text: string, kind: string) {
-    const now = this.ctx.currentTime;
-    let lead = 0.25; // a second line inside the throttle: straight after the one before (the director queues it)
-    if (this.throttle('pa', 0.35)) {
-      // the chime, then the voice once its last note has rung down (CHIME_VOICE: per recording; the synth bells 0.6 s)
-      const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
-      if (p) {
-        const d = this.flat(p.clip.dur / rate, 0.9, this.voice, true);
-        if (d) this.sb.start(p, d, { cat: 'show', when: now, rate, level: this.lastLevel });
-        lead = (CHIME_VOICE[p.ref] ?? 1) / rate;
-      } else {
-        const f = this.flat(0.9, 1, this.voice);
-        const hi = kind === 'closure' ? 880 : 987.8, lo = kind === 'closure' ? 659.3 : 784;
-        this.bell(f, now, hi, 0.35, 0.1); this.bell(f, now + 0.16, lo, 0.5, 0.1);
-        lead = 0.6;
-      }
+  /** The store chime at `when` (audio clock), on the voice bus: a recorded one, else the synth bells. Returns when the
+   *  voice comes in, once its last note has rung down (CHIME_VOICE per recording; the bells 0.6 s). */
+  paChime(kind: string, when: number): number {
+    const now = this.ctx.currentTime, t = Math.max(now, when);
+    const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
+    if (p) {
+      const d = this.flat(t - now + p.clip.dur / rate, 0.9, this.voice, true);
+      if (d) this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel });
+      return t + (CHIME_VOICE[p.ref] ?? 1) / rate;
     }
+    const f = this.flat(t - now + 0.9, 1, this.voice);
+    const hi = kind === 'closure' ? 880 : 987.8, lo = kind === 'closure' ? 659.3 : 784;
+    this.bell(f, t, hi, 0.35, 0.1); this.bell(f, t + 0.16, lo, 0.5, 0.1);
+    return t + 0.6;
+  }
+  announce(text: string, kind: string) {
+    // the recorded PA (vo/director.ts) takes the line, chime and all, once its index is in: it rings the chime when the
+    // line comes up, never over another PA line. Browser speech only stands in without the recordings.
+    if (this.s.announcer && text) { try { if (voHooks.pa?.(text, kind)) return; } catch { /* fall through to speech */ } }
+    if (this.throttle('pa', 0.35)) this.paChime(kind, this.ctx.currentTime);
     if (!this.s.announcer || !text) return;
-    // the recorded PA (vo/director.ts) takes the line once its bank is in; browser speech only stands in without it
-    try { if (voHooks.pa?.(text, kind, now + lead)) return; } catch { /* fall through to speech */ }
     try {
       const synth = window.speechSynthesis;
       if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
@@ -1774,6 +1780,7 @@ class Engine {
       release: at => this.mx.voCut(at),
       busy: () => this.mx.voBusy(),
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
+      chime: (kind, when) => { try { return this.paChime(kind, when ?? this.ctx.currentTime); } catch { return (when ?? this.ctx.currentTime) + 0.6; } },
     };
   }
   /** Fade the voice clips out, a linear ramp from wherever each one is, then stop it: a line cut mid-word

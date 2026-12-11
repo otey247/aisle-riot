@@ -15,9 +15,10 @@ export interface VoEngine {
 export const voHooks: {
   /** called when the audio engine exists (after the first user gesture) */
   attach?: (e: VoEngine) => void;
-  /** a PA line from the sim. `at`: when the chime leaves room for the voice. true = the recorded PA voices it (or
-   *  will: the caption is the director's), false = not voiced here (speech synthesis may stand in) */
-  pa?: (text: string, kind: string, at: number) => boolean;
+  /** a PA line from the sim. true = the director has it, its chime included (it rings the chime through
+   *  VoiceOut.chime when the line comes up, and voices or captions it); false = not voiced here: announce() rings the
+   *  chime and speech synthesis may stand in */
+  pa?: (text: string, kind: string) => boolean;
   /** every frame the engine runs (the match screens; not the title) */
   frame?: (w: World, me: number, dt: number, paused: boolean) => void;
   /** stopAll(): a scene change (new match, restart, quit to title) */

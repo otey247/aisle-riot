@@ -4,6 +4,9 @@
 // - One voice at a time. At most one host line waits; play-by-play that has waited ~1.5 s is dropped. Set pieces
 //   (cold open, cast cards, KO calls, final minute, winner) wait longer and are resumed after a pause. The PA wins
 //   over the host: a host line that would still be running when the PA chime ends stops at the end of its word.
+// - The director rings the store chime for the PA lines it voices, when each line actually comes up: at once when
+//   the PA is free, else when the PA line before it is done (never over a PA voice, never for a line it drops). The
+//   music ducks from the chime on.
 // - Never blocks a frame: clips decode asynchronously; a line whose clips are not decoded in time is shown as a
 //   caption only.
 // - The caption shown is exactly what is spoken (the clips' own caption text), revealed word by word.
@@ -25,6 +28,8 @@ interface Job {
   born: number; ttl: number;
   /** earliest audio-clock start (the PA starts after its chime) */
   at: number;
+  /** PA: the chime has rung for this line (from chimeAt; the voice comes in at `at`) */
+  chimed?: boolean; chimeAt?: number;
   /** audio-clock start / end once scheduled */
   start: number; end: number;
   /** waiting for decodes since (live time) */
@@ -44,8 +49,9 @@ export interface VoLog {
 const VOICE_PATH = 'voice/';
 const INDEX = VOICE_PATH + 'vo-index.json';
 const STALE = { pbp: 1.5, set: 5, pa: 8 };
-const DECODE_WAIT = { pbp: 0.35, set: 0.9, pa: 1.2 };
+const DECODE_WAIT = { pbp: 0.35, set: 0.9, paAfterChime: 0.4 };
 const LEAD = 0.06; // scheduling lead on the audio clock
+const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
 const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
 const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
 const readTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055));
@@ -66,13 +72,15 @@ class Director {
   private capSeq = 0;
   private roster: string[] = [];
   private lastWant = '';
+  /** the last chime rung (audio clock): from, and when its voice comes in */
+  private chimeAt = -1; private chimeEnd = -1;
   /** timeline for tests: caption shown / clip scheduled / ended / dropped (ring, newest last) */
   log: VoLog[] = [];
   frameMs = 0; frames = 0;
 
   constructor() {
     voHooks.attach = e => this.attach(e);
-    voHooks.pa = (text, kind, at) => this.pa(text, kind, at);
+    voHooks.pa = (text, kind) => this.pa(text, kind);
     voHooks.frame = (w, me, dt, paused) => this.frame(w, me, dt, paused);
     voHooks.scene = () => this.scene();
   }
@@ -215,39 +223,89 @@ class Director {
     this.pump();
     return plan.dur;
   }
-  /** A PA line from the sim (via announce()). true: handled here (voiced, or captioned plainly while the bank loads). */
-  pa(text: string, kind: string, at: number): boolean {
+  /** A PA line from the sim (via announce()). true: handled here, its chime included (voiced, or shown as a plain
+   *  caption while the index loads or when no recording matches); false: not voiced here (announce() rings the chime
+   *  and speech synthesis may stand in). */
+  pa(text: string, kind: string): boolean {
     if (!this.eng || !capBus.attached() || this.closed || !this.audible()) return false;
     const st = this.paState();
     if (st === 'missing') return false; // speech synthesis may stand in
-    if (st === 'loading' || !this.bank) { this.note('pa-loading', undefined, text); return true; }
+    const now = this.eng.out.ctx.currentTime;
+    if (st === 'loading' || !this.bank) { this.note('pa-loading', undefined, text); this.ring(kind, now); return true; }
     const m = this.bank.matchPa(text);
     const plan = m ? this.bank.compose(m.line, m.slots) : null;
-    if (!plan) { this.note('pa-unmatched', m?.line, text); return true; }
+    if (!plan) { this.note('pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
     capBus.claim(text);
-    const job = this.job('pa', kind, plan, 4, STALE.pa, at);
-    // the buzzer call goes first: the PA lines still waiting are old news, and one still talking gives way below
+    const job = this.job('pa', kind, plan, 4, STALE.pa, 0);
+    // the buzzer call goes first: the PA lines still waiting are old news (a chime already ringing for one rings for
+    // it instead), and one still talking gives way below
     const end = plan.line.startsWith('pa.end.');
-    if (end) for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].src === 'pa') { const [j] = this.queue.splice(i, 1); this.note('dropped-end', j.plan.line, undefined, j); }
+    if (end) for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].src === 'pa') {
+      const [j] = this.queue.splice(i, 1);
+      if (j.chimed && !job.chimed) { job.chimed = true; job.chimeAt = j.chimeAt; job.at = j.at; }
+      this.note('dropped-end', j.plan.line, undefined, j);
+    }
     const pas = this.queue.filter(j => j.src === 'pa');
-    if (pas.length >= 2) { this.queue.splice(this.queue.indexOf(pas[0]), 1); this.note('dropped-busy', pas[0].plan.line); }
+    if (pas.length >= 2) { const x = pas.find(j => !j.chimed) ?? pas[0]; this.queue.splice(this.queue.indexOf(x), 1); this.note('dropped-busy', x.plan.line); }
     // PA lines go ahead of a waiting host line
     const hi = this.queue.findIndex(j => j.src === 'host');
     if (hi >= 0) this.queue.splice(hi, 0, job); else this.queue.push(job);
     this.warm(job);
     this.note('offered', plan.line, plan.caption, job);
-    // the host gives way (and any older PA line to the buzzer call): a line that would still be talking when the chime
-    // ends stops at the end of the word it is on (by the chime's end at the latest); one that has not started yet does
-    // not start
-    const c = this.cur, now = this.eng.out.ctx.currentTime;
-    if (c && (c.src === 'host' || (end && !c.plan.line.startsWith('pa.end.'))) && c.end > at + 0.4) {
-      const tc = c.start > now ? now : Math.min(Math.max(now, at - 0.2), wordEnd(c, now + 0.12));
-      this.cut(tc, 0.1, c.src === 'host' ? 'cut-by-pa' : 'cut-by-end');
-      this.eng.out.duck('pa', tc, at); // the music stays down through the rest of the chime
+    const c = this.cur;
+    const paTalking = !!c && c.src === 'pa' && c.end > now;
+    if (!job.chimed && !this.held) {
+      if (end && paTalking && !c!.plan.line.startsWith('pa.end.')) {
+        if (c!.start > now) {
+          // the older call's chime is still ringing: it rings for the buzzer call instead (the older one never starts)
+          this.cut(now, 0.05, 'cut-by-end');
+          this.chime(job, now);
+        } else {
+          // the buzzer call cuts in on an older call: that one stops at the end of its word, the chime rings after it
+          const tc = Math.min(wordEnd(c!, now + 0.12), now + 0.8);
+          this.cut(tc, 0.1, 'cut-by-end');
+          this.chime(job, tc + 0.1);
+        }
+      } else if (!paTalking && !this.queue.some(j => j.src === 'pa' && j !== job)) this.chime(job, now);
+      // else: it waits its turn behind the PA line before it, and chimes then (pump)
     }
-    else if (c && c.src === 'host' && c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId, Math.max(now, at)); c.end = Math.min(c.end, Math.max(now, at)); }
+    // the host gives way: a line that would still be talking when the chime ends stops at the end of the word it is on
+    // (by the chime's end at the latest); one that has not started yet does not start
+    if (job.chimed && c && c.src === 'host' && this.cur === c) {
+      if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId, Math.max(now, job.at)); c.end = Math.min(c.end, Math.max(now, job.at)); }
+      else if (c.end > job.at + 0.4) {
+        const tc = c.start > now ? now : Math.min(Math.max(now, job.at - 0.2), wordEnd(c, now + 0.12));
+        this.cut(tc, 0.1, 'cut-by-pa');
+        this.eng.out.duck('pa', tc, job.at); // the cut let the duck go: the music stays down through the rest of the chime
+      }
+    }
     this.pump();
     return true;
+  }
+  /** The store chime for a PA line, at `t` on the audio clock: the voice comes in when its last note has rung down.
+   *  A chime still ringing (for a line that is no longer coming) rings for this one: no second chime over it. The Toy
+   *  Run's buzzer call has no chime: the buzzer has just gone with it, and the call comes in as the buzzer rings down. */
+  private chime(j: Job, t: number) {
+    const e = this.eng!;
+    if (j.plan.line.startsWith('pa.end.toyrun')) {
+      j.chimed = true; j.chimeAt = t; j.at = Math.max(t + BUZZER_CUE, this.chimeEnd); // nor over a chime still ringing
+      e.out.duck('pa', t, j.at);
+      j.wait = this.live;
+      this.note('cue-buzzer', j.plan.line, undefined, j, { start: +t.toFixed(3), end: +j.at.toFixed(3) });
+      return;
+    }
+    const shared = t >= this.chimeAt && t < this.chimeEnd - 0.1;
+    if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.kind, t); }
+    j.chimed = true; j.chimeAt = this.chimeAt; j.at = this.chimeEnd;
+    e.out.duck('pa', t, j.at); // the music makes room from the chime on, not from the voice
+    j.wait = this.live;
+    this.note(shared ? 'chime-shared' : 'chime', j.plan.line, undefined, j, { start: +this.chimeAt.toFixed(3), end: +j.at.toFixed(3) });
+  }
+  /** A PA line shown, not spoken: its chime rings now, unless a chime is ringing or a PA line talks or waits its turn. */
+  private ring(kind: string, now: number) {
+    if (this.held || now < this.chimeEnd || (this.cur && this.cur.src === 'pa' && this.cur.end > now) || this.queue.some(j => j.src === 'pa')) return;
+    this.chimeAt = now; this.chimeEnd = this.eng!.out.chime(kind, now);
+    this.note('chime', undefined, undefined, undefined, { start: +now.toFixed(3), end: +this.chimeEnd.toFixed(3) });
   }
   private job(src: Src, kind: string, plan: Plan, pri: number, ttl: number, at: number): Job {
     return { seq: ++this.seq, src, kind, plan, pri, born: this.live, ttl, at, start: 0, end: 0, wait: this.live };
@@ -266,19 +324,22 @@ class Director {
     // the current line has finished
     if (this.cur && now >= this.cur.end) { this.note(this.cur.capOnly ? 'caption-ended' : 'ended', this.cur.plan.line, undefined, this.cur); this.cur = null; }
     if (this.held || this.closed) return;
-    // stale lines go
+    // stale lines go (a PA line whose chime has rung stays: the chime was for it)
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const j = this.queue[i];
-      if (this.live - j.born > j.ttl) { this.queue.splice(i, 1); this.note('dropped-stale', j.plan.line, undefined, j); }
+      if (!j.chimed && this.live - j.born > j.ttl) { this.queue.splice(i, 1); this.note('dropped-stale', j.plan.line, undefined, j); }
     }
     if (this.cur && this.cur.end > now + 0.04) return;
     const j = this.queue[0];
     if (!j) return;
+    // a PA line that waited behind another chimes now that its turn has come
+    if (j.src === 'pa' && !j.chimed) { this.chime(j, Math.max(now, this.cur ? this.cur.end + 0.12 : now)); this.warm(j); }
     const bufs: AudioBuffer[] = [];
     for (const p of j.plan.parts) { const x = b.ready(p); if (!x) break; bufs.push(x); }
     if (bufs.length < j.plan.parts.length) {
-      const limit = j.src === 'pa' ? DECODE_WAIT.pa : j.pri >= 3 ? DECODE_WAIT.set : DECODE_WAIT.pbp;
-      if (this.live - j.wait > limit) { this.queue.shift(); this.captionOnly(j, now); }
+      // the PA's clips decode during its chime: they may take until just after it
+      const late = j.src === 'pa' ? now > j.at + DECODE_WAIT.paAfterChime : this.live - j.wait > (j.pri >= 3 ? DECODE_WAIT.set : DECODE_WAIT.pbp);
+      if (late) { this.queue.shift(); this.captionOnly(j, now); }
       return;
     }
     this.queue.shift();
@@ -375,8 +436,11 @@ class Director {
   private hold() {
     const c = this.cur, e = this.eng!;
     const now = e.out.ctx.currentTime;
-    // waiting play-by-play is stale once the match stops; set pieces and the PA wait for the resume
+    // waiting play-by-play is stale once the match stops; set pieces and the PA wait for the resume (a PA line chimes
+    // again when it comes up)
     this.queue = this.queue.filter(j => j.src === 'pa' || j.pri >= 3);
+    for (const j of this.queue) if (j.src === 'pa') { j.chimed = false; j.at = 0; }
+    this.chimeEnd = -1;
     if (!c) return;
     if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId); this.cur = null; return; }
     const from = resumePoint(c.plan, Math.max(0, now - (c.end - c.plan.dur)));
@@ -397,16 +461,18 @@ class Director {
   /** stopAll(): new match, restart, quit. Everything stops (the engine fades the clips); nothing carries over. */
   private scene() {
     this.cur = null; this.queue.length = 0; this.paused = null; this.held = false; this.closed = false; this.lastWant = '';
+    this.chimeAt = this.chimeEnd = -1;
     capBus.clear();
     this.note('scene');
   }
 
-  private note(ev: string, line?: string, text?: string, j?: Job) {
+  private note(ev: string, line?: string, text?: string, j?: Job, extra?: Partial<VoLog>) {
     const t = this.eng ? +this.eng.out.ctx.currentTime.toFixed(3) : 0;
     const r: VoLog = { t, ev };
     if (line) r.line = line;
     if (text) r.text = text;
     if (j) { r.src = j.src; r.pri = j.pri; if (j.end) { r.start = +j.start.toFixed(3); r.end = +j.end.toFixed(3); } }
+    if (extra) Object.assign(r, extra);
     this.log.push(r);
     if (this.log.length > LOG_MAX) this.log.splice(0, this.log.length - LOG_MAX);
   }
