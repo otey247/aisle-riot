@@ -14,6 +14,40 @@ export const atLeast = (q: Quality, min: Quality): boolean => tierRank(q) >= tie
 /** One tier down (low stays low): what the frame-rate watchdog steps to. */
 export const stepDown = (q: Quality): Quality => QUALITIES[Math.max(0, tierRank(q) - 1)];
 
+/**
+ * What each tier renders. One table, so the cost of a tier can be read in one place (see
+ * notes/wave3-render-report.md for the measured cost of each line).
+ *   low     no post chain, no shadows: the store's own light probe, the box-projected floor reflection and
+ *           the canvas's own MSAA. Same cost as before the lighting remaster.
+ *   medium  MSAA 2x scene target, 8-tap AO, bloom, FXAA, 1024 shadows; floor reflection from the probe.
+ *   high    the target look: MSAA 4x + SMAA, 14-tap AO, 2048 soft shadows, the planar floor mirror at half
+ *           resolution with contact-hardening blur, and the Demo Court's show lights.
+ *   ultra   high plus full-resolution AO with more taps, 4096 shadows over a wider area, a full-resolution
+ *           mirror and a higher pixel budget.
+ */
+export interface TierRender {
+  /** composer chain on (low draws straight to the canvas) */
+  post: boolean;
+  msaa: number;
+  /** AO taps (0 = none) and the AO buffer's scale of the frame */
+  aoTaps: number; aoScale: number;
+  shadows: boolean; shadowSize: number; shadowRange: number;
+  /** planar floor mirror: 0 off (probe reflection only), else its scale of the frame */
+  mirror: number;
+  /** post anti-aliasing on top of MSAA */
+  aa: 'none' | 'fxaa' | 'smaa';
+  /** coloured cans and warm keys over the Demo Court */
+  showLights: boolean;
+  dprCap: number; maxPixels: number;
+}
+const TIER_RENDER: Record<Quality, TierRender> = {
+  low: { post: false, msaa: 0, aoTaps: 0, aoScale: 0.5, shadows: false, shadowSize: 1024, shadowRange: 24, mirror: 0, aa: 'none', showLights: false, dprCap: 1, maxPixels: 1920 * 1080 },
+  medium: { post: true, msaa: 2, aoTaps: 8, aoScale: 0.5, shadows: true, shadowSize: 1024, shadowRange: 24, mirror: 0, aa: 'fxaa', showLights: false, dprCap: 1.25, maxPixels: 1920 * 1080 },
+  high: { post: true, msaa: 4, aoTaps: 14, aoScale: 0.5, shadows: true, shadowSize: 2048, shadowRange: 30, mirror: 0.5, aa: 'smaa', showLights: true, dprCap: 2, maxPixels: 2560 * 1440 },
+  ultra: { post: true, msaa: 4, aoTaps: 16, aoScale: 1, shadows: true, shadowSize: 4096, shadowRange: 36, mirror: 1, aa: 'smaa', showLights: true, dprCap: 2, maxPixels: 3840 * 2160 },
+};
+export const tierRender = (q: Quality): TierRender => TIER_RENDER[q];
+
 export interface GpuInfo {
   vendor: string;
   renderer: string;
