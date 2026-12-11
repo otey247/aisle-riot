@@ -8,6 +8,7 @@ import type { StoreMap } from '../../sim/map';
 import { CONTESTANTS } from '../../sim/defs';
 import { Batch } from './batch';
 import { addPatch } from './patch';
+import { Quality, atLeast } from './quality';
 import { MIRROR_HIDE } from './store';
 import { studioAtlas, Scoreboard, BANNER_CELLS, LOGO_CELL, GUNK_CELL, HOST_CELL, APPLAUSE_CELL, ONAIR_CELL, Cell, BoardRow } from './studiotex';
 
@@ -88,7 +89,7 @@ export class StudioGfx {
   private liquid: THREE.Mesh; private level = 0.82; private levelTo = 0.82;
   private pop = 0; private hold = 0; private applause = 0;
   private w: World | null = null; private me = -1;
-  private quality: 'low' | 'medium' | 'high' = 'high';
+  private quality: Quality = 'high';
   private pops: Pop[] = [];
 
   constructor(_map: StoreMap, aniso: number) {
@@ -375,12 +376,12 @@ export class StudioGfx {
     this.crowd = mesh; this.group.add(mesh); MIRROR_HIDE.push(mesh);
   }
 
-  setQuality(q: 'low' | 'medium' | 'high') {
+  setQuality(q: Quality) {
     this.quality = q;
-    if (this.crowd) this.crowd.count = this.crowdRows[q === 'high' ? 0 : q === 'medium' ? 1 : 2];
+    if (this.crowd) this.crowd.count = this.crowdRows[atLeast(q, 'high') ? 0 : q === 'medium' ? 1 : 2];
     // the floor mirror toggles `visible` on everything it hides, so tiers are done with the draw range instead
     const n = this.beams.geometry.index ? this.beams.geometry.index.count : 0;
-    this.beams.geometry.setDrawRange(0, q === 'high' ? n : q === 'medium' ? n / 2 : 0);
+    this.beams.geometry.setDrawRange(0, atLeast(q, 'high') ? n : q === 'medium' ? n / 2 : 0);
   }
   setWorld(w: World | null, me: number) {
     this.w = w; this.me = me; this.pop = 0; this.hold = 0; this.applause = 0; this.boardT = 0; this.level = this.levelTo = 0.82; this.pops.length = 0;

@@ -8,6 +8,7 @@ import { TICK, CONTESTANTS, Mode, T } from '../sim/defs';
 import { emptyCmd, WheelAction } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
 import { View } from './gfx/view';
+import { stepDown } from './gfx/quality';
 import { Input } from './input';
 import { createAudio } from './audio';
 import { createUi } from './ui/index';
@@ -51,9 +52,9 @@ function boot() {
   let endT = 0;
   let introCut = false;
   let attractT = 0, attractId = 0;
+  // 'auto' starts where gfx/quality.ts autoStartQuality puts it (software rasterizer: low, touch: medium, else high);
+  // the watchdog below can only step down from there
   let quality = view.quality;
-  // phones and tablets start a tier down; the auto-scaler can still drop further
-  try { if (settings.quality === 'auto' && window.matchMedia('(pointer: coarse)').matches) { quality = 'medium'; view.setQuality('medium'); } } catch { /* no matchMedia */ }
   let slow = 0, warm = 0, fpsAvg = 60;
   let stepped = false;
   const latch: Partial<Record<Action, boolean>> = {};
@@ -461,7 +462,7 @@ function boot() {
       warm += dt;
       if (warm > 4) {
         if (dt > 1 / 34) slow += dt; else slow = Math.max(0, slow - dt * 0.5);
-        if (slow > 2.5 && quality !== 'low') { quality = quality === 'high' ? 'medium' : 'low'; view.setQuality(quality); slow = 0; warm = 0; }
+        if (slow > 2.5 && quality !== 'low') { quality = stepDown(quality); view.setQuality(quality); slow = 0; warm = 0; }
       }
     }
     skipPause = false;

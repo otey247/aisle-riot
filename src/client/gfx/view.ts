@@ -19,8 +19,9 @@ import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { ScenePass } from './ao';
 import { StudioGfx } from './studio';
+import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
-export type Quality = 'low' | 'medium' | 'high';
+export type { Quality } from './quality';
 export type CamMode = 'chase' | 'orbit' | 'still';
 
 const FxShader = {
@@ -109,6 +110,8 @@ export class View implements ViewApi {
   interp = new Interp();
   private mirror = new FloorMirror(4, 4);
   quality: Quality = 'high';
+  /** what the renderer runs on; a software rasterizer makes 'auto' start on low */
+  gpu: GpuInfo;
   width = 1; height = 1;
   private dpr = 1;
   private hard: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
@@ -159,6 +162,7 @@ export class View implements ViewApi {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
     // a tall room full of air: distance fades into a cool haze
     this.scene.background = new THREE.Color(HAZE);
@@ -192,7 +196,7 @@ export class View implements ViewApi {
       pm.dispose();
     } catch { /* direct light only */ }
 
-    this.setQuality(settings.quality === 'auto' ? 'high' : settings.quality);
+    this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
     this.resize();
   }
 
@@ -203,12 +207,12 @@ export class View implements ViewApi {
     const shadows = q !== 'low';
     r.shadowMap.enabled = shadows;
     this.key.castShadow = shadows;
-    const sz = q === 'high' ? 2048 : 1024;
+    const sz = atLeast(q, 'high') ? 2048 : 1024;
     if (this.key.shadow.mapSize.x !== sz) { this.key.shadow.mapSize.set(sz, sz); this.key.shadow.map?.dispose(); (this.key.shadow as any).map = null; }
-    const range = q === 'high' ? 30 : 24;
+    const range = atLeast(q, 'high') ? 30 : 24;
     const sc = this.key.shadow.camera; sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 60; sc.updateProjectionMatrix();
     this.store.setShadows(shadows);
-    this.mirror.enabled = q === 'high';
+    this.mirror.enabled = atLeast(q, 'high');
     this.composer?.dispose(); this.scenePass?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null; this.scenePass = null;
     this.resize();
   }
@@ -219,7 +223,7 @@ export class View implements ViewApi {
     const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
     const c = this.composer = new EffectComposer(r, rt);
     c.setPixelRatio(1); c.setSize(w, h);
-    const high = this.quality === 'high';
+    const high = atLeast(this.quality, 'high');
     this.scenePass = new ScenePass(this.scene, this.camera, w, h, high ? 4 : 2, high ? 14 : 8);
     c.addPass(this.scenePass);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.24, 0.6, 1.5);
@@ -232,9 +236,9 @@ export class View implements ViewApi {
   resize() {
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
     this.width = w; this.height = h;
-    const cap = this.quality === 'high' ? 2 : this.quality === 'medium' ? 1.25 : 1;
+    const cap = atLeast(this.quality, 'high') ? 2 : this.quality === 'medium' ? 1.25 : 1;
     let dpr = Math.min(window.devicePixelRatio || 1, cap);
-    const maxPx = this.quality === 'high' ? 2560 * 1440 : 1920 * 1080;
+    const maxPx = atLeast(this.quality, 'high') ? 2560 * 1440 : 1920 * 1080;
     if (w * h * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (w * h));
     this.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
@@ -471,7 +475,7 @@ export class View implements ViewApi {
 
     // key light follows the action; snapped to shadow texels so edges do not crawl
     const cx = cut ? this.tgt.x : look.x, cz = cut ? this.tgt.z : look.z;
-    const range = this.quality === 'high' ? 30 : 24, texel = (range * 2) / this.key.shadow.mapSize.x;
+    const range = atLeast(this.quality, 'high') ? 30 : 24, texel = (range * 2) / this.key.shadow.mapSize.x;
     const sx = Math.round(cx / texel) * texel, sz = Math.round(cz / texel) * texel;
     this.key.target.position.set(sx, 0, sz); this.key.position.set(sx - 9, 30, sz - 6.5);
     this.key.target.updateMatrixWorld();

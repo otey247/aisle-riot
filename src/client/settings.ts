@@ -2,6 +2,7 @@
 // Storage may be unavailable inside an embedded frame: every access is guarded and falls back to memory.
 import type { World } from '../sim/world';
 import { ITEMS } from '../sim/defs';
+import type { QualitySetting } from './gfx/quality';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
@@ -60,7 +61,7 @@ export interface Settings {
   invertY: boolean;
   fov: number; // 55..95
   shake: number; // 0..1 camera shake scale
-  quality: 'auto' | 'low' | 'medium' | 'high';
+  quality: QualitySetting; // auto | low | medium | high | ultra
   master: number; sfx: number; music: number; voice: number; // 0..1
   announcer: boolean; // spoken PA (speech synthesis) on top of captions
   captions: boolean;

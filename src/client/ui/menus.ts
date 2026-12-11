@@ -370,7 +370,7 @@ export class Menus {
       this.toggleRow(b, 'SPRINT TOGGLE', 'Tap once to sprint until you stop moving.', 'sprintToggle');
       this.toggleRow(b, 'CORNER MAP', 'Store schematic in the lower left.', 'minimap');
     } else if (this.tab === 'video') {
-      this.seg<Settings['quality']>(this.row(b, 'QUALITY', 'Auto watches the frame rate and adjusts.'), [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']], () => set.quality, v => { set.quality = v; this.change(); });
+      this.seg<Settings['quality']>(this.row(b, 'QUALITY', 'Auto watches the frame rate and adjusts.'), [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH'], ['ultra', 'ULTRA']], () => set.quality, v => { set.quality = v; this.change(); });
       this.seg<boolean>(this.row(b, 'PICTURE', '1994 Tube adds scanlines, soft corners and a little colour bleed. Exactly as you remember it, which is to say worse.'), [[false, 'MODERN'], [true, '1994 TUBE']], () => !!set.tube, v => { set.tube = v; this.change(); });
       this.slider(this.row(b, 'CAMERA SHAKE', 'Impacts, landings and cart crashes.'), 0, 1, 0.05, () => set.shake, v => { set.shake = v; this.change(); }, pct);
       this.toggleRow(b, 'REDUCE MOTION', 'No shake, speed blur, screen flashes or animated numerals.', 'reduceMotion');
