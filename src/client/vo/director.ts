@@ -85,7 +85,7 @@ class Director {
     this.calibrated = false;
     this.load();
   }
-  /** The engine's low-memory policy (leanAudio) keeps a third of the decoded-clip budget. */
+  /** The decoded-clip budget, pinned names included: 24 MiB, a third of it under the low-memory policy (leanAudio). */
   private budget() {
     if (this.bank && this.eng) this.bank.budget = (leanAudio(this.eng.settings()) ? 8 : 24) * 1048576;
   }
@@ -153,6 +153,8 @@ class Director {
   private pinRoster() {
     const ctx = this.eng?.out.ctx;
     if (!ctx || !this.bank || !this.roster.length) return;
+    // the low-memory policy decodes the names when a line needs them, like every other clip
+    if (leanAudio(this.eng!.settings())) { this.bank.pin(ctx, []); return; }
     const ids: string[] = [];
     for (const n of [...this.roster, 'somebody']) {
       for (const i of ['ex', 'st', 'q']) ids.push(`name.host.${n}.${i}`);

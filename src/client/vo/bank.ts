@@ -1,7 +1,8 @@
 // The recorded voices (host and store PA): the index (assets/voice/vo-index.json) and the four compressed banks.
 // A bank is a run of independently encoded MP3 streams, so any clip's byte range decodes on its own: only the
-// compressed bytes stay in memory, and clips are decoded one at a time into a small LRU (plus the names of the
-// match's contestants, pinned while the match lasts). Composition follows the voice pipeline's integration spec:
+// compressed bytes stay in memory, and clips are decoded one at a time into a small LRU; the names of the match's
+// contestants stay decoded (pinned) while the match lasts, inside the same budget. Composition follows the voice
+// pipeline's integration spec:
 // lines are whole clips or fragments with name / number / place slots spliced in.
 
 export type VoVoice = 'host' | 'pa';
@@ -28,6 +29,7 @@ export interface PlanPart { id: string; k: number; bank: string; off: number; le
 export interface Plan { line: string; voice: VoVoice; caption: string; parts: PlanPart[]; dur: number; words: Word[] }
 
 const MARK: Record<string, string> = { ex: '!', st: '.', q: '?' };
+const LRU_FLOOR = 4 * 1048576; // room for the lines on their way, however many names are pinned
 const st = (a: number, b: number) => 12 * Math.log2(b / a);
 
 export class VoBank {
@@ -44,7 +46,7 @@ export class VoBank {
   private pinKeys = new Set<string>();
   private inflight = new Map<string, Promise<AudioBuffer | null>>();
   private rx = new Map<string, RegExp>();
-  /** decoded-audio budget for the LRU (pinned names come on top) */
+  /** decoded-audio budget: the pinned names and the LRU together (the LRU keeps at least LRU_FLOOR) */
   budget = 24 * 1048576;
   decodes = 0; decodeMs = 0; failures = 0;
 
@@ -242,7 +244,8 @@ export class VoBank {
       this.inflight.delete(key);
       this.decodes++; this.decodeMs += performance.now() - t0;
       if (this.pinKeys.has(key)) this.pinned.set(key, buf);
-      else { this.lru.set(key, buf); this.lruBytes += pcmBytes(buf); this.trim(); }
+      else { this.lru.set(key, buf); this.lruBytes += pcmBytes(buf); }
+      this.trim();
       return buf;
     }, () => { this.inflight.delete(key); this.failures++; return null; });
     this.inflight.set(key, pr);
@@ -254,7 +257,10 @@ export class VoBank {
     return this.pinned.get(key) ?? this.lru.get(key) ?? null;
   }
   private trim() {
-    while (this.lruBytes > this.budget && this.lru.size > 1) {
+    let pin = 0;
+    for (const b of this.pinned.values()) pin += pcmBytes(b);
+    const cap = Math.max(Math.min(this.budget, LRU_FLOOR), this.budget - pin);
+    while (this.lruBytes > cap && this.lru.size > 1) {
       const [k, b] = this.lru.entries().next().value as [string, AudioBuffer];
       this.lru.delete(k); this.lruBytes -= pcmBytes(b);
     }
