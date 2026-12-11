@@ -1,0 +1,38 @@
+{
+ "crowd_calm": {
+  "file": "bed-crowd-calm.mp3",
+  "start": 0.25,
+  "dur": 24.0,
+  "gain": 0.2648,
+  "loop": true,
+  "loopStart": 0.25,
+  "loopEnd": 24.25
+ },
+ "crowd_excited": {
+  "file": "bed-crowd-excited.mp3",
+  "start": 0.25,
+  "dur": 9.6,
+  "gain": 0.1786,
+  "loop": true,
+  "loopStart": 0.25,
+  "loopEnd": 9.85
+ },
+ "room_hvac": {
+  "file": "bed-room-hvac.mp3",
+  "start": 0.25,
+  "dur": 20.0,
+  "gain": 0.0636,
+  "loop": true,
+  "loopStart": 0.25,
+  "loopEnd": 20.25
+ },
+ "store_ambience": {
+  "file": "bed-store-ambience.mp3",
+  "start": 0.25,
+  "dur": 20.0,
+  "gain": 0.2574,
+  "loop": true,
+  "loopStart": 0.25,
+  "loopEnd": 20.25
+ }
+}
