@@ -71,8 +71,9 @@ const FxShader = {
       col = mix(vec3(l), col, uSat);
       // contrast about a mid grey, on luminance (hue and saturation stay): l -> 0.3 (l / 0.3)^uCon
       col *= pow(max(l, 1e-4) / 0.3, uCon - 1.0);
-      // grade: cool shadows, warm highlights, a gentle shoulder
-      col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.05, 1.0, 0.94), smoothstep(0.05, 0.9, l));
+      // grade: cool shadows, warm highlights, neutral mid-tones. (The cool side used to reach up to l = 0.9, so faces
+      // and every mid-tone took ~6% of blue: skin read grey under the store's lamps.)
+      col *= mix(mix(vec3(0.93, 0.98, 1.08), vec3(1.0), smoothstep(0.0, 0.12, l)), vec3(1.05, 1.0, 0.94), smoothstep(0.35, 0.9, l));
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -102,7 +103,7 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
 	float l = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
 	color = mix( vec3( l ), color, ${FxShader.uniforms.uSat.value.toFixed(3)} );
 	color *= pow( max( l, 1e-4 ) / 0.3, ${(LOOK.contrast - 1).toFixed(3)} );
-	color *= mix( vec3( 0.93, 0.98, 1.08 ), vec3( 1.05, 1.0, 0.94 ), smoothstep( 0.05, 0.9, l ) );
+	color *= mix( mix( vec3( 0.93, 0.98, 1.08 ), vec3( 1.0 ), smoothstep( 0.0, 0.12, l ) ), vec3( 1.05, 1.0, 0.94 ), smoothstep( 0.35, 0.9, l ) );
 	return NeutralToneMapping( color );
 }`);
 
