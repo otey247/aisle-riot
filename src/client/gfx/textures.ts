@@ -478,6 +478,14 @@ export function cardboardTex(): THREE.Texture {
 }
 
 // ---------- floor ----------
+/** the sales floor's slabs: 14/3 m, so the column bays and the court's edges fall on joints */
+const SLAB = 14 / 3, SLABS = Math.round(STORE / SLAB);
+const hash2 = (i: number, j: number) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+function slabJoints(g: Ctx, off: number) {
+  g.beginPath();
+  for (let k = 0; k <= SLABS; k++) { const v = k * SLAB + off; g.moveTo(v, 0); g.lineTo(v, STORE); g.moveTo(0, v); g.lineTo(STORE, v); }
+  g.stroke();
+}
 export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; rough: THREE.Texture } {
   const WORLD = 100, ORG = -8;
   const [c, g] = canvas(size, size);
@@ -486,11 +494,15 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   // back-of-house concrete outside, sales floor inside
   g.fillStyle = '#6b6d71'; g.fillRect(ORG, ORG, WORLD, WORLD);
   g.fillStyle = '#b9b6b0'; g.fillRect(0, 0, STORE, STORE);
-  // large tiles with a faint tone shift
-  for (let y = 0; y < STORE; y += 2) for (let x = 0; x < STORE; x += 2) {
-    const v = ((x * 7 + y * 13) % 5) / 5;
-    g.fillStyle = `rgba(${v > 0.5 ? '255,255,255' : '120,110,90'},${0.035 + v * 0.03})`;
-    g.fillRect(x, y, 2, 2);
+  // polished slab, poured a bay at a time: three slabs to a 14 m column bay, each a shade off its neighbours, with a
+  // cloud of the grinder's polish somewhere in it (the 2 m tile grid belongs to the court alone)
+  for (let j = 0; j < SLABS; j++) for (let i = 0; i < SLABS; i++) {
+    const v = hash2(i, j), w = hash2(j + 31, i + 17);
+    g.fillStyle = v > 0.5 ? `rgba(255,252,245,${(0.02 + 0.06 * (v - 0.5)).toFixed(3)})` : `rgba(96,88,74,${(0.02 + 0.08 * (0.5 - v)).toFixed(3)})`;
+    g.fillRect(i * SLAB, j * SLAB, SLAB, SLAB);
+    const gx = (i + 0.2 + 0.6 * w) * SLAB, gy = (j + 0.2 + 0.6 * v) * SLAB, gr = g.createRadialGradient(gx, gy, 0.2, gx, gy, SLAB * 0.8);
+    gr.addColorStop(0, `rgba(255,255,255,${(0.035 * w).toFixed(3)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(i * SLAB, j * SLAB, SLAB, SLAB);
   }
   // department fields
   for (let d = 0; d < 9; d++) {
@@ -512,9 +524,15 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.setLineDash([0.9, 0.9]); g.lineWidth = 0.1; rr(g, 59.6, 12.4, 12.8, 9.2, 4); g.stroke(); g.setLineDash([]);
   for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#fff' : '#111'; g.fillRect(65.2 + j * 0.4, 10.6 + i * 0.47, 0.4, 0.47); }
   g.restore();
-  // grout
+  // saw-cut control joints between the slabs (a dark kerf, its far lip worn light), outside the court; the court's
+  // tiles keep their 2 m joints
+  g.save();
+  g.beginPath(); g.rect(0, 0, STORE, STORE); g.rect(28, 28, 28, 28); g.clip('evenodd');
+  g.strokeStyle = 'rgba(48,42,34,0.45)'; g.lineWidth = 0.024; slabJoints(g, 0);
+  g.strokeStyle = 'rgba(255,250,240,0.12)'; g.lineWidth = 0.03; slabJoints(g, 0.035);
+  g.restore();
   g.strokeStyle = 'rgba(70,62,50,0.16)'; g.lineWidth = 0.035;
-  g.beginPath(); for (let v = 0; v <= STORE; v += 2) { g.moveTo(v, 0); g.lineTo(v, STORE); g.moveTo(0, v); g.lineTo(STORE, v); } g.stroke();
+  g.beginPath(); for (let v = 28; v <= 56; v += 2) { g.moveTo(v, 28); g.lineTo(v, 56); g.moveTo(28, v); g.lineTo(56, v); } g.stroke();
   // main aisles: polished lane with edge lines
   const lane = (x0: number, y0: number, x1: number, y1: number) => {
     g.fillStyle = 'rgba(52,62,80,0.11)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
@@ -548,15 +566,6 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.lineWidth = 0.08; g.beginPath(); g.arc(42, 42, 9.2, 0, 7); g.stroke();
   icon(g, 'star', 42, 42, 5.2, 'rgba(217,173,28,0.9)', '#000');
   icon(g, 'rocket', 42, 42, 2.6, '#5a0c18', '#d9ad1c');
-  // contact shadows: fixtures and walls ground themselves on the floor
-  g.save();
-  g.shadowColor = 'rgba(20,14,6,0.55)'; g.shadowBlur = 0.55 * k; g.fillStyle = 'rgba(30,24,16,0.22)';
-  for (const s of map.solids) {
-    if (s.base > 0.01) continue;
-    if (s.kind === 'outer') { g.fillRect(s.x0 - 0.05, s.y0 - 0.05, s.x1 - s.x0 + 0.1, s.y1 - s.y0 + 0.1); continue; }
-    g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
-  }
-  g.restore();
   // door thresholds + names
   for (const d of map.doors) {
     g.fillStyle = '#4a515c'; g.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
@@ -592,6 +601,27 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
     icon(g, 'cart', p.x, p.y, 1.3, 'rgba(20,22,26,0.6)', '#000');
   }
   g.restore();
+  // contact occlusion: everything standing on the floor grounds itself, over the paint as well as the concrete.
+  // Two layers per footprint: a soft one that reaches further and darker the taller the fixture (the floor beside a
+  // 2.4 m gondola sees half the room), and a tight dark line where the kick plate meets the floor. Each is drawn as
+  // the blurred shadow of the footprint alone (the shape lands off the canvas), into a mask at half size where
+  // overlapping shadows join (coverage 1 - (1 - a)(1 - b)) instead of stacking into dark seams; the mask then
+  // darkens the floor.
+  {
+    const ms = Math.min(2048, size >> 1), mk = ms / WORLD, OFF = 300;
+    const [mc, mg] = canvas(ms, ms);
+    mg.save(); mg.scale(mk, mk); mg.translate(-ORG, -ORG);
+    mg.shadowOffsetX = -OFF * mk; mg.fillStyle = '#000';
+    for (const layer of [0, 1]) for (const s of map.solids) {
+      if (s.base > 0.01) continue;
+      const tall = Math.min(1, s.top / 2.4), e = s.kind === 'outer' ? 0.05 : 0;
+      if (layer === 0) { mg.shadowColor = `rgba(18,13,6,${(0.24 + 0.2 * tall).toFixed(3)})`; mg.shadowBlur = (0.35 + 0.75 * tall) * mk; }
+      else { mg.shadowColor = 'rgba(14,10,5,0.5)'; mg.shadowBlur = Math.max(1.5, 0.09 * mk); }
+      mg.fillRect(s.x0 - e + OFF, s.y0 - e, s.x1 - s.x0 + 2 * e, s.y1 - s.y0 + 2 * e);
+    }
+    mg.restore();
+    g.imageSmoothingQuality = 'high'; g.drawImage(mc, 0, 0, size, size);
+  }
   // speckle (terrazzo)
   const sp = size * size / 900;
   for (let i = 0; i < sp; i++) { const v = Math.random(); g.fillStyle = `rgba(${v < 0.5 ? '255,255,255' : '40,30,20'},${0.05 + Math.random() * 0.08})`; g.fillRect(Math.random() * size, Math.random() * size, 1.5, 1.5); }
@@ -607,7 +637,8 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   rg.fillStyle = '#002600'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
   rg.fillStyle = '#00c800'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
   rg.fillStyle = '#008a00'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
-  rg.strokeStyle = '#008a00'; rg.lineWidth = 0.06; rg.beginPath(); for (let v = 0; v <= STORE; v += 2) { rg.moveTo(v, 0); rg.lineTo(v, STORE); rg.moveTo(0, v); rg.lineTo(STORE, v); } rg.stroke();
+  rg.strokeStyle = '#008a00'; rg.lineWidth = 0.06; slabJoints(rg as Ctx, 0);
+  rg.beginPath(); for (let v = 28; v <= 56; v += 2) { rg.moveTo(v, 28); rg.lineTo(v, 56); rg.moveTo(28, v); rg.lineTo(56, v); } rg.stroke();
   rg.globalCompositeOperation = 'lighter';
   rg.fillStyle = '#800000'; rg.fillRect(28, 28, 28, 28);
   rg.fillStyle = '#7f0000'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
