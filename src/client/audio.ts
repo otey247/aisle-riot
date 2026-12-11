@@ -97,7 +97,8 @@ interface MatchSeq { intro: boolean; buzz: boolean; buzzTail: number; ended: boo
  * - play(buf, kind): the simple path. Plays a decoded clip on the right chain now (or at `when`) and ducks music
  *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times.
  * - duck(kind, start, end): the same duck for a line you start yourself; busy() is how long the current duck lasts.
- * - stop(fade): cuts every clip started through play(), e.g. on pause or skip. stopAll() (scene changes) does too.
+ * - stop(fade): cuts every clip started through play(), e.g. on pause or skip, and releases the duck after the fade
+ *   (with nothing playing it does nothing). stopAll() (scene changes) does too.
  * The voice bus is the HOST & STORE PA slider. Browser speech for the PA (announcer setting) ducks the same way and
  * holds the duck while it speaks, so check busy() before starting a host line.
  */
@@ -1651,7 +1652,7 @@ class Engine {
       },
       duck: (kind, start, end) => this.mx.voDuck(kind, start, end),
       busy: () => this.mx.voBusy(),
-      stop: (fade = 0.15) => { const t = this.ctx.currentTime; for (const s of this.voSrc) { try { s.stop(t + fade); } catch { /* stopped */ } } this.mx.voDuck('host', t, t + fade); },
+      stop: (fade = 0.15) => { const t = this.ctx.currentTime; for (const s of this.voSrc) { try { s.stop(t + fade); } catch { /* stopped */ } } this.mx.voCut(t + fade); },
     };
   }
 

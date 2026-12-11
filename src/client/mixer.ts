@@ -159,6 +159,15 @@ export class Mixer {
   }
   /** Seconds until the current voice duck releases (0 = no voice playing). */
   voBusy(): number { return this.voHeld > 0 ? Infinity : Math.max(0, this.voEnd - this.ctx.currentTime); }
+  /** The clips were cut: release the duck from `at` instead of the old line end. No duck, no change; speech holds. */
+  voCut(at: number) {
+    const now = this.ctx.currentTime;
+    if (this.voHeld > 0 || this.voEnd <= now) return;
+    this.voEnd = Math.min(this.voEnd, Math.max(now, at));
+    for (const node of [this.voMusic, this.voSting, this.voCrowd]) {
+      node.gain.cancelScheduledValues(now); node.gain.setTargetAtTime(1, this.voEnd, VO_RELEASE);
+    }
+  }
   private schedule(start: number, end: number) {
     const d = VO_DEPTH[this.voKind];
     for (const [node, v] of [[this.voMusic, d.music], [this.voSting, d.music], [this.voCrowd, d.crowd]] as [GainNode, number][]) {
