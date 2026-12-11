@@ -84,7 +84,8 @@ interface Chain { a: AudioNode; b: AudioNode | null; c: AudioNode | null; d: Aud
 interface SxOpts { cat?: Cat; pri?: number; rate?: number; delay?: number; maxDur?: number; jitter?: number; offset?: number; bus?: AudioNode; }
 interface Loop { lv: ReturnType<SoundBank['loop']>; }
 interface PoolVoice { lv: NonNullable<ReturnType<SoundBank['loop']>> | null; pan: StereoPannerNode | null; lp: BiquadFilterNode; out: GainNode; cart: number; }
-interface MatchSeq { intro: boolean; buzz: boolean; buzzTail: number; ended: boolean; finalAsked: boolean; resultsAsked: boolean; }
+interface MatchSeq { intro: boolean; buzz: boolean; buzzTail: number; ended: boolean; stung: boolean; finalAsked: boolean; resultsAsked: boolean; }
+const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ended: false, stung: false, finalAsked: false, resultsAsked: false });
 
 /**
  * How the host voice-over plugs in. Get it with `(audio as AudioCtlEx).voice()` after unlock (null before).
@@ -157,8 +158,8 @@ class Engine {
   // music
   want: TrackName = 'off'; playing: TrackName = 'off'; track: Track | null = null; fading: { out: GainNode; end: number }[] = [];
   inten = 0; timer: ReturnType<typeof setInterval> | null = null; seedBase = (Math.random() * 1e6) | 0;
-  prod: Cue | null = null; synthWait = 0; armed = false; armedAt = 0; lastFrame = -9;
-  seq: MatchSeq = { intro: false, buzz: false, buzzTail: 0, ended: false, finalAsked: false, resultsAsked: false };
+  prod: Cue | null = null; synthWait = 0; bandAt = 0; armed = false; armedAt = 0; lastFrame = -9;
+  seq: MatchSeq = freshSeq();
   sceneId = 0; trackScene = -1;
   // voice
   pending = 0; speaking = 0; voicePick: SpeechSynthesisVoice | null = null; utter: SpeechSynthesisUtterance[] = [];
@@ -807,12 +808,13 @@ class Engine {
     const now = this.ctx.currentTime, prev = this.playing;
     const fresh = this.trackScene !== this.sceneId; this.trackScene = this.sceneId;
     this.playing = name;
+    if (name !== 'results') this.bandAt = 0; // nothing left to follow an end sting
     const inMatch = (n: TrackName) => n === 'match' || n === 'final';
     if (name === 'off') { this.stopSynth(); this.mus.stop(0.8); this.mus.cutSting(now, 0.3); this.prod = null; this.armed = false; return; }
     if (inMatch(name)) {
       if (!inMatch(prev) || fresh) {
         // entering a match: the menu goes, the match decodes, the produced flow waits for the match phases
-        this.seq = { intro: false, buzz: false, buzzTail: 0, ended: false, finalAsked: false, resultsAsked: false };
+        this.seq = freshSeq();
         this.mus.stop(0.8); this.mus.cutSting(now, 0.2); this.prod = null; this.stopSynth();
         void this.mus.prepare('match'); void this.sb.load(LAZY); void this.mus.loadStingers();
         setTimeout(() => { if (this.playing === 'match' || this.playing === 'final') { this.mus.release('menu'); this.mus.release('results'); } }, 2000);
@@ -834,7 +836,7 @@ class Engine {
     }
     // menu / results
     this.armed = false;
-    if (name === 'results' && this.prod === 'results') return; // already rolling from the end sequence
+    if (name === 'results' && (this.prod === 'results' || this.track?.name === 'results')) return; // already rolling from the end sequence
     void this.mus.prepare(name as Cue);
     if (this.mus.ready(name as Cue)) {
       this.stopSynth(); this.mus.cutSting(now, 0.5);
@@ -851,6 +853,8 @@ class Engine {
   /** Deferred starts for menu/results (25 ms clock): produced as soon as decoded, the band after a short wait. */
   musicTick(now: number) {
     const name = this.playing;
+    // a match that ended on the synth sting (no produced stinger): the band's results tune follows it
+    if (this.bandAt && now >= this.bandAt) { this.bandAt = 0; if (!this.prod && !this.track) this.startSynth('results'); }
     if (name === 'menu' || name === 'results') {
       if (this.prod !== name && this.mus.ready(name)) {
         const fromBand = !!this.track;
@@ -906,17 +910,19 @@ class Engine {
     }
     if (ms.phase === 'play') this.mus.setIntensity(eff === 'final' ? 1 : this.inten);
   }
-  /** The buzzer / end of a match: the bed stops on the hit, winner or loser stinger, results from its tail. */
+  /** The buzzer / end of a match: the bed stops on the hit, winner or loser stinger, results from its tail. Returns
+   *  whether a produced stinger plays; a Toy Run asks twice (buzzer, then end in the same tick) and gets the same answer. */
   endMusic(w: World, me: number): boolean {
-    if (this.seq.ended) return true;
+    if (this.seq.ended) return this.seq.stung;
     this.seq.ended = true;
     const now = this.ctx.currentTime, won = me >= 0 && w.ms.winners.includes(me);
     if (this.prod === 'match' || this.prod === 'final') { this.mus.stop(0.3, now); this.prod = null; }
     if (this.track && (this.track.name === 'match' || this.track.name === 'final')) this.stopSynth(0.15);
     const name: Sting = won ? 'winner' : 'loser';
-    if (!this.mus.hasSting(name)) return false;
-    const r = this.mus.stinger(name, this.seq.buzz ? Math.max(now + 0.2, this.seq.buzzTail) : now + 0.3);
-    if (!r) return false;
+    const r = this.mus.hasSting(name) ? this.mus.stinger(name, this.seq.buzz ? Math.max(now + 0.2, this.seq.buzzTail) : now + 0.3) : null;
+    // no produced stinger: the 'end' event plays the synth sting (2.2 s), and the band's results tune comes in after it
+    if (!r) { this.bandAt = now + 2.2; return false; }
+    this.seq.stung = true;
     const rd = this.mus.def('results');
     if (rd && this.mus.ready('results')) { this.mus.play('results', r.tail, rd.loopStart, 0.5, 0.3); this.prod = 'results'; this.releaseExcept('results'); }
     return true;
@@ -1319,8 +1325,8 @@ class Engine {
           g.connect(f); this.chains[this.chains.length - 1].b = g;
         }
         this.duck(0.25, 1.4);
-        this.swellTo = 0; this.swellBase = 0;
-        this.endMusic(w, me);
+        // the end of a match; the tutorial also sounds the buzzer mid-lesson, and there the music plays on
+        if (w.ms.phase === 'ended') { this.swellTo = 0; this.swellBase = 0; this.endMusic(w, me); }
         break;
       }
       case 'eliminated':
