@@ -23,8 +23,9 @@
 // full: cues decode at the context's rate and the raw MP3 bytes stay in the asset loader, so a released cue decodes
 //   again without a download.
 // lean (low quality, touch devices, 4 GB or less; see audio.ts): cues and stingers decode at 32 kHz (the MP3s stop
-//   near 16 kHz), the four stems of each match bed are summed into one layer (no intensity layering), and the raw
-//   bytes are let go (a cue decoded again comes from the HTTP cache).
+//   near 16 kHz), the four stems of each match bed are summed into one layer (no intensity layering) and folded to
+//   mono, so beds A and B together take the memory one stereo bed took (the beds' side signal is 9.5 dB under the
+//   mid, L/R correlation 0.8), and the raw bytes are let go (a cue decoded again comes from the HTTP cache).
 import { assets } from './assets';
 import type { Mixer } from './mixer';
 
@@ -102,6 +103,13 @@ function sumInto(acc: AudioBuffer, b: AudioBuffer) {
     const a = acc.getChannelData(ch), x = b.getChannelData(Math.min(ch, b.numberOfChannels - 1));
     for (let i = 0; i < n; i++) a[i] += x[i];
   }
+}
+// Lean match beds fold to mono as their stems arrive: 0.5 x (L + R), +0.46 dB for the side signal's power (measured
+// on both beds' summed stems: -9.5 and -9.3 dB under the mid).
+const MONO_FOLD = 0.527;
+function foldInto(acc: AudioBuffer, b: AudioBuffer) {
+  const n = Math.min(acc.length, b.length), a = acc.getChannelData(0), l = b.getChannelData(0), r = b.getChannelData(Math.min(1, b.numberOfChannels - 1));
+  for (let i = 0; i < n; i++) a[i] += MONO_FOLD * (l[i] + r[i]);
 }
 const isMatchBed = (b: Bed) => b === 'match' || b === 'matchb';
 
@@ -186,7 +194,7 @@ export class Music {
         const def = this.def(cue); if (!def) return false;
         const groups = new Map<number, string[]>();
         // the final minute always plays at full intensity, and lean mode keeps one layer per cue: one summed layer
-        const lean = this.lean, one = cue === 'final' || lean;
+        const lean = this.lean, one = cue === 'final' || lean, mono = lean && isMatchBed(cue) && def.stems.length > 1;
         if (def.stems.length) for (const s of def.stems) { const thr = one ? 0 : s.enableAboveIntensity; if (!groups.has(thr)) groups.set(thr, []); groups.get(thr)!.push(s.file); }
         else if (def.file) groups.set(0, [def.file]);
         const layers: Layer[] = [];
@@ -196,7 +204,8 @@ export class Music {
             const b = await this.decode(DIR + f);
             if ((this.gen.get(cue) ?? 0) !== g) return false; // released while decoding
             if (!b) continue;
-            if (!acc) acc = b; else sumInto(acc, b);
+            if (mono) { if (!acc) acc = this.ctx.createBuffer(1, b.length, b.sampleRate); foldInto(acc, b); } // the stereo stem goes
+            else if (!acc) acc = b; else sumInto(acc, b);
           }
           if (acc) layers.push({ buf: acc, thr, name: files.join('+') });
         }

@@ -135,7 +135,7 @@ export interface AudioStats {
   shifts: Record<string, number>;
   /** when the produced cue started or is scheduled to start, on the audio clock (null: none) */
   bedStart: number | null;
-  /** the match bed's pass ('A1', 'B1', 'A2' ...; '' off the match bed) */
+  /** the match bed's pass, its bed and number ('A1', 'B2', 'A3' ...; '' off the match bed) */
   pass: string;
   /** live one-shot voices per category */
   voiceCats: Partial<Record<Cat, number>>;
