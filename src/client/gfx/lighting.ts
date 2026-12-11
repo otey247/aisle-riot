@@ -119,7 +119,9 @@ export const LOOK = {
 //     turned up: one key's shadow falls one way, and the floor's light comes from every lamp around, so a floor
 //     dark only on one side of a gondola reads as sunlight (the floor gets its contact shade from the floor map,
 //     textures.ts, and from the AO). It fades out toward the edge of the shadow map, which follows the camera.
-// About 70 ALU per pixel and no texture reads; one program per material as before (no variant by tier).
+// No texture reads; a dozen light evaluations' worth of ALU per pixel, so low leaves it out: low renders straight
+// to the canvas with tone mapping (TONE_MAPPING is defined only there, and three keys programs by it), keeping the
+// plain key and probe its weak GPUs can afford. Medium and up, and every render-target pass (probe, mirror), have it.
 const FIX_LAMP = { x0: 7, dx: 14, nx: 6, z0: 3.5, dz: 7, nz: 12, y: 9.3, gapI: [2, 3], gapJ: [5, 6] };
 const FIX_SKY = { x0: 7, d: 14, n: 6, y: 13, gap: [2, 3] };
 const FIX_OCULUS = { x: 42, z: 42, y: 13, r: 8.2 };
@@ -187,7 +189,7 @@ float fixE = fixtureE( fixP, fixN ), fixSh = 1.0;
 })();
 // after the probe's diffuse is read: follow the grid, relative to the mean for this orientation
 const FIX_PROBE = /* glsl */`
-#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP )
+#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP ) && ! defined( TONE_MAPPING )
 {
 	float up = max( fixN.y, 0.0 );
 	float m = clamp( fixE / mix( uFix.w, uFix.z, up ), uFixC.x, uFixC.y );
@@ -258,7 +260,7 @@ export function fixtureLit<M extends THREE.Material>(mat: M): M {
   return addPatch(mat, 'fixture-light', sh => {
     Object.assign(sh.uniforms, FIX_U);
     sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_physical_pars_fragment>', FIX_FN);
-    sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_fragment_begin>', FIX_BEGIN, 'replace');
+    sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_fragment_begin>', `#ifdef TONE_MAPPING\n#include <lights_fragment_begin>\n#else\n${FIX_BEGIN}\n#endif`, 'replace');
     sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_fragment_end>', FIX_PROBE, 'before');
   });
 }
