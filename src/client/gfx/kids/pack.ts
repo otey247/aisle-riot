@@ -1,0 +1,279 @@
+// Kid packs: the skinned glTF of one contestant plus the shared clip library, retargeted to that kid.
+//
+// Files (all optional; a kid without a pack keeps the procedural rig):
+//   characters/kids/<name>/<name>.gltf     <name> = contestant name in lower case ("you" for contestant 0)
+//   characters/anims/kid_clips.json         clips authored on the reference kid (Jules)
+//   characters/anims/kid_clips_list.json    per-clip metadata (authored speed, loop, root motion)
+//   characters/anims/kid_retarget.json      per-kid tables: q_kid = lp * q_ref * lb, pelvis rest + (p - ref) * scale
+// Textures may live next to the glTF or anywhere else under assets/ (../../shared/skin_n.webp); the loader
+// resolves each URI against its glTF, and textures that resolve to the same file share one GPU upload.
+import * as THREE from 'three';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { assets } from '../../assets';
+import { CONTESTANTS } from '../../../sim/defs';
+import { applyRecipe, partOf } from './look';
+
+declare const DEV: boolean;
+
+export const KIDS_DIR = 'characters/kids/';
+const CLIPS = 'characters/anims/kid_clips.json', LIST = 'characters/anims/kid_clips_list.json', RETARGET = 'characters/anims/kid_retarget.json';
+
+/** Timing facts about a clip, measured once on the first kid that loads (retargeting keeps timing). */
+export interface ClipMeta {
+  dur: number; loop: boolean;
+  speed: number;   // authored ground speed, m/s (locomotion), else 0
+  phase0: number;  // normalised time at which the left foot is furthest forward (locomotion sync)
+  contact: number; // seconds: the strike/release frame of an attack, the deepest point of a crouch
+  pelvisY: number; // pelvis height at t = 0, metres
+}
+
+export interface KidPack {
+  name: string;
+  path: string;
+  scene: THREE.Object3D;                         // source: clone per instance, never render
+  clips: Map<string, THREE.AnimationClip>;
+  additive: Map<string, THREE.AnimationClip>;    // flinches, made additive against their first frame
+  headTop: number;                               // metres, bind pose
+  morphs: string[];
+}
+
+export function kidName(id: number): string { return CONTESTANTS[((id % 16) + 16) % 16].name.toLowerCase(); }
+
+function joinPath(dir: string, rel: string): string {
+  try { return decodeURIComponent(new URL(rel, 'http://a/' + dir).pathname.slice(1)); } catch { return dir + rel; }
+}
+
+type TexSource = THREE.Texture['source'];
+interface ClipSource { ref: Map<string, THREE.AnimationClip>; list: Map<string, any>; rt: any }
+
+class KidLibrary {
+  private packs = new Map<string, Promise<KidPack | null>>();
+  private sources = new Map<string, TexSource>(); // canonical image path -> the one Source every kid uses
+  private clipSrc: Promise<ClipSource | null> | null = null;
+  meta = new Map<string, ClipMeta>();
+  private analysing: Promise<void> | null = null;
+  /** dev stress test: which pack each contestant wears (null = their own) */
+  override: ((id: number) => string | null) | null = null;
+  /** dev: force procedural kids */
+  off = false;
+
+  /** Folder names that have a pack in the manifest. */
+  available(): string[] {
+    const out: string[] = [];
+    for (const p of assets.list(KIDS_DIR)) {
+      const m = /^characters\/kids\/([a-z0-9_-]+)\/([a-z0-9_-]+)\.gltf$/.exec(p);
+      if (m && m[1] === m[2]) out.push(m[1]);
+    }
+    return out;
+  }
+  hasClips(): boolean { return assets.has(CLIPS) && assets.has(LIST) && assets.has(RETARGET); }
+  /** The pack name contestant `id` should wear, or null to stay procedural. */
+  nameFor(id: number): string | null {
+    this.readSwitch();
+    if (this.off || !this.hasClips()) return null;
+    const want = this.override?.(id) ?? kidName(id);
+    return assets.has(`${KIDS_DIR}${want}/${want}.gltf`) ? want : null;
+  }
+  // Test switches in the page URL: ?kids=off keeps every kid procedural, ?kids=stress dresses all sixteen in the
+  // packs that exist (render-only: the simulation never sees which body a kid wears).
+  private switchRead = false;
+  private readSwitch() {
+    if (this.switchRead) return;
+    this.switchRead = true;
+    let q: string | null = null;
+    try { q = new URLSearchParams(globalThis.location?.search ?? '').get('kids'); } catch { /* no location */ }
+    if (q === 'off') this.off = true;
+    else if (q === 'stress') this.override = id => { const av = this.available(); return av.length ? av[id % av.length] : null; };
+  }
+
+  load(name: string): Promise<KidPack | null> {
+    let p = this.packs.get(name);
+    if (!p) {
+      p = this.build(name).catch(e => { if (DEV) console.warn(`[kids] ${name}: pack failed`, e); return null; });
+      this.packs.set(name, p);
+      void p.then(v => { if (!v) this.packs.delete(name); }); // a later match may try again
+    }
+    return p;
+  }
+
+  /** Resolves once clip timing has been measured (instances wait for it before their first pose). */
+  ready(): Promise<void> { return this.analysing ?? Promise.resolve(); }
+
+  private clips(): Promise<ClipSource | null> {
+    if (!this.clipSrc) {
+      this.clipSrc = Promise.all([assets.json<any>(CLIPS), assets.json<any>(LIST), assets.json<any>(RETARGET)]).then(([cj, lj, rt]) => {
+        if (!cj?.clips || !lj?.clips || !rt?.kids) return null;
+        const ref = new Map<string, THREE.AnimationClip>();
+        for (const c of cj.clips) ref.set(c.name, THREE.AnimationClip.parse(c)); // parse copies: the shared JSON is untouched
+        const list = new Map<string, any>();
+        for (const c of lj.clips) list.set(c.name, c);
+        return { ref, list, rt };
+      });
+      void this.clipSrc.then(v => { if (!v) this.clipSrc = null; });
+    }
+    return this.clipSrc;
+  }
+
+  private async build(name: string): Promise<KidPack | null> {
+    const path = `${KIDS_DIR}${name}/${name}.gltf`;
+    const [gltf, src] = await Promise.all([assets.gltf(path), this.clips()]);
+    if (!gltf || !src) return null;
+    const scene = gltf.scene;
+    // the bytes of every image are no longer needed once decoded (the loader keeps raw files it was not asked to decode)
+    // (only this kid's own files: a shared texture may still be on its way to the next kid's loader)
+    const dir = path.slice(0, path.lastIndexOf('/') + 1);
+    for (const img of gltf.parser.json.images ?? []) {
+      if (typeof img.uri !== 'string' || img.uri.startsWith('data:') || img.uri.startsWith('__')) continue;
+      const f = joinPath(dir, img.uri);
+      if (f.startsWith(dir)) assets.release(f);
+    }
+    this.shareTextures(gltf, dir);
+    let headTop = 0;
+    const morphs: string[] = [];
+    scene.traverse(o => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isMesh) return;
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) if (!mat.userData.kidRecipe) { applyRecipe(mat, partOf(mat)); mat.userData.kidRecipe = true; }
+      const bb = m.geometry.boundingBox ?? (m.geometry.computeBoundingBox(), m.geometry.boundingBox!);
+      headTop = Math.max(headTop, bb.max.y);
+      if (m.morphTargetDictionary && !morphs.length) morphs.push(...Object.keys(m.morphTargetDictionary));
+    });
+    const clips = this.retarget(name, src);
+    const additive = new Map<string, THREE.AnimationClip>();
+    for (const n of ['hit-chest', 'hit-head']) {
+      const c = clips.get(n);
+      if (c) { const a = c.clone(); a.name = n + '+add'; THREE.AnimationUtils.makeClipAdditive(a, 0); additive.set(n, a); }
+    }
+    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs };
+    if (!this.analysing) this.analysing = analyse(pack, src.list, this.meta);
+    await this.analysing;
+    return pack;
+  }
+
+  /** Same file, same GPU texture: point every texture at one Source per resolved image path. */
+  private shareTextures(gltf: GLTF, dir: string) {
+    const json = gltf.parser.json;
+    const uriOf = new Map<TexSource, string>();
+    for (const [obj, assoc] of gltf.parser.associations as Map<any, { textures?: number }>) {
+      if (!(obj as THREE.Texture).isTexture || assoc.textures === undefined) continue;
+      const td = json.textures?.[assoc.textures];
+      const si = td?.extensions?.EXT_texture_webp?.source ?? td?.source;
+      const uri = si !== undefined ? json.images?.[si]?.uri : undefined;
+      if (typeof uri === 'string' && !uri.startsWith('data:') && !uri.startsWith('__')) uriOf.set((obj as THREE.Texture).source, joinPath(dir, uri));
+    }
+    const swap = new Map<TexSource, TexSource>();
+    for (const [s, key] of uriOf) {
+      const have = this.sources.get(key);
+      if (!have) this.sources.set(key, s);
+      else if (have !== s) swap.set(s, have);
+    }
+    if (!swap.size) return;
+    gltf.scene.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        for (const v of Object.values(mat)) {
+          const t = v as THREE.Texture;
+          if (t && t.isTexture && swap.has(t.source)) t.source = swap.get(t.source)!;
+        }
+      }
+    });
+    for (const s of swap.keys()) (s.data as ImageBitmap | undefined)?.close?.();
+  }
+
+  /** Per-kid clips: q = lp * q_ref * lb per bone, pelvis = rest + (p - refRest) * scale. Untouched tracks are shared. */
+  private retarget(name: string, src: ClipSource): Map<string, THREE.AnimationClip> {
+    const out = new Map<string, THREE.AnimationClip>();
+    const K = src.rt.kids?.[name];
+    const ref: number[] = src.rt.refPelvisRest ?? [0, 0, 0];
+    const same = name === src.rt.reference || !K;
+    const lp = new THREE.Quaternion(), lb = new THREE.Quaternion(), q = new THREE.Quaternion();
+    const isId = (a: number[] | undefined) => !a || (Math.abs(a[0]) < 1e-6 && Math.abs(a[1]) < 1e-6 && Math.abs(a[2]) < 1e-6);
+    for (const [n, c] of src.ref) {
+      if (same) { out.set(n, c); continue; }
+      const tracks = c.tracks.map(t => {
+        const dot = t.name.lastIndexOf('.'), bone = t.name.slice(0, dot), prop = t.name.slice(dot + 1);
+        if (prop === 'quaternion') {
+          const B = K.bones?.[bone];
+          if (!B || (isId(B.lp) && isId(B.lb))) return t;
+          lp.fromArray(B.lp); lb.fromArray(B.lb);
+          const v = new Float32Array(t.values);
+          for (let i = 0; i < v.length; i += 4) { q.fromArray(v, i).premultiply(lp).multiply(lb); q.toArray(v, i); }
+          return new THREE.QuaternionKeyframeTrack(t.name, t.times, v);
+        }
+        if (prop === 'position' && K.pelvisRest) {
+          const v = new Float32Array(t.values), s = K.pelvisScale ?? 1, r: number[] = K.pelvisRest;
+          for (let i = 0; i < v.length; i += 3) for (let k = 0; k < 3; k++) v[i + k] = r[k] + (v[i + k] - ref[k]) * s;
+          return new THREE.VectorKeyframeTrack(t.name, t.times, v);
+        }
+        return t;
+      });
+      out.set(n, new THREE.AnimationClip(n, c.duration, tracks));
+    }
+    return out;
+  }
+}
+
+export const kidLib = new KidLibrary();
+
+// ---------- measuring the clips ----------
+// Which bone marks the strike in each attack clip, and how: 'reach' = furthest forward of the pelvis,
+// 'speed' = fastest, 'low' = lowest point of the pelvis (the bottom of a crouch).
+const CONTACT: Record<string, [string, 'reach' | 'speed' | 'low']> = {
+  'fighting-left-jab': ['hand_l', 'reach'], 'fighting-right-jab': ['hand_r', 'reach'],
+  'punch-jab': ['hand_l', 'reach'], 'punch-cross': ['hand_r', 'reach'],
+  'melee-hook': ['hand_r', 'speed'], 'two-hand-blast': ['hand_r', 'reach'],
+  'overhandthrow': ['hand_r', 'speed'], 'throw-ball': ['hand_r', 'speed'],
+  'two-handed-horizontal-swing': ['hand_r', 'speed'], 'two-handed-overhead-slam': ['hand_r', 'speed'],
+  'pistol-shoot': ['hand_r', 'speed'], 'pick-up': ['hand_r', 'low'], 'pickup-table': ['hand_r', 'reach'],
+  'power-up': ['pelvis', 'low'], 'shield-dash-rm': ['pelvis', 'speed'], 'dab': ['hand_l', 'reach'],
+  'hit-knockback': ['pelvis', 'low'], 'laytoidle': ['pelvis', 'low'],
+};
+const LOCO = new Set(['walk', 'walk-happy', 'jog', 'sprint', 'run-anime', 'walk-carry', 'push']);
+
+async function analyse(pack: KidPack, list: Map<string, any>, out: Map<string, ClipMeta>) {
+  const root = cloneSkinned(pack.scene);
+  const bones = new Map<string, THREE.Object3D>();
+  root.traverse(o => { if ((o as THREE.Bone).isBone) bones.set(o.name, o); });
+  const mixer = new THREE.AnimationMixer(root);
+  const pel = bones.get('pelvis'), footL = bones.get('foot_l');
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), prev = new THREE.Vector3();
+  let n = 0;
+  for (const [name, clip] of pack.clips) {
+    const L = list.get(name) ?? {};
+    const meta: ClipMeta = { dur: clip.duration, loop: !!L.loop, speed: +L.authoredSpeed || 0, phase0: 0, contact: clip.duration * 0.4, pelvisY: 0.72 };
+    const act = mixer.clipAction(clip);
+    act.play();
+    const at = (t: number) => { act.time = Math.min(t, clip.duration - 1e-4); mixer.update(0); root.updateMatrixWorld(true); };
+    at(0);
+    if (pel) meta.pelvisY = pel.getWorldPosition(a).y;
+    const rule = CONTACT[name];
+    if (LOCO.has(name) && footL && pel) {
+      let best = -1e9;
+      for (let i = 0; i < 48; i++) {
+        const t = (i / 48) * clip.duration; at(t);
+        const f = footL.getWorldPosition(a).z - pel.getWorldPosition(b).z;
+        if (f > best) { best = f; meta.phase0 = i / 48; }
+      }
+    } else if (rule && bones.get(rule[0]) && pel) {
+      const bone = bones.get(rule[0])!, N = 60;
+      let best = -1e9;
+      for (let i = 0; i <= N; i++) {
+        const t = (i / N) * clip.duration; at(t);
+        const p = bone.getWorldPosition(a);
+        let score: number;
+        if (rule[1] === 'reach') score = p.z - pel.getWorldPosition(b).z;
+        else if (rule[1] === 'low') score = -p.y;
+        else { score = i ? p.distanceTo(prev) : -1e9; }
+        prev.copy(p);
+        if (score > best) { best = score; meta.contact = t; }
+      }
+    }
+    act.stop(); mixer.uncacheAction(clip);
+    out.set(name, meta);
+    if (++n % 6 === 0) await new Promise(r => setTimeout(r, 0)); // keep the title screen smooth
+  }
+  mixer.uncacheRoot(root);
+  if (DEV) (globalThis as any).__kidClipMeta = out;
+}
