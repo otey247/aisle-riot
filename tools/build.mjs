@@ -3,12 +3,13 @@
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const dev = process.argv.includes('--dev');
 const entry = args[0] ?? 'src/client/main.ts';
 const out = args[1] ?? 'dist/index.html';
-const root = resolve(dirname(new URL(import.meta.url).pathname), '..');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const font = (file) => 'data:font/woff2;base64,' + readFileSync(resolve(root, 'node_modules', file)).toString('base64');
 const faces = [
