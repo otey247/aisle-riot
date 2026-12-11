@@ -12,6 +12,8 @@ import { buildStore, StoreGfx, CEIL } from './store';
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
+import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
+import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
@@ -90,6 +92,16 @@ const FxShader = {
 };
 
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
+// chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
+// (m, at the usual 2.9 m boom: less when a wall has pulled the lens in close, where the same lag is a bigger angle)
+const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
+const _cs = { x: 0, v: 0 };
+/** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
+function crit(x: number, v: number, goal: number, omega: number, dt: number) {
+  const e = Math.exp(-omega * dt), d = x - goal, t = (v + omega * d) * dt;
+  _cs.v = (v - omega * t) * e; _cs.x = goal + (d + t) * e;
+  return _cs;
+}
 
 export class View implements ViewApi {
   renderer: THREE.WebGLRenderer;
@@ -114,7 +126,13 @@ export class View implements ViewApi {
   fx: FxGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
-  private heldT = 0; // animation time lost to hit-stops, so poses resume where they froze
+  private heldT = 0; // animation time lost to hit-stops and slow motion, so poses resume where they froze
+  /** tiered hits, hit-stop requests and the knockout slow-motion beat (see impact.ts) */
+  impact = new Impacts(() => this.settings.reduceMotion);
+  /** camera feel on top of the rig: shake, kicks, FOV punches, landing dips, idle drift, speed lines (see camfeel.ts) */
+  feel = new CamFeel(() => this.settings);
+  /** real time → sim time, for the shell's fixed-step loop */
+  get timeScale() { return this.impact.timeScale; }
   interp = new Interp();
   private mirror = new FloorMirror(4, 4);
   quality: Quality = 'high';
@@ -134,7 +152,12 @@ export class View implements ViewApi {
   private pitchBoost = 0;
   private tgt = new THREE.Vector3(42, 1.5, 42);
   private fovK = 0;
-  private trauma = 0;
+  private tgtV = new THREE.Vector3(); // pivot velocity (critically damped follow)
+  private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
+  private speedK = 0; // 0..1 for the speed lines
+  private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
+  private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
   private flash = 0;
   private danger = 0;
   private sat = 1.08;
@@ -291,10 +314,28 @@ export class View implements ViewApi {
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
-    this.trauma = 0; this.flash = 0; this.danger = 0; this.sat = 1.08;
+    this.flash = 0; this.danger = 0; this.sat = 1.08;
+    this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
   }
 
   event(ev: SimEvent, w: World, me: number) {
+    this.impact.note(ev, w, me);
+    // landings: the lens drops with the shopper (or the cart they ride) and springs back
+    if (me >= 0 && this.mode === 'chase') {
+      if (ev.type === 'land' && ev.a === me) this.feel.dip(ev.n ?? 0);
+      else if (ev.type === 'cartLand' && w.shoppers[me] && w.shoppers[me].state === 'cart' && w.shoppers[me].cartId === ev.a) this.feel.dip(7.5);
+      else if (ev.type === 'cartCrash' && (ev.n ?? 0) > 4 && w.shoppers[me]) {
+        // our own cart or ride hitting something hard: the lens lurches on into it and springs back
+        const s = w.shoppers[me];
+        const ours = (s.state === 'cart' && s.cartId === ev.a) || (s.state === 'ride' && ev.a === -1 && Math.hypot(s.x - (ev.x ?? 1e9), s.y - (ev.y ?? 1e9)) < 2.5);
+        if (ours) {
+          const k = clamp(((ev.n ?? 0) - 4) / 6, 0, 1), yaw = s.state === 'cart' && w.carts[s.cartId] ? w.carts[s.cartId].yaw : s.yaw;
+          this.feel.kick(Math.cos(yaw), Math.sin(yaw), 0.7 + 1.5 * k, this.camera);
+          this.feel.punch(-(1 + 2.5 * k));
+          this.impact.crash(ev.n ?? 0);
+        }
+      }
+    }
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
     this.studio.event(ev, w, me);
@@ -306,7 +347,7 @@ export class View implements ViewApi {
     this.camPitch = clamp(this.camPitch + dy, -0.42, 1.25);
     if (dx || dy) this.idleLook = 0;
   }
-  shake(amount: number) { this.trauma = Math.min(1, this.trauma + amount * this.settings.shake * (this.settings.reduceMotion ? 0 : 1)); }
+  shake(amount: number) { this.feel.addTrauma(amount); }
   hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
   setMode(m: CamMode, blend = 0) {
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
@@ -327,14 +368,41 @@ export class View implements ViewApi {
     const s = w.shoppers[watch], p = this.interp.shoppers[watch];
     const driving = s.state === 'cart', riding = s.state === 'ride';
     const aiming = s.aiming || !!s.preview;
-    const speed = s.speed;
-    const sprintK = clamp((speed - 5.6) / 5, 0, 1);
-    this.fovK += (sprintK - this.fovK) * Math.min(1, dt * 4);
+    // real ground speed over two ticks or more, never above what the sim says (so a teleport cannot spike it)
+    const rs = this.real;
+    if (rs.id !== watch || w.time < rs.t || w.time - rs.t > 0.5) { rs.id = watch; rs.t = w.time; rs.x = s.x; rs.y = s.y; rs.v = s.speed; }
+    else if (w.time - rs.t >= 1 / 30 - 1e-6) { rs.v = Math.hypot(s.x - rs.x, s.y - rs.y) / (w.time - rs.t); rs.t = w.time; rs.x = s.x; rs.y = s.y; }
+    const speed = Math.min(s.speed, rs.v);
+    // a sprint on foot is only 7 m/s, so the sprint itself counts for half the lens and the lines; real speed
+    // (dodges, tackles, carts, rides) takes them the rest of the way
+    const sprinting = s.state === 'foot' && s.cmd.sprint && speed > 6.2 ? 0.5 : 0;
+    const sprintK = Math.max(sprinting, clamp((speed - 5.6) / 5, 0, 1));
+    // sprint lens: widens over a third of a second, snaps back twice as fast
+    this.fovK += (sprintK - this.fovK) * Math.min(1, dt * (sprintK > this.fovK ? 3.2 : 6.5));
+    const down = s.state === 'ko' || s.state === 'out';
+    // speed lines are an on-foot cue (sprints, tackles, dodges). In a cart or on a ride the post chain's radial blur
+    // and colour fringe already carry the speed, and lines on top of them were clutter.
+    this.speedK = down || driving || riding ? 0 : Math.max(sprinting * 0.9, clamp((speed - 5.8) / 5, 0, 1));
     const head = riding ? 1.1 : 1.52;
-    // follow target: tight horizontally, softer vertically so vaults and stairs do not jolt
-    const k = 1 - Math.exp(-dt * 22), kz = 1 - Math.exp(-dt * 9);
-    if (Math.abs(this.tgt.x - p.x) + Math.abs(this.tgt.z - p.y) > 6) this.tgt.set(p.x, p.z + head, p.y);
-    this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
+    // follow target: a critically damped spring on the shopper, so starts, stops and turns ease in and out, led a
+    // little into the direction of travel (mostly sideways: leading straight ahead would only shorten the boom).
+    // Softer vertically so vaults and stairs do not jolt.
+    const leadT = down ? 0 : driving || riding ? 0.1 : 0.09, leadMax = driving || riding ? 0.9 : 0.6;
+    const leadK = s.speed > 0.1 ? speed / s.speed : 0;
+    let lx = s.vx * leadT * leadK, ly = s.vy * leadT * leadK;
+    const ll = Math.hypot(lx, ly); if (ll > leadMax) { lx *= leadMax / ll; ly *= leadMax / ll; }
+    const cfx = Math.cos(this.camYaw), cfy = Math.sin(this.camYaw), along = lx * cfx + ly * cfy;
+    lx -= cfx * along * 0.7; ly -= cfy * along * 0.7;
+    const kl = 1 - Math.exp(-dt * 4);
+    const ld = this.lead; ld.x += (lx - ld.x) * kl; ld.y += (ly - ld.y) * kl;
+    const gx = p.x + ld.x, gy = p.y + ld.y, gz = p.z + head;
+    if (Math.abs(this.tgt.x - gx) + Math.abs(this.tgt.z - gy) > 6) { this.tgt.set(gx, gz, gy); this.tgtV.set(0, 0, 0); }
+    let c = crit(this.tgt.x, this.tgtV.x, gx, FOLLOW_H, dt); this.tgt.x = c.x; this.tgtV.x = c.v;
+    c = crit(this.tgt.z, this.tgtV.z, gy, FOLLOW_H, dt); this.tgt.z = c.x; this.tgtV.z = c.v;
+    c = crit(this.tgt.y, this.tgtV.y, gz, FOLLOW_V, dt); this.tgt.y = c.x; this.tgtV.y = c.v;
+    // a long drop (or a launch) must not carry the shopper out of frame: the height lag is capped
+    const vmax = FOLLOW_VMAX * clamp(this.dist / 2.9, 0.35, 1.2);
+    if (Math.abs(this.tgt.y - gz) > vmax) { this.tgt.y = gz + Math.sign(this.tgt.y - gz) * vmax; this.tgtV.y = s.vz; }
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
     // lock-on: the camera turns to keep the rival on the reticle; the right stick only switches targets
     const lt = this.lockId >= 0 && this.lockId !== watch ? w.shoppers[this.lockId] : null;
@@ -445,11 +513,69 @@ export class View implements ViewApi {
       }
     }
 
+    // knockout beat (impact.ts): push in on the one we knocked out, or turn a little toward whoever got us.
+    // Only the picture moves: the aim above is already solved.
+    let beatFov = 0;
+    const bk = this.impact.beatK();
+    if (bk > 0.001) {
+      const b = this.impact.beat, dealt = b.kind === 'dealt', drained = b.kind === 'drained';
+      if (dealt) { const push = Math.max(0, Math.min(0.45, this.dist - 1.2)) * bk; pos.set(pos.x + fx * push, pos.y + fy * push, pos.z + fz * push); }
+      beatFov = (dealt ? -6 : drained ? -2 : -3) * bk;
+      // (drained: nobody did it, so there is nobody to turn toward)
+      const fid = dealt ? b.id : drained ? -1 : b.by;
+      if (fid >= 0 && fid !== watch && w.shoppers[fid]) {
+        const q = this.interp.shoppers[fid];
+        _v.set(q.x - pos.x, q.z + 0.9 - pos.y, q.y - pos.z);
+        const dd = _v.length();
+        if (dd > 0.6 && dd < 14) {
+          _v.multiplyScalar(1 / dd);
+          if (_v.x * fx + _v.y * fy + _v.z * fz > 0.25) {
+            const kk = (dealt ? 0.4 : 0.45) * bk;
+            look.set(pos.x + (fx + (_v.x - fx) * kk) * 10, pos.y + (fy + (_v.y - fy) * kk) * 10, pos.z + (fz + (_v.z - fz) * kk) * 10);
+          }
+        }
+      }
+    }
+
     cutUniforms.uCutR.value = driving ? 1.55 : 1.2;
     // squeezed against a wall the lens widens a little, so the shopper stays a figure rather than a back
     const sq = clamp(1 - this.dist / wantDist, 0, 1);
     this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
-    return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0) + this.squeeze * 10;
+    // (8 degrees of sprint lens on foot; vehicles keep the original 7, the blur already sells their speed)
+    const lens = this.settings.reduceMotion ? 3 : driving || riding ? 7 : 8;
+    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
+  }
+
+  /** The lens side of tiered hits (fx draws the flash, sparks and squash from the same list). */
+  private hitCam(hits: Hit[], w: World, watch: number, cam: THREE.Camera) {
+    if (this.mode !== 'chase') return;
+    const s = w.shoppers[watch];
+    for (const h of hits) {
+      const f = TIERS[h.tier];
+      if (!f || !h.tier) continue;
+      if (!h.contact) {
+        // nothing struck them (closing time, a hazard): the lens settles with the fall, softly, and only for them
+        if (h.b === watch) { this.lastHit = this.time; this.feel.addTrauma(f.trauma * NO_CONTACT.trauma); this.feel.dip(NO_CONTACT.dip + f.kick); this.feel.punch(f.fov * NO_CONTACT.fov); }
+        continue;
+      }
+      let ux = h.ux, uy = h.uy;
+      if (!ux && !uy && h.a >= 0 && h.a !== h.b) { const a = w.shoppers[h.a], b = w.shoppers[h.b], d = Math.hypot(b.x - a.x, b.y - a.y) || 1; ux = (b.x - a.x) / d; uy = (b.y - a.y) / d; }
+      if (h.b === watch) {
+        this.lastHit = this.time;
+        this.feel.addTrauma(f.trauma);
+        if (ux || uy) this.feel.kick(ux, uy, f.kick, cam); else this.feel.dip(5 + f.kick * 2);
+        this.feel.punch(f.fov);
+      } else if (h.a === watch) {
+        this.lastHit = this.time;
+        this.feel.addTrauma(f.trauma * ATTACKER.trauma);
+        if (ux || uy) this.feel.kick(ux, uy, f.kick * ATTACKER.kick, cam);
+        this.feel.punch(f.fov * ATTACKER.fov);
+      } else if (h.tier >= HEAVY && s) {
+        // a big hit close by still rattles the lens a little
+        const v = w.shoppers[h.b], d = Math.hypot(v.x - s.x, v.y - s.y);
+        if (d < 10) this.feel.addTrauma(f.trauma * 0.3 * (1 - d / 10));
+      }
+    }
   }
 
   // ---------- frame ----------
@@ -483,16 +609,20 @@ export class View implements ViewApi {
     }
     this.lastPos.copy(pos); this.lastLook.copy(look); this.lastFov = fov;
     const cam = this.camera;
-    cam.position.copy(pos); cam.lookAt(look);
+    cam.position.copy(pos); cam.lookAt(look); cam.updateMatrixWorld();
+    // feel (camfeel.ts): tiered hits kick and punch the lens; trauma shake, landing dips, idle drift and speed lines
+    const hits = this.impact.drain();
+    if (hits.length && w && w.shoppers[watch]) this.hitCam(hits, w, watch, cam);
+    // (paused, the knockout beat waits behind the menu: its slow motion and push-in resume with the game)
+    this.impact.update(paused ? 0 : dt, this.hold);
+    const subj = w ? w.shoppers[watch] : null;
+    const still = !!subj && subj.state === 'foot' && subj.speed < 0.4 && this.lockId < 0 && time - this.lastHit > 3;
+    this.feel.attach(this.scene, cam);
+    this.feel.linesAllowed = this.quality !== 'low';
+    this.feel.update(dt, this.mode === 'chase' && !!subj, this.idleLook, still, this.mode === 'chase' ? this.speedK : 0);
+    fov += this.feel.fov;
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    // shake
-    this.trauma = Math.max(0, this.trauma - dt * 1.6);
-    if (this.trauma > 0.001) {
-      const tr = this.trauma * this.trauma;
-      cam.rotation.x += Math.sin(time * 71.3) * 0.018 * tr; cam.rotation.y += Math.sin(time * 59.1 + 2) * 0.018 * tr; cam.rotation.z += Math.sin(time * 83.7 + 4) * 0.03 * tr;
-      cam.position.y += Math.sin(time * 97) * 0.05 * tr;
-    }
-    cam.updateMatrixWorld();
+    this.feel.apply(cam, time);
 
     // cut-out towards the watched shopper
     const local = w ? w.shoppers[watch] : null;
@@ -511,12 +641,14 @@ export class View implements ViewApi {
     this.store.update(w, time, dt);
     this.studio.update(w, time, paused ? 0 : dt, cam);
     if (w) {
-      const still = paused || this.hold;
-      if (this.hold && !paused) this.heldT += dt;
-      const at = time - this.heldT, adt = still ? 0 : dt;
+      // hit-stop holds poses and effects; slow motion runs them at the sim's pace. heldT is the animation time
+      // lost to both, so poses resume where they left off.
+      const frozen = paused || this.hold, ts = this.impact.timeScale;
+      if (!paused) this.heldT += this.hold ? dt : dt * (1 - ts);
+      const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
-      this.fx?.update(w, this.interp, at, adt, cam, me);
+      if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
     }
 
     // screen feedback

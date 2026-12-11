@@ -47,8 +47,8 @@ function boot() {
   let watch = 0;
   let paused = false;
   let acc = 0;
-  let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a heavy hit on or by the player
-  const HIT_STOP_MAX = 0.12;
+  let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
+  const HIT_STOP_MAX = 0.14; // the tiers ask for 45 ms (light) to 130 ms (knockout): see gfx/impact.ts
   let lastReq: MatchRequest = { mode: 'toyrun', minutes: settings.minutes, difficulty: settings.difficulty };
   let endT = 0;
   let introCut = false;
@@ -391,11 +391,12 @@ function boot() {
         else {
           // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
-          const fxg = view.fx;
+          const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;
           else {
-            acc += dt;
+            // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
+            acc += dt * view.timeScale;
             let n = 0;
             while (acc >= TICK && n < 5) {
               const s = w.shoppers[me];
@@ -403,10 +404,10 @@ function boot() {
               view.interp.pre(w); w.step(); stepped = true;
               for (const ev of w.events) dispatch(ev);
               acc -= TICK; n++;
-              if (fxg && fxg.hitStop > 0) {
-                // the impact tick is the frame that holds: stop stepping here and drop the catch-up
-                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, fxg.hitStop); acc = Math.min(acc, TICK * 0.5); }
-                fxg.hitStop = 0;
+              if (imp.hitStop > 0) {
+                // the impact tick is the frame that holds: stop stepping here, drop the catch-up and show the contact pose
+                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, imp.hitStop); acc = TICK * 0.98; }
+                imp.hitStop = 0;
                 if (hitFreeze > 0) break;
               }
             }
@@ -415,14 +416,14 @@ function boot() {
           }
         }
       } else if (state === 'ending' || state === 'results') {
-        // keep the floor alive for the celebration
-        acc += dt;
+        // keep the floor alive for the celebration (a final knockout's slow motion plays out into it)
+        acc += dt * view.timeScale;
         let n = 0;
         while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
         if (n === 3) acc = 0;
       }
       view.interp.blend(w, paused ? 1 : acc / TICK);
-      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; if (view.fx) view.fx.hitStop = 0; }
+      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
 
       // camera direction through the match phases
       const ms = w.ms;
