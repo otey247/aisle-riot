@@ -12,10 +12,12 @@ import { chipCss } from './hud';
 import { CONTESTANTS } from '../../sim/defs';
 import { CAST } from '../cast';
 import { SPONSORS } from '../sponsors';
+import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
 
 interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; }
-type SheetId = 'locker' | 'settings' | 'how' | 'lineup';
-type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access';
+type SheetId = 'locker' | 'settings' | 'how' | 'lineup' | 'credits';
+type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access' | 'credits';
+const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY'], ['credits', 'CREDITS']];
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
@@ -100,7 +102,7 @@ export class Menus {
     }
     if (k === 'tabPrev' || k === 'tabNext') {
       if (this.sheetOpen === 'settings') {
-        const tabs: Tab[] = ['controls', 'gameplay', 'video', 'audio', 'access'];
+        const tabs: Tab[] = TABS.map(t => t[0]);
         const i = (tabs.indexOf(this.tab) + (k === 'tabNext' ? 1 : tabs.length - 1)) % tabs.length;
         this.tab = tabs[i]; this.host.sound('click'); this.renderSheet(); this.focusFirst('.row .nav, .bind');
       }
@@ -235,6 +237,7 @@ export class Menus {
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
     const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
     span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · EPISODE ${prof.matches + 1}`);
+    const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
   }
   private rollTape() {
@@ -345,14 +348,14 @@ export class Menus {
     else if (this.sheetOpen === 'locker') { this.sheetTitle.textContent = 'LOCKER'; this.renderLocker(b); }
     else if (this.sheetOpen === 'how') { this.sheetTitle.textContent = 'HOW TO PLAY'; this.renderHow(b); }
     else if (this.sheetOpen === 'lineup') { this.sheetTitle.textContent = "TONIGHT'S CONTESTANTS"; this.renderLineup(b); }
+    else if (this.sheetOpen === 'credits') { this.sheetTitle.textContent = 'CREDITS'; this.renderCredits(b); }
   }
 
   // ---------- settings ----------
   private renderSettings(b: HTMLElement) {
     const set = this.host.settings;
-    const tabs: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY']];
     this.sheetTabs.classList.remove('off');
-    for (const [id, label] of tabs) {
+    for (const [id, label] of TABS) {
       const t = div('tab' + (id === this.tab ? ' on' : ''), this.sheetTabs); span('', t, label);
       this.reg(t, { act: () => { if (this.tab !== id) { this.tab = id; this.host.sound('click'); this.renderSheet(); this.focusFirst('.tab.on'); } } });
     }
@@ -381,7 +384,7 @@ export class Menus {
       this.slider(this.row(b, 'MUSIC'), 0, 1, 0.05, () => set.music, v => { set.music = v; this.change(); }, pct);
       this.slider(this.row(b, 'HOST & STORE PA'), 0, 1, 0.05, () => set.voice, v => { set.voice = v; this.change(); }, pct);
       this.toggleRow(b, 'PA VOICE', 'The store PA speaks its lines aloud. The host stays in the captions.', 'announcer');
-    } else {
+    } else if (this.tab === 'access') {
       this.toggleRow(b, 'CAPTIONS', 'Every PA line and the host\'s commentary as text.', 'captions');
       this.seg<0 | 1 | 2>(this.row(b, 'CAPTION SIZE'), [[0, 'SMALL'], [1, 'MEDIUM'], [2, 'LARGE']], () => set.captionSize, v => { set.captionSize = v; this.change(); });
       this.toggleRow(b, 'COLOUR ASSIST', 'Patterns and outlines identify shoppers and ownership, not hue alone.', 'colorAssist');
@@ -389,7 +392,39 @@ export class Menus {
       this.toggleRow(b, 'HOLDS LATCH', 'One press starts a sweep, retag or build; press again to stop.', 'holdToggle');
       this.toggleRow(b, 'SPRINT TOGGLE', 'Tap once to sprint until you stop moving.', 'sprintToggle');
       this.slider(this.row(b, 'HUD SCALE'), 0.8, 1.3, 0.05, () => set.hudScale, v => { set.hudScale = v; this.change(); }, pct);
+    } else this.renderCredits(b);
+  }
+
+  // ---------- credits ----------
+  // Asset files by other people (assets/credits.json) on the left, by folder; bundled software and type on the
+  // right. Every row is focusable so a controller can scroll the list; rows with a source open it.
+  private renderCredits(b: HTMLElement) {
+    const cols = div('how cr', b);
+    const left = div('how-col', cols), right = div('how-col', cols);
+    const groups = groupCredits(assetCredits());
+    if (!groups.length) {
+      const e = div('how-blk', left);
+      div('lab', e, 'SETS, PROPS & SOUND');
+      div('how-t', e, 'MADE IN CODE');
+      div('how-b', e, 'Every set, prop, shopper, sound and jingle in this build is generated by the game itself; the PA voice is your browser\'s own. Work by other people is listed here, with its licence, when it joins the show.');
     }
+    for (const g of groups) {
+      div('lab cr-h', left, `${g.label} · ${g.items.length}`);
+      for (const c of g.items) this.creditRow(left, c);
+    }
+    div('lab cr-h', right, 'SOFTWARE & TYPE');
+    for (const c of BUNDLED) this.creditRow(right, c);
+    div('cr-fine', right, 'The typefaces are used under the SIL Open Font License 1.1 and three.js under the MIT License.');
+  }
+  private creditRow(parent: HTMLElement, c: Credit) {
+    const url = safeUrl(c.source_url);
+    const r = div('cr-row' + (url ? ' has-link' : ''), parent);
+    const l = div('cr-l', r);
+    div('cr-t', l, c.title);
+    div('cr-m', l, c.note ? `${c.note} · ${c.author}` : c.author);
+    if (url) div('cr-u', l, shortUrl(url));
+    span('cr-lic', r, c.license);
+    this.reg(r, { act: url ? () => { window.open(url, '_blank', 'noopener,noreferrer'); } : undefined });
   }
 
   private renderBindings(b: HTMLElement) {

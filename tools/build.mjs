@@ -9,6 +9,9 @@
 //   assets/groups.json  optional load groups: { "boot": ["ui/**"], "title": ["audio/music/title.mp3"] }
 //                       boot loads behind the splash, title right after the title screen appears, the rest
 //                       (lazy) on first use or in the background later. Globs: ** any path, * within a folder.
+//   assets/credits.json [{ file, title, author, source_url, license }]: one entry per third-party work (file
+//                       may name a folder ending in /). title, author and license are required; NC, ND, SA,
+//                       GPL and unknown licences fail the build, unfamiliar spellings warn (use SPDX ids).
 //   Shipped types: .webp .png .jpg .jpeg .mp3 .wav .gltf .json .txt, each at most 32 MiB. Anything else fails
 //   the build (PLAN.md: no .glb/.bin/.ktx2/.hdr/.exr/.ogg/.m4a/.avif). Dotfiles and *.md are skipped.
 import { build } from 'esbuild';
@@ -77,6 +80,23 @@ if (existsSync(srcAssets) && statSync(srcAssets).isDirectory()) {
     files.push({ abs, path: rel, bytes, group });
   }
 }
+// credits: what it is, who made it, under which licence. Licences the shipping rules exclude fail the build.
+const warnings = [];
+if (Array.isArray(credits)) {
+  const LIC_OK = /^(CC0(-1\.0)?|PUBLIC-DOMAIN|MIT|APACHE-2\.0|CC-BY(-[1-4]\.0)?|OFL(-1\.1)?)$/;
+  const LIC_BAD = /(^|-)(NC|ND|SA)(-|$)|GPL|PROPRIETARY|ALL-RIGHTS|UNKNOWN|EDITORIAL/;
+  credits.forEach((c, i) => {
+    const at = `credits.json[${i}]` + (c && typeof c.file === 'string' ? ` (${c.file})` : '');
+    if (!c || typeof c !== 'object' || Array.isArray(c)) { errors.push(`${at}: not an object`); return; }
+    for (const k of ['title', 'author', 'license']) if (typeof c[k] !== 'string' || !c[k].trim()) errors.push(`${at}: "${k}" is missing`);
+    if (c.source_url != null && (typeof c.source_url !== 'string' || !/^https?:\/\/\S+$/i.test(c.source_url))) errors.push(`${at}: source_url is not an http(s) URL`);
+    const lic = typeof c.license === 'string' ? c.license.trim().toUpperCase().replace(/[\s_]+/g, '-') : '';
+    if (LIC_BAD.test(lic)) errors.push(`${at}: "${c.license}" is not a licence the game ships (CC0, MIT, Apache-2.0, CC-BY)`);
+    else if (lic && !LIC_OK.test(lic)) warnings.push(`${at}: unfamiliar licence "${c.license}"; use an SPDX id (CC0-1.0, CC-BY-4.0, MIT, Apache-2.0)`);
+    if (typeof c.file === 'string' && c.file && !files.some(f => f.path === c.file || (c.file.endsWith('/') && f.path.startsWith(c.file)))) warnings.push(`${at}: no such file under assets/`);
+  });
+}
+for (const w of warnings) console.warn('assets: ' + w);
 if (errors.length) { console.error('assets: ' + errors.join('\n  ')); process.exit(1); }
 files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 const groups = Object.fromEntries(GROUPS.map(g => [g, { files: 0, bytes: 0 }]));
@@ -114,7 +134,8 @@ const faces = [
 const res = await build({
   entryPoints: [resolve(root, entry)],
   bundle: true, write: false, outdir: resolve(root, 'out/bundle'),
-  format: 'iife', target: 'es2022', minify: !dev, legalComments: 'none',
+  // licence headers of bundled code (three.js, MIT) stay in the page, gathered at the end of the script
+  format: 'iife', target: 'es2022', minify: !dev, legalComments: 'eof',
   loader: { '.css': 'css' }, logLevel: 'warning',
   define: { DEV: dev ? 'true' : 'false' },
 });
