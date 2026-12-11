@@ -1,5 +1,5 @@
 // Drives the skinned-kid harness (out/chars.html, tools/chars-harness.ts) on the GPU and saves stills.
-//   node tools/chars-capture.cjs <url> <outDir> <script.js> [w=1600] [h=900]
+//   node tools/chars-capture.cjs <url> <outDir> <script.js> [w=1600] [h=900]     (CAPTURE_GL=swiftshader for the CPU rasterizer)
 // <script.js> exports async (h) => { ... } where h = { page, ev(fn, ...args), shot(name), log(...) }.
 // Every frame is drawn by the harness (no requestAnimationFrame loop), so stills are reproducible.
 const { chromium } = require('playwright');
@@ -9,7 +9,9 @@ const fs = require('fs');
 (async () => {
   const [url, outDir, script, w = '1600', h = '900'] = process.argv.slice(2);
   fs.mkdirSync(outDir, { recursive: true });
-  const b = await chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'] });
+  // CAPTURE_GL=swiftshader: the CPU rasterizer that 'auto' quality starts on the low tier for
+  const args = process.env.CAPTURE_GL === 'swiftshader' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
+  const b = await chromium.launch({ headless: true, args });
   const page = await b.newPage({ viewport: { width: +w, height: +h } });
   const errs = [];
   page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errs.push(m.type() + ': ' + m.text()); });

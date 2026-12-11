@@ -6,6 +6,8 @@ import { World } from '../src/sim/world';
 import { defaultSettings, defaultProfile } from '../src/client/settings';
 import { assets } from '../src/client/assets';
 import { kidLib } from '../src/client/gfx/kids/pack';
+import { REST_PLAIN, REST_BAKED } from '../src/client/gfx/kids/kid';
+import { setSss, RECIPE } from '../src/client/gfx/kids/look';
 
 (async () => {
   await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('40px "Inter Tight"')]);
@@ -19,6 +21,7 @@ import { kidLib } from '../src/client/gfx/kids/pack';
   let w = new World({ mode: 'toyrun', seed: 7, duration: 600, shoppers: 16, humans: [], skill: 0.6, skipIntro: true });
   view.setWorld(w, 0, defaultProfile());
   W.view = view; W.kidLib = kidLib;
+  W.kidLook = { REST_PLAIN, REST_BAKED, setSss, RECIPE }; // live look tuning
   Object.defineProperty(W, 'world', { get: () => w });
   W.rig = (i: number) => V.actors.rigs[i];
   W.ev = (e: any) => view.event(e, w, 0);
@@ -111,6 +114,67 @@ import { kidLib } from '../src/client/gfx/kids/pack';
     const st = (a: number[]) => { const b = a.slice(60).sort((x, y) => x - y); const m = b.reduce((s2, x) => s2 + x, 0) / b.length; return { mean: +m.toFixed(3), p50: +b[b.length >> 1].toFixed(3), p95: +b[Math.floor(b.length * 0.95)].toFixed(3), max: +b[b.length - 1].toFixed(3) }; };
     const inf = view.info();
     return { live: W.live(), actors: st(act), render: st(tot), calls: inf.calls, tris: inf.tris, quality: view.quality };
+  };
+  // CPU cost of the cast, paced by requestAnimationFrame so the GPU never backs up into the timings:
+  // actors.update per frame, plus the draw-side cost of the actors group from alternating frames with it hidden.
+  W.split = async (n = 600, watch = 0, paced = true) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    const A = V.actors, orig = A.update;
+    let acc = 0;
+    A.update = function (...args: any[]) { const t0 = performance.now(); orig.apply(A, args); acc += performance.now() - t0; };
+    const up: number[] = [], on: number[] = [], off: number[] = [], gap: number[] = [];
+    view.setMode('chase');
+    let last = performance.now();
+    for (let i = 0; i < n; i++) {
+      if (paced) await new Promise(r => requestAnimationFrame(r));
+      const now = performance.now(); gap.push(now - last); last = now;
+      view.interp.pre(w); w.step();
+      for (const e of w.events) view.event(e, w, watch);
+      view.interp.blend(w, 1);
+      view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      const hide = (i & 1) === 1;
+      A.group.visible = !hide;
+      acc = 0;
+      const t0 = performance.now();
+      view.render(w, watch, watch, 1 / 60, false);
+      const t = performance.now() - t0 - acc;
+      if (i >= 60) { up.push(acc); (hide ? off : on).push(t); }
+    }
+    A.group.visible = true; A.update = orig;
+    const mean = (a: number[]) => a.reduce((s2, x) => s2 + x, 0) / a.length;
+    const pct = (a: number[], q: number) => { const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length * q)]; };
+    const r3 = (x: number) => +x.toFixed(3);
+    return { live: W.live(), frames: up.length, update: { mean: r3(mean(up)), p95: r3(pct(up, 0.95)) }, drawShown: r3(mean(on)), drawHidden: r3(mean(off)), drawCost: r3(mean(on) - mean(off)), totalKids: r3(mean(up) + mean(on) - mean(off)), frameGap: r3(mean(gap)), quality: view.quality };
+  };
+  // where a skinned kid's update goes: wraps its stages, runs a live match for n frames, returns ms per frame (all kids)
+  W.kidBench = (n = 300, watch = 0) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    const kids = V.actors.rigs.map((r: any) => r.kid).filter((k: any) => k && k.live);
+    const parts = ['choose', 'blend', 'flinches', 'post', 'faceUpdate', 'holderPose', 'updateBounds'];
+    const acc: Record<string, number> = { mixer: 0, total: 0 };
+    const undo: (() => void)[] = [];
+    for (const k of kids) {
+      for (const p of parts) {
+        const f = k[p]; acc[p] = 0;
+        k[p] = function (...a: any[]) { const t0 = performance.now(); const r = f.apply(k, a); acc[p] += performance.now() - t0; return r; };
+        undo.push(() => { delete k[p]; });
+      }
+      const mu = k.mixer.update; k.mixer.update = function (d: number) { const t0 = performance.now(); const r = mu.call(k.mixer, d); acc.mixer += performance.now() - t0; return r; };
+      undo.push(() => { delete k.mixer.update; });
+      const up = k.update; k.update = function (c: any) { const t0 = performance.now(); const r = up.call(k, c); acc.total += performance.now() - t0; return r; };
+      undo.push(() => { delete k.update; });
+    }
+    view.setMode('chase');
+    for (let i = 0; i < n; i++) {
+      view.interp.pre(w); w.step();
+      for (const e of w.events) view.event(e, w, watch);
+      view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      view.render(w, watch, watch, 1 / 60, false);
+    }
+    for (const u of undo) u();
+    const out: Record<string, number> = {};
+    for (const k2 of Object.keys(acc)) out[k2] = +(acc[k2] / n).toFixed(3);
+    return { kids: kids.length, perFrameMs: out };
   };
   document.getElementById('boot')?.remove();
   W.ready = true;
