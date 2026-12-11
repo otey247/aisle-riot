@@ -13,7 +13,7 @@ const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positi
 // compiles nothing here (the loop's bound is uniform across the frame, so the break costs nothing measurable).
 const MAX_TAPS = 16;
 const AO_FRAG = `
-  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar, uThick; uniform int uTaps;
+  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar, uThick, uVertMin; uniform vec3 uUpV; uniform int uTaps;
   varying vec2 vUv;
   vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
   void main(){
@@ -49,7 +49,10 @@ const AO_FRAG = `
       if (near) sumS += c; else sumL += c * (1.0 - smoothstep(uThick, 2.0 * uThick + 1e-3, v.z));
     }
     float k = uIntensity * 10.0 / float(max(1, uTaps));
-    float ao = max(0.0, 1.0 - sumL * k) * max(0.0, 1.0 - sumS * k);
+    // a side face keeps at least uVertMin of its light from the broad term: what crowds a kick plate or a deck's
+    // underside is mostly the lit floor, whose bounce the probe's lower half already holds (the contact term is kept)
+    float aoL = max(max(0.0, 1.0 - sumL * k), uVertMin * (1.0 - abs(dot(nrm, uUpV))));
+    float ao = aoL * max(0.0, 1.0 - sumS * k);
     // the estimate gets noisy where a pixel covers a lot of ground: fade it out with distance
     ao = mix(ao, 1.0, smoothstep(45.0, 80.0, z));
     gl_FragColor = vec4(ao, -P.z / uFar, 0.0, 1.0);
@@ -119,6 +122,12 @@ export class ScenePass extends Pass {
   intensity = 0.8;
   /** how deep an occluder of the broad term is taken to be, metres (view depth in front of the shaded point) */
   thickness = 0.45;
+  /**
+   * the least light the broad term leaves a vertical face (scaled down to 0 as the face turns up or down): at 0 the
+   * kick plates and the backs of the cubbies went to black (pixels at or under 6/255: shelf view 3.1%, studio 0.47%
+   * on high; 1.2% and 0.20% at 0.5, where the old even light had 3.0% and 0.10%)
+   */
+  vertMin = 0.5;
   strength = 0.95;
 
   /** `aoScale`: the AO buffer's size relative to the frame (0.5 or 1). */
@@ -140,7 +149,7 @@ export class ScenePass extends Pass {
       const mk = () => new THREE.WebGLRenderTarget(aw, ah, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       this.aoA = mk(); this.aoB = mk();
       this.aoMat = new THREE.ShaderMaterial({
-        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uThick: { value: 0.45 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
+        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uThick: { value: 0.45 }, uVertMin: { value: 0 }, uUpV: { value: new THREE.Vector3(0, 1, 0) }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
         vertexShader: VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false,
       });
       this.blurMat = new THREE.ShaderMaterial({ uniforms: { tAo: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
@@ -168,6 +177,7 @@ export class ScenePass extends Pass {
       u.uProjInv.value.copy(cam.projectionMatrixInverse);
       u.uTexel.value.set(1 / this.rt.width, 1 / this.rt.height);
       u.uRadius.value = this.radius; u.uContact.value = this.contact; u.uIntensity.value = this.intensity; u.uThick.value = this.thickness;
+      u.uVertMin.value = this.vertMin; u.uUpV.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
       u.uProjScale.value = 0.5 * cam.projectionMatrix.elements[5];
       u.uAspectInv.value = this.rt.height / this.rt.width;
       u.uFar.value = cam.far;
