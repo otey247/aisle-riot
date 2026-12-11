@@ -162,7 +162,13 @@ class Director {
   }
 
   private active(): boolean {
-    return !!this.eng && !!this.bank && capBus.attached() && this.eng.settings().announcer && !this.closed;
+    return !!this.eng && !!this.bank && capBus.attached() && this.audible() && !this.closed;
+  }
+  /** The voices can be heard: VOICES is on and neither the HOST & STORE PA slider nor MASTER is at zero. Otherwise the
+   *  director stands back as with VOICES off: captions only, no ducking. */
+  private audible(): boolean {
+    const s = this.eng!.settings();
+    return s.announcer && s.master * s.voice > 0.01;
   }
   /** The recorded voices are in use (the commentary then drops stale play-by-play sooner). */
   on(): boolean { return this.active(); }
@@ -209,7 +215,7 @@ class Director {
   }
   /** A PA line from the sim (via announce()). true: handled here (voiced, or captioned plainly while the bank loads). */
   pa(text: string, kind: string, at: number): boolean {
-    if (!this.eng || !capBus.attached() || this.closed) return false;
+    if (!this.eng || !capBus.attached() || this.closed || !this.audible()) return false;
     const st = this.paState();
     if (st === 'missing') return false; // speech synthesis may stand in
     if (st === 'loading' || !this.bank) { this.note('pa-loading', undefined, text); return true; }
@@ -357,7 +363,7 @@ class Director {
     else if (!held && this.held) this.resume();
     this.held = held;
     if (!held) this.live += dt;
-    if (!e.settings().announcer && (this.cur || this.queue.length)) {
+    if (!this.audible() && (this.cur || this.queue.length)) {
       if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
       this.cur = null; this.queue.length = 0; this.paused = null;
     }
