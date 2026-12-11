@@ -7,10 +7,12 @@ import { ITEMS, PIECES, TICK, T, PieceKind } from '../../sim/defs';
 import { footprint, handlePos } from '../../sim/interact';
 import { clamp } from '../../sim/util';
 import { Batch, applyCutout } from './batch';
-import { contestantColor, softDot, DISPLAY_FONT } from './textures';
+import { contestantColor, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 import { GUNK, type ActorsGfx } from './actors';
 import { CEIL } from './store';
+import { GlowPool, RingPool, CardboardPool, litPuffMaterial, SPARK, DOT, GLINT, FLASH } from './particles';
+import { TIERS, HEAVY, KO, type Hit } from './impact';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -24,20 +26,32 @@ export interface Feedback { shake(a: number): void; hitFlash(a: number): void; }
 const WORDS = ['POW!', 'BONK!', 'THWIP!', 'BOING!', 'CRASH!', 'SPILL!', 'TAGGED!', 'K.O.!', 'BLOCK!', 'SNATCH!', 'BUILT!', 'OOF!', 'SMASH!', 'RESTOCK!'] as const;
 type Word = typeof WORDS[number];
 
+// Comic words read as printed stickers slapped on the scene: chunky display type, a thick ink outline, a stepped
+// drop "extrusion" down and to the right, and a fill that is lighter at the top.
+const shade = (hex: string, to: string, k: number) => '#' + new THREE.Color(hex).lerp(new THREE.Color(to), k).getHexString();
 function wordTex(text: string, fill: string): THREE.Texture {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 192;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 208;
   const g = c.getContext('2d')!;
-  g.font = `150px ${DISPLAY_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.translate(256, 100); g.rotate(-0.07);
-  g.lineJoin = 'round'; g.strokeStyle = '#0b0c0f'; g.lineWidth = 26; g.strokeText(text, 0, 0);
-  g.fillStyle = fill; g.fillText(text, 0, 0);
+  let size = 148;
+  g.font = `${size}px ${DISPLAY_FONT}`;
+  const wide = g.measureText(text).width;
+  if (wide > 430) { size = Math.floor(size * 430 / wide); g.font = `${size}px ${DISPLAY_FONT}`; }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.translate(250, 98); g.rotate(-0.07);
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  g.strokeStyle = g.fillStyle = '#0b0c0f'; g.lineWidth = 22;
+  for (let k = 8; k >= 1; k--) { g.strokeText(text, k * 1.15, k * 1.55); g.fillText(text, k * 1.15, k * 1.55); }
+  g.lineWidth = 24; g.strokeText(text, 0, 0);
+  const grad = g.createLinearGradient(0, -size * 0.42, 0, size * 0.42);
+  grad.addColorStop(0, shade(fill, '#ffffff', 0.55)); grad.addColorStop(0.45, fill); grad.addColorStop(1, shade(fill, '#000000', 0.2));
+  g.fillStyle = grad; g.fillText(text, 0, 0);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
 const MAXC = 520, MAXP = 220;
 // brawling pools
-const MAXPUD = 40, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 24, NRING = 8, NDUMP = 3, NSPILL = 8;
+const MAXPUD = 56, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 120, NDUMP = 3, NSPILL = 28;
 const NOZZLE_Y = 5.4;
 const MAXDEB = 8, DEB_LIFE = 1.1, BAT_FOAM = 0x7fd13b, NOODLE_FOAM = 0xff3fa4;
 const MARBLE_COLS = [0x7fe3ff, 0xff5a4f, 0xf5f5f5, 0xffd23a, 0x8dff7a, 0xc48bff];
@@ -77,7 +91,17 @@ export class FxGfx {
   private chips: THREE.InstancedMesh; private cp = new Float32Array(MAXC * 3); private cv = new Float32Array(MAXC * 3); private cl = new Float32Array(MAXC); private cs = new Float32Array(MAXC); private cr = new Float32Array(MAXC); private ci = 0;
   private puffs: THREE.InstancedMesh; private pp = new Float32Array(MAXP * 3); private pv = new Float32Array(MAXP * 3); private pl = new Float32Array(MAXP); private pm = new Float32Array(MAXP); private ps = new Float32Array(MAXP); private pi = 0;
   private stars: THREE.InstancedMesh;
-  private words: { sp: THREE.Sprite; t: number; x: number; y: number; z: number }[] = [];
+  private words: { sp: THREE.Sprite; t: number; x: number; y: number; z: number; prio: number; life: number; rot: number }[] = [];
+  private puffA: THREE.InstancedBufferAttribute;
+  // impacts (see impacts()): additive glow sprites, shock rings, cardboard debris, squash springs per shopper
+  private glow = new GlowPool(360);
+  private ringP = new RingPool(16);
+  private board = new CardboardPool(84);
+  private sq: Float32Array; private sqv: Float32Array;
+  private bright: number[] = []; // real times of recent bright flashes (no more than three a second)
+  private rclock = 0;
+  /** reduce motion: no impact flashes, gentler word pops */
+  calm = false;
   private wordTex = new Map<string, THREE.Texture>();
   // props
   private darts: THREE.InstancedMesh; private balls: THREE.InstancedMesh;
@@ -90,8 +114,6 @@ export class FxGfx {
   private dials: THREE.Mesh[] = [];
   private emitT = 0;
   private disposables: { dispose(): void }[] = [];
-  /** Seconds of hit-stop requested by the last heavy hit involving the local player. The view may consume it (read, freeze, set to 0). */
-  hitStop = 0;
   // hazards and gunk
   private puddles!: THREE.InstancedMesh; private marbles!: THREE.InstancedMesh; private gunkProj!: THREE.InstancedMesh;
   private skit = new Map<number, { k: number; v: number }>();
@@ -100,7 +122,6 @@ export class FxGfx {
   // streaks, rings, skid marks
   private streaks!: THREE.InstancedMesh; private sp = new Float32Array(MAXSTREAK * 3); private sd = new Float32Array(MAXSTREAK * 3); private sl = new Float32Array(MAXSTREAK); private sm = new Float32Array(MAXSTREAK); private slen = new Float32Array(MAXSTREAK); private si2 = 0;
   private skids!: THREE.InstancedMesh; private kx = new Float32Array(MAXSKID * 5); private kl = new Float32Array(MAXSKID); private km = new Float32Array(MAXSKID); private ki = 0;
-  private rings: { m: THREE.Mesh; t: number; life: number; r0: number; r1: number; floor: boolean }[] = [];
   private boostFx: number[] = [];
   // snapped foam: the two halves of a worn-out bat or noodle
   private debris!: THREE.InstancedMesh;
@@ -109,10 +130,14 @@ export class FxGfx {
 
   constructor(w: World, private actors: ActorsGfx) {
     const quad = new THREE.PlaneGeometry(1, 1);
-    this.chips = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), MAXC);
+    // chips are physical bits (confetti, foam, gunk, card): lit, so they flicker as they tumble
+    this.chips = new THREE.InstancedMesh(quad, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), MAXC);
     this.chips.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXC * 3).fill(1), 3);
-    const dot = softDot();
-    this.puffs = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ map: dot, transparent: true, depthWrite: false, opacity: 0.6 }), MAXP);
+    // dust puffs are shaded like little spheres lit from above (see particles.ts)
+    const puffGeo = new THREE.PlaneGeometry(1, 1);
+    this.puffA = new THREE.InstancedBufferAttribute(new Float32Array(MAXP * 2), 2); this.puffA.setUsage(THREE.DynamicDrawUsage);
+    puffGeo.setAttribute('aPuff', this.puffA);
+    this.puffs = new THREE.InstancedMesh(puffGeo, litPuffMaterial(), MAXP);
     this.puffs.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAXP * 3).fill(1), 3);
     const starShape = new THREE.Shape();
     for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? 0.045 : 0.11; if (k) starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r); else starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
@@ -127,7 +152,9 @@ export class FxGfx {
     this.balls.castShadow = true;
     this.puffs.renderOrder = 5;
     this.initBrawl(w);
-    this.disposables.push(dot);
+    this.group.add(this.glow.mesh, this.ringP.mesh, this.board.mesh);
+    this.board.mesh.castShadow = true;
+    this.sq = new Float32Array(w.shoppers.length); this.sqv = new Float32Array(w.shoppers.length);
 
     this.pieceMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68 }));
 
@@ -166,7 +193,7 @@ export class FxGfx {
     for (let i = 0; i < 10; i++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false }));
       sp.visible = false; sp.renderOrder = 10;
-      this.words.push({ sp, t: 9, x: 0, y: 0, z: 0 }); this.group.add(sp);
+      this.words.push({ sp, t: 9, x: 0, y: 0, z: 0, prio: 0, life: 1, rot: 0 }); this.group.add(sp);
     }
   }
 
@@ -198,12 +225,6 @@ export class FxGfx {
       im.count = 0; this.group.add(im);
     }
     this.streaks.count = MAXSTREAK; this.skids.count = MAXSKID;
-    const ringGeo = new THREE.RingGeometry(0.84, 1, 40);
-    for (let i = 0; i < NRING; i++) {
-      const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
-      m.visible = false; m.renderOrder = 6; this.group.add(m);
-      this.rings.push({ m, t: 9, life: 0.3, r0: 0.2, r1: 1.5, floor: true });
-    }
     // gunk dumpers: a nozzle on a drop pipe, the pour, and the splash crown
     const metal = new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.45, metalness: 0.6 });
     const crownM = new THREE.MeshStandardMaterial({ color: GUNK, roughness: 0.1, emissive: 0x123604, emissiveIntensity: 0.5, side: THREE.DoubleSide });
@@ -232,7 +253,7 @@ export class FxGfx {
     }
     for (let i = 0; i < NSPILL; i++) this.spills.push({ x: 0, y: 0, r: 1, age: 99, life: 0 });
     for (const s of w.shoppers) this.boostFx[s.id] = 9;
-    this.disposables.push(gunkFloor, ringGeo, metal, crownM, colM, pipeGeo, nozGeo, colGeo, crownGeo);
+    this.disposables.push(gunkFloor, metal, crownM, colM, pipeGeo, nozGeo, colGeo, crownGeo);
   }
   private streak(x: number, y: number, z: number, dx: number, dy: number, dz: number, len: number, life: number) {
     const i = this.si2 = (this.si2 + 1) % MAXSTREAK, k = i * 3;
@@ -245,13 +266,8 @@ export class FxGfx {
       this.streak(x - dirX * back - dirZ * o, y + h, z - dirZ * back + dirX * o, dirX, 0, dirZ, 0.7 + Math.random() * 0.9, 0.16 + Math.random() * 0.12);
     }
   }
-  private ringFx(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean) {
-    let best = this.rings[0];
-    for (const r of this.rings) if (r.t / r.life > best.t / best.life) best = r;
-    best.t = 0; best.life = life; best.r0 = r0; best.r1 = r1; best.floor = floor;
-    best.m.position.set(x, y, z); (best.m.material as THREE.MeshBasicMaterial).color.set(col);
-    if (floor) best.m.rotation.set(-Math.PI / 2, 0, 0);
-    best.m.visible = true;
+  private ringFx(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean, width = 0.3) {
+    this.ringP.spawn(x, y, z, r0, r1, life, col, floor, width);
   }
   private skid(x: number, z: number, yaw: number, len: number, width: number, col: THREE.ColorRepresentation, life = 5) {
     const i = this.ki = (this.ki + 1) % MAXSKID, k = i * 5;
@@ -274,10 +290,74 @@ export class FxGfx {
     for (const d of this.dumps) if (d.t > best.t) best = d;
     best.t = 0; best.id = id; best.x = x; best.y = y; best.hit = false; best.g.visible = true;
   }
+  // cartoon impact stars: hot sparks that arc and fall, with a few twinkling glints among them
   private stars3(x: number, y: number, z: number, n: number, speed: number) {
-    for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, sp = speed * (0.5 + Math.random() * 0.5); _c.setRGB(1, 0.78 + Math.random() * 0.2, 0.15 + Math.random() * 0.3); this.chip(x, y, z, Math.cos(a) * sp, 1 + Math.random() * speed * 0.7, Math.sin(a) * sp, 0.06 + Math.random() * 0.05, _c, 0.5 + Math.random() * 0.4); }
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, sp = speed * (0.5 + Math.random() * 0.5), g = 0.78 + Math.random() * 0.2;
+      if (i % 3 === 2) this.glow.spawn(GLINT, x, y, z, Math.cos(a) * sp * 0.55, 1 + Math.random() * speed * 0.5, Math.sin(a) * sp * 0.55, 0.15 + Math.random() * 0.08, 0.34 + Math.random() * 0.2, 2.5, 2.1 * g, 0.55, 5, 2);
+      else this.glow.spawn(SPARK, x, y, z, Math.cos(a) * sp, 1 + Math.random() * speed * 0.7, Math.sin(a) * sp, 0.028 + Math.random() * 0.02, 0.28 + Math.random() * 0.24, 2.8, 2.3 * g, 0.6, 12, 0.8);
+    }
   }
-  private stop(mineInvolved: boolean, secs: number) { if (mineInvolved) this.hitStop = Math.max(this.hitStop, secs); }
+  /** hot metal sparks thrown out from a point (cart crashes, rams) */
+  private sparks(x: number, y: number, z: number, n: number, speed: number) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * 6.283, sp = speed * (0.4 + Math.random() * 0.8), hot = Math.random();
+      this.glow.spawn(SPARK, x, y, z, Math.cos(a) * sp, 0.8 + Math.random() * speed * 0.6, Math.sin(a) * sp, 0.016 + Math.random() * 0.012, 0.14 + Math.random() * 0.22, 3.2, 2.1 + hot * 0.8, 0.7 + hot * 0.7, 14, 1.2);
+    }
+  }
+
+  /**
+   * The world side of tiered hits (impact.ts): a small flash at the point of contact, sparks thrown along the blow,
+   * a shock ring, squash on the victim and a stretch on a heavy hitter. The camera side lives in the view.
+   * Flashes are capped for photosensitivity: at most three bright ones in any second, never more than a fifth of
+   * the frame, none at all with reduce motion.
+   */
+  impacts(hits: Hit[], w: World, rs: Interp, me: number, cam: THREE.Camera) {
+    const pc = cam as THREE.PerspectiveCamera;
+    for (const h of hits) {
+      const f = TIERS[h.tier]; if (!f || !h.tier) continue;
+      const v = rs.shoppers[h.b], vs = w.shoppers[h.b]; if (!v || !vs) continue;
+      const a = h.a >= 0 && h.a !== h.b ? rs.shoppers[h.a] : null;
+      let ux = h.ux, uy = h.uy;
+      if (!ux && !uy && a) { const dx = v.x - a.x, dy = v.y - a.y, d = Math.hypot(dx, dy) || 1; ux = dx / d; uy = dy / d; }
+      // contact: the side of the victim facing the blow, chest high (render space)
+      const px = v.x - ux * 0.3, pz = v.y - uy * 0.3, py = v.z + (vs.state === 'cart' ? 1.05 : 1.12);
+      const near = h.a === me || h.b === me;
+      if (!h.trip) {
+        if (!this.calm && f.flash > 0) {
+          while (this.bright.length && this.rclock - this.bright[0] > 1) this.bright.shift();
+          const bright = f.bright && this.bright.length < 3;
+          if (bright) this.bright.push(this.rclock);
+          const d = cam.position.distanceTo(_p.set(px, py, pz));
+          const cap = 2 * d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * 0.2;
+          const size = Math.min(f.flash * (bright ? 1 : 0.6), cap), k = bright ? 1 : 0.4;
+          this.glow.spawn(FLASH, px, py, pz, 0, 0, 0, size, bright ? 0.15 : 0.1, 2.3 * k, 2.0 * k, 1.5 * k);
+          this.glow.spawn(DOT, px, py, pz, 0, 0, 0, size * 0.42, 0.08, 2.4 * k, 2.3 * k, 2.1 * k);
+        }
+        const n = Math.round(f.sparks * (near ? 1 : 0.6));
+        const base = ux || uy ? Math.atan2(uy, ux) : Math.random() * 6.283, spread = ux || uy ? 0.55 + 0.18 * h.tier : 3.2;
+        for (let i = 0; i < n; i++) {
+          const ang = base + (Math.random() - 0.5) * 2 * spread, sp = (2.6 + 1.6 * h.tier) * (0.45 + Math.random() * 0.75), hot = Math.random();
+          this.glow.spawn(SPARK, px, py, pz, Math.cos(ang) * sp, (Math.random() - 0.2) * (1.6 + h.tier), Math.sin(ang) * sp, 0.02 + 0.006 * h.tier * Math.random(), 0.14 + Math.random() * 0.2, 3.0, 2.2 + hot * 0.6, 0.9 + hot * 0.7, 9, 1.6);
+        }
+        if (f.ring > 0) {
+          // the air ring faces the lens; held to a third of the view so a close camera is not swallowed by it
+          const d = cam.position.distanceTo(_p.set(px, py, pz)), cap = d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * 0.34;
+          this.ringP.spawn(px, py, pz, 0.1, Math.min(f.ring, cap), 0.16 + 0.025 * h.tier, h.tier >= HEAVY ? _c.setRGB(1.25, 1.15, 0.92) : _c.setRGB(0.95, 0.9, 0.78), false, h.tier >= HEAVY ? 0.3 : 0.24);
+        }
+        if (h.tier >= KO) this.ringP.spawn(v.x, v.z + 0.05, v.y, 0.3, 2.9, 0.45, 0xffffff, true, 0.16);
+      }
+      // squash the one who took it; a heavy hitter stretches into the follow-through
+      if (h.b < this.sq.length) { this.sq[h.b] = Math.max(this.sq[h.b], f.squash); this.sqv[h.b] = 0; }
+      if (h.tier >= HEAVY && h.a >= 0 && h.a < this.sq.length && h.a !== h.b) { this.sq[h.a] = Math.min(this.sq[h.a], -f.squash * 0.45); this.sqv[h.a] = 0; }
+    }
+  }
+
+  /** sparkle and confetti: score pops, wins */
+  private sparkle(x: number, y: number, z: number, glints: number, confetti: number, spread: number) {
+    for (let i = 0; i < glints; i++) { const a = Math.random() * 6.283, sp = spread * (0.4 + Math.random() * 0.8); this.glow.spawn(GLINT, x, y, z, Math.cos(a) * sp, 1.2 + Math.random() * 1.8, Math.sin(a) * sp, 0.14 + Math.random() * 0.12, 0.45 + Math.random() * 0.35, 2.5, 2.1, 0.8, 2.6, 2.4); }
+    for (let i = 0; i < confetti; i++) { const a = Math.random() * 6.283, sp = spread * (0.3 + Math.random() * 0.9); _c.setHSL(Math.random(), 0.9, 0.56); this.chip(x, y, z, Math.cos(a) * sp, 2.4 + Math.random() * 2.4, Math.sin(a) * sp, 0.07 + Math.random() * 0.04, _c, 1.4 + Math.random() * 0.8); }
+  }
 
   // ---------- emitters ----------
   private chip(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, col: THREE.Color, life: number) {
@@ -303,18 +383,30 @@ export class FxGfx {
     for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + Math.random(); this.puff(x, y, z, Math.cos(a) * spread, 0.3 + Math.random() * 0.5, Math.sin(a) * spread, size * (0.7 + Math.random() * 0.6), 0.45 + Math.random() * 0.3); }
   }
   private camAt = new THREE.Vector3(1e9, 0, 0);
-  private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1, slot = -1): number {
+  /**
+   * A comic word. prio: 1 light (BAP!), 2 ordinary, 3 heavy (WHAM!), 4 knockout. One word per spot: a new word
+   * within two metres of a showing one takes its place, unless that one popped in the last 0.3 s and is stronger,
+   * in which case the new one is dropped.
+   */
+  private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1, slot = -1, prio = 2): number {
     // words are local colour: nothing pops for a scuffle three departments away
     if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return -1;
-    let best = this.words[0];
-    if (slot >= 0) best = this.words[slot]; else for (const wd of this.words) if (wd.t > best.t) best = wd;
+    let best = slot >= 0 ? this.words[slot] : null;
+    if (!best) for (const wd of this.words) {
+      if (!wd.sp.visible || Math.hypot(wd.x - x, wd.z - z) > 2 || Math.abs(wd.y - y) > 1.6) continue;
+      if (wd.t <= 0.3 && prio < wd.prio) return -1;
+      best = wd; break;
+    }
+    if (!best) { best = this.words[0]; for (const wd of this.words) if (wd.t > best.t) best = wd; }
     const key = text + fill;
     let tex = this.wordTex.get(key);
     if (!tex) { tex = wordTex(text, fill); this.wordTex.set(key, tex); }
     const mat = best.sp.material as THREE.SpriteMaterial;
-    mat.map = tex; mat.needsUpdate = true; mat.rotation = (Math.random() - 0.5) * 0.3;
+    mat.map = tex; mat.needsUpdate = true;
+    best.rot = (Math.random() - 0.5) * 0.28; mat.rotation = best.rot;
     best.t = 0; best.x = x; best.y = y; best.z = z; best.sp.userData.scale = scale;
-    best.sp.visible = true;
+    best.prio = prio; best.life = 0.78 + 0.1 * prio;
+    best.sp.visible = true; best.sp.scale.set(0.001, 0.001, 1);
     return this.words.indexOf(best);
   }
 
@@ -330,35 +422,36 @@ export class FxGfx {
         if (it && ev.x !== undefined) { _c.setHSL(ITEMS[it.kind].hue / 360, 0.8, 0.6); for (let i = 0; i < 3; i++) this.chip(ev.x, (ev.z ?? 1) + 0.2, ev.y!, (Math.random() - 0.5) * 2, 1.5 + Math.random(), (Math.random() - 0.5) * 2, 0.05, _c, 0.6); }
         break;
       }
-      case 'spill': { const c = rs.carts[ev.a!]; if (c) { this.burst(c.x, c.z + 0.9, c.y, 16, 4.5, 0xc9a26f); this.dust(c.x, c.z + 0.2, c.y, 6, 1.6); this.word('SPILL!', c.x, c.z + 1.9, c.y, '#ffffff', 1.1); } break; }
-      case 'shoveHit': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 1.1, v.y, 4, 1.2, 0.35); if (ev.n === 2 || mine(ev.b) || mine(ev.a)) this.word('OOF!', v.x, v.z + 2.4, v.y, '#ffffff', 0.8); } if (mine(ev.a)) fb.shake(0.16); break; }
+      case 'spill': { const c = rs.carts[ev.a!]; if (c) { this.burst(c.x, c.z + 0.9, c.y, 8, 4.5, 0xc9a26f); this.board.burst(c.x, c.z + 0.9, c.y, 6, 3.6, 2); this.dust(c.x, c.z + 0.2, c.y, 6, 1.6); this.word('SPILL!', c.x, c.z + 1.9, c.y, '#ffffff', 1.1); } break; }
+      case 'shoveHit': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 1.1, v.y, 4, 1.2, 0.35); if (ev.n === 2 || mine(ev.b) || mine(ev.a)) this.word('OOF!', v.x, v.z + 2.4, v.y, '#ffffff', 0.8, -1, 2); } break; }
       case 'batHit': {
         // n 1 is the wound-up home-run swing
+        // (the flash, sparks, ring, shake and hit-stop come from the hit's tier: see impacts())
         const big = ev.n === 1;
-        this.burst(ev.x!, 1.3, ev.y!, big ? 16 : 8, big ? 5 : 3.2, 0xf5c400, 0.07); this.stars3(ev.x!, 1.4, ev.y!, big ? 14 : 5, big ? 4.5 : 2.8);
-        if (big) { this.ringFx(ev.x!, 1.3, ev.y!, 0.25, 1.7, 0.24, 0xfff2b0, false); this.dust(ev.x!, 0.25, ev.y!, 8, 2.6, 0.6); }
-        this.word(big ? 'KA-BONK!' : 'BONK!', ev.x!, big ? 2.3 : 2.1, ev.y!, big && mine(ev.b) ? '#ff4136' : '#f5c400', big ? 1.45 : 1);
-        if (mine(ev.a)) fb.shake(big ? 0.55 : 0.3); else if (big && mine(ev.b)) fb.shake(0.7);
-        this.stop(mine(ev.a) || mine(ev.b), big ? 0.1 : 0.05);
+        this.burst(ev.x!, 1.3, ev.y!, big ? 12 : 6, big ? 5 : 3.2, BAT_FOAM, 0.06); this.stars3(ev.x!, 1.4, ev.y!, big ? 12 : 5, big ? 4.5 : 2.8);
+        if (big) this.dust(ev.x!, 0.25, ev.y!, 8, 2.6, 0.6);
+        this.word(big ? 'KA-BONK!' : 'BONK!', ev.x!, big ? 2.3 : 2.1, ev.y!, big && mine(ev.b) ? '#ff4136' : '#f5c400', big ? 1.45 : 1, -1, big ? 3 : 2);
         break;
       }
-      case 'dartHit': if (ev.b !== undefined && ev.b >= 0) { this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 4, 2, 0xff7a1a, 0.05); if (mine(ev.b) || mine(ev.a)) this.word('THWIP!', ev.x!, 2.0, ev.y!, '#ffffff', 0.7); } else this.puff(ev.x!, ev.z ?? 1.2, ev.y!, 0, 0.3, 0, 0.3, 0.3); break;
-      case 'ballHit': this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 6, 3, 0xd5202c, 0.07); this.word('BOING!', ev.x!, 2.1, ev.y!, '#ffffff', 0.9); if (mine(ev.a)) fb.shake(0.2); break;
+      case 'dartHit': {
+        // foam dart: orange crumbs and a soft puff where it struck
+        const z = ev.z ?? 1.2;
+        if (ev.b !== undefined && ev.b >= 0) { this.burst(ev.x!, z, ev.y!, 5, 2, 0xff7a1a, 0.04); this.puff(ev.x!, z, ev.y!, 0, 0.3, 0, 0.26, 0.22, 0xffd8b0); if (mine(ev.b) || mine(ev.a)) this.word('THWIP!', ev.x!, 2.0, ev.y!, '#ffffff', 0.7, -1, 1); }
+        else { this.puff(ev.x!, z, ev.y!, 0, 0.3, 0, 0.3, 0.3); this.burst(ev.x!, z, ev.y!, 3, 1.4, 0xff7a1a, 0.035); }
+        break;
+      }
+      case 'ballHit': this.burst(ev.x!, ev.z ?? 1.2, ev.y!, 6, 3, 0xd5202c, 0.07); this.word('BOING!', ev.x!, 2.1, ev.y!, '#ffffff', 0.9, -1, 2); break;
       case 'ballBounce': this.puff(ev.x!, 0.15, ev.y!, 0, 0.4, 0, 0.35, 0.3); break;
-      case 'hurt': if (mine(ev.b)) { fb.shake(0.3 + (ev.n ?? 10) / 50); fb.hitFlash(0.5 + (ev.n ?? 10) / 40); } break;
       case 'ko': {
         this.burst(ev.x!, 1.2, ev.y!, 22, 5, null, 0.09); this.dust(ev.x!, 0.3, ev.y!, 8, 2.2, 0.7);
-        this.word('K.O.!', ev.x!, 2.3, ev.y!, '#f5c400', 1.5);
-        if (mine(ev.b)) fb.shake(0.9); else if (mine(ev.a)) fb.shake(0.35);
-        this.stop(mine(ev.a) || mine(ev.b), 0.1);
+        this.word('K.O.!', ev.x!, 2.05, ev.y!, '#f5c400', 1.5, -1, 4);
         if (ev.b !== undefined) this.startDump(ev.b, ev.x!, ev.y!);
         break;
       }
       case 'impact': {
         this.burst(ev.x!, 1.0, ev.y!, 10, 4, 0xffffff, 0.07);
         // a ram this tick already said CRUNCH
-        if (this.lastRam !== w.tick) this.lastImpact = { tick: w.tick, slot: this.word('POW!', ev.x!, 2.1, ev.y!, '#f5c400', 1.2) };
-        if (mine(ev.b)) fb.shake(0.7); else if (mine(ev.a)) fb.shake(0.4);
+        if (this.lastRam !== w.tick) this.lastImpact = { tick: w.tick, slot: this.word('POW!', ev.x!, 2.1, ev.y!, '#f5c400', 1.2, -1, 3) };
         break;
       }
       // ----- brawling -----
@@ -368,59 +461,46 @@ export class FxGfx {
         const dx = a ? a.x - v.x : 0, dy = a ? a.y - v.y : 0, d = Math.hypot(dx, dy) || 1, hx = v.x + (dx / d) * 0.28, hz = v.y + (dy / d) * 0.28;
         const involved = mine(ev.a) || mine(ev.b);
         if (n >= 3) {
-          this.stars3(hx, v.z + 1.35, hz, 12, 3.6); this.dust(v.x, v.z + 0.2, v.y, 6, 2.0, 0.5);
-          this.ringFx(hx, v.z + 1.35, hz, 0.15, 1.0, 0.2, 0xfff2b0, false);
-          this.word('WHAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.3);
-          if (mine(ev.a)) fb.shake(0.42); else if (mine(ev.b)) fb.shake(0.3);
-          this.stop(involved, 0.07);
+          this.stars3(hx, v.z + 1.35, hz, 10, 3.6); this.dust(v.x, v.z + 0.2, v.y, 6, 2.0, 0.5);
+          this.word('WHAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.3, -1, 3);
         } else {
-          this.stars3(hx, v.z + 1.3, hz, 4, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.3, 0.16, 0xffffff);
-          if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7);
-          if (mine(ev.a)) fb.shake(0.13);
-          this.stop(involved, 0.025);
+          this.stars3(hx, v.z + 1.3, hz, 3, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.28, 0.14, 0xffffff);
+          if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7, -1, 1);
         }
         break;
       }
       case 'chargeStart': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 4, 0.8, 0.3); break; }
       case 'chargeHit': {
         const v = S(ev.b); if (!v) break;
-        this.stars3(v.x, v.z + 1.2, v.y, 12, 4); this.burst(v.x, v.z + 1.1, v.y, 8, 4, 0xffffff, 0.06); this.dust(v.x, v.z + 0.2, v.y, 8, 2.6, 0.6);
-        this.ringFx(v.x, v.z + 1.2, v.y, 0.2, 1.3, 0.22, 0xffffff, false);
+        this.stars3(v.x, v.z + 1.2, v.y, 10, 4); this.burst(v.x, v.z + 1.1, v.y, 8, 4, 0xffffff, 0.06); this.dust(v.x, v.z + 0.2, v.y, 8, 2.6, 0.6);
         // n 1: the guard broke, and that already said CRACK!
-        if (ev.n !== 1) this.word('BLAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25);
-        if (mine(ev.a)) fb.shake(0.48); else if (mine(ev.b)) fb.shake(0.35);
-        this.stop(mine(ev.a) || mine(ev.b), 0.08);
+        if (ev.n !== 1) this.word('BLAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25, -1, 3);
         break;
       }
       case 'guardBreak': {
         const v = S(ev.b); if (!v) break;
         this.ringFx(v.x, v.z + 1.1, v.y, 0.3, 2.3, 0.34, 0xffffff, true); this.ringFx(v.x, v.z + 1.15, v.y, 0.2, 1.4, 0.22, 0xfff2b0, false);
         this.burst(v.x, v.z + 1.15, v.y, 12, 4.5, 0xffffff, 0.07);
-        this.word('CRACK!', v.x, v.z + 2.45, v.y, mine(ev.b) ? '#ff4136' : '#ffffff', 1.15);
-        if (mine(ev.a) || mine(ev.b)) fb.shake(0.38);
+        this.word('CRACK!', v.x, v.z + 2.45, v.y, mine(ev.b) ? '#ff4136' : '#ffffff', 1.15, -1, 3);
         break;
       }
       case 'tackle': { const v = S(ev.a); if (v) { this.dust(v.x, v.z + 0.12, v.y, 6, 1.8, 0.45); if (mine(ev.a)) fb.shake(0.12); } break; }
       case 'tackleHit': {
         const v = S(ev.b); if (!v) break;
-        this.stars3(v.x, v.z + 1.0, v.y, 14, 4.2); this.dust(v.x, v.z + 0.2, v.y, 9, 2.6, 0.7);
-        this.ringFx(v.x, v.z + 1.0, v.y, 0.2, 1.3, 0.22, 0xfff2b0, false);
-        this.word('OOMPH!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25);
-        if (mine(ev.a) || mine(ev.b)) fb.shake(0.55);
-        this.stop(mine(ev.a) || mine(ev.b), 0.08);
+        this.stars3(v.x, v.z + 1.0, v.y, 12, 4.2); this.dust(v.x, v.z + 0.2, v.y, 9, 2.6, 0.7);
+        this.word('OOMPH!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25, -1, 3);
         break;
       }
       case 'tackleMiss': {
         const v = S(ev.a), sh = ev.a !== undefined ? w.shoppers[ev.a] : null; if (!v || !sh) break;
         const cx = Math.cos(sh.yaw), cy = Math.sin(sh.yaw);
         this.dust(v.x + cx * 0.6, v.z + 0.1, v.y + cy * 0.6, 7, 1.8, 0.5); this.skid(v.x + cx * 0.2, v.y + cy * 0.2, sh.yaw, 1.5, 0.34, 0x30333a, 3.5);
-        if (mine(ev.a)) { this.word('WHIFF!', v.x, v.z + 1.7, v.y, '#ffffff', 0.85); fb.shake(0.25); }
+        if (mine(ev.a)) { this.word('WHIFF!', v.x, v.z + 1.7, v.y, '#ffffff', 0.85); fb.shake(0.16); }
         break;
       }
       case 'knockdown': {
         const v = S(ev.a); if (!v) break;
-        this.ringFx(v.x, v.z + 0.05, v.y, 0.3, 1.25, 0.28, 0xffffff, true); this.dust(v.x, v.z + 0.12, v.y, 7, 2.2, 0.55);
-        if (mine(ev.a)) fb.shake(0.3);
+        this.ringFx(v.x, v.z + 0.05, v.y, 0.3, 1.25, 0.28, 0xffffff, true, 0.2); this.dust(v.x, v.z + 0.12, v.y, 7, 2.2, 0.55);
         break;
       }
       case 'gadgetBreak': {
@@ -467,8 +547,7 @@ export class FxGfx {
       case 'noodleHit': {
         const v = S(ev.b); if (!v) break;
         this.burst(v.x, v.z + 1.25, v.y, 5, 2.6, 0xff6fbd, 0.05); this.puff(v.x, v.z + 1.25, v.y, 0, 0.3, 0, 0.32, 0.16, 0xffffff);
-        if (mine(ev.a) || mine(ev.b)) this.word('THWAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.8);
-        if (mine(ev.a)) fb.shake(0.14);
+        if (mine(ev.a) || mine(ev.b)) this.word('THWAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.8, -1, 1);
         break;
       }
       case 'gunkSplat': {
@@ -476,6 +555,8 @@ export class FxGfx {
         this.burst(x, z + 0.25, y, 20, 4.2, GUNK, 0.09);
         for (let i = 0; i < 6; i++) { const a = i * 1.05 + Math.random() * 0.5; this.puff(x + Math.cos(a) * 0.3, z + 0.3, y + Math.sin(a) * 0.3, Math.cos(a) * 2.6, 0.9, Math.sin(a) * 2.6, 0.55, 0.38, 0x6ee83a); }
         this.ringFx(x, z + 0.06, y, 0.3, T.gunkRadius, 0.3, 0x9dff6a, true);
+        // flung droplets land past the puddle's rim as small splats that dry off in a few seconds
+        if (z < 0.6) for (let i = 0; i < 4; i++) { const a = Math.random() * 6.283, r = T.gunkRadius * (1.0 + Math.random() * 0.55); this.spill(x + Math.cos(a) * r, y + Math.sin(a) * r, 0.12 + Math.random() * 0.16, 2.4 + Math.random() * 2); }
         this.word('SPLAT!', x, z + 1.7, y, '#7dff3a', 1.1);
         const d = S(me); if (d) fb.shake(clamp(0.45 - Math.hypot(d.x - x, d.y - y) / 14, 0, 0.4));
         break;
@@ -483,12 +564,15 @@ export class FxGfx {
       case 'gunked': {
         const v = S(ev.a); if (!v) break;
         this.burst(v.x, v.z + 1.5, v.y, 12, 3, GUNK, 0.08);
+        if (v.z < 0.5) for (let i = 0; i < 2; i++) this.spill(v.x + (Math.random() - 0.5) * 0.8, v.y + (Math.random() - 0.5) * 0.8, 0.14 + Math.random() * 0.1, 2.5 + Math.random());
         if (mine(ev.a)) fb.shake(0.35);
         break;
       }
       case 'marbles': {
         const x = ev.x!, y = ev.y!;
         for (let i = 0; i < 9; i++) { const a = Math.random() * 6.283; _c.set(MARBLE_COLS[i % MARBLE_COLS.length]); this.chip(x, 0.3, y, Math.cos(a) * 2.2, 1 + Math.random(), Math.sin(a) * 2.2, 0.04, _c, 0.5); }
+        // glass catching the light as it scatters
+        for (let i = 0; i < 6; i++) { const a = Math.random() * 6.283, sp = 1 + Math.random() * 1.8; this.glow.spawn(GLINT, x, 0.12, y, Math.cos(a) * sp, 0.6 + Math.random(), Math.sin(a) * sp, 0.12 + Math.random() * 0.06, 0.3 + Math.random() * 0.2, 2.0, 2.2, 2.5, 6, 3); }
         this.puff(x, 0.15, y, 0, 0.3, 0, 0.4, 0.3);
         break;
       }
@@ -499,19 +583,17 @@ export class FxGfx {
         this.skid(v.x + cx * 0.5 - cy * 0.16, v.y + cy * 0.5 + cx * 0.16, yaw, 1.2, gunk ? 0.14 : 0.1, gunk ? 0x2f8a12 : 0x30333a, 4.5);
         if (gunk) this.burst(v.x, v.z + 0.2, v.y, 10, 3, GUNK, 0.07); else for (const h of w.hazards) if (h.kind === 'marbles' && Math.hypot(h.x - v.x, h.y - v.y) < h.r + 1.2) { const sk = this.skit.get(h.id); if (sk) sk.v += 1.5; }
         this.dust(v.x, v.z + 0.1, v.y, 5, 1.8, 0.45);
-        this.word('WHOOPS!', v.x, v.z + 2.35, v.y, mine(ev.a) ? '#ff4136' : '#ffffff', 1.0);
-        if (mine(ev.a)) fb.shake(0.45);
+        this.word('WHOOPS!', v.x, v.z + 2.35, v.y, mine(ev.a) ? '#ff4136' : '#ffffff', 1.0, -1, 3);
         break;
       }
       case 'ram': {
         const x = ev.x!, y = ev.y!, sp = (ev.n ?? 80) / 10, k = clamp((sp - 6) / 6, 0, 1);
         this.lastRam = w.tick;
-        this.stars3(x, 1.0, y, 14 + Math.round(k * 8), 4 + k * 2); this.burst(x, 0.9, y, 8, 5, 0xd9dde2, 0.05); this.dust(x, 0.3, y, 8, 2.6, 0.7);
-        this.ringFx(x, 1.0, y, 0.25, 1.6 + k, 0.24, 0xfff2b0, false); this.ringFx(x, 0.06, y, 0.3, 1.8, 0.3, 0xffffff, true);
+        this.stars3(x, 1.0, y, 10 + Math.round(k * 8), 4 + k * 2); this.burst(x, 0.9, y, 8, 5, 0xd9dde2, 0.05); this.dust(x, 0.3, y, 8, 2.6, 0.7);
+        this.ringFx(x, 0.06, y, 0.3, 1.8 + k * 0.6, 0.32, 0xffffff, true, 0.22);
+        this.sparks(x, 0.55, y, 8 + Math.round(k * 10), 3 + k * 3);
         const a = S(ev.a); if (a) this.speedLines(x, 0, y, Math.cos(a.yaw), Math.sin(a.yaw), 8, 0.7);
-        this.word('CRUNCH!', x, 2.2, y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25 + k * 0.35, this.lastImpact.tick === w.tick ? this.lastImpact.slot : -1);
-        if (mine(ev.b)) fb.shake(0.85); else if (mine(ev.a)) fb.shake(0.5);
-        this.stop(mine(ev.a) || mine(ev.b), 0.09);
+        this.word('CRUNCH!', x, 2.2, y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25 + k * 0.35, this.lastImpact.tick === w.tick ? this.lastImpact.slot : -1, 3);
         break;
       }
       case 'boost': {
@@ -523,39 +605,61 @@ export class FxGfx {
         break;
       }
       case 'broadside': {
-        this.burst(ev.x!, 0.9, ev.y!, 26, 6, 0xc9a26f, 0.1); this.burst(ev.x!, 0.9, ev.y!, 10, 5, 0xd9dde2, 0.05); this.dust(ev.x!, 0.3, ev.y!, 8, 2.4, 0.8);
-        this.word('CRASH!', ev.x!, 2.3, ev.y!, '#f5c400', 1.5);
+        this.burst(ev.x!, 0.9, ev.y!, 14, 6, 0xc9a26f, 0.1); this.burst(ev.x!, 0.9, ev.y!, 10, 5, 0xd9dde2, 0.05); this.dust(ev.x!, 0.3, ev.y!, 8, 2.4, 0.8);
+        this.board.burst(ev.x!, 0.9, ev.y!, 10, 4.8, 3); this.sparks(ev.x!, 0.6, ev.y!, 10, 4.5);
+        this.word('CRASH!', ev.x!, 2.3, ev.y!, '#f5c400', 1.5, -1, 3);
         const d = S(me); if (d) fb.shake(clamp(1.1 - Math.hypot(d.x - ev.x!, d.y - ev.y!) / 12, 0, 0.9));
         break;
       }
       case 'cartCrash': {
         const n = ev.n ?? 2;
-        if (n > 3.2) { this.dust(ev.x!, 0.4, ev.y!, 3, 1.2, 0.4); this.burst(ev.x!, 0.6, ev.y!, 3, 2.5, 0xd9dde2, 0.04); }
+        // a hard knock: wire on steel throws a few sparks, scuffed wheels leave a short mark
+        if (n > 3.2) { this.dust(ev.x!, 0.4, ev.y!, 3, 1.2, 0.4); this.burst(ev.x!, 0.6, ev.y!, 3, 2.5, 0xd9dde2, 0.04); this.sparks(ev.x!, 0.45, ev.y!, 3 + Math.round(clamp((n - 3.2) / 4, 0, 1) * 9), 2.5 + n * 0.3); }
+        const cc = ev.a !== undefined && ev.a >= 0 ? rs.carts[ev.a] : null;
+        if (cc && n > 2.6) this.skid(cc.x, cc.y, cc.yaw + Math.PI / 2 * (Math.random() < 0.5 ? 1 : -1) * 0.35, 0.5 + Math.min(0.6, n * 0.06), 0.07, 0x23252b, 3.5);
         const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(clamp(n * 0.06, 0.05, 0.5));
         break;
       }
-      case 'cartLand': { const c = rs.carts[ev.a!]; if (c) this.dust(c.x, 0.15, c.y, 6, 1.8, 0.5); const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(0.35); break; }
+      case 'cartLand': { const c = rs.carts[ev.a!]; if (c) this.dust(c.x, 0.15, c.y, 6, 1.8, 0.5); const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(0.22); break; }
       case 'buildDone': { this.dust(ev.x!, 0.3, ev.y!, 10, 2.4, 0.8); this.burst(ev.x!, 0.8, ev.y!, 8, 3, 0xc9a26f, 0.07); if (mine(ev.a)) this.word('BUILT!', ev.x!, 2.2, ev.y!, '#ffffff', 1.0); break; }
-      case 'pieceHit': { this.burst(ev.x!, 0.8, ev.y!, 5, 3, 0xc9a26f, 0.07); const pc = this.pieces.get(ev.b!); if (pc) pc.hitT = 0; break; }
-      case 'pieceBreak': { this.burst(ev.x!, 0.8, ev.y!, 24, 5.5, 0xc9a26f, 0.12); this.dust(ev.x!, 0.4, ev.y!, 8, 2.6, 0.9); if (ev.s === 'break') this.word('SMASH!', ev.x!, 2.2, ev.y!, '#f5c400', 1.2); break; }
+      case 'pieceHit': { this.burst(ev.x!, 0.8, ev.y!, 4, 3, 0xc9a26f, 0.07); this.board.burst(ev.x!, 0.8, ev.y!, 3, 2.6, 0); const pc = this.pieces.get(ev.b!); if (pc) pc.hitT = 0; break; }
+      case 'pieceBreak': { this.burst(ev.x!, 0.8, ev.y!, 12, 5.5, 0xc9a26f, 0.12); this.board.burst(ev.x!, 0.8, ev.y!, 14, 4.6, 5); this.dust(ev.x!, 0.4, ev.y!, 8, 2.6, 0.9); if (ev.s === 'break') this.word('SMASH!', ev.x!, 2.2, ev.y!, '#f5c400', 1.2, -1, 3); break; }
       case 'retagDone': {
         const c = rs.carts[ev.b!];
         if (c) { const col = contestantColor(ev.a!); for (let i = 0; i < 14; i++) { const a = Math.random() * 6.283; this.chip(c.x, c.z + 1.4, c.y, Math.cos(a) * 2.5, 2 + Math.random() * 2.5, Math.sin(a) * 2.5, 0.07, col, 1.3); } this.word('TAGGED!', c.x, c.z + 2.3, c.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 1.1); }
-        if (ev.k === String(me) && ev.a !== me) { fb.shake(0.4); fb.hitFlash(0.4); }
+        if (ev.k === String(me) && ev.a !== me) fb.shake(0.4);
         break;
       }
       case 'snatch': case 'binTake': { const v = S(ev.a); if (v && (ev.k === String(me) || mine(ev.a))) this.word('SNATCH!', v.x, v.z + 2.5, v.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 0.9); break; }
-      case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.4, v.y, '#ffffff', 0.9); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
+      case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.4, v.y, '#ffffff', 0.9, -1, 3); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
       case 'respawn': this.dust(ev.x!, 0.4, ev.y!, 10, 2.2, 0.7); this.burst(ev.x!, 1, ev.y!, 10, 3, null, 0.06); break;
       case 'eliminated': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 0.5, v.y, 12, 2.6, 1.0); this.startDump(ev.b!, v.x, v.y); } break; }
-      case 'land': { const v = S(ev.a); if (v && (ev.n ?? 0) > 6) { this.dust(v.x, v.z + 0.1, v.y, 5, 1.6, 0.45); if (mine(ev.a)) fb.shake(0.18); } break; }
+      case 'land': { const v = S(ev.a); if (v && (ev.n ?? 0) > 6) { this.dust(v.x, v.z + 0.1, v.y, 5, 1.6, 0.45); if (mine(ev.a) && (ev.n ?? 0) > 9) fb.shake(0.1); } break; }
       case 'vault': { const v = S(ev.a); if (v) this.puff(v.x, v.z + 0.2, v.y, 0, 0.6, 0, 0.4, 0.35); break; }
       case 'dodge': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.15, v.y, 4, 1.5, 0.4); break; }
       case 'restock': this.burst(42, 3, 42, 30, 6, null, 0.1); this.word('RESTOCK!', 42, 3.2, 42, '#f5c400', 2.0); break;
       case 'close': fb.shake(0.22); break;
       case 'horn': fb.shake(0.2); break;
       case 'buzzer': fb.shake(0.3); break;
-      case 'open': case 'equip': { const v = S(ev.a); if (v) this.burst(v.x, v.z + 1.1, v.y, 6, 2.5, 0xc9a26f, 0.06); break; }
+      case 'open': case 'equip': {
+        const v = S(ev.a); if (!v) break;
+        // a sealed box bursts open: flaps and torn card at the hands
+        if (ev.type === 'open') { const hx = v.x + Math.cos(v.yaw) * 0.4, hy = v.y + Math.sin(v.yaw) * 0.4; this.board.burst(hx, v.z + 1.1, hy, 4, 2.4, 2); this.burst(hx, v.z + 1.1, hy, 4, 2.5, 0xc9a26f, 0.05); }
+        else this.burst(v.x, v.z + 1.1, v.y, 6, 2.5, 0xc9a26f, 0.06);
+        break;
+      }
+      case 'score': {
+        // our own haul grows: a little sparkle over the head, more for a bigger jump
+        const d = ev.b ?? 0;
+        if (ev.a !== me || d <= 0 || w.ms.phase !== 'play') break;
+        this.actors.headPos(me, _hp);
+        this.sparkle(_hp.x, _hp.y + 0.45, _hp.z, Math.min(9, 3 + d * 2), Math.min(14, 3 + d * 3), 1.1);
+        break;
+      }
+      case 'end': {
+        for (const id of w.ms.winners) { const v = S(id); if (!v) continue; this.sparkle(v.x, v.z + 1.6, v.y, 16, 46, 2.6); this.ringFx(v.x, v.z + 0.06, v.y, 0.4, 3.2, 0.6, 0xffe27a, true, 0.2); }
+        break;
+      }
       case 'dart': if (ev.x !== undefined) this.puff(ev.x, 1.35, ev.y!, 0, 0.2, 0, 0.22, 0.12, 0xffd08a); break;
     }
   }
@@ -636,9 +740,11 @@ export class FxGfx {
   }
 
   // ---------- frame ----------
-  update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number) {
+  /** dt: world time (0 while a hit-stop holds, scaled in slow motion); rdt: real time, for words, flashes and rings */
+  update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number, rdt = dt) {
     this.camAt.copy(cam.position);
     this.me = me;
+    this.rclock += rdt;
     const camQ = cam.quaternion;
     // chips
     for (let i = 0; i < MAXC; i++) {
@@ -658,20 +764,23 @@ export class FxGfx {
     }
     this.chips.instanceMatrix.needsUpdate = true; if (this.chips.instanceColor) this.chips.instanceColor.needsUpdate = true;
     // puffs
+    const pa = this.puffA.array as Float32Array;
     for (let i = 0; i < MAXP; i++) {
       if (this.pl[i] <= 0) continue;
       const k = i * 3;
       this.pl[i] -= dt;
       if (this.pl[i] <= 0) { this.puffs.setMatrixAt(i, ZERO); continue; }
       const drag = Math.exp(-3 * dt);
-      this.pv[k] *= drag; this.pv[k + 2] *= drag;
+      this.pv[k] *= drag; this.pv[k + 2] *= drag; this.pv[k + 1] *= Math.exp(-1.2 * dt);
       this.pp[k] += this.pv[k] * dt; this.pp[k + 1] += this.pv[k + 1] * dt; this.pp[k + 2] += this.pv[k + 2] * dt;
       const u = 1 - this.pl[i] / this.pm[i];
-      const sz = this.ps[i] * (0.5 + u * 1.3) * (u > 0.6 ? (1 - u) / 0.4 : 1);
+      // billows out fast, then thins away rather than shrinking
+      const sz = this.ps[i] * (0.55 + 1.25 * (1 - (1 - u) * (1 - u)));
+      pa[i * 2] = 0.72 * Math.min(1, u / 0.08) * (1 - u) * (1 - u * 0.4); pa[i * 2 + 1] = (i * 0.618) % 1;
       _p.set(this.pp[k], this.pp[k + 1], this.pp[k + 2]); _s.set(sz, sz, sz);
       this.puffs.setMatrixAt(i, _m.compose(_p, camQ, _s));
     }
-    this.puffs.instanceMatrix.needsUpdate = true; if (this.puffs.instanceColor) this.puffs.instanceColor.needsUpdate = true;
+    this.puffs.instanceMatrix.needsUpdate = true; if (this.puffs.instanceColor) this.puffs.instanceColor.needsUpdate = true; this.puffA.needsUpdate = true;
 
     // continuous emitters
     this.emitT += dt;
@@ -709,26 +818,39 @@ export class FxGfx {
     }
     this.stars.instanceMatrix.needsUpdate = true;
     if (tick) for (const c of w.carts) {
-      if (c.skid > 0.45 && c.speed > 3) { const p = rs.carts[c.id]; this.puff(p.x - Math.cos(p.yaw) * 0.4, 0.08, p.y - Math.sin(p.yaw) * 0.4, 0, 0.3, 0, 0.4 + c.skid * 0.3, 0.4); }
+      if (c.skid > 0.45 && c.speed > 3) {
+        const p = rs.carts[c.id], cx = Math.cos(p.yaw), cy = Math.sin(p.yaw);
+        this.puff(p.x - cx * 0.4, 0.08, p.y - cy * 0.4, 0, 0.3, 0, 0.4 + c.skid * 0.3, 0.4);
+        // rubber on the polish: a short stroke under each back wheel, laid along the slide
+        if (p.z < 0.1) {
+          const along = Math.atan2(c.vy, c.vx), len = Math.min(0.9, c.speed * 0.065 + 0.1);
+          for (const sd of [-1, 1]) this.skid(p.x - cx * 0.42 - cy * 0.27 * sd, p.y - cy * 0.42 + cx * 0.27 * sd, along, len, 0.055, 0x1f2126, 3.2);
+        }
+      }
     }
     if (w.ms.phase === 'ended' && tick) for (const id of w.ms.winners) {
       const p = rs.shoppers[id];
       for (let i = 0; i < 3; i++) { _c.setHSL(Math.random(), 0.9, 0.55); this.chip(p.x + (Math.random() - 0.5) * 5, p.z + 4.5 + Math.random(), p.y + (Math.random() - 0.5) * 5, (Math.random() - 0.5), -0.5, (Math.random() - 0.5), 0.09, _c, 2.6); }
+      if (Math.random() < 0.5) this.glow.spawn(GLINT, p.x + (Math.random() - 0.5) * 3, p.z + 1 + Math.random() * 2.5, p.y + (Math.random() - 0.5) * 3, 0, 0.2, 0, 0.2 + Math.random() * 0.12, 0.5, 2.4, 2.1, 0.9);
     }
 
     // words
+    // (on real time: a word slams in during the hit-stop it belongs to)
     for (const wd of this.words) {
       if (!wd.sp.visible) continue;
-      wd.t += dt;
-      const life = 0.85;
-      if (wd.t > life) { wd.sp.visible = false; wd.t = 9; continue; }
-      const u = wd.t / life;
-      const pop = u < 0.16 ? 0.4 + 0.75 * (u / 0.16) : 1.15 - 0.15 * Math.min(1, (u - 0.16) / 0.15);
+      wd.t += rdt;
+      if (wd.t > wd.life) { wd.sp.visible = false; wd.t = 9; continue; }
+      const t = wd.t, out = clamp((wd.life - t) / 0.2, 0, 1);
+      // elastic pop: overshoots to 1.32 in 70 ms, settles with one quick wobble; a gentle ease with reduce motion
+      const pop = this.calm ? 0.75 + 0.25 * Math.min(1, t / 0.12) : t < 0.07 ? 0.2 + 1.12 * (t / 0.07) : 1 + 0.32 * Math.exp(-(t - 0.07) * 13) * Math.cos((t - 0.07) * 28);
       const d = cam.position.distanceTo(_p.set(wd.x, wd.y, wd.z));
-      const sc = pop * (wd.sp.userData.scale ?? 1) * clamp(d / 9, 0.75, 2.2);
-      wd.sp.scale.set(1.9 * sc, 0.71 * sc, 1);
-      wd.sp.position.set(wd.x, wd.y + u * 0.5, wd.z);
-      (wd.sp.material as THREE.SpriteMaterial).opacity = u > 0.7 ? (1 - u) / 0.3 : 1;
+      // world-sized from 4 m out to 20 m; closer than that it keeps its size on screen, so a push-in does not blow it up
+      const sc = pop * (0.86 + 0.14 * out) * (wd.sp.userData.scale ?? 1) * clamp(d / 9, 0.44, 2.2);
+      wd.sp.scale.set(1.9 * sc, 0.77 * sc, 1);
+      wd.sp.position.set(wd.x, wd.y + Math.min(t, 0.25) * 0.6 + (1 - out) * 0.3, wd.z);
+      const mat = wd.sp.material as THREE.SpriteMaterial;
+      mat.rotation = wd.rot + (this.calm ? 0 : Math.sin(t * 34) * 0.08 * Math.exp(-t * 6));
+      mat.opacity = out;
     }
 
     // projectiles (extrapolated back to the render instant)
@@ -744,6 +866,8 @@ export class FxGfx {
     this.darts.count = di; this.balls.count = bi;
     this.darts.instanceMatrix.needsUpdate = true; this.balls.instanceMatrix.needsUpdate = true;
     this.updateBrawl(w, rs, time, dt, cam, back, tick);
+    this.glow.update(dt, rdt, cam); this.ringP.update(rdt, cam); this.board.update(dt);
+    this.squash(dt);
 
     // dropped gadgets
     for (const d of w.drops) {
@@ -935,6 +1059,8 @@ export class FxGfx {
           _p.set(h.x + Math.cos(a) * rad, 0.038 + hop, h.y + Math.sin(a) * rad); _s.setScalar((0.75 + hash(i * 7.3 + h.id) * 0.6) * end);
           _q.identity();
           this.marbles.setMatrixAt(mi++, _m.compose(_p, _q, _s));
+          // now and then one catches the light
+          if (tick && Math.random() < 0.022 && end > 0.5 && Math.abs(_p.x - this.camAt.x) + Math.abs(_p.z - this.camAt.z) < 18) this.glow.spawn(GLINT, _p.x, _p.y + 0.035, _p.z, 0, 0, 0, 0.1 + Math.random() * 0.06, 0.32, 2.2, 2.3, 2.6);
         }
       }
     }
@@ -969,16 +1095,6 @@ export class FxGfx {
       this.skids.setMatrixAt(i, _m.compose(_p, _q, _s));
     }
     this.skids.instanceMatrix.needsUpdate = true;
-    // impact rings
-    for (const r of this.rings) {
-      if (!r.m.visible) continue;
-      r.t += dt;
-      if (r.t >= r.life) { r.m.visible = false; r.t = 9; continue; }
-      const u = r.t / r.life, e = 1 - (1 - u) * (1 - u);
-      r.m.scale.setScalar(r.r0 + (r.r1 - r.r0) * e);
-      if (!r.floor) r.m.quaternion.copy(camQ);
-      (r.m.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - u);
-    }
 
     // gunk dumps
     for (const d of this.dumps) {
@@ -1022,6 +1138,26 @@ export class FxGfx {
   }
   private fbShake: ((a: number) => void) | null = null;
 
+  // squash springs: snap to the hit's depth, hold through the hit-stop (dt 0), then wobble back out
+  private squash(dt: number) {
+    const sq = this.sq, sv = this.sqv, n = sq.length;
+    if (dt > 0) for (let i = 0; i < n; i++) {
+      if (!sq[i] && !sv[i]) continue;
+      const om = 30, ze = 0.32;
+      let left = Math.min(dt, 0.05);
+      while (left > 1e-6) { const h = Math.min(left, 1 / 240); left -= h; sv[i] += (-om * om * sq[i] - 2 * ze * om * sv[i]) * h; sq[i] += sv[i] * h; }
+      if (Math.abs(sq[i]) < 0.002 && Math.abs(sv[i]) < 0.05) { sq[i] = 0; sv[i] = 0; }
+    }
+    // on top of the rig's own pose (actors.ts sets the body's scale afresh every frame it is shown)
+    for (let i = 0; i < n; i++) {
+      if (!sq[i]) continue;
+      const r = this.actors.rigs[i];
+      if (!r || !r.root.visible) continue;
+      const y = 1 - clamp(sq[i], -0.24, 0.3), xz = 1 / Math.sqrt(y);
+      r.body.scale.x *= xz; r.body.scale.y *= y; r.body.scale.z *= xz;
+    }
+  }
+
   dispose() {
     for (const t of this.wordTex.values()) t.dispose();
     for (const d of this.disposables) d.dispose();
@@ -1030,7 +1166,7 @@ export class FxGfx {
     for (const im of [this.puddles, this.marbles, this.streaks, this.skids]) { im.geometry.dispose(); if (im !== this.puddles) (im.material as THREE.Material).dispose(); im.dispose(); }
     this.debris.geometry.dispose(); (this.debris.material as THREE.Material).dispose(); this.debris.dispose();
     this.gunkProj.dispose(); // its geometry and material belong to the actors
-    for (const r of this.rings) (r.m.material as THREE.Material).dispose();
+    this.glow.dispose(); this.ringP.dispose(); this.board.dispose();
     this.pieceMat.dispose();
   }
 }
