@@ -1,9 +1,7 @@
 // Renderer, lighting, post chain and the camera rig.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { World } from '../../sim/world';
 import type { SimEvent } from '../../sim/state';
 import { buildMap, StoreMap } from '../../sim/map';
@@ -17,9 +15,11 @@ import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
-import { ScenePass } from './ao';
+import { PostChain } from './post';
+import { LightRig, LOOK } from './lighting';
 import { StudioGfx } from './studio';
-import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
+import { Quality, probeGpu, autoStartQuality, GpuInfo, tierRender } from './quality';
+import { assets } from '../assets';
 
 export type { Quality } from './quality';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -45,9 +45,13 @@ const FxShader = {
         for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, uv - c * uBlur * t * r2 * 3.2).rgb; }
         col = acc / 8.0;
       } else col = texture2D(tDiffuse, uv).rgb;
-      float ca = uCA * r2;
-      col.r = mix(col.r, texture2D(tDiffuse, uv + c * ca).r, 0.6);
-      col.b = mix(col.b, texture2D(tDiffuse, uv - c * ca).b, 0.6);
+      // lateral colour: a broadcast zoom shows a pixel or two at the corners, not a smear
+      float ca = uCA * r2 * 0.35;
+      // fringes are mixed in a compressed range, so a lamp 50x brighter than the floor does not throw a 50x fringe
+      vec3 cc = col / (1.0 + col);
+      float fr = texture2D(tDiffuse, uv + c * ca).r, fb = texture2D(tDiffuse, uv - c * ca).b;
+      cc.r = mix(cc.r, fr / (1.0 + fr), 0.6); cc.b = mix(cc.b, fb / (1.0 + fb), 0.6);
+      col = cc / max(vec3(1e-3), 1.0 - cc);
       if (uTube > 0.5) {
         // colour smears sideways the way a composite signal does; brightness stays sharp so type remains readable
         float px = 1.0 / uRes.x;
@@ -84,7 +88,6 @@ const FxShader = {
     }`,
 };
 
-const HAZE = 0x9db0cc;
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
 
 export class View implements ViewApi {
@@ -92,12 +95,10 @@ export class View implements ViewApi {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(72, 1, 0.12, 260);
   private composer: EffectComposer | null = null;
-  private bloom: UnrealBloomPass | null = null;
-  private scenePass: ScenePass | null = null;
-  private rim: THREE.DirectionalLight;
+  private post: PostChain | null = null;
   private fxPass: ShaderPass | null = null;
-  private key: THREE.DirectionalLight;
-  private hemi: THREE.HemisphereLight;
+  /** key light, the Demo Court's show lights and the store probe (gfx/lighting.ts) */
+  rig: LightRig;
   map: StoreMap;
   store: StoreGfx;
   studio!: StudioGfx;
@@ -157,26 +158,18 @@ export class View implements ViewApi {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.info.autoReset = false; // counted per frame across every pass, see render()
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 0.9;
+    // photometric scene units and a camera exposed for the floor: see gfx/lighting.ts
+    r.toneMapping = LOOK.toneMapping;
+    r.toneMappingExposure = LOOK.exposure;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
-    // a tall room full of air: distance fades into a cool haze
-    this.scene.background = new THREE.Color(HAZE);
-    this.scene.fog = new THREE.FogExp2(HAZE, 0.0105);
-
-    this.hemi = new THREE.HemisphereLight(0xe6eeff, 0xa39a8c, 1.05);
-    this.scene.add(this.hemi);
-    const key = this.key = new THREE.DirectionalLight(0xfff0d8, 2.1);
-    key.castShadow = true;
-    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
-    this.scene.add(key, key.target);
-    // cool back light: separates shoppers and fixtures from the floor
-    const rim = this.rim = new THREE.DirectionalLight(0xb7cdff, 0.7);
-    this.scene.add(rim, rim.target);
+    // an 84 m hall holds a little air: a faint neutral veil over distance, not an outdoor haze
+    this.scene.background = new THREE.Color(LOOK.fogColor);
+    this.scene.fog = new THREE.FogExp2(LOOK.fogColor, LOOK.fogDensity);
+    this.rig = new LightRig(this.scene);
 
     this.map = buildMap();
     const aniso = r.capabilities.getMaxAnisotropy();
@@ -186,68 +179,57 @@ export class View implements ViewApi {
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
-
-    // image-based light from the store itself: the polished floor picks up the ceiling panels
-    try {
-      const pm = new THREE.PMREMGenerator(r);
-      const env = pm.fromScene(this.scene, 0.03, 0.3, 200, { position: new THREE.Vector3(42, 2.2, 20) } as any);
-      this.scene.environment = env.texture;
-      this.scene.environmentIntensity = 0.55;
-      pm.dispose();
-    } catch { /* direct light only */ }
-
+    // the fixtures' glow panels at their real luminance, then the store lights itself: the probe is captured
+    // with the tier's lights already in place, so no material compiles twice
+    this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
+    this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
+    this.captureProbe();
+    // store textures that arrive later change what the store looks like: capture again on the next broadcast shot
+    for (const g of ['title', 'lazy'] as const) void assets.when(g).then((r) => { if (r.files - r.failed > 0) this.rig.envDirty = true; });
     this.resize();
+  }
+
+  /** Capture the store probe without the shoppers, carts and effects in it. */
+  private captureProbe() {
+    const hide = [this.items?.group, this.actors?.group, this.fx?.group].filter((g): g is THREE.Group => !!g);
+    if (this.rig.captureProbe(this.renderer, hide)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
   }
 
   setQuality(q: Quality) {
     this.studio.setQuality(q);
     this.quality = q;
-    const r = this.renderer;
-    const shadows = q !== 'low';
-    r.shadowMap.enabled = shadows;
-    this.key.castShadow = shadows;
-    const sz = atLeast(q, 'high') ? 2048 : 1024;
-    if (this.key.shadow.mapSize.x !== sz) { this.key.shadow.mapSize.set(sz, sz); this.key.shadow.map?.dispose(); (this.key.shadow as any).map = null; }
-    const range = atLeast(q, 'high') ? 30 : 24;
-    const sc = this.key.shadow.camera; sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 60; sc.updateProjectionMatrix();
-    this.store.setShadows(shadows);
-    this.mirror.enabled = atLeast(q, 'high');
-    this.composer?.dispose(); this.scenePass?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null; this.scenePass = null;
+    const t = tierRender(q);
+    this.renderer.shadowMap.enabled = t.shadows;
+    this.rig.setQuality(q);
+    this.store.setShadows(t.shadows);
+    this.mirror.enabled = t.mirror > 0;
+    this.post?.dispose(); this.post = null; this.composer = null; this.fxPass = null;
     this.resize();
   }
 
   private buildComposer() {
-    const r = this.renderer;
     const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
-    const c = this.composer = new EffectComposer(r, rt);
-    c.setPixelRatio(1); c.setSize(w, h);
-    const high = atLeast(this.quality, 'high');
-    this.scenePass = new ScenePass(this.scene, this.camera, w, h, high ? 4 : 2, high ? 14 : 8);
-    c.addPass(this.scenePass);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.24, 0.6, 1.5);
-    c.addPass(this.bloom);
-    this.fxPass = new ShaderPass(FxShader);
-    c.addPass(this.fxPass);
-    c.addPass(new OutputPass());
+    const post = this.post = new PostChain(this.renderer, this.scene, this.camera, this.quality, w, h, FxShader);
+    post.fx.uniforms.uVig.value = LOOK.vignette;
+    this.composer = post.composer; this.fxPass = post.fx;
   }
 
   resize() {
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
     this.width = w; this.height = h;
-    const cap = atLeast(this.quality, 'high') ? 2 : this.quality === 'medium' ? 1.25 : 1;
-    let dpr = Math.min(window.devicePixelRatio || 1, cap);
-    const maxPx = atLeast(this.quality, 'high') ? 2560 * 1440 : 1920 * 1080;
-    if (w * h * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (w * h));
+    const t = tierRender(this.quality);
+    let dpr = Math.min(window.devicePixelRatio || 1, t.dprCap);
+    if (w * h * dpr * dpr > t.maxPixels) dpr = Math.sqrt(t.maxPixels / (w * h));
     this.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
-    this.mirror.setSize(Math.round(w * dpr * 0.5), Math.round(h * dpr * 0.5));
-    if (this.quality !== 'low') {
-      if (!this.composer) this.buildComposer();
-      else this.composer.setSize(Math.round(w * dpr), Math.round(h * dpr));
+    const ms = t.mirror || 0.5;
+    this.mirror.setSize(Math.round(w * dpr * ms), Math.round(h * dpr * ms));
+    if (t.post) {
+      if (!this.post) this.buildComposer();
+      else this.post.setSize(Math.round(w * dpr), Math.round(h * dpr));
     }
   }
 
@@ -473,13 +455,10 @@ export class View implements ViewApi {
       cutUniforms.uCutView.value.copy(_v); cutUniforms.uCutOn.value = 1;
     } else cutUniforms.uCutOn.value = 0;
 
-    // key light follows the action; snapped to shadow texels so edges do not crawl
-    const cx = cut ? this.tgt.x : look.x, cz = cut ? this.tgt.z : look.z;
-    const range = atLeast(this.quality, 'high') ? 30 : 24, texel = (range * 2) / this.key.shadow.mapSize.x;
-    const sx = Math.round(cx / texel) * texel, sz = Math.round(cz / texel) * texel;
-    this.key.target.position.set(sx, 0, sz); this.key.position.set(sx - 9, 30, sz - 6.5);
-    this.key.target.updateMatrixWorld();
-    this.rim.target.position.set(cx, 1, cz); this.rim.position.set(cx + 14, 9, cz + 11); this.rim.target.updateMatrixWorld();
+    // key light follows the action; snapped to shadow texels in light space so edges do not crawl
+    this.rig.follow(cut ? this.tgt.x : look.x, cut ? this.tgt.z : look.z);
+    // a fresh store probe once late textures have arrived, on a broadcast shot where a hitch goes unseen
+    if (this.rig.envDirty && this.mode !== 'chase') this.captureProbe();
 
     this.store.update(w, time, dt);
     this.studio.update(w, time, paused ? 0 : dt, cam);
