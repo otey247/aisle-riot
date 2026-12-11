@@ -218,6 +218,9 @@ class Director {
     if (!plan) { this.note('pa-unmatched', m?.line, text); return true; }
     capBus.claim(text);
     const job = this.job('pa', kind, plan, 4, STALE.pa, at);
+    // the buzzer call goes first: the PA lines still waiting are old news, and one still talking gives way below
+    const end = plan.line.startsWith('pa.end.');
+    if (end) for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].src === 'pa') { const [j] = this.queue.splice(i, 1); this.note('dropped-end', j.plan.line, undefined, j); }
     const pas = this.queue.filter(j => j.src === 'pa');
     if (pas.length >= 2) { this.queue.splice(this.queue.indexOf(pas[0]), 1); this.note('dropped-busy', pas[0].plan.line); }
     // PA lines go ahead of a waiting host line
@@ -225,12 +228,13 @@ class Director {
     if (hi >= 0) this.queue.splice(hi, 0, job); else this.queue.push(job);
     this.warm(job);
     this.note('offered', plan.line, plan.caption, job);
-    // the host gives way: a host line that would still be talking when the chime ends stops at the end of the word it
-    // is on (by the chime's end at the latest); one that has not started yet does not start
+    // the host gives way (and any older PA line to the buzzer call): a line that would still be talking when the chime
+    // ends stops at the end of the word it is on (by the chime's end at the latest); one that has not started yet does
+    // not start
     const c = this.cur, now = this.eng.out.ctx.currentTime;
-    if (c && c.src === 'host' && c.end > at + 0.4) {
+    if (c && (c.src === 'host' || (end && !c.plan.line.startsWith('pa.end.'))) && c.end > at + 0.4) {
       const tc = c.start > now ? now : Math.min(Math.max(now, at - 0.2), wordEnd(c, now + 0.12));
-      this.cut(tc, 0.1, 'cut-by-pa');
+      this.cut(tc, 0.1, c.src === 'host' ? 'cut-by-pa' : 'cut-by-end');
       this.eng.out.duck('pa', tc, at); // the music stays down through the rest of the chime
     }
     else if (c && c.src === 'host' && c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId, Math.max(now, at)); c.end = Math.min(c.end, Math.max(now, at)); }
