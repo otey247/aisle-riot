@@ -394,9 +394,15 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     const overlaps = [];
     for (let i = 1; i < sched.length; i++) for (let j = 0; j < i; j++) if (sched[i].start < sched[j].end - 0.02 && sched[j].start < sched[i].end - 0.02) overlaps.push([sched[j].line, sched[i].line, +(sched[j].end - sched[i].start).toFixed(3)]);
     // caption sync: the line's text on the strip, then its words revealed one by one
-    const caps = out.caps, capLag = [], wordLag = [], noCap = [];
+    const caps = out.caps, capLag = [], wordLag = [], noCap = [], unspoken = [], shownUnspoken = [];
     for (const s of sched) {
       const words = s.words.map(w => w[0]).join(' ');
+      // stopped before its first word (the PA or the buzzer call took over): it must never reach the strip
+      if (s.end <= s.start) {
+        unspoken.push(s.line);
+        if (caps.some(c => c.vis && c.text === words && c.t >= s.end - 1.5 && c.t <= s.start + 1)) shownUnspoken.push(s.line);
+        continue;
+      }
       const c0 = caps.find(c => c.t >= s.start - 0.25 && c.t <= s.end + 0.5 && c.vis && c.text === words);
       if (!c0) { noCap.push(s.line); continue; }
       capLag.push(c0.t - s.start);
@@ -451,7 +457,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     }
     out.checks = {
       scheduled: sched.length, overlaps,
-      captionAppearLag: { median: q(capLag, 0.5), p95: q(capLag, 0.95), max: q(capLag, 1), n: capLag.length }, linesWithoutCaption: noCap,
+      captionAppearLag: { median: q(capLag, 0.5), p95: q(capLag, 0.95), max: q(capLag, 1), n: capLag.length }, linesWithoutCaption: noCap, unspoken, shownUnspoken,
       wordRevealLag: { median: q(wordLag, 0.5), p95: q(wordLag, 0.95), max: q(wordLag, 1), min: q(wordLag, 0), n: wordLag.length },
       orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null } : null,
       joins: { n: joins.length, gapMedian: q(joins.map(j => j.gap), 0.5), gapMax: q(joins.map(j => j.gap), 1), levelStepAbsMedianDb: q(joins.map(j => Math.abs(j.levelStepDb)), 0.5), levelStepAbsP90Db: q(joins.map(j => Math.abs(j.levelStepDb)), 0.9) },
@@ -463,7 +469,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     console.log(JSON.stringify(out.checks, null, 1));
     console.log(JSON.stringify(out.scenes.map(s => ({ name: s.name, loud: s.loud, duck: s.duck })), null, 1));
     console.log(JSON.stringify(out.stats));
-    if (overlaps.length || noCap.length || out.errors.length || orph.some(o => o.voxDb > -60 || o.captionsAfter)) code = 1;
+    if (overlaps.length || noCap.length || shownUnspoken.length || out.errors.length || orph.some(o => o.voxDb > -60 || o.captionsAfter)) code = 1;
   } catch (e) { console.error(e); code = 1; } finally {
     await browser.close();
     srv.kill();
