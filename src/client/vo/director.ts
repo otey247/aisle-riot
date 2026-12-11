@@ -46,6 +46,7 @@ const INDEX = VOICE_PATH + 'vo-index.json';
 const STALE = { pbp: 1.5, set: 5, pa: 8 };
 const DECODE_WAIT = { pbp: 0.35, set: 0.9, pa: 1.2 };
 const LEAD = 0.06; // scheduling lead on the audio clock
+const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
 const readTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055));
 
 class Director {
@@ -378,7 +379,7 @@ class Director {
     if (text) r.text = text;
     if (j) { r.src = j.src; r.pri = j.pri; if (j.end) { r.start = +j.start.toFixed(3); r.end = +j.end.toFixed(3); } }
     this.log.push(r);
-    if (this.log.length > 600) this.log.splice(0, this.log.length - 600);
+    if (this.log.length > LOG_MAX) this.log.splice(0, this.log.length - LOG_MAX);
   }
   stats() {
     const b = this.bank;
