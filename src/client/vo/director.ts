@@ -15,7 +15,7 @@ import type { World } from '../../sim/world';
 import { VoBank, type Plan, type Slots, type VoIndex, type Word } from './bank';
 import { voHooks, type VoEngine } from './hooks';
 import { capBus } from './captions';
-import type { VoicePlay } from '../audio';
+import { leanAudio, type VoicePlay } from '../audio';
 
 export interface HostLine { id: string; slots: Slots; text: string; pri: number }
 type Src = 'host' | 'pa';
@@ -80,8 +80,13 @@ class Director {
   private attach(e: VoEngine) {
     this.eng = e;
     this.bank?.flush();
+    this.budget();
     this.calibrated = false;
     this.load();
+  }
+  /** The engine's low-memory policy (leanAudio) keeps a third of the decoded-clip budget. */
+  private budget() {
+    if (this.bank && this.eng) this.bank.budget = (leanAudio(this.eng.settings()) ? 8 : 24) * 1048576;
   }
   /** Fetch the index and the banks (the lines bank is in the title group; the rest are lazy, pulled forward when a
    *  match starts). Each bank's bytes are copied out of the loader and released there, so they are held once. */
@@ -94,6 +99,7 @@ class Director {
         return assets.json<VoIndex>(INDEX).then(idx => {
           if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.note('index-missing'); return; }
           this.bank = new VoBank(idx);
+          this.budget();
           this.idxState = 'ready';
           this.note('index-ready');
           this.fetchBank('vo-host-lines.mp3');
@@ -180,7 +186,8 @@ class Director {
 
   // ---------- offers ----------
   /** A host line from the commentary. Returns its planned length when the director voices it (its caption then comes
-   *  from here), or null: not voiced, the caller shows its own text. */
+   *  from here), 0 when it is dropped for a weightier line already waiting (nothing to show), or null: not voiced,
+   *  the caller shows its own text. */
   host(l: HostLine): number | null {
     if (!this.active()) return null;
     const plan = this.bank!.compose(l.id, l.slots);
@@ -189,7 +196,7 @@ class Director {
     const job = this.job('host', 'color', plan, l.pri, set ? STALE.set : STALE.pbp, 0);
     const pend = this.queue.find(j => j.src === 'host');
     if (pend) {
-      if (pend.pri > l.pri) { this.note('dropped-busy', plan.line); return null; }
+      if (pend.pri > l.pri) { this.note('dropped-busy', plan.line); return 0; }
       this.queue.splice(this.queue.indexOf(pend), 1);
       this.note('replaced', pend.plan.line);
     }
