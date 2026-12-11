@@ -142,9 +142,12 @@ export const LOOK = {
 // Low leaves it out of its main pass, which renders straight to the canvas with tone mapping (TONE_MAPPING is
 // defined only there, and three keys programs by it): the plain key and probe. Every render-target pass (the probe's,
 // the mirror's) has it on every tier, so the probe low is lit by matches the other tiers'.
-const FIX_LAMP = { x0: 7, dx: 14, nx: 6, z0: 3.5, dz: 7, nz: 12, y: 9.3, gapI: [2, 3], gapJ: [5, 6] };
-const FIX_SKY = { x0: 7, d: 14, n: 6, y: 13, gap: [2, 3] };
-const FIX_OCULUS = { x: 42, z: 42, y: 13, r: 8.2 };
+/** the high bays' grid (store.ts): lens centres x = x0 + dx i, z = z0 + dz j, the lens's underside at y - 0.03 */
+export const FIX_LAMP = { x0: 7, dx: 14, nx: 6, z0: 3.5, dz: 7, nz: 12, y: 9.3, gapI: [2, 3], gapJ: [5, 6] };
+/** the skylights (store.ts): centres x, z = x0 + d i, none where i and j are both in gap; their glazing at y - 0.06 */
+export const FIX_SKY = { x0: 7, d: 14, n: 6, y: 13, gap: [2, 3] };
+/** the oculus: the hole in the roof at y, its glazed top 2.8 m above it */
+export const FIX_OCULUS = { x: 42, z: 42, y: 13, r: 8.2 };
 /** a high bay's lens, m2 (store.ts): the bars' light is measured against it */
 const LENS_AREA = 3.4 * 0.32;
 /** the field's grid: x and z from x0 in 1 m steps, n of them (it spans the alcoves outside the walls); heights 0..ny-1 m */
@@ -446,6 +449,12 @@ const CAN: [number, number, number][] = [[2.6, 0.25, 1.9], [0.3, 1.9, 2.4], [2.4
  * diagonals). Washes: cd on axis, how far toward white the gel is (0 = the can's colour), cone and penumbra (the
  * beam's own cone is 0.12 rad). Keys: 3400 K fresnels that carry the set.
  */
+/** The lenses' radiance as calibrateEmissives draws them: the high bays', and the skylights' (the oculus's glazing too). */
+export function lensRadiance() {
+  const sky = new THREE.Color(1.22, 1.4, 1.68);
+  return { lamp: kelvin(LOOK.lampK).multiplyScalar(nits(LOOK.highBayNits)), sky: sky.multiplyScalar(nits(LOOK.skylightNits) / luma(sky)) };
+}
+
 export const SHOW = {
   washes: [{ can: 0, twist: 0.2 }, { can: 5, twist: 0 }],
   washCd: 90000, washWhite: 0.3, washCone: 0.17, washPenumbra: 0.6, keyCd: 30000,
@@ -548,8 +557,8 @@ export class LightRig {
     // the fixtures are recognised by hue alone: Batch shades a box's faces (the lens is its bottom face, at 0.6)
     const hue = (c: THREE.Color) => c.multiplyScalar(1 / Math.max(1e-4, luma(c)));
     const lamp = hue(new THREE.Color(1.75, 1.66, 1.48)), sky = hue(new THREE.Color(1.22, 1.4, 1.68)), bar = hue(new THREE.Color(1.9, 1.7, 1.1));
-    const lampCol = kelvin(LOOK.lampK).multiplyScalar(nits(LOOK.highBayNits));
-    const skyCol = sky.clone().multiplyScalar(nits(LOOK.skylightNits)), barCol = bar.clone().multiplyScalar(nits(LOOK.barNits)), gOther = LOOK.glowGain;
+    const { lamp: lampCol, sky: skyCol } = lensRadiance();
+    const barCol = bar.clone().multiplyScalar(nits(LOOK.barNits)), gOther = LOOK.glowGain;
     // the boxes' sides and tops: the fixture's rim, lit by its own lens edge, not a second diffuser
     const lampRim = kelvin(LOOK.lampK).multiplyScalar(nits(LOOK.lensEdgeNits)), skyRim = sky.clone().multiplyScalar(nits(LOOK.lensEdgeNits));
     const near = (a: THREE.Color, b: THREE.Color) => Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.02;

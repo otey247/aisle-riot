@@ -2,7 +2,12 @@
 //
 // Every tier: the floor's image-based reflection is parallax-corrected ("box-projected") against the store's
 // volume, so the rows of high-bay lamps reflect under the lamps instead of sliding along with the camera.
-// High and ultra: the scene is also rendered from a camera mirrored through y = 0. The floor takes that image as
+// Low, medium and high: that is all the floor reflects, except the fixtures overhead - high bays, skylights, the
+// oculus - worked out from their grids (LAMP_FN): the probe sees them from one point and blurs them, so on its own
+// it gives a dull sheen where the lamps should run down the floor as bright streaks. Medium and high swap the
+// probe's share of them for the lenses themselves seen through the floor's own lobe. Nothing stands in their way
+// there: a gondola does not hide a lamp's reflection the way it does in the mirror.
+// Ultra: the scene is also rendered from a camera mirrored through y = 0. The floor takes that image as
 // its incoming specular light, and three's split-sum BRDF applies Fresnel and roughness to it exactly as it does
 // to the probe, so nothing is counted twice. The image is read from its mip chain at a level set by how far the
 // reflected surface stands off the floor and by the floor's roughness: a cart's wheels reflect crisp, the shelf
@@ -12,8 +17,69 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { addPatch } from './patch';
+import { FIX_LAMP, FIX_SKY, FIX_OCULUS, lensRadiance } from './lighting';
 
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
+
+// The fixtures overhead, worked out: for a gaussian footprint on a fixture's plane, the share of it that falls on
+// a lens. Separable: along each axis a row of fixtures, the ones within a cell and a half of the footprint summed
+// exactly (error functions), the rest of the row at its mean density; each near one fades into that mean between
+// 0.5 and 1.5 cells, so the sum stays continuous as the nearest fixture changes, and a footprint wider than the grid
+// comes out as the mean. The ones over the oculus (the gap) are taken out as the product of their rows.
+const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2);
+// a row: pitch, first centre, count, half-size
+const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
+const LAMP_FN = /* glsl */`
+  uniform vec3 uLampL, uSkyL; uniform float uLampOn;
+  float lampErf( float x ) { return tanh( clamp( 1.2025 * x, -9.0, 9.0 ) ); }
+  // a row along one axis (g: pitch, first centre, count, half-size; gap: the gap's first and last index), the
+  // footprint centred at h with deviation s. x: the whole row, y: the gap's fixtures alone
+  vec2 lampRow( float h, float s, vec4 g, vec2 gap ) {
+    float T = g.x, c0 = g.y, n = g.z, a = g.w;
+    float k = 0.70711 / max( s, 1e-3 ), rho = 2.0 * a / T, u = ( h - c0 ) / T, i0 = floor( u + 0.5 );
+    vec2 f = 0.5 * rho * vec2(
+      lampErf( ( c0 + ( n - 0.5 ) * T - h ) * k ) - lampErf( ( c0 - 0.5 * T - h ) * k ),
+      lampErf( ( c0 + ( gap.y + 0.5 ) * T - h ) * k ) - lampErf( ( c0 + ( gap.x - 0.5 ) * T - h ) * k ) );
+    float eb = lampErf( ( c0 + ( i0 - 1.5 ) * T - h ) * k );
+    for ( int d = -1; d <= 1; d++ ) {
+      float i = i0 + float( d ), c = c0 + i * T, ee = lampErf( ( c + 0.5 * T - h ) * k );
+      // this one exactly, less the mean density over its cell
+      float w = ( lampErf( ( c + a - h ) * k ) - lampErf( ( c - a - h ) * k ) - rho * ( ee - eb ) )
+        * ( 1.0 - smoothstep( 0.5, 1.5, abs( u - i ) ) ) * step( -0.5, i ) * step( i, n - 0.5 );
+      f += 0.5 * w * vec2( 1.0, step( gap.x - 0.5, i ) * step( i, gap.y + 0.5 ) );
+      eb = ee;
+    }
+    return f;
+  }
+  float gridCover( vec2 h, vec2 s, vec4 gx, vec4 gz, vec2 gapX, vec2 gapZ ) {
+    vec2 fx = lampRow( h.x, s.x, gx, gapX ), fz = lampRow( h.y, s.y, gz, gapZ );
+    return max( fx.x * fz.x - fx.y * fz.y, 0.0 );
+  }
+  float discCover( vec2 h, vec2 s, float r ) {
+    return 0.5 - 0.5 * lampErf( ( length( h - vec2( ${f1(O.x)}, ${f1(O.z)} ) ) - r ) * 1.41421 / max( s.x + s.y, 1e-3 ) );
+  }
+  // a lobe of angular deviation along (in the vertical plane of d) and across, from o along d to the plane y:
+  // where it meets the plane (xy) and its deviations along x and z there (zw)
+  vec4 lampHit( vec3 o, vec3 d, float y, float along, float across ) {
+    float dy = max( d.y, 0.02 ), t = ( y - o.y ) / dy, sa = t * along / dy, sc = t * across;
+    vec2 u = d.xz * inversesqrt( max( dot( d.xz, d.xz ), 1e-8 ) );
+    return vec4( o.xz + d.xz * t, sqrt( sa * sa * u * u + sc * sc * u.yx * u.yx ) );
+  }
+  // the radiance of the fixtures overhead (high bays, skylights, the oculus) seen from o along d through that lobe;
+  // aa 1: no finer than a pixel's footprint
+  vec3 fixturesSeen( vec3 o, vec3 d, float along, float across, float aa ) {
+    vec4 hl = lampHit( o, d, ${f1(L.y - 0.03)}, along, across ), hs = lampHit( o, d, ${f1(S.y - 0.06)}, along, across );
+    vec4 hc = lampHit( o, d, ${f1(O.y)}, along, across ), ht = lampHit( o, d, ${f1(O.y + 2.8)}, along, across );
+    vec2 fl = fwidth( hl.xy ) * aa, fs = fwidth( hs.xy ) * aa;
+    float lamps = gridCover( hl.xy, sqrt( hl.zw * hl.zw + 0.25 * fl * fl ), ${row(L.dx, L.x0, L.nx, 1.7)}, ${row(L.dz, L.z0, L.nz, 0.16)},
+      vec2( ${f1(L.gapI[0])}, ${f1(L.gapI[1])} ), vec2( ${f1(L.gapJ[0])}, ${f1(L.gapJ[1])} ) );
+    float sky = gridCover( hs.xy, sqrt( hs.zw * hs.zw + 0.25 * fs * fs ), ${row(S.d, S.x0, S.n, 2.6)}, ${row(S.d, S.x0, S.n, 1.25)},
+      vec2( ${f1(S.gap[0])}, ${f1(S.gap[1])} ), vec2( ${f1(S.gap[0])}, ${f1(S.gap[1])} ) );
+    // the oculus: its glazed top, seen through the hole in the roof
+    sky += discCover( hc.xy, hc.zw, ${f1(O.r)} ) * discCover( ht.xy, ht.zw, ${f1(O.r)} );
+    return uLampL * lamps + uSkyL * sky;
+  }
+`;
 
 // the floor's IBL radiance, parallax-corrected against the store box; same lobe and mip choice as three's
 // getIBLRadiance(). Where the planar mirror does not cover the floor (medium, low), the lobe is also stretched
@@ -34,6 +100,7 @@ const BOX_FN = /* glsl */`
     r.y = max( r.y, 0.01 ); // a stretched tap never dips under the floor
     return textureLod( envMap, envMapRotation * floorBoxDir( normalize( r ) ), mip ).rgb;
   }
+${LAMP_FN}
   vec3 floorIBLRadiance( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {
     vec3 r = reflect( - viewDir, normal );
     r = normalize( mix( r, normal, pow4( roughness ) ) );
@@ -54,6 +121,28 @@ const BOX_FN = /* glsl */`
       float ms = roughnessToMip( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) );
       c = ( 3.0 * floorEnv( r, ms ) + 2.0 * ( floorEnv( r + o, ms ) + floorEnv( r - o, ms ) )
         + floorEnv( r + 2.0 * o, ms ) + floorEnv( r - 2.0 * o, ms ) ) / 9.0;
+      if ( uLampOn > 0.5 ) {
+        // the fixtures through the floor's own lobe, taken off the floor's plane (the normal map's grain would scatter
+        // a thin streak into glitter; the mirror ignores it too) at the floor's broad roughness (floorLampR: the
+        // painted map's, not the concrete's grain). A reflection turns within the plane of the view by twice its
+        // microfacet's tilt and across it by that times n.r, so on a fixture's plane a lens spreads far toward the
+        // viewer and little across: a streak running down the floor. Along the view the lobe is GGX's core (0.6
+        // alpha, half its ~1.2 alpha gaussian fit), so a row of lamps breaks into one highlight per lamp as the
+        // mirror shows them; across it is as soft as the mirror's (2 alpha n.r).
+        vec3 vw = normalize( vFloorWorld - cameraPosition ), rf = vec3( vw.x, - vw.y, vw.z );
+        float a = pow2( floorLampR );
+        vec3 sharp = fixturesSeen( vFloorWorld, rf, 0.6 * a, 2.0 * a * rf.y, 1.0 );
+        // what the lookups above already hold of them: seen from the probe, through its lobe (the level's GGX, the
+        // capture's 0.04 rad blur, the five taps' stretch), where the box projection reads them - displaced and
+        // wide. They are swapped for the sharp ones, not added to them.
+        vec3 dp = floorBoxDir( r );
+        float sp = sqrt( pow2( 1.2 * pow2( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) ) ) + 0.0016 );
+        vec3 wide = fixturesSeen( uProbePos, dp, sqrt( sp * sp + pow2( 0.52 * roughness * roughness * st ) ), sp, 0.0 ) * ( step( 0.02, dp.y ) * uBoxOn );
+        // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
+        vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
+        float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
+        c = max( c + k * ( sharp - wide ), 0.3 * c );
+      }
     }
     return c * envMapIntensity;
   }
@@ -64,6 +153,7 @@ const BOX_FN = /* glsl */`
 // times the lobe's spread k, in mirror texels at that surface's depth
 const MIRROR_FN = /* glsl */`
 uniform sampler2D tMirror, tMirrorLogD; uniform float uMirrorK, uMirrorProj; varying vec4 vMirrorUv; varying vec3 vFloorWorld;
+float floorLampR; // the floor's roughness before the concrete's grain (set ahead of roughnessmap_fragment)
 float mirrorLod( const in vec2 uv, const in float k ) {
   float d = exp2( texture( tMirrorLogD, uv ).r );
   return clamp( log2( max( max( d - vMirrorUv.w, 0.0 ) * k / max( d, 0.2 ), 1.0 ) ), 0.0, 4.5 );
@@ -129,6 +219,8 @@ export class FloorMirror {
     tMirror: { value: null as THREE.Texture | null }, tMirrorLogD: { value: null as THREE.Texture | null },
     uMirrorMatrix: { value: this.matrix }, uMirrorK: { value: 0 }, uMirrorProj: { value: 1 },
     uProbePos: { value: new THREE.Vector3(42, 3, 19) }, uBoxMin: { value: new THREE.Vector3(0, 0, 0) }, uBoxMax: { value: new THREE.Vector3(84, 10, 84) }, uBoxOn: { value: 0 },
+    /** the fixtures' worked-out reflection (no mirror): on, and the high bays' and skylights' lens radiance */
+    uLampOn: { value: 0 }, uLampL: { value: new THREE.Vector3() }, uSkyL: { value: new THREE.Vector3() },
   };
   enabled = false;
 
@@ -141,6 +233,8 @@ export class FloorMirror {
     this.uniforms.tMirror.value = this.rt.texture;
     this.uniforms.tMirrorLogD.value = this.logD.texture;
     this.logDMat.uniforms.tDepth.value = this.rt.depthTexture;
+    const { lamp, sky } = lensRadiance();
+    this.uniforms.uLampL.value.set(lamp.r, lamp.g, lamp.b); this.uniforms.uSkyL.value.set(sky.r, sky.g, sky.b);
   }
   setSize(w: number, h: number) {
     w = Math.max(2, w); h = Math.max(2, h);
@@ -162,13 +256,14 @@ export class FloorMirror {
     const boxMaps = maps.includes(call) ? maps.replace(call, 'floorIBLRadiance( geometryViewDir, geometryNormal, material.roughness )') : maps;
     addPatch(mat, 'floor-mirror', (sh) => {
       const u = this.uniforms;
-      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn });
+      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn, uLampOn: u.uLampOn, uLampL: u.uLampL, uSkyL: u.uSkyL });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform mat4 uMirrorMatrix; varying vec4 vMirrorUv; varying vec3 vFloorWorld;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 floorW = modelMatrix * vec4(transformed, 1.0); vFloorWorld = floorW.xyz; vMirrorUv = uMirrorMatrix * floorW;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\n' + MIRROR_FN)
         .replace('#include <envmap_physical_pars_fragment>', '#include <envmap_physical_pars_fragment>\n' + BOX_FN)
+        .replace('#include <roughnessmap_fragment>', '#ifdef USE_ROUGHNESSMAP\nfloorLampR = roughness * texture2D( roughnessMap, vRoughnessMapUv ).g;\n#else\nfloorLampR = roughness;\n#endif\n#include <roughnessmap_fragment>')
         .replace('#include <lights_fragment_maps>', boxMaps)
         .replace('#include <lights_fragment_end>', MIRROR_FRAG + '\n#include <lights_fragment_end>');
     });
