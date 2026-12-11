@@ -321,8 +321,10 @@ export class FxGfx {
    * Flashes are capped for photosensitivity: at most three bright ones in any second, never more than a fifth of
    * the frame, none at all with reduce motion. A hit with no point of contact (closing time, a hazard) gets no
    * flash, sparks or air ring: a knockout of that kind keeps only its floor ring.
+   * follow: the shopper the chase camera looks over the shoulder of (-1 for none). Their own body sits between the
+   * lens and a blow they land or take, so the flash and air ring of those are drawn in front of them.
    */
-  impacts(hits: Hit[], w: World, rs: Interp, me: number, cam: THREE.Camera) {
+  impacts(hits: Hit[], w: World, rs: Interp, me: number, cam: THREE.Camera, follow = -1) {
     const pc = cam as THREE.PerspectiveCamera;
     for (const h of hits) {
       const f = TIERS[h.tier]; if (!f || !h.tier) continue;
@@ -334,6 +336,10 @@ export class FxGfx {
       const px = v.x - ux * 0.3, pz = v.y - uy * 0.3, py = v.z + (vs.state === 'cart' ? 1.05 : 1.12);
       const near = h.a === me || h.b === me;
       if (h.contact) {
+        // in front of the followed shopper: as far toward the lens as it takes to clear their chest by 0.55 m
+        let pull = 0;
+        const fp = follow >= 0 && (h.a === follow || h.b === follow) ? rs.shoppers[follow] : null;
+        if (fp) pull = Math.max(0, cam.position.distanceTo(_p.set(px, py, pz)) - cam.position.distanceTo(_p.set(fp.x, fp.z + 1.1, fp.y)) + 0.55);
         if (!this.calm && f.flash > 0) {
           while (this.bright.length && this.rclock - this.bright[0] > 1) this.bright.shift();
           const bright = f.bright && this.bright.length < 3;
@@ -341,8 +347,8 @@ export class FxGfx {
           const d = cam.position.distanceTo(_p.set(px, py, pz));
           const cap = 2 * d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * 0.2;
           const size = Math.min(f.flash * (bright ? 1 : 0.6), cap), k = bright ? 1 : 0.4;
-          this.glow.spawn(FLASH, px, py, pz, 0, 0, 0, size, bright ? 0.15 : 0.1, 2.3 * k, 2.0 * k, 1.5 * k);
-          this.glow.spawn(DOT, px, py, pz, 0, 0, 0, size * 0.42, 0.08, 2.4 * k, 2.3 * k, 2.1 * k);
+          this.glow.spawn(FLASH, px, py, pz, 0, 0, 0, size, bright ? 0.15 : 0.1, 2.3 * k, 2.0 * k, 1.5 * k, 0, 0, pull);
+          this.glow.spawn(DOT, px, py, pz, 0, 0, 0, size * 0.42, 0.08, 2.4 * k, 2.3 * k, 2.1 * k, 0, 0, pull);
         }
         const n = Math.round(f.sparks * (near ? 1 : 0.6));
         const base = ux || uy ? Math.atan2(uy, ux) : Math.random() * 6.283, spread = ux || uy ? 0.55 + 0.18 * h.tier : 3.2;
@@ -353,7 +359,7 @@ export class FxGfx {
         if (f.ring > 0) {
           // the air ring faces the lens; held to a third of the view so a close camera is not swallowed by it
           const d = cam.position.distanceTo(_p.set(px, py, pz)), cap = d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * 0.34;
-          this.ringP.spawn(px, py, pz, 0.1, Math.min(f.ring, cap), 0.16 + 0.025 * h.tier, h.tier >= HEAVY ? _c.setRGB(1.25, 1.15, 0.92) : _c.setRGB(0.95, 0.9, 0.78), false, h.tier >= HEAVY ? 0.3 : 0.24);
+          this.ringP.spawn(px, py, pz, 0.1, Math.min(f.ring, cap), 0.16 + 0.025 * h.tier, h.tier >= HEAVY ? _c.setRGB(1.25, 1.15, 0.92) : _c.setRGB(0.95, 0.9, 0.78), false, h.tier >= HEAVY ? 0.3 : 0.24, pull);
         }
       }
       if (h.tier >= KO) this.ringP.spawn(v.x, v.z + 0.05, v.y, 0.3, 2.9, 0.45, 0xffffff, true, 0.16);

@@ -83,6 +83,7 @@ export class GlowPool {
   private primed = false;
   private pos: Float32Array; private vel: Float32Array; private col: Float32Array;
   private life: Float32Array; private max: Float32Array; private size: Float32Array; private rot: Float32Array; private grav: Float32Array; private drag: Float32Array;
+  private pull: Float32Array;
   private kind: Uint8Array;
   private cell: THREE.InstancedBufferAttribute;
   private head = 0;
@@ -92,6 +93,7 @@ export class GlowPool {
     this.N = n;
     this.pos = new Float32Array(n * 3); this.vel = new Float32Array(n * 3); this.col = new Float32Array(n * 3);
     this.life = new Float32Array(n); this.max = new Float32Array(n); this.size = new Float32Array(n); this.rot = new Float32Array(n); this.grav = new Float32Array(n); this.drag = new Float32Array(n);
+    this.pull = new Float32Array(n);
     this.kind = new Uint8Array(n);
     const geo = new THREE.PlaneGeometry(1, 1);
     this.cell = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); this.cell.setUsage(THREE.DynamicDrawUsage);
@@ -135,14 +137,16 @@ export class GlowPool {
 
   /**
    * kind: SPARK (stretched along its velocity), DOT, GLINT or FLASH (billboards). r, g, b may exceed 1 (bloom).
-   * grav: m/s² pulled down; drag: per-second velocity loss.
+   * grav: m/s² pulled down; drag: per-second velocity loss. pull (billboards): metres it is drawn toward the lens,
+   * keeping its place and size on screen, so a body in front of the point does not hide it. A flash always gets 0.4.
    */
-  spawn(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, r: number, g: number, b: number, grav = 0, drag = 0) {
+  spawn(kind: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, r: number, g: number, b: number, grav = 0, drag = 0, pull = 0) {
     const i = this.head; this.head = (this.head + 1) % this.N;
     const k = i * 3;
     this.pos[k] = x; this.pos[k + 1] = y; this.pos[k + 2] = z; this.vel[k] = vx; this.vel[k + 1] = vy; this.vel[k + 2] = vz;
     this.col[k] = r; this.col[k + 1] = g; this.col[k + 2] = b;
     this.life[i] = life; this.max[i] = life; this.size[i] = size; this.rot[i] = Math.random() * 6.283; this.grav[i] = grav; this.drag[i] = drag;
+    this.pull[i] = kind === FLASH ? Math.max(0.4, pull) : pull;
     this.kind[i] = kind;
   }
 
@@ -182,10 +186,12 @@ export class GlowPool {
         if (kind === FLASH) {
           const e = 1 - (1 - u) * (1 - u);
           sz *= 0.55 + 0.6 * e; alpha = Math.pow(1 - u, 1.6);
-          // pulled toward the lens so a body at the contact point does not cut it in half
-          _s.subVectors(cp, _p); const dd = _s.length(); if (dd > 0.6) _p.addScaledVector(_s, 0.4 / dd);
         } else if (kind === GLINT) { const s = Math.sin(u * Math.PI); sz *= s; alpha = s; a += u * 1.4; }
         else { sz *= 1 - 0.45 * u; alpha = 1 - u; }
+        // drawn nearer the lens along its own sight line, scaled to match: the same place and size on screen, but in
+        // front of a body at the contact point (a flash) or of the shopper the camera looks over (see fx.impacts)
+        const pl = this.pull[i];
+        if (pl > 0) { _s.subVectors(cp, _p); const dd = _s.length(), m = Math.min(pl, dd - 0.45); if (m > 0) { _p.addScaledVector(_s, m / dd); sz *= (dd - m) / dd; } }
         const ca = Math.cos(a) * sz, sa = Math.sin(a) * sz;
         _m.set(
           _r.x * ca + _u.x * sa, -_r.x * sa + _u.x * ca, _f.x, _p.x,
@@ -212,13 +218,13 @@ export class RingPool {
   mesh: THREE.InstancedMesh;
   private N: number;
   private primed = false;
-  private at: Float32Array; private t: Float32Array; private life: Float32Array; private r0: Float32Array; private r1: Float32Array; private col: Float32Array; private floor: Uint8Array; private wid: Float32Array;
+  private at: Float32Array; private t: Float32Array; private life: Float32Array; private r0: Float32Array; private r1: Float32Array; private col: Float32Array; private floor: Uint8Array; private wid: Float32Array; private pull: Float32Array;
   private prm: THREE.InstancedBufferAttribute;
   private head = 0;
 
   constructor(n = 16) {
     this.N = n;
-    this.at = new Float32Array(n * 3); this.t = new Float32Array(n).fill(9); this.life = new Float32Array(n).fill(1); this.r0 = new Float32Array(n); this.r1 = new Float32Array(n); this.col = new Float32Array(n * 3); this.floor = new Uint8Array(n); this.wid = new Float32Array(n);
+    this.at = new Float32Array(n * 3); this.t = new Float32Array(n).fill(9); this.life = new Float32Array(n).fill(1); this.r0 = new Float32Array(n); this.r1 = new Float32Array(n); this.col = new Float32Array(n * 3); this.floor = new Uint8Array(n); this.wid = new Float32Array(n); this.pull = new Float32Array(n);
     const geo = new THREE.PlaneGeometry(2, 2);
     this.prm = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); this.prm.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aRing', this.prm);
@@ -259,11 +265,12 @@ export class RingPool {
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 6; this.mesh.count = 0; this.mesh.visible = false;
   }
 
-  /** a ring from r0 to r1 metres over `life` seconds; floor rings lie flat, the others face the lens */
-  spawn(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean, width = 0.3) {
+  /** a ring from r0 to r1 metres over `life` seconds; floor rings lie flat, the others face the lens (and can be
+   *  drawn `pull` metres nearer it, same place and size on screen, like GlowPool's billboards) */
+  spawn(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean, width = 0.3, pull = 0) {
     const i = this.head; this.head = (this.head + 1) % this.N;
     this.at[i * 3] = x; this.at[i * 3 + 1] = y; this.at[i * 3 + 2] = z;
-    this.t[i] = 0; this.life[i] = life; this.r0[i] = r0; this.r1[i] = r1; this.floor[i] = floor ? 1 : 0; this.wid[i] = width;
+    this.t[i] = 0; this.life[i] = life; this.r0[i] = r0; this.r1[i] = r1; this.floor[i] = floor ? 1 : 0; this.wid[i] = width; this.pull[i] = floor ? 0 : pull;
     _c.set(col); this.col[i * 3] = _c.r; this.col[i * 3 + 1] = _c.g; this.col[i * 3 + 2] = _c.b;
   }
 
@@ -275,8 +282,10 @@ export class RingPool {
       this.t[i] += dt;
       if (this.t[i] >= this.life[i]) continue;
       const u = this.t[i] / this.life[i], e = 1 - Math.pow(1 - u, 3);
-      const r = this.r0[i] + (this.r1[i] - this.r0[i]) * e;
+      let r = this.r0[i] + (this.r1[i] - this.r0[i]) * e;
       _p.set(this.at[i * 3], this.at[i * 3 + 1], this.at[i * 3 + 2]);
+      const pl = this.pull[i];
+      if (pl > 0) { _s.subVectors(cam.position, _p); const dd = _s.length(), m = Math.min(pl, dd - 0.45); if (m > 0) { _p.addScaledVector(_s, m / dd); r *= (dd - m) / dd; } }
       if (this.floor[i]) _q.setFromAxisAngle(_s.set(1, 0, 0), -Math.PI / 2); else _q.copy(cam.quaternion);
       _m.compose(_p, _q, _s.set(r, r, r));
       this.mesh.setMatrixAt(n, _m);

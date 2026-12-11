@@ -617,7 +617,7 @@ export class View implements ViewApi {
       const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
-      if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
+      if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
     }
 
     // screen feedback
