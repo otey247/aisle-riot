@@ -16,21 +16,41 @@ import { addPatch } from './patch';
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
 
 // the floor's IBL radiance, parallax-corrected against the store box; same lobe and mip choice as three's
-// getIBLRadiance()
+// getIBLRadiance(). Where the planar mirror does not cover the floor (medium, low), the lobe is also stretched
+// toward the viewer the way a rough floor's is at a grazing view (~1 / n.v, as the mirror path does): lamps reflect
+// as soft streaks running down the floor, not as round puddles in a grid. Five lookups along the reflection's
+// elevation, each as soft as the lobe is wide and no further apart than that, so they blend into one streak.
 const BOX_FN = /* glsl */`
 #if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
   uniform vec3 uProbePos, uBoxMin, uBoxMax; uniform float uBoxOn;
+  vec3 floorBoxDir( vec3 r ) {
+    if ( uBoxOn < 0.5 ) return r;
+    vec3 rs = vec3( r.x >= 0.0 ? max( r.x, 1e-4 ) : min( r.x, -1e-4 ), r.y >= 0.0 ? max( r.y, 1e-4 ) : min( r.y, -1e-4 ), r.z >= 0.0 ? max( r.z, 1e-4 ) : min( r.z, -1e-4 ) );
+    vec3 t3 = ( mix( uBoxMin, uBoxMax, step( vec3( 0.0 ), rs ) ) - vFloorWorld ) / rs;
+    float t = max( min( min( t3.x, t3.y ), t3.z ), 0.0 );
+    return normalize( vFloorWorld + r * t - uProbePos );
+  }
+  vec3 floorEnv( vec3 r, float mip ) {
+    r.y = max( r.y, 0.01 ); // a stretched tap never dips under the floor
+    return textureLod( envMap, envMapRotation * floorBoxDir( normalize( r ) ), mip ).rgb;
+  }
   vec3 floorIBLRadiance( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {
     vec3 r = reflect( - viewDir, normal );
     r = normalize( mix( r, normal, pow4( roughness ) ) );
     r = transformDirectionByInverseViewMatrix( r, viewMatrix );
-    if ( uBoxOn > 0.5 ) {
-      vec3 rs = vec3( r.x >= 0.0 ? max( r.x, 1e-4 ) : min( r.x, -1e-4 ), r.y >= 0.0 ? max( r.y, 1e-4 ) : min( r.y, -1e-4 ), r.z >= 0.0 ? max( r.z, 1e-4 ) : min( r.z, -1e-4 ) );
-      vec3 t3 = ( mix( uBoxMin, uBoxMax, step( vec3( 0.0 ), rs ) ) - vFloorWorld ) / rs;
-      float t = max( min( min( t3.x, t3.y ), t3.z ), 0.0 );
-      r = normalize( vFloorWorld + r * t - uProbePos );
-    }
-    return textureLod( envMap, envMapRotation * r, roughnessToMip( roughness ) ).rgb * envMapIntensity;
+    float mip = roughnessToMip( roughness );
+    if ( uMirrorK > 0.999 ) return textureLod( envMap, envMapRotation * floorBoxDir( r ), mip ).rgb * envMapIntensity;
+    vec3 n = transformDirectionByInverseViewMatrix( normal, viewMatrix );
+    float st = clamp( 1.0 / max( dot( normal, viewDir ), 0.05 ), 1.0, 3.0 ) - 1.0;
+    vec3 e = n - r * dot( n, r ); // across the reflection, toward the normal
+    e *= inversesqrt( max( dot( e, e ), 1e-8 ) );
+    // taps 0.45 alpha apart per unit of stretch (the reflected lobe's half width is ~1.3 alpha), each read a little
+    // rougher the longer the streak, so they blend into one streak instead of a string of beads
+    vec3 o = e * ( 0.45 * roughness * roughness * st );
+    float ms = roughnessToMip( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) );
+    vec3 c = 3.0 * floorEnv( r, ms ) + 2.0 * ( floorEnv( r + o, ms ) + floorEnv( r - o, ms ) )
+      + floorEnv( r + 2.0 * o, ms ) + floorEnv( r - 2.0 * o, ms );
+    return c * ( envMapIntensity / 9.0 );
   }
 #endif
 `;
