@@ -74,8 +74,11 @@ def main():
         if vis:
             ax[1].step([x[0] for x in vis], [x[1] * 1.1 for x in vis], where='post', color='#2ca02c', lw=0.8)
         ax[1].set_ylim(0, 1.2); ax[1].set_yticks([]); ax[1].set_ylabel('caption\n(grey: spoken,\ncolour: shown)', fontsize=8)
-        d = [x for x in ducks if t0 - 1 <= x[0] <= t1]
+        # the sampler records changes only: carry the value from before the scene in, and the last one out to its end
+        before = [x for x in ducks if x[0] < t0]
+        d = ([[t0, before[-1][1], before[-1][2]]] if before else []) + [x for x in ducks if t0 <= x[0] <= t1]
         if d:
+            d.append([t1, d[-1][1], d[-1][2]])
             tt = [x[0] for x in d]
             ax[2].step(tt, [20 * np.log10(max(1e-4, x[1])) for x in d], where='post', label='music duck', color='#9467bd')
             ax[2].step(tt, [20 * np.log10(max(1e-4, x[2])) for x in d], where='post', label='crowd duck', color='#8c564b')
