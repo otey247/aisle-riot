@@ -24,6 +24,9 @@ const sha1 = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
 function parityInit() {
   let s = 1234567;
   Math.random = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // the match draws from a stream that boot, asset timing and title frames have not moved: re-seeded right before
+  // startMatch, so two runs (or two builds) compare the same match even when loading took a different path
+  window.__reseed = (v) => { s = v; };
   let vt = 1000, id = 0;
   const q = new Map();
   performance.now = () => vt;
@@ -123,7 +126,7 @@ async function parity(p, outDir, errs) {
   // the studio audience (instanced crowd vertex shader) from inside the Demo Court; the title shell leaves a still camera alone
   await p.evaluate(() => { const v = window.__game.view; v.setMode('still'); Object.assign(v.still, { px: 40, py: 40, pz: 3.4, lx: 33.3, ly: 28, lz: 5.6, fov: 60 }); });
   await step(12); await grab('p2-crowd');
-  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
+  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
   await step(60); await grab('p3-intro');
   await p.evaluate(() => { const g = window.__game; let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); });
   await step(70); await grab('p4-chase');
@@ -184,7 +187,7 @@ async function parity(p, outDir, errs) {
   const assetInfo = await p.evaluate(() => { const a = window.__game.assets; return a && a.stats ? a.stats() : null; });
   if (assetInfo) console.log('assets', JSON.stringify(assetInfo));
   if (scenario === 'title') { if (errs.length) console.log('--- errors ---\n' + [...new Set(errs)].slice(0, 15).join('\n')); await b.close(); return; }
-  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
+  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
   await p.waitForTimeout(1500); await shot('02-intro');
   await p.waitForTimeout(3000); await shot('03-intro2');
   await p.evaluate(() => { const g = window.__game; let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); });
