@@ -1,31 +1,70 @@
-// Produced music: the menu theme, the match loop in stems layered by intensity, the final-minute loop, the results
-// fanfare and loop, and the stingers. Delivered by the music track (notes/music-report.md); everything here is
-// timing and memory policy. audio.ts keeps the generative band as the fallback whenever a cue isn't decoded.
+// Produced music: the menu theme, the match bed in stems layered by intensity (two beds, A and B, alternating one
+// 48-bar pass at a time), the final-minute loop, the results fanfare and loop, and the stingers. Delivered by the
+// music track; everything here is timing and memory policy. audio.ts keeps the generative band as the fallback
+// whenever a cue isn't decoded.
 //
 // assets/audio/music/music_manifest.json describes every cue: bpm, loopStart/loopEnd (seconds on the decoded
 // timeline, whole bars), stems with their enableAboveIntensity, and the stingers with hitAt (the button) and
 // tailStart (where the decay starts). All stems of a cue start with one src.start(t, offset) and share loop points,
 // so they stay sample-locked.
 //
+// The match bed: bed A (music_match) and bed B (music_matchb) share tempo, key, length and loop points. A match plays
+// passes of one loop each, A B A B ..., each with its own layer plan (PLANS), and the reactive stingers have bed-B
+// versions (*_b) that play during B's passes. A pass hands over to the next on the downbeat where it would loop: the
+// next bed starts 30 ms early on its own pre-roll while the playing one fades out over the same 30 ms (tick(), on
+// the engine's 25 ms clock). Bed B decodes 10 s into the first pass; until it is in, and once the final minute has
+// been asked for (finalAsked), the playing bed just loops on.
+//
 // Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
-// (match drums+bass, and the four final stems, which always play together), the menu is released during a
-// match, the match stems after the final minute starts, the final after the results begin. Only the two stingers
-// that open a match decode on the title; the rest decode when a match starts.
+// (match drums+bass, and the four final stems, which always play together), the menu is released during a match,
+// the bed not playing as soon as the final minute is asked for, the match bed after the final minute starts, the
+// final after the results begin. Only the two stingers that open a match decode on the title; the rest decode when a
+// match starts, the bed-B versions with bed B.
 // full: cues decode at the context's rate and the raw MP3 bytes stay in the asset loader, so a released cue decodes
 //   again without a download.
 // lean (low quality, touch devices, 4 GB or less; see audio.ts): cues and stingers decode at 32 kHz (the MP3s stop
-//   near 16 kHz), the four match stems are summed into one layer (no intensity layering), and the raw bytes are let
-//   go (a cue decoded again comes from the HTTP cache).
+//   near 16 kHz), the four stems of each match bed are summed into one layer (no intensity layering), and the raw
+//   bytes are let go (a cue decoded again comes from the HTTP cache).
 import { assets } from './assets';
 import type { Mixer } from './mixer';
 
 const DIR = 'audio/music/';
 const LEAN_RATE = 32000;
 export type Cue = 'menu' | 'match' | 'final' | 'results';
+/** what decodes and plays: the cues, and match bed B ('match' plays bed A and bed B on alternate passes) */
+export type Bed = Cue | 'matchb';
 export type Sting = 'show_intro' | 'round_start' | 'score' | 'big_hit' | 'knockout' | 'last_minute' | 'final_buzzer' | 'winner' | 'loser' | 'restock' | 'leader_change';
 export const STINGS: Sting[] = ['show_intro', 'round_start', 'score', 'big_hit', 'knockout', 'last_minute', 'final_buzzer', 'winner', 'loser', 'restock', 'leader_change'];
 /** the stingers a match opens with: decoded on the title so the first one is ready on the first frame */
 export const STINGS_EARLY: Sting[] = ['show_intro', 'round_start'];
+/** reactive stingers with a bed-B version (stinger_<name>_b), played while bed B is up */
+export const STINGS_B: Sting[] = ['score', 'big_hit', 'knockout', 'leader_change', 'restock'];
+
+/**
+ * The match bed's layer plans. One pass is one loop of a bed (48 bars, 90 s); bed A and bed B alternate, and each
+ * bed's passes take its plans in turn, so no two passes in a row are arranged alike: `bias` moves the harmony and lead
+ * thresholds (negative: that layer comes in at a lower intensity), `rest` lists bars of the pass where a layer (by its
+ * threshold) sits out whatever the intensity. Both beds run drive 0-7, hook 8-15, climb (A) / scramble (B) 16-23,
+ * hook 2 (A) / shout (B) 24-31, breakdown 32-39, drive 40-47. A 10-minute Toy Run plays six passes before its final
+ * minute, three on each bed. Lean memory plays one summed layer, so only the beds and stingers alternate there.
+ */
+export interface Rest { thr: number; from: number; to: number; }
+export interface PassPlan { bias: number; rest: Rest[]; }
+export const PLANS: Record<'match' | 'matchb', PassPlan[]> = {
+  match: [
+    { bias: 0, rest: [] },
+    { bias: -0.05, rest: [{ thr: 0.45, from: 0, to: 16 }] }, // the horns sit out until the climb
+    { bias: -0.1, rest: [{ thr: 0.45, from: 32, to: 40 }] }, // the band up sooner, the breakdown without the horns
+  ],
+  matchb: [
+    { bias: 0, rest: [] },
+    { bias: -0.05, rest: [{ thr: 0.12, from: 32, to: 40 }] }, // the breakdown down to sax, drums and bass
+    { bias: -0.1, rest: [{ thr: 0.45, from: 16, to: 24 }] }, // the scramble on the rhythm section and stabs
+  ],
+};
+const SWITCH_AHEAD = 1.0; // seconds before a pass boundary that the next pass is scheduled
+const XF = 0.03; // the pass crossfade, ending on the downbeat
+const B_AFTER = 10; // seconds into the first pass that bed B starts decoding
 
 interface StemDef { name: string; file: string; enableAboveIntensity: number; }
 export interface TrackDef { track: string; bpm: number; loopStart: number; loopEnd: number; stems: StemDef[]; file: string | null; }
@@ -33,10 +72,14 @@ export interface StingDef { track: string; file: string; duration: number; hitAt
 interface Manifest { tracks: TrackDef[]; stingers: StingDef[]; }
 
 interface Layer { buf: AudioBuffer; thr: number; name: string; }
-interface Voice { src: AudioBufferSourceNode; g: GainNode; thr: number; on: boolean; since: number; }
-interface Playing { cue: Cue; def: TrackDef; out: GainNode; voices: Voice[]; t0: number; start: number; lvl: number; }
-interface StingPlay { name: Sting; src: AudioBufferSourceNode; g: GainNode; pri: number; start: number; hit: number; tail: number; end: number; }
+interface Voice { src: AudioBufferSourceNode; g: GainNode; thr: number; on: boolean; since: number; rest: boolean; }
+/** a cue playing; for the match bed, one pass: `bed` is which bed, `pass` counts passes from the match's first,
+ *  `passT0` is the downbeat of the pass's first bar on the audio clock, `plan` its layer plan */
+interface Playing { cue: Cue; bed: Bed; def: TrackDef; out: GainNode; voices: Voice[]; t0: number; start: number; lvl: number; pass: number; passT0: number; plan: PassPlan | null; }
+interface StingPlay { name: Sting; file: string; src: AudioBufferSourceNode; g: GainNode; pri: number; start: number; hit: number; tail: number; end: number; }
 export interface StingTimes { start: number; hit: number; tail: number; end: number; }
+/** a pass boundary (a switch, or the bed looping on), for tests and the debug overlay */
+export interface PassLog { pass: number; bed: Bed; at: number; }
 
 // structural stingers (3) always play and cut a reactive one short; reactive ones (1-2) are rate-limited
 const PRI: Record<Sting, number> = { show_intro: 3, round_start: 3, last_minute: 3, final_buzzer: 3, winner: 3, loser: 3, knockout: 2, restock: 2, big_hit: 1, score: 1, leader_change: 1 };
@@ -44,12 +87,14 @@ const GAP: Partial<Record<Sting, number>> = { score: 30, big_hit: 14, knockout: 
 const ANY_GAP = 5; // seconds between the tail of one reactive stinger and the start of the next
 const HYST = 0.06, HOLD = 8; // intensity hysteresis and the shortest time a layer stays switched
 /** Cue levels on the music bus. The menu and results themes play on their own, so they sit higher than the match
- *  beds, which play under the action (tools/audio-qa.cjs measures each scene). */
-export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1, final: 1, results: 1.6 };
+ *  beds, which play under the action (tools/audio-qa.cjs measures each scene). The match beds carry their brass
+ *  further forward than the first score did, so the layers a match spends most of its time on (drums and bass, or
+ *  with the harmony) sit lower in the -19 LUFS file; 1.12 (+1 dB) puts them back where the bed was measured. */
+export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1.12, final: 1, results: 1.6 };
 // Lean summed match stems: all four play all the time (-19.0 LUFS as files) where the layered bed spends most of a
-// match on drums and bass (-22.0) or with the harmony (-21.0); 2 dB down puts the lean bed at the layered bed's
-// typical level (music bus before the final minute: -25.5 LUFS layered, -23.4 summed untrimmed).
-const LEAN_MATCH_TRIM = 0.79;
+// match on drums and bass or with the harmony; LEAN_MATCH_TRIM x CUE_GAIN.match (-3 dB) puts the lean bed at the
+// layered bed's typical level.
+const LEAN_MATCH_TRIM = 0.63;
 
 function sumInto(acc: AudioBuffer, b: AudioBuffer) {
   const n = Math.min(acc.length, b.length);
@@ -58,28 +103,44 @@ function sumInto(acc: AudioBuffer, b: AudioBuffer) {
     for (let i = 0; i < n; i++) a[i] += x[i];
   }
 }
+const isMatchBed = (b: Bed) => b === 'match' || b === 'matchb';
 
 export class Music {
   readonly ctx: AudioContext;
   private mix: Mixer;
+  /** every bed's output goes through here to the mixer's music input (one place to listen to the beds alone) */
+  readonly bedBus: GainNode;
   /** the low-memory policy (see the header); read when a cue decodes */
   lean: boolean;
   private man: Manifest | null = null;
   private manP: Promise<boolean> | null = null;
-  private cues = new Map<Cue, Layer[]>();
-  private trims = new Map<Cue, number>(); // per decoded cue: LEAN_MATCH_TRIM when its stems were summed lean
-  private pending = new Map<Cue, Promise<boolean>>();
-  private gen = new Map<Cue, number>();
-  private stings = new Map<Sting, { def: StingDef; buf: AudioBuffer }>();
-  private stingP = new Map<Sting, Promise<void>>();
+  private cues = new Map<Bed, Layer[]>();
+  private trims = new Map<Bed, number>(); // per decoded bed: LEAN_MATCH_TRIM when its stems were summed lean
+  private pending = new Map<Bed, Promise<boolean>>();
+  private gen = new Map<Bed, number>();
+  private stings = new Map<string, { def: StingDef; buf: AudioBuffer }>();
+  private stingP = new Map<string, Promise<void>>();
+  private stingGen = 0; // bumped when the bed-B stingers go, so a decode in flight does not bring one back
   private dec: BaseAudioContext | null = null;
   cur: Playing | null = null;
+  /** the next pass of the match bed, scheduled to take over on cur's loop end */
+  private nxt: Playing | null = null;
+  /** the final minute has been asked for in this match: the match bed stays on the bed it is on, the other one goes
+   *  (a match short enough to ask for it on its first frame never decodes bed B) */
+  private finalAsked = false;
+  private bAsked = false; // bed B has been asked for in this match (a failed decode is not retried every tick)
+  private planN: Record<'match' | 'matchb', number> = { match: 0, matchb: 0 };
+  /** the match's pass boundaries (restarted when a match bed starts from its first pass) */
+  passLog: PassLog[] = [];
   private st: StingPlay | null = null;
   private stingLast = new Map<Sting, number>();
   private lastReactiveEnd = -99;
   intensity = 0;
 
-  constructor(ctx: AudioContext, mix: Mixer, lean = false) { this.ctx = ctx; this.mix = mix; this.lean = lean; }
+  constructor(ctx: AudioContext, mix: Mixer, lean = false) {
+    this.ctx = ctx; this.mix = mix; this.lean = lean;
+    this.bedBus = ctx.createGain(); this.bedBus.connect(mix.music);
+  }
 
   /** true once it is known that the build ships without produced music (the band plays at once) */
   missing = false;
@@ -91,10 +152,10 @@ export class Music {
     }).catch(() => { this.missing = true; return false; });
     return this.manP;
   }
-  def(cue: Cue): TrackDef | null { return this.man?.tracks.find(t => t.track === 'music_' + cue) ?? null; }
+  def(cue: Bed): TrackDef | null { return this.man?.tracks.find(t => t.track === 'music_' + cue) ?? null; }
   stingDef(name: Sting): StingDef | null { return this.stings.get(name)?.def ?? this.man?.stingers.find(s => s.track === 'stinger_' + name) ?? null; }
-  ready(cue: Cue): boolean { return this.cues.has(cue); }
-  loading(cue: Cue): boolean { return this.pending.has(cue); }
+  ready(cue: Bed): boolean { return this.cues.has(cue); }
+  loading(cue: Bed): boolean { return this.pending.has(cue); }
   hasSting(name: Sting): boolean { return this.stings.has(name); }
 
   private async decode(path: string): Promise<AudioBuffer | null> {
@@ -110,8 +171,12 @@ export class Music {
     try { return await this.ctx.decodeAudioData(raw); } catch { return null; }
   }
 
-  /** Decode a cue (stems with the same threshold are summed into one buffer as they arrive). */
-  prepare(cue: Cue): Promise<boolean> {
+  /** A match is starting (audio.ts, on entering one): its bed opens on its base layers (not on the last match's
+   *  final-minute intensity), on bed A. */
+  newMatch() { this.intensity = 0; this.finalAsked = false; this.bAsked = false; }
+  /** Decode a cue or bed (stems with the same threshold are summed into one buffer as they arrive). */
+  prepare(cue: Bed): Promise<boolean> {
+    if (cue === 'final') this.finalAsked = true; // the last minute is coming: no more switches
     if (this.cues.has(cue)) return Promise.resolve(true);
     let p = this.pending.get(cue);
     if (!p) {
@@ -136,29 +201,33 @@ export class Music {
           if (acc) layers.push({ buf: acc, thr, name: files.join('+') });
         }
         if (!layers.length || layers[0].thr > 0) return false;
-        this.cues.set(cue, layers); this.trims.set(cue, lean && cue === 'match' && def.stems.length > 1 ? LEAN_MATCH_TRIM : 1);
+        this.cues.set(cue, layers); this.trims.set(cue, lean && isMatchBed(cue) && def.stems.length > 1 ? LEAN_MATCH_TRIM : 1);
         return true;
       })().catch(() => false).finally(() => { if (this.pending.get(cue) === p) this.pending.delete(cue); }); // not a newer decode's entry
       this.pending.set(cue, p);
     }
     return p;
   }
-  /** Drop a cue's decoded audio (not while it plays). */
+  /** Drop a cue's decoded audio (not while it plays). 'match' drops both beds. */
   release(cue: Cue) {
     if (this.cur?.cue === cue) return;
-    this.gen.set(cue, (this.gen.get(cue) ?? 0) + 1);
-    this.cues.delete(cue); this.pending.delete(cue);
+    for (const b of cue === 'match' ? ['match', 'matchb'] as Bed[] : [cue]) this.drop(b);
+  }
+  private drop(b: Bed) {
+    this.gen.set(b, (this.gen.get(b) ?? 0) + 1);
+    this.cues.delete(b); this.pending.delete(b);
   }
   /** Decode stingers, one at a time in the order given (all eleven: 18 MB at 48 kHz, 12 MB lean). */
-  async loadStingers(names: Sting[] = STINGS): Promise<void> {
+  async loadStingers(names: (Sting | `${Sting}_b`)[] = STINGS): Promise<void> {
     for (const name of names) {
       let p = this.stingP.get(name);
       if (!p) {
+        const g = this.stingGen;
         p = (async () => {
           if (!(await this.init()) || !this.man) return;
           const def = this.man.stingers.find(s => s.track === 'stinger_' + name); if (!def) return;
           const buf = await this.decode(DIR + def.file);
-          if (buf) this.stings.set(name, { def, buf });
+          if (buf && !(name.endsWith('_b') && g !== this.stingGen)) this.stings.set(name, { def, buf });
         })().catch(() => { /* this stinger stays synthesized */ });
         this.stingP.set(name, p);
       }
@@ -167,14 +236,15 @@ export class Music {
   }
 
   // ---------- beds ----------
-  /** Start a cue at `when`, `offset` seconds into its timeline, fading the current one out. */
+  /** Start a cue at `when`, `offset` seconds into its timeline, fading the current one out. A match bed starts on
+   *  bed A, the first pass. */
   play(cue: Cue, when: number, offset = 0, fadeIn = 0.04, fadeOut = 0.9): boolean {
     const layers = this.cues.get(cue), def = this.def(cue);
     if (!layers || !def) return false;
     const c = this.ctx;
     when = Math.max(c.currentTime + 0.01, when);
     this.stop(fadeOut, when);
-    const out = c.createGain(), lvl = CUE_GAIN[cue] * (this.trims.get(cue) ?? 1); out.connect(this.mix.music);
+    const out = c.createGain(), lvl = CUE_GAIN[cue] * (this.trims.get(cue) ?? 1); out.connect(this.bedBus);
     out.gain.setValueAtTime(0, c.currentTime);
     out.gain.setValueAtTime(fadeIn > 0 ? 0 : lvl, when);
     if (fadeIn > 0) out.gain.linearRampToValueAtTime(lvl, when + fadeIn);
@@ -186,21 +256,45 @@ export class Music {
       g.gain.value = on ? 1 : 0;
       src.connect(g); g.connect(out);
       src.start(when, Math.max(0, offset));
-      voices.push({ src, g, thr: L.thr, on, since: c.currentTime });
+      voices.push({ src, g, thr: L.thr, on, since: c.currentTime, rest: false });
     }
-    this.cur = { cue, def, out, voices, t0: when - offset, start: when, lvl };
+    // the downbeat of the loop iteration the offset falls in (before the loop: the first loopStart)
+    const len = def.loopEnd - def.loopStart, into = offset - def.loopStart;
+    const passT0 = into <= 0 ? when - into : when - (into % len);
+    if (cue === 'match') { this.planN = { match: 0, matchb: 0 }; this.passLog = [{ pass: 0, bed: 'match', at: +passT0.toFixed(3) }]; }
+    this.cur = { cue, bed: cue, def, out, voices, t0: when - offset, start: when, lvl, pass: 0, passT0, plan: cue === 'match' ? this.nextPlan('match') : null };
     return true;
   }
-  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go. */
+  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go (a pass scheduled to take
+   *  over from it is called off). */
   stop(fade = 0.6, at?: number) {
+    this.dropNext();
     const p = this.cur; if (!p) return;
     this.cur = null;
     const c = this.ctx, t = Math.max(c.currentTime, at ?? c.currentTime);
     p.out.gain.cancelScheduledValues(t);
     if (t <= c.currentTime + 0.005) p.out.gain.setValueAtTime(p.out.gain.value, t);
     if (fade > 0.02) p.out.gain.setTargetAtTime(0, t, fade / 4); else p.out.gain.setValueAtTime(0, t);
-    for (const v of p.voices) { try { v.src.stop(t + fade + 0.1); } catch { /* stopped */ } v.src.onended = () => { try { v.src.disconnect(); v.g.disconnect(); } catch { /* gone */ } }; }
-    setTimeout(() => { try { p.out.disconnect(); } catch { /* gone */ } }, (t - c.currentTime + fade + 0.3) * 1000);
+    this.retire(p, t + fade + 0.1, t - c.currentTime + fade + 0.3);
+  }
+  /** Stop a pass's sources at `t` and disconnect its nodes `after` seconds from now. */
+  private retire(p: Playing, t: number, after: number) {
+    for (const v of p.voices) { try { v.src.stop(t); } catch { /* stopped */ } v.src.onended = () => { try { v.src.disconnect(); v.g.disconnect(); } catch { /* gone */ } }; }
+    setTimeout(() => { try { p.out.disconnect(); } catch { /* gone */ } }, Math.max(0, after) * 1000);
+  }
+  /** Call off a scheduled pass switch: the incoming bed never sounds, and if the crossfade has not begun, the playing
+   *  bed plays on. */
+  private dropNext() {
+    const n = this.nxt; if (!n) return;
+    this.nxt = null;
+    const c = this.ctx, now = c.currentTime, p = this.cur;
+    n.out.gain.cancelScheduledValues(now); n.out.gain.setValueAtTime(0, now);
+    this.retire(n, now, 0.3);
+    if (p && now < n.start) {
+      p.out.gain.cancelScheduledValues(now); p.out.gain.setValueAtTime(p.lvl, now);
+      for (const v of p.voices) { try { v.src.stop(now + 1e6); } catch { /* stopped */ } } // a later stop() replaces the earlier one
+      this.passLog.pop(); this.planN[n.bed as 'match' | 'matchb']--;
+    }
   }
   /** Next bar line of the current cue at or after `t`. */
   barAfter(t: number): number {
@@ -208,33 +302,119 @@ export class Music {
     const L = 240 / p.def.bpm;
     return p.t0 + Math.ceil((t - p.t0) / L - 1e-6) * L;
   }
-  /** Intensity 0..1 switches the stems on their thresholds, at the next bar line, with slow fades. */
+  /** Bar of the pass (0-47) that starts at the bar line `t`; -1 in the lead-in before the first pass. */
+  private barOf(p: Playing, t: number): number {
+    if (t < p.passT0 - 1e-3) return -1;
+    const L = 240 / p.def.bpm, n = Math.max(1, Math.round((p.def.loopEnd - p.def.loopStart) / L));
+    return Math.round((t - p.passT0) / L) % n;
+  }
+  private nextPlan(bed: 'match' | 'matchb'): PassPlan { const ps = PLANS[bed]; return ps[this.planN[bed]++ % ps.length]; }
+  /** Does the pass's plan want the layer at threshold `thr` on for the bar starting at `t`, at intensity x? */
+  private wants(p: Playing, v: { thr: number; on: boolean }, t: number, x: number): { want: boolean; rest: boolean } {
+    if (v.thr <= 0) return { want: true, rest: false };
+    const pl = p.plan, bar = this.barOf(p, t);
+    const rest = !!pl && bar >= 0 && pl.rest.some(r => Math.abs(r.thr - v.thr) < 1e-3 && bar >= r.from && bar < r.to);
+    const thr = v.thr + (pl ? pl.bias : 0);
+    return { want: !rest && (v.on ? x > thr - HYST : x > thr), rest };
+  }
+  /** Intensity 0..1 switches the stems on their thresholds (moved by the pass's plan), at the next bar line, with
+   *  slow fades; the plan's rests come and go on their bar lines with quicker ones. */
   setIntensity(x: number) {
     this.intensity = x;
     const p = this.cur, c = this.ctx;
     if (!p || c.currentTime < p.start) return;
-    const now = c.currentTime;
-    for (const v of p.voices) {
+    const now = c.currentTime, t = this.barAfter(now + 0.05);
+    // a change on the downbeat of a scheduled switch belongs to the incoming pass
+    const q = this.nxt && t >= this.nxt.passT0 - 1e-3 ? this.nxt : p;
+    for (const v of q.voices) {
       if (v.thr <= 0) continue;
-      const want = v.on ? x > v.thr - HYST : x > v.thr;
-      if (want === v.on || now - v.since < HOLD) continue;
+      const { want, rest } = this.wants(q, v, t, x);
+      const wasRest = v.rest; v.rest = rest;
+      if (want === v.on) continue;
+      const scripted = rest !== wasRest;
+      if (!scripted && now - v.since < HOLD) continue;
       v.on = want; v.since = now;
-      const t = this.barAfter(now + 0.05);
-      v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(want ? 1 : 0, t, want ? 0.45 : 0.9);
+      v.g.gain.cancelScheduledValues(t); v.g.gain.setTargetAtTime(want ? 1 : 0, t, scripted ? (want ? 0.12 : 0.2) : (want ? 0.45 : 0.9));
     }
   }
   /** Which stem layers are up (for tests and the debug overlay). */
   layers(): string { return this.cur ? this.cur.voices.map(v => (v.on ? 1 : 0)).join('') : ''; }
+  /** The match pass playing, its bed and number: 'A1', 'B2', 'A3' ... ('' when no match bed plays). */
+  passName(): string {
+    const p = this.cur; if (!p || p.cue !== 'match') return '';
+    return (p.bed === 'matchb' ? 'B' : 'A') + (p.pass + 1);
+  }
+
+  /**
+   * The match bed's passes, on the engine's 25 ms clock: about a second before the playing pass reaches its loop
+   * end, the next pass's bed is scheduled to take over on that downbeat (30 ms crossfade on the incoming bed's own
+   * pre-roll); once the downbeat has passed, it is the playing pass. Bed B decodes 10 s into the first pass, its
+   * stingers with it. With the next bed not decoded, or after the final minute was asked for, the playing bed loops
+   * on (the pass count still moves, and the layer plans with it).
+   */
+  tick(now: number) {
+    const p = this.cur;
+    if (!p || p.cue !== 'match') return;
+    if (this.nxt) { if (now >= this.nxt.passT0) this.promote(); return; }
+    if (this.finalAsked) {
+      const other: Bed = p.bed === 'match' ? 'matchb' : 'match';
+      if (this.cues.has(other) || this.pending.has(other)) this.drop(other);
+    } else if (!this.bAsked && now - p.passT0 > B_AFTER && !this.missing) {
+      this.bAsked = true;
+      void this.prepare('matchb').then(ok => { if (ok) void this.loadStingers(STINGS_B.map(s => `${s}_b` as const)); });
+    }
+    const len = p.def.loopEnd - p.def.loopStart, end = p.passT0 + len;
+    if (now >= end) { // looped on: the same bed, its next plan
+      p.pass++; p.passT0 = end; p.plan = this.nextPlan(p.bed as 'match' | 'matchb');
+      this.passLog.push({ pass: p.pass, bed: p.bed, at: +end.toFixed(3) });
+      return;
+    }
+    if (end - now > SWITCH_AHEAD || end - now < XF + 0.05 || this.finalAsked) return;
+    const other = p.bed === 'match' ? 'matchb' : 'match';
+    if (this.cues.has(other)) this.switchTo(p, other, end);
+  }
+  /** The scheduled pass is the playing one; the one it took over from has stopped (or stops on the downbeat). */
+  private promote() {
+    const old = this.cur, n = this.nxt; if (!n) return;
+    this.cur = n; this.nxt = null;
+    if (old) setTimeout(() => { try { old.out.disconnect(); } catch { /* gone */ } }, (Math.max(0, n.passT0 - this.ctx.currentTime) + 0.5) * 1000);
+  }
+  /** Schedule the next pass, on bed `bed`, to take over from `p` at its loop end `T`. */
+  private switchTo(p: Playing, bed: 'match' | 'matchb', T: number) {
+    const layers = this.cues.get(bed), def = this.def(bed);
+    if (!layers || !def) return;
+    const c = this.ctx, now = c.currentTime;
+    const out = c.createGain(), lvl = CUE_GAIN.match * (this.trims.get(bed) ?? 1); out.connect(this.bedBus);
+    out.gain.setValueAtTime(0, now); out.gain.setValueAtTime(0, T - XF); out.gain.linearRampToValueAtTime(lvl, T);
+    const nx: Playing = { cue: 'match', bed, def, out, voices: [], t0: T - def.loopStart, start: T - XF, lvl, pass: p.pass + 1, passT0: T, plan: this.nextPlan(bed) };
+    for (const L of layers) {
+      const src = c.createBufferSource(), g = c.createGain();
+      src.buffer = L.buf; src.loop = true; src.loopStart = def.loopStart; src.loopEnd = def.loopEnd;
+      const was = p.voices.find(v => Math.abs(v.thr - L.thr) < 1e-3);
+      const { want, rest } = this.wants(nx, { thr: L.thr, on: was ? was.on : false }, T, this.intensity);
+      g.gain.value = want ? 1 : 0;
+      src.connect(g); g.connect(out);
+      src.start(T - XF, Math.max(0, def.loopStart - XF));
+      nx.voices.push({ src, g, thr: L.thr, on: want, since: was && want === was.on ? was.since : now, rest });
+    }
+    // the playing pass fades out over the same 30 ms and stops just after the downbeat
+    p.out.gain.cancelScheduledValues(now); p.out.gain.setValueAtTime(p.lvl, T - XF); p.out.gain.linearRampToValueAtTime(0, T);
+    for (const v of p.voices) { try { v.src.stop(T + 0.05); } catch { /* stopped */ } v.src.onended = () => { try { v.src.disconnect(); v.g.disconnect(); } catch { /* gone */ } }; }
+    this.nxt = nx;
+    this.passLog.push({ pass: nx.pass, bed, at: +T.toFixed(3) });
+  }
 
   // ---------- stingers ----------
   /**
    * Play a stinger at `when` (or `offset` seconds into it). The music bed ducks ~6 dB from its start to its tail.
-   * One at a time: a structural stinger cuts a reactive one short; reactive ones respect their gaps.
+   * One at a time: a structural stinger cuts a reactive one short; reactive ones respect their gaps. During a pass
+   * on bed B, a stinger with a bed-B version plays that.
    */
   stinger(name: Sting, when?: number, offset = 0): StingTimes | null {
-    const s = this.stings.get(name); if (!s) return null;
     const c = this.ctx, now = c.currentTime;
     const t = Math.max(now + 0.01, when ?? now);
+    const bed = (this.nxt && t >= this.nxt.passT0 ? this.nxt : this.cur)?.bed;
+    const s = (bed === 'matchb' && this.stings.get(name + '_b')) || this.stings.get(name); if (!s) return null;
     const pri = PRI[name];
     if (pri < 3) {
       if (t - (this.stingLast.get(name) ?? -99) < (GAP[name] ?? 6)) return null;
@@ -250,7 +430,7 @@ export class Music {
     src.start(t, offset);
     const start = t - offset, hit = start + s.def.hitAt, tail = start + s.def.tailStart, end = start + s.def.duration;
     src.onended = () => { try { src.disconnect(); g.disconnect(); } catch { /* gone */ } };
-    this.st = { name, src, g, pri, start, hit, tail, end };
+    this.st = { name, file: s.def.file, src, g, pri, start, hit, tail, end };
     this.stingLast.set(name, t);
     if (pri < 3) this.lastReactiveEnd = tail;
     this.mix.stingerDuck(t, tail);
@@ -275,6 +455,8 @@ export class Music {
   /** Seconds until the playing stinger reaches its tail (0 = free). */
   stingBusy(): number { return this.st ? Math.max(0, this.st.tail - this.ctx.currentTime) : 0; }
   stingName(): Sting | null { return this.st && this.st.end > this.ctx.currentTime ? this.st.name : null; }
+  /** The file of the stinger playing (shows which version played). */
+  stingFile(): string | null { return this.st && this.st.end > this.ctx.currentTime ? this.st.file : null; }
 
   // ---------- transitions (music_manifest.json "transitions") ----------
   /** round_start so its hit lands on the horn at `hornT`, then the cue from its loop start on that hit. */
@@ -292,6 +474,11 @@ export class Music {
   toFinal(): boolean {
     const fin = this.def('final'); if (!fin || !this.cues.has('final')) return false;
     const c = this.ctx, now = c.currentTime;
+    // a pass switch: once its crossfade has begun, the incoming pass is the bed that goes out (its fade-in is kept);
+    // before, it is called off
+    let hold = now;
+    if (this.nxt) { if (now >= this.nxt.start) { hold = this.nxt.passT0 + 1e-4; this.promote(); } else this.dropNext(); }
+    this.dropStingsB(); // the final minute plays the base stingers
     const sd = this.stingDef('last_minute');
     if (sd && this.hasSting('last_minute')) {
       const T = now + 0.05;
@@ -299,15 +486,20 @@ export class Music {
       const p = this.cur;
       if (p) { // ramp the match out between T + hitAt - 0.25 and the hit
         this.cur = null;
-        p.out.gain.cancelScheduledValues(now); p.out.gain.setValueAtTime(p.lvl, T + sd.hitAt - 0.25); p.out.gain.linearRampToValueAtTime(0, T + sd.hitAt);
-        for (const v of p.voices) { try { v.src.stop(T + sd.hitAt + 0.1); } catch { /* stopped */ } v.src.onended = () => { try { v.src.disconnect(); v.g.disconnect(); } catch { /* gone */ } }; }
-        setTimeout(() => { try { p.out.disconnect(); } catch { /* gone */ } }, (T + sd.hitAt - now + 0.5) * 1000);
+        p.out.gain.cancelScheduledValues(hold); p.out.gain.setValueAtTime(p.lvl, T + sd.hitAt - 0.25); p.out.gain.linearRampToValueAtTime(0, T + sd.hitAt);
+        this.retire(p, T + sd.hitAt + 0.1, T + sd.hitAt - now + 0.5);
       }
       return this.play('final', T + sd.hitAt, fin.loopStart, 0.01, 0.05);
     }
     // no stinger: the final's own lead-in bar from the next bar line of the match, 80 ms crossfade
     const at = this.cur ? this.barAfter(now + 0.1) : now + 0.05;
     return this.play('final', at, 0, 0.08, 0.08);
+  }
+
+  /** Let the bed-B stingers go (they decode again with bed B in the next match). */
+  private dropStingsB() {
+    this.stingGen++;
+    for (const s of STINGS_B) { this.stings.delete(s + '_b'); this.stingP.delete(s + '_b'); }
   }
 
   /** Decoded music memory in bytes. */
