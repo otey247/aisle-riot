@@ -44,6 +44,8 @@ const wearMeta = (n: number) => (n <= 0 ? 'WORN OUT' : n === 1 ? 'LAST HIT' : n 
 // compass geometry: em per degree, window half-width in degrees
 const CMP_EM = 0.2, CMP_HALF = 66;
 const HOT = 5; // hands, gadget, three kit slots
+/** seconds our own knockout owns the top of the screen (the plate's run): tips wait it out */
+const KO_CALL = 2.2;
 
 interface Alert { key: string; text: string; tone: number; icon: string; val: string; meter: number; until: number; pri: number; }
 interface AlertEl { root: HTMLElement; vis: Vis; ic: HTMLElement; icName: string; text: Txt; val: Txt; valVis: Vis; meter: Vis; segs: Flag[]; }
@@ -108,6 +110,8 @@ export class Hud {
   private toteRow!: HTMLElement; private cartRow!: HTMLElement; private flyers: HTMLElement[] = []; private flyQ: SimEvent[] = [];
   private clockSec = -1; private koWas = false; private koBox!: HTMLElement;
   private elim!: Vis; private elimEl!: HTMLElement; private elimT!: Txt; private elimN!: Txt; private elimChip!: Sty; private elimAnim: Animation | null = null;
+  /** until when our latest knockout is being called out; the feed line a showing plate holds back; a tip held for later */
+  private koCallUntil = -99; private elimLine = ''; private tipLater = '';
   // markers
   private mCart: Marker; private mBin: Marker; private mThief: Marker;
   private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
@@ -343,7 +347,8 @@ export class Hud {
     this.w = w; this.me = me; this.now = 0;
     this.shown = -1; this.target = 0; this.timed.length = 0; this.feed.length = 0; this.feedDirty = true;
     this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = '';
-    this.clockSec = -1; this.koWas = false; this.elimAnim?.cancel(); this.elimAnim = null; this.elim.set(false); this.flyQ.length = 0; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
+    this.clockSec = -1; this.koWas = false; this.elimAnim?.cancel(); this.elimAnim = null; this.elim.set(false); this.flyQ.length = 0;
+    this.koCallUntil = -99; this.elimLine = ''; this.tipLater = ''; (this.koTitle.el as HTMLElement).classList.remove('slam'); this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
     this.comboUntil = -9; this.tipAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
@@ -361,6 +366,8 @@ export class Hud {
   // a move tip shows once per profile, never more than one every few seconds
   private tip(id: string) {
     if (this.tipSeen.has(id) || this.now - this.tipAt < 9 || !MOVE_TIPS[id]) return;
+    // our own knockout is being called out at the top of the screen: the tip waits for it (frame() shows it after)
+    if (this.now < this.koCallUntil) { this.tipLater = id; return; }
     this.tipSeen.add(id); this.tipAt = this.now;
     const p = this.host.profile;
     if (!p.seenHints.includes('mv-' + id)) { p.seenHints.push('mv-' + id); this.host.saveProfile(); }
@@ -436,16 +443,26 @@ export class Hud {
       case 'ko': {
         const by = ev.a ?? -1, v = ev.b!;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
-        if (w.mode !== 'lss') this.pushFeed(by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`);
-        if (by === me && v !== me) { this.tip('taunt'); if (w.mode !== 'lss') this.elimShow('K.O.!', v, ''); }
+        const line = by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`;
+        const ours = by === me && v !== me;
+        if (ours) this.koCall();
+        // our own knockout is called once: by the K.O.! sticker over them (fx.ts) when that is on screen, else by
+        // the plate, which holds its feed line back until it goes
+        if (w.mode !== 'lss') { if (ours && !this.koSticker(ev.x ?? w.shoppers[v].x, ev.y ?? w.shoppers[v].y, f)) this.elimShow('K.O.!', v, '', line); else this.pushFeed(line); }
+        if (ours) this.tip('taunt');
         break;
       }
       case 'eliminated': {
         const v = ev.b!, by = ev.a ?? -1;
-        if (v === me) this.elimAt = this.now;
-        else if (by === me && ev.k !== 'closing time') { const left = w.aliveCount(); this.elimShow('ELIMINATED', v, left > 1 ? `${left} LEFT` : ''); }
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
-        this.pushFeed(by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`);
+        const line = by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`;
+        if (v === me) this.elimAt = this.now;
+        else if (by === me && ev.k !== 'closing time') {
+          // (the K.O.! sticker of the same tick is on screen when the victim is: the feed line carries the count then)
+          this.koCall();
+          if (!this.koSticker(w.shoppers[v].x, w.shoppers[v].y, f)) { const left = w.aliveCount(); this.elimShow('ELIMINATED', v, left > 1 ? `${left} LEFT` : '', line); break; }
+        }
+        this.pushFeed(line);
         break;
       }
       case 'buildDone':
@@ -556,9 +573,30 @@ export class Hud {
     ], { duration: 470, easing: 'cubic-bezier(.45,0,.75,.6)', fill: 'forwards' });
     a.onfinish = () => { fl.classList.add('off'); a.cancel(); this.flyers.push(fl); land(); };
   }
-  /** "K.O.! · NAME" when we knock someone out: slams in, holds, slides off. */
-  private elimShow(word: string, v: number, extra: string) {
-    const w = this.w; if (!w || !w.shoppers[v]) return;
+  /** Our knockout takes the top of the screen for a moment: a showing tip steps aside until it is over. */
+  private koCall() {
+    const was = Math.max(this.koCallUntil, this.now), until = this.now + KO_CALL;
+    if (until <= was) return;
+    // the tip comes back with the time it lost still to run
+    const t = this.timed.find(a => a.key === 'tip');
+    if (t && t.until > this.now) t.until += until - was;
+    this.koCallUntil = until;
+    this.alertAcc = 1;
+  }
+  /** Is fx's K.O.! sticker over a knockout at (x, y) on screen? It is drawn over everything, 2.05 m up, within 19 m
+   *  of the lens (fx.ts word()); this asks for a clear margin inside the frame and a victim near the one we watch. */
+  private koSticker(x: number, y: number, f: FrameInfo): boolean {
+    const s = f.w.shoppers[f.watch];
+    if (!s || Math.hypot(x - s.x, y - s.y) > 15 || !f.view.project(x, y, 2.05, this.prj)) return false;
+    const W = f.view.width, H = f.view.height;
+    return this.prj.x > W * 0.08 && this.prj.x < W * 0.92 && this.prj.y > H * 0.12 && this.prj.y < H * 0.9;
+  }
+  /** "K.O.! · NAME" when we knock someone out where the sticker cannot be seen: slams in, holds, slides off. Its
+   *  feed line (`line`) is held back until it has gone, so the name is not on screen twice. */
+  private elimShow(word: string, v: number, extra: string, line = '') {
+    const w = this.w; if (!w || !w.shoppers[v]) { if (line) this.pushFeed(line); return; }
+    if (this.elimLine) this.pushFeed(this.elimLine); // a plate cut short files its line now
+    this.elimLine = line;
     this.elimT.set(word);
     this.elimN.set(up(w.shoppers[v].name) + (extra ? ' · ' + extra : ''));
     this.elimChip.set(chipCss(v));
@@ -575,7 +613,10 @@ export class Hud {
       { opacity: 0, transform: 'translateX(-50%) translateX(2em) skewX(-10deg)' },
     ], { duration: 2200, fill: 'forwards' }); // held at its last frame (gone) even if the finish event comes late
     const a = this.elimAnim;
-    a.onfinish = () => { this.elim.set(false); a.cancel(); if (this.elimAnim === a) this.elimAnim = null; };
+    a.onfinish = () => {
+      this.elim.set(false); a.cancel();
+      if (this.elimAnim === a) { this.elimAnim = null; if (this.elimLine) { this.pushFeed(this.elimLine); this.elimLine = ''; } }
+    };
   }
   private hitFrom(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = w.shoppers[f.me];
@@ -599,6 +640,7 @@ export class Hud {
     this.now += f.dt;
     const now = this.now;
     this.device = f.device; this.glyph = f.glyph;
+    if (this.tipLater && now >= this.koCallUntil) { const id = this.tipLater; this.tipLater = ''; this.tip(id); }
     this.scale.set(set.hudScale + 'em');
     this.paused.set(f.paused);
     const me = w.shoppers[f.me], sub = w.shoppers[f.watch] ?? me, ms = w.ms;
@@ -696,8 +738,12 @@ export class Hud {
     } else this.ko.set(false);
     {
       const on = !this.koBox.classList.contains('off');
+      const kt = this.koTitle.el as HTMLElement;
+      // the slam ends on the tilt the .slam class holds (ui.css) for as long as the box is up: no fill outlives it
+      if (!on && this.koWas) kt.classList.remove('slam');
       if (on && !this.koWas && !set.reduceMotion) {
-        (this.koTitle.el as HTMLElement).animate([{ transform: 'scale(2.4) rotate(-6deg)', opacity: 0 }, { transform: 'scale(0.92) rotate(-1deg)', opacity: 1, offset: 0.5 }, { transform: 'scale(1.04) rotate(-2deg)', offset: 0.75 }, { transform: 'scale(1) rotate(-1.5deg)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'forwards' });
+        kt.classList.add('slam');
+        kt.animate([{ transform: 'scale(2.4) rotate(-6deg)', opacity: 0 }, { transform: 'scale(0.92) rotate(-1deg)', opacity: 1, offset: 0.5 }, { transform: 'scale(1.04) rotate(-2deg)', offset: 0.75 }, { transform: 'scale(1) rotate(-1.5deg)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1)' });
         (this.koSub.el as HTMLElement).animate([{ transform: 'translateY(0.8em)', opacity: 0 }, { transform: 'translateY(0.8em)', opacity: 0, offset: 0.4, easing: 'ease-out' }, { transform: 'translateY(0)', opacity: 1 }], { duration: 520 });
       }
       this.koWas = on;
@@ -1040,7 +1086,8 @@ export class Hud {
       if (ms.restockIn >= 0) list.push({ key: 'restock-in', text: 'RESTOCK INCOMING · DEMO COURT', tone: 1, icon: 'rocket', val: mmss(ms.restockIn), meter: -1, until: 0, pri: 3 });
       if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6) list.push({ key: 'nocart', text: 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
     }
-    for (const a of this.timed) list.push(a);
+    // (a move tip steps aside while our own knockout is being called out: see koCall)
+    for (const a of this.timed) if (a.key !== 'tip' || now >= this.koCallUntil) list.push(a);
     list.sort((x, y) => x.pri - y.pri);
     for (let i = 0; i < this.alertEls.length; i++) {
       const e = this.alertEls[i], a = list[i];
