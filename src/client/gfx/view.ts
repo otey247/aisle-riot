@@ -100,6 +100,8 @@ export class View implements ViewApi {
   private retired: PostChain | null = null;
   /** holds the FXAA program compiled ahead for the watchdog's step down to medium (post.ts warmFxaa) */
   private warmAA: THREE.Material | null = null;
+  /** a tier change altered the light set: issue the probe's programs for it after the next frame (see render()) */
+  private issueProbe = false;
   private fxPass: ShaderPass | null = null;
   /** key light, the Demo Court's show lights and the store probe (gfx/lighting.ts) */
   rig: LightRig;
@@ -200,18 +202,25 @@ export class View implements ViewApi {
    * probe: two passes, one on low. The probe is retaken whenever the store or the studio changes (see render()).
    */
   private bootProbe() {
-    const r = this.renderer, post = tierRender(this.quality).post;
-    if (this.rig.seedEnvironment(r)) {
-      const prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-      try {
-        // into a target: the probe's passes, and the main pass on medium and up; low also draws to the canvas
-        r.setRenderTarget(rt); r.compile(this.scene, this.camera);
-        if (!post) { r.setRenderTarget(null); r.compile(this.scene, this.camera); }
-      } catch { /* compiled at first draw instead */ }
-      r.setRenderTarget(prev); rt.dispose();
-    }
+    const post = tierRender(this.quality).post;
+    if (this.rig.seedEnvironment(this.renderer)) this.issuePrograms(!post);
     this.captureProbe(post ? 2 : 1);
     this.rig.watch(this.store.group, this.studio.group);
+  }
+
+  /**
+   * Issue the programs of every material under `roots`, lit by the scene's lights, without waiting for them: for
+   * drawing into a target (the probe's passes, and the main pass on medium and up) and, with `canvas`, straight to
+   * the canvas (low). The driver compiles them side by side in the background; nothing stalls unless a program is
+   * used before it is ready.
+   */
+  private issuePrograms(canvas: boolean, roots: THREE.Object3D[] = [this.scene]) {
+    const r = this.renderer, prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    try {
+      r.setRenderTarget(rt); for (const o of roots) r.compile(o, this.camera, this.scene);
+      if (canvas) { r.setRenderTarget(null); for (const o of roots) r.compile(o, this.camera, this.scene); }
+    } catch { /* compiled at first draw instead */ }
+    r.setRenderTarget(prev); rt.dispose();
   }
 
   /** Capture the store probe without the shoppers, carts and effects in it. */
@@ -232,8 +241,9 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
-    // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot
-    if (was.shadows !== t.shadows || was.showLights !== t.showLights) this.rig.invalidateProbe(this.time);
+    // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot.
+    // Its programs for the new light set are issued after this tier's first frame, so they are ready by then.
+    if (was.shadows !== t.shadows || was.showLights !== t.showLights) { this.rig.invalidateProbe(this.time); this.issueProbe = true; }
     // the old chain's buffers go now, its materials after the new chain's first frame (end of render()): the
     // programs both chains use are then shared, and only what the tier really changes compiles
     if (this.post) { this.post.releaseTargets(); this.retired?.dispose(); this.retired = this.post; }
@@ -527,6 +537,8 @@ export class View implements ViewApi {
       this.composer.render(dt);
     } else this.renderer.render(this.scene, cam);
     if (this.retired) { this.retired.dispose(); this.retired = null; }
+    // the probe draws only the store and the studio (captureProbe hides the rest)
+    if (this.issueProbe) { this.issueProbe = false; this.issuePrograms(false, [this.store.group, this.studio.group]); }
     // the low tier has no post chain: the tube look falls back to a flat overlay of scanlines and soft corners
     const flat = this.settings.tube && !(this.composer && this.fxPass);
     if (flat && !this.tubeEl) {
