@@ -13,7 +13,7 @@ export type Cat = 'ui' | 'player' | 'hit' | 'world' | 'step' | 'crowd' | 'show';
 /** soft voice limits per category; past them the quietest stealable voice is faded out (15 ms) */
 const LIMIT: Record<Cat, number> = { ui: 4, player: 12, hit: 10, world: 12, step: 5, crowd: 5, show: 4 };
 /** Default priority per category: steps are filler, gameplay and audience sounds are stealable, menu and show
- *  sounds are protected. Structural show moments (buzzer, horn, end) pass 3 themselves. */
+ *  sounds are protected. The structural show moments (the buzzer, an elimination, the end) pass 3 themselves. */
 const PRI: Record<Cat, number> = { ui: 2, player: 1, hit: 1, world: 1, step: 0, crowd: 1, show: 2 };
 const MAX_VOICES = 40; // soft: protected voices may pass it, up to HARD_VOICES
 const HARD_VOICES = 48; // hard: past it even a protected newcomer replaces the oldest voice it outranks, or is dropped
