@@ -8,7 +8,6 @@ import type { StoreMap } from '../../sim/map';
 import { CONTESTANTS } from '../../sim/defs';
 import { Batch } from './batch';
 import { addPatch } from './patch';
-import { fixtureLit } from './lighting';
 import { Quality, atLeast } from './quality';
 import { MIRROR_HIDE } from './store';
 import * as MT from './materials';
@@ -293,7 +292,7 @@ export class StudioGfx {
     this.carpetSlot = MT.slot([carpetMesh], carpetMat, () => ['carpet'], (_lvl, sets) => {
       const sm = sets.carpet;
       if (!sm) return null;
-      const m = fixtureLit(new THREE.MeshStandardMaterial({ vertexColors: true }));
+      const m = new THREE.MeshStandardMaterial({ vertexColors: true });
       return { mat: m, own: MT.applySet(m, sm, { rough: 0.92, ao: 0.8 }) };
     }, { owner: this });
     add(glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }), false));

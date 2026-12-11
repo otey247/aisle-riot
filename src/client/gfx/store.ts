@@ -10,7 +10,7 @@ import * as TX from './textures';
 import type { FloorMirror } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
-import { fixtureLit } from './lighting';
+import { setFixtureBars, alcoveBars } from './lighting';
 import { PropsGfx, type RackSpot } from './props';
 import { prewarmPackaging } from './items';
 
@@ -304,17 +304,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(wall, x - 1.8, y - 0.24, x + 1.8, y + 0.24, LZ, LZ + 0.14, 0x59626f);
       for (const o of [-1.3, 1.3]) bx(wall, x + o - 0.015, y - 0.015, x + o + 0.015, y + 0.015, LZ + 0.14, CEIL - TRUSS, 0x7f8a98);
     }
-    // contestant alcoves: light bar and bay plates
+    // contestant alcoves: bay plates, and a light bar over each rack whose downward diffuser lights the alcove
     map.spawns.forEach((sp, i) => {
       const fx = Math.cos(sp.yaw), fy = Math.sin(sp.yaw);
       const px = sp.rackX - fx * 0.33, py = sp.rackY - fy * 0.33; // just proud of the back wall
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshStandardMaterial({ map: TX.numberTex(i + 1, 48, 100, 50), roughness: 0.6 }));
       m.position.set(px, 2.5, py); m.rotation.y = Math.atan2(fx, fy); m.matrixAutoUpdate = false; m.updateMatrix();
       texPlanes.push(m);
-      const ex = Math.abs(fy) * 1.3 + Math.abs(fx) * 0.05, ey = Math.abs(fx) * 1.3 + Math.abs(fy) * 0.05;
-      const qx = px + fx * 0.06, qy = py + fy * 0.06;
-      glow.box(qx - ex, 4.0, qy - ey, qx + ex, 4.12, qy + ey, new THREE.Color(1.9, 1.7, 1.1), { bottom: true, shade: 1 });
     });
+    const bars = alcoveBars(map.spawns);
+    for (const b of bars) glow.box(b.x0, b.y, b.z0, b.x1, b.y + 0.12, b.z1, new THREE.Color(1.9, 1.7, 1.1), { bottom: true, shade: 1 });
+    setFixtureBars(bars); // and the fixture field is baked
   }
 
   // ---------- fixtures ----------
@@ -995,9 +995,9 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   slots.push(MT.slot([furMesh], furMat, () => ['fur'], (lvl, s) => {
     const sm = s.fur;
     if (!sm) return null;
-    const m = fixtureLit(lvl >= 3
+    const m = lvl >= 3
       ? new THREE.MeshPhysicalMaterial({ vertexColors: true, sheen: 1, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xe8c99a) })
-      : new THREE.MeshStandardMaterial({ vertexColors: true }));
+      : new THREE.MeshStandardMaterial({ vertexColors: true });
     return { mat: m, own: MT.applySet(m, sm, { rough: 0.86 }) };
   }, { owner, key: lvl => (lvl >= 3 ? 'sheen' : '') }));
 
@@ -1072,7 +1072,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         if (!atl || gone) { atl?.tex.dispose(); return; }
         if (!built) { place(atl.uv); posterMesh.geometry = pb.geometry(); ownExtra.push(posterMesh.geometry); }
         built = want;
-        const m = fixtureLit(applyCutout(new THREE.MeshStandardMaterial({ map: atl.tex, roughness: 0.36, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })));
+        const m = applyCutout(new THREE.MeshStandardMaterial({ map: atl.tex, roughness: 0.36, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
         ownExtra.push(m, atl.tex);
         MT.swapWhenReady([posterMesh], m, [atl.tex], { owner }).promise.then(ok => {
           if (!ok || gone) return;

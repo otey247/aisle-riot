@@ -19,7 +19,7 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK, fixtureLitAll, updateFixtureLight } from './lighting';
+import { LightRig, LOOK, updateFixtureLight } from './lighting';
 import { tierRender } from './quality';
 import { StudioGfx } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
@@ -233,8 +233,7 @@ export class View implements ViewApi {
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
     this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
-    // and their lit surfaces take the light of the fixtures over them (gfx/lighting.ts fixtureLit)
-    fixtureLitAll(this.store.group); fixtureLitAll(this.studio.group);
+    // every lit surface takes the light of the fixtures over it: buildStore baked the field (gfx/lighting.ts)
     // look development (tools/looktune.cjs): the tunables, live
     if (typeof DEV !== 'undefined' && DEV) (window as unknown as { __look: unknown }).__look = { LOOK, fixture: updateFixtureLight, view: this };
 

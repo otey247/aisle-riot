@@ -19,7 +19,6 @@ import { assets } from '../assets';
 import type { StoreMap } from '../../sim/map';
 import { STORE } from '../../sim/defs';
 import { applyCutout } from './batch';
-import { fixtureLit } from './lighting';
 import * as MT from './materials';
 
 /** An empty pallet bay in the perimeter racking (sim x, y at its centre; z its deck; w along the wall, d deep, h clear; n into the store). */
@@ -185,7 +184,7 @@ function extract(root: THREE.Object3D, centre: boolean): { geo: THREE.BufferGeom
     if (merged && list.length > 1) for (const g of list) g.dispose();
     for (const geo of geos) {
       // a copy with the see-through cut-out, like the fixtures it stands on
-      const m = fixtureLit(applyCutout((mat as THREE.MeshStandardMaterial).clone()));
+      const m = applyCutout((mat as THREE.MeshStandardMaterial).clone());
       out.push({ geo, mat: m });
     }
   }

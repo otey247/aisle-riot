@@ -5,7 +5,6 @@ import { Loc, Item } from '../../sim/state';
 import { ITEMS, ITEM_KINDS, ItemKind } from '../../sim/defs';
 import { baySlot } from '../../sim/map';
 import { applyCutout } from './batch';
-import { fixtureLit } from './lighting';
 import { boxArt, BoxTex } from './textures';
 import * as MT from './materials';
 import type { Interp } from './interp';
@@ -45,7 +44,7 @@ export function prewarmPackaging(): () => void {
     const coat = coated(q);
     if (warm.has(coat)) return;
     const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace;
-    const m = fixtureLit(applyCutout(coat ? new THREE.MeshPhysicalMaterial({ map: t, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.14 }) : new THREE.MeshStandardMaterial({ map: t, metalness: 0 })));
+    const m = applyCutout(coat ? new THREE.MeshPhysicalMaterial({ map: t, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.14 }) : new THREE.MeshStandardMaterial({ map: t, metalness: 0 }));
     warm.set(coat, m);
     const probe = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), m, 1);
     probe.castShadow = true; probe.receiveShadow = true;
@@ -115,7 +114,7 @@ export class ItemsGfx {
       const m = coat
         ? new THREE.MeshPhysicalMaterial({ map: t, roughness: r + 0.08, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.14 })
         : new THREE.MeshStandardMaterial({ map: t, roughness: r, metalness: 0 });
-      fixtureLit(applyCutout(m)); this.mats.push(m); return m;
+      applyCutout(m); this.mats.push(m); return m;
     };
     return [mk(art.side, 0.42), mk(art.top, 0.42), mk(art.front, 0.34)];
   }
