@@ -109,6 +109,22 @@ async function parity(p, outDir, errs) {
     if (++k > 4000) throw new Error('the title screen never came up');
   }
   console.log('title after', k, 'boot frames');
+  // Let every asset land before the first grab, without stepping the clock: the title and lazy groups load in real
+  // time, so a grab taken while they arrive shows whichever packaging happened to be decoded (two runs of one build
+  // differed there). Then frames only if the store still needs them to apply what landed.
+  const t0 = Date.now();
+  for (;;) {
+    const s = await p.evaluate(() => { const st = window.__game.assets.stats(), g = st.groups; return { pending: st.active + st.queued, done: ['title', 'lazy'].every(k => !g[k] || g[k].done + g[k].failed >= g[k].files) }; });
+    if ((s.done && s.pending === 0) || Date.now() - t0 > 60000) break;
+    await p.waitForTimeout(100);
+  }
+  await p.evaluate(() => { const st = window.__game.view.store; window.__envReady = false; const r = st && typeof st.ready === 'function' ? st.ready() : null; if (r) r.then(() => { window.__envReady = true; }); else window.__envReady = true; });
+  let settleFrames = 0;
+  for (const t1 = Date.now(); !(await p.evaluate(() => window.__envReady)) && Date.now() - t1 < 30000;) {
+    await p.waitForTimeout(250);
+    if (!(await p.evaluate(() => window.__envReady))) { await step(1); settleFrames++; }
+  }
+  console.log('assets settled in', Date.now() - t0, 'ms,', settleFrames, 'frames stepped');
   console.log('view', JSON.stringify(await p.evaluate(() => { const v = window.__game.view; return { quality: v.quality, setting: window.__game.settings.quality, gpu: v.gpu }; })));
   const out = { grabs: {} };
   const grab = async (name) => {
