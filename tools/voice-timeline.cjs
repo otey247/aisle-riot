@@ -208,7 +208,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       await dispatch([{ type: 'ko', a: 3, b: me, k: 'haymaker' }]);
       return waitLog(e => e.ev === 'scheduled' && e.line && e.line.startsWith('host.') && e.end > e.start + min && e.end > t + 1 && e.start > t - 3, 5);
     };
-    await scene('categories', async () => {
+    await scene('categories', async (t0) => {
       // the store's own restock warnings come at fixed times; the commentary holds small talk around them, so each
       // category gets up to three tries
       let lastOffer = -10;
@@ -218,19 +218,27 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
           tries++;
           await idle(20, 0.5);
           const gap = PRI3.has(key) ? 1.3 : key.startsWith('me_') || key.startsWith('you_') || ['breakBat', 'breakNoodle', 'eliminated'].includes(key) ? 4.3 : 5.6;
-          while ((await T()) - lastOffer < gap) await sleep(100);
+          // the host keeps that gap after any line, the match's own included, and a reaction that cannot start within
+          // 1.5 s is dropped: wait for the gap after the last host line of all
+          const lastHost = async () => { const l = await log(); for (let i = l.length - 1; i >= 0; i--) if (l[i].ev === 'offered' && /^host\./.test(l[i].line || '')) return l[i].t; return -1e9; };
+          while ((await T()) - Math.max(lastOffer, await lastHost()) < gap) await sleep(100);
           const n0 = (await log()).length, t = await T();
           await dispatch(evs, taunt);
           got = await waitLog((e, i) => i >= n0 - 5 && e.t >= t - 0.01 && (e.ev === 'offered' || e.ev === 'unvoiced') && e.line && (e.line.startsWith(`host.${key}.`)), 2.5);
           if (got) lastOffer = got.t;
         }
+        // the match's own event can get there first, and the host never repeats a gag within 14 s: a line of this
+        // category offered earlier in the scene counts too
+        let early = false;
+        if (!got) { got = (await log()).find(e => e.t >= t0 && e.ev === 'offered' && e.line && e.line.startsWith(`host.${key}.`)) || null; early = !!got; }
         const after = got ? await waitLog(e => e.t >= got.t && e.line === got.line && ['scheduled', 'caption-only', 'dropped-stale', 'dropped-busy', 'replaced'].includes(e.ev), 4) : null;
-        out.cats.push({ key, tries, line: got ? got.line : null, result: after ? after.ev : got ? got.ev : 'not offered' });
+        out.cats.push({ key, tries, line: got ? got.line : null, early, result: after ? after.ev : got ? got.ev : 'not offered' });
       }
       // a quiet stretch: the sponsors, a disclaimer or an aside
       const t = await T();
       const fill = await waitLog(e => e.t > t && e.ev === 'offered' && /^host\.(sponsor|disclaimer|aside)\./.test(e.line || ''), 32);
-      out.cats.push({ key: 'filler', tries: 1, line: fill ? fill.line : null, result: fill ? 'offered' : 'not offered' });
+      const fillAfter = fill ? await waitLog(e => e.t >= fill.t && e.line === fill.line && ['scheduled', 'caption-only', 'dropped-stale', 'dropped-busy', 'replaced'].includes(e.ev), 4) : null;
+      out.cats.push({ key: 'filler', tries: 1, line: fill ? fill.line : null, result: fillAfter ? fillAfter.ev : fill ? 'offered' : 'not offered' });
     });
     await scene('ko', async () => {
       await idle(20, 1.5);
@@ -309,6 +317,12 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     });
     await scene('finalminute', async () => {
       await idle(20, 1.0);
+      // a long run can reach the match's own last minute first (the sim calls it once): report that call
+      const left = await page.evaluate(() => { const w = window.__game.w; return w.ms.duration - w.time; });
+      if (left < 60) {
+        const prev = (await log()).find(x => x.ev === 'scheduled' && /^pa\.oneMinute\./.test(x.line || ''));
+        return prev ? `called earlier by the match at ${prev.start}: ${prev.line}` : 'the match is past its one-minute mark, no call seen';
+      }
       const n0 = (await log()).length;
       await page.evaluate(() => { const w = window.__game.w; w.ms.duration = w.time + 60.4; });
       const e = await waitLog((x, i) => i >= n0 && x.ev === 'scheduled' && /^pa\.oneMinute\./.test(x.line || ''), 8);
