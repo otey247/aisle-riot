@@ -59,19 +59,23 @@ async function compare(dirA, dirB) {
       g.drawImage(ib, 0, 0); const db = g.getImageData(0, 0, c.width, c.height);
       const out = g.createImageData(c.width, c.height);
       let n = 0, max = 0;
+      const tx = Math.ceil(c.width / 16), tiles = new Uint16Array(tx * Math.ceil(c.height / 16));
       for (let i = 0; i < da.data.length; i += 4) {
         const d = Math.max(Math.abs(da.data[i] - db.data[i]), Math.abs(da.data[i + 1] - db.data[i + 1]), Math.abs(da.data[i + 2] - db.data[i + 2]));
-        if (d) { n++; if (d > max) max = d; }
+        if (d) { n++; if (d > max) max = d; const px = (i >> 2) % c.width, py = ((i >> 2) / c.width) | 0; tiles[(py >> 4) * tx + (px >> 4)]++; }
         const v = d ? Math.min(255, 60 + d * 8) : 0; out.data[i] = v; out.data[i + 1] = 0; out.data[i + 2] = 0; out.data[i + 3] = 255;
       }
       g.putImageData(out, 0, 0);
-      return { n, max, total: da.data.length / 4, png: c.toDataURL('image/png') };
+      let densest = 0; for (const t of tiles) if (t > densest) densest = t;
+      return { n, max, densest, total: da.data.length / 4, png: c.toDataURL('image/png') };
     }, ['data:image/png;base64,' + A.toString('base64'), 'data:image/png;base64,' + B.toString('base64')]);
     if (r.size) { console.log(f.padEnd(18), 'DIFFERENT SIZE'); diff++; continue; }
-    // the GPU path has a little run-to-run noise: a few dozen pixels off by one level, flipping between runs of the same build
-    const isNoise = r.max <= 1 && r.n / r.total < 1e-4;
+    // the GPU path has run-to-run noise: single pixels off by one level, from a few dozen to ~0.1% of the frame,
+    // scattered (no 16 px tile has held more than 6), flipping between runs of the same build. A real change, even a
+    // one-level one, clusters on whatever it touched: an 8x8 patch already puts 64 in one tile
+    const isNoise = r.max <= 1 && r.n / r.total < 2e-3 && r.densest <= 12;
     if (isNoise) noise++; else diff++;
-    console.log(f.padEnd(18), `${isNoise ? 'noise  ' : 'DIFFERS'}: ${r.n} px (${(100 * r.n / r.total).toFixed(3)}%), max channel delta ${r.max}`);
+    console.log(f.padEnd(18), `${isNoise ? 'noise  ' : 'DIFFERS'}: ${r.n} px (${(100 * r.n / r.total).toFixed(3)}%), max channel delta ${r.max}, densest 16 px tile ${r.densest}`);
     fs.writeFileSync(path.join(dirB, 'diff-' + f), Buffer.from(r.png.split(',')[1], 'base64'));
   }
   // shader programs: compare the multiset of (vertex, fragment) sources
@@ -90,7 +94,7 @@ async function compare(dirA, dirB) {
   }
   await b.close();
   console.log(diff ? `RESULT: ${diff} difference(s), ${same} identical, ${noise} within GPU noise`
-    : noise ? `RESULT: ${same} frames identical, ${noise} within GPU noise (max 1 level on under 0.01% of pixels)` : `RESULT: all ${same} frames pixel-identical`);
+    : noise ? `RESULT: ${same} frames identical, ${noise} within GPU noise (scattered single pixels, max 1 level)` : `RESULT: all ${same} frames pixel-identical`);
   process.exit(diff ? 2 : 0);
 }
 
