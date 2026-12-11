@@ -47,6 +47,11 @@ async function compare(dirA, dirB) {
   const b = await chromium.launch({ headless: true });
   const p = await b.newPage();
   let same = 0, diff = 0, noise = 0;
+  // a run that hit a settle limit may have grabbed a half-loaded store: its differences may be that, not the build
+  for (const d of [dirA, dirB]) {
+    const pj = path.join(d, 'parity.json'), t = fs.existsSync(pj) ? JSON.parse(fs.readFileSync(pj, 'utf8')).settleTimedOut : null;
+    for (const w of t || []) console.warn(`WARNING: ${d} hit a settle limit: ${w}`);
+  }
   for (const f of fs.readdirSync(dirA).filter(f => /^p.*\.png$/.test(f)).sort()) {
     const fb = path.join(dirB, f);
     if (!fs.existsSync(fb)) { console.log(f.padEnd(18), 'MISSING in B'); diff++; continue; }
@@ -112,21 +117,27 @@ async function parity(p, outDir, errs) {
   // Let every asset land before the first grab, without stepping the clock: the title and lazy groups load in real
   // time, so a grab taken while they arrive shows whichever packaging happened to be decoded (two runs of one build
   // differed there). Then frames only if the store still needs them to apply what landed.
-  const t0 = Date.now();
+  // A run that gives up waiting still captures, but says so and exits 3: a stalled group grabbed mid-load would
+  // otherwise read as a parity difference between builds.
+  const t0 = Date.now(), timedOut = [];
   for (;;) {
-    const s = await p.evaluate(() => { const st = window.__game.assets.stats(), g = st.groups; return { pending: st.active + st.queued, done: ['title', 'lazy'].every(k => !g[k] || g[k].done + g[k].failed >= g[k].files) }; });
-    if ((s.done && s.pending === 0) || Date.now() - t0 > 60000) break;
+    const s = await p.evaluate(() => { const st = window.__game.assets.stats(), g = st.groups; return { pending: st.active + st.queued, done: ['title', 'lazy'].every(k => !g[k] || g[k].done + g[k].failed >= g[k].files), groups: JSON.stringify(g) }; });
+    if (s.done && s.pending === 0) break;
+    if (Date.now() - t0 > 60000) { timedOut.push(`assets: ${s.pending} pending after 60 s, groups ${s.groups}`); break; }
     await p.waitForTimeout(100);
   }
   await p.evaluate(() => { const st = window.__game.view.store; window.__envReady = false; const r = st && typeof st.ready === 'function' ? st.ready() : null; if (r) r.then(() => { window.__envReady = true; }); else window.__envReady = true; });
   let settleFrames = 0;
-  for (const t1 = Date.now(); !(await p.evaluate(() => window.__envReady)) && Date.now() - t1 < 30000;) {
+  for (const t1 = Date.now(); !(await p.evaluate(() => window.__envReady));) {
+    if (Date.now() - t1 >= 30000) { timedOut.push(`store.ready() unresolved after 30 s (${settleFrames} frames stepped)`); break; }
     await p.waitForTimeout(250);
     if (!(await p.evaluate(() => window.__envReady))) { await step(1); settleFrames++; }
   }
   console.log('assets settled in', Date.now() - t0, 'ms,', settleFrames, 'frames stepped');
+  for (const w of timedOut) console.warn('WARNING: settle limit reached, the grabs may show a half-loaded store: ' + w);
+  if (timedOut.length) process.exitCode = 3;
   console.log('view', JSON.stringify(await p.evaluate(() => { const v = window.__game.view; return { quality: v.quality, setting: window.__game.settings.quality, gpu: v.gpu }; })));
-  const out = { grabs: {} };
+  const out = { grabs: {}, settleTimedOut: timedOut };
   const grab = async (name) => {
     const r = await p.evaluate(() => {
       window.__step(1);
