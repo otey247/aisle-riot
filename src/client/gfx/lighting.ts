@@ -73,6 +73,15 @@ export const LOOK = {
   vignette: 0.3,
   /** meshes whose lowest point hangs above this (m) cast no key shadow (see LightRig.liftHighCasters) */
   highCasterY: 4.5,
+  /**
+   * Radiance of the plain grey environment the first probe pass is lit by (instead of nothing). At 0.75 one pass
+   * lands within 1% of the converged probe (six passes) on both high and low, measured as frame luminance over
+   * three views (at 0.5 it was 5-7% dark). It also gives every lit program its final environment settings from the
+   * first draw, so none compiles twice at boot.
+   */
+  seedRadiance: 0.75,
+  /** the probe is retaken once the store has stopped changing for this long (s) */
+  probeQuiet: 1.0,
 };
 
 // Demo Court show rig: these mirror the ring and the cans studio.ts builds (RING_R, RING_Y, CX/CZ, CAN colours).
@@ -91,27 +100,36 @@ export const SHOW = {
   washCd: 90000, washWhite: 0.3, washCone: 0.17, washPenumbra: 0.6, keyCd: 30000,
 };
 
-const _c = new THREE.Color(), _w = new THREE.Color(1, 1, 1), _d = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _c = new THREE.Color(), _w = new THREE.Color(1, 1, 1), _d = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
 
 export class LightRig {
   group = new THREE.Group();
   /** soft key: the lamp rows' direct light as one shadow-casting directional, following the camera */
   key: THREE.DirectionalLight;
-  /** only before the probe exists (and if it fails): a dim sky/floor fill */
+  /**
+   * A dim sky/floor fill, lit only if the probe cannot be made. Otherwise it stays in the scene at intensity 0:
+   * the number of lights of each kind is compiled into every lit shader, so at run time lights are dimmed, never
+   * added or removed (the show lights change only with the tier, see quality.ts).
+   */
   private fill: THREE.HemisphereLight;
   private show: THREE.SpotLight[] = [];
+  /** kept between captures: its cube target and its filter programs serve every retake */
+  private pmrem: THREE.PMREMGenerator | null = null;
   private probeRT: THREE.WebGLRenderTarget | null = null;
   /** light-space axes of the key's shadow camera, for texel snapping */
   private ax = new THREE.Vector3(); private ay = new THREE.Vector3(); private dir = new THREE.Vector3(9, -30, 6.5).normalize();
   private texel = 0.03;
-  envDirty = false;
+  private at = { x: 42, z: 42 };
+  // retakes: what the probe is a picture of, its signature when last taken, when it was found changed
+  private watched: THREE.Object3D[] = [];
+  private sig = 0; private sigT = -1; private staleT = -1;
 
   constructor(private scene: THREE.Scene) {
     const key = this.key = new THREE.DirectionalLight(kelvin(LOOK.keyK), lux(LOOK.keyLux));
     key.castShadow = true;
     key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03; key.shadow.radius = 2.2;
     this.group.add(key, key.target);
-    this.fill = new THREE.HemisphereLight(kelvin(6500), kelvin(4000).multiplyScalar(0.45), lux(420));
+    this.fill = new THREE.HemisphereLight(kelvin(6500), kelvin(4000).multiplyScalar(0.45), 0);
     this.group.add(this.fill);
     // the shadow camera looks along `dir` with world-up as up: its x/y axes never change, so snapping the
     // followed point to whole texels along them keeps every shadow edge still while the camera moves
@@ -151,13 +169,14 @@ export class LightRig {
     // a wider penumbra where the map is finer, so the softness stays about the same in metres (~8 cm)
     key.shadow.radius = 1.4 + 0.6 * (t.shadowSize / 2048);
     this.texel = (r * 2) / t.shadowSize;
-    // the light count changes only here, so materials recompile on a tier change and never mid-game
+    // the light set changes only between low and the rest (see quality.ts): medium, high and ultra share programs
     for (const s of this.show) s.visible = t.showLights;
   }
 
   /** Key light over (cx, cz), the point the camera looks at, snapped to whole shadow texels in light space. */
   follow(cx: number, cz: number) {
     const t = this.texel;
+    this.at.x = cx; this.at.z = cz;
     _d.set(cx, 0, cz);
     const u = _d.dot(this.ax), v = _d.dot(this.ay);
     _d.addScaledVector(this.ax, Math.round(u / t) * t - u).addScaledVector(this.ay, Math.round(v / t) * t - v);
@@ -228,37 +247,95 @@ export class LightRig {
   }
 
   /**
-   * Capture the store's own radiance at LOOK.probePos into a prefiltered cube map and light everything with it.
-   * Two passes: the first sees the store under the key and the fill, the second under the key and the first
-   * capture, so the bright floor's bounce reaches shelf faces and ceilings. `hide` (shoppers, carts, effects)
-   * stay out of it. ~0.25 s per pass at boot; recapture only when the camera is on a broadcast shot.
+   * Before the first capture: light the scene with a plain grey environment the size of the probe (LOOK.seedRadiance).
+   * Every lit program depends on the environment's presence and size, so from here on each compiles once, for the
+   * probe it will finally use, and the first pass sees indirect light instead of none. False if it cannot be made.
    */
-  captureProbe(renderer: THREE.WebGLRenderer, hide: THREE.Object3D[], passes = 2): boolean {
+  seedEnvironment(renderer: THREE.WebGLRenderer): boolean {
+    try {
+      const pm = this.pmrem ??= new THREE.PMREMGenerator(renderer);
+      const s = new THREE.Scene();
+      s.background = kelvin(LOOK.whiteK).multiplyScalar(LOOK.seedRadiance);
+      this.setProbe(pm.fromScene(s, 0, 0.1, 10, { size: 256 }));
+      return true;
+    } catch {
+      this.fill.intensity = lux(420);
+      return false;
+    }
+  }
+
+  private setProbe(rt: THREE.WebGLRenderTarget) {
+    this.probeRT?.dispose(); // the previous capture lit this one; it is done with
+    this.probeRT = rt;
+    this.scene.environment = rt.texture;
+    this.scene.environmentIntensity = LOOK.probeIntensity;
+    this.fill.intensity = 0;
+  }
+
+  /**
+   * Capture the store's own radiance at LOOK.probePos into a prefiltered cube map and light everything with it.
+   * Each pass sees the store under the key and the previous probe, so two passes from the seed (boot) carry the
+   * bright floor's bounce to shelf faces and ceilings, and a retake needs one. `hide` (shoppers, carts, effects)
+   * stay out of it. The key's shadow is drawn once, over the probe, for every face of every pass, and the key is
+   * put back over the camera's subject afterwards.
+   */
+  captureProbe(renderer: THREE.WebGLRenderer, hide: THREE.Object3D[], passes = 1): boolean {
     // fog and shadows stay as they are: toggling either would compile every material once more
-    const scene = this.scene, vis = hide.map(o => o.visible);
+    const scene = this.scene, vis = hide.map(o => o.visible), sm = renderer.shadowMap, auto = sm.autoUpdate;
+    const ax = this.at.x, az = this.at.z;
     let ok = false;
-    this.follow(LOOK.probePos.x, LOOK.probePos.z);
     try {
       for (const o of hide) o.visible = false;
-      const pm = new THREE.PMREMGenerator(renderer);
-      for (let i = 0; i < passes; i++) {
-        const rt = pm.fromScene(scene, 0.04, 0.3, 200, { size: 256, position: LOOK.probePos });
-        this.probeRT?.dispose(); // the previous capture lit this one; it is done with
-        this.probeRT = rt;
-        scene.environment = rt.texture;
-        scene.environmentIntensity = LOOK.probeIntensity;
-        this.fill.visible = false;
-      }
-      pm.dispose();
+      this.follow(LOOK.probePos.x, LOOK.probePos.z);
+      sm.autoUpdate = false; sm.needsUpdate = true;
+      const pm = this.pmrem ??= new THREE.PMREMGenerator(renderer);
+      for (let i = 0; i < passes; i++) this.setProbe(pm.fromScene(scene, 0.04, 0.3, 200, { size: 256, position: LOOK.probePos }));
       ok = true;
     } catch {
-      // no probe: the hemisphere fill stays on and the floor reflects nothing but the mirror
-      this.fill.visible = true;
+      // no probe: the hemisphere fill comes on and the floor reflects nothing but the mirror
+      this.fill.intensity = lux(420);
+    } finally {
+      hide.forEach((o, i) => { o.visible = vis[i]; });
+      // the next render draws the shadow again, over the camera's subject
+      sm.autoUpdate = auto; sm.needsUpdate = true;
+      this.follow(ax, az);
     }
-    hide.forEach((o, i) => { o.visible = vis[i]; });
-    this.envDirty = false;
+    this.sig = this.signature(); this.staleT = -1;
     return ok;
   }
 
-  dispose() { this.probeRT?.dispose(); this.key.shadow.map?.dispose(); }
+  /** The probe is a picture of these (the store and the studio): when their meshes or materials change, it is retaken. */
+  watch(...roots: THREE.Object3D[]) { this.watched = roots; this.sig = this.signature(); }
+  /** Mark the probe out of date: it is retaken once nothing has changed for LOOK.probeQuiet (see probeDue). */
+  invalidateProbe(now: number) { this.staleT = now; }
+
+  // meshes, their geometry and their materials, by id: a material swapped in (a texture set arriving, a tier's
+  // material set) or a mesh added changes it; poses, colours and visibility do not
+  private signature(): number {
+    let h = 0;
+    for (const r of this.watched) r.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material;
+      h = (Math.imul(h, 31) + m.id) | 0;
+      h = (Math.imul(h, 31) + m.geometry.id) | 0;
+      if (Array.isArray(mat)) { for (const x of mat) h = (Math.imul(h, 31) + x.id) | 0; } else if (mat) h = (Math.imul(h, 31) + mat.id) | 0;
+    });
+    return h;
+  }
+
+  /**
+   * Whether to retake the probe now: the watched store changed (checked four times a second) and has since been
+   * still for LOOK.probeQuiet, and `ok` (the camera is on a shot where one longer frame goes unseen).
+   */
+  probeDue(now: number, ok: boolean): boolean {
+    if (this.watched.length && (now - this.sigT >= 0.25 || now < this.sigT)) {
+      this.sigT = now;
+      const s = this.signature();
+      if (s !== this.sig) { this.sig = s; this.staleT = now; }
+    }
+    return ok && this.staleT >= 0 && now - this.staleT >= LOOK.probeQuiet;
+  }
+
+  dispose() { this.probeRT?.dispose(); this.pmrem?.dispose(); this.key.shadow.map?.dispose(); }
 }

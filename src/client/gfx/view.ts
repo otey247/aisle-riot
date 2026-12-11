@@ -17,9 +17,9 @@ import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
 import { LightRig, LOOK } from './lighting';
+import { tierRender } from './quality';
 import { StudioGfx } from './studio';
-import { Quality, probeGpu, autoStartQuality, GpuInfo, tierRender } from './quality';
-import { assets } from '../assets';
+import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -183,24 +183,48 @@ export class View implements ViewApi {
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
-    // the fixtures' glow panels at their real luminance, then the store lights itself: the probe is captured
-    // with the tier's lights already in place, so no material compiles twice
+
+    // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
     this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
+
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
-    this.captureProbe();
-    // store textures that arrive later change what the store looks like: capture again on the next broadcast shot
-    for (const g of ['title', 'lazy'] as const) void assets.when(g).then((r) => { if (r.files - r.failed > 0) this.rig.envDirty = true; });
+    // the store lights itself (gfx/lighting.ts), with the tier's lights in place, so no material compiles twice
+    this.bootProbe();
     this.resize();
   }
 
-  /** Capture the store probe without the shoppers, carts and effects in it. */
-  private captureProbe() {
-    const hide = [this.items?.group, this.actors?.group, this.fx?.group].filter((g): g is THREE.Group => !!g);
-    if (this.rig.captureProbe(this.renderer, hide)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
+  /**
+   * First light, behind the boot splash: a seed environment the size of the probe, then every material's program
+   * issued in one go (the driver compiles them side by side instead of one at each first draw), then the store
+   * probe: two passes, one on low. The probe is retaken whenever the store or the studio changes (see render()).
+   */
+  private bootProbe() {
+    const r = this.renderer, post = tierRender(this.quality).post;
+    if (this.rig.seedEnvironment(r)) {
+      const prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      try {
+        // into a target: the probe's passes, and the main pass on medium and up; low also draws to the canvas
+        r.setRenderTarget(rt); r.compile(this.scene, this.camera);
+        if (!post) { r.setRenderTarget(null); r.compile(this.scene, this.camera); }
+      } catch { /* compiled at first draw instead */ }
+      r.setRenderTarget(prev); rt.dispose();
+    }
+    this.captureProbe(post ? 2 : 1);
+    this.rig.watch(this.store.group, this.studio.group);
   }
 
+  /** Capture the store probe without the shoppers, carts and effects in it. */
+  private captureProbe(passes: number) {
+    const hide = [this.items?.group, this.actors?.group, this.fx?.group].filter((g): g is THREE.Group => !!g);
+    if (this.rig.captureProbe(this.renderer, hide, passes)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
+  }
+
+  /** The store's look changed in a way the probe watch cannot see (it watches the store and studio groups): retake it. */
+  invalidateProbe() { this.rig.invalidateProbe(this.time); }
+
   setQuality(q: Quality) {
+    const was = tierRender(this.quality);
     this.studio.setQuality(q);
     this.quality = q;
     const t = tierRender(q);
@@ -208,6 +232,8 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
+    // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot
+    if (was.shadows !== t.shadows || was.showLights !== t.showLights) this.rig.invalidateProbe(this.time);
     // the old chain's buffers go now, its materials after the new chain's first frame (end of render()): the
     // programs both chains use are then shared, and only what the tier really changes compiles
     if (this.post) { this.post.releaseTargets(); this.retired?.dispose(); this.retired = this.post; }
@@ -465,8 +491,9 @@ export class View implements ViewApi {
 
     // key light follows the action; snapped to shadow texels in light space so edges do not crawl
     this.rig.follow(cut ? this.tgt.x : look.x, cut ? this.tgt.z : look.z);
-    // a fresh store probe once late textures have arrived, on a broadcast shot where a hitch goes unseen
-    if (this.rig.envDirty && this.mode !== 'chase') this.captureProbe();
+    // the store probe is retaken when the store has changed (texture sets arriving, a tier's material set) and
+    // settled, on a broadcast shot where one longer frame goes unseen
+    if (this.rig.probeDue(time, this.mode !== 'chase')) this.captureProbe(1);
 
     this.store.update(w, time, dt);
     this.studio.update(w, time, paused ? 0 : dt, cam);
