@@ -102,6 +102,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const ft = TX.floorTex(map, floorSize);
   ft.color.anisotropy = maxAniso; ft.rough.anisotropy = Math.min(4, maxAniso);
   const floorMat = new THREE.MeshStandardMaterial({ map: ft.color, roughnessMap: ft.rough, roughness: 1, metalness: 0, envMapIntensity: 0.5 });
+  TX.floorJoints(floorMat);
   if (mirror) mirror.patch(floorMat);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), floorMat);
   floor.rotation.x = -Math.PI / 2; floor.position.set(42, 0, 42); floor.receiveShadow = true;
