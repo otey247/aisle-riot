@@ -9,18 +9,20 @@
 //   music → gameDuck → stingDuck → voMusic ─┐            │
 //   sting ─────────────────────→ voSting ───┴→ mus (MUSIC slider) ─┤
 //   voice (host clips, PA chain) → vox (HOST & STORE PA slider) ───┤
-//                                                                  └→ master (MASTER) → glue → limiter → out
+//                                                                  └→ master (MASTER) → subsonic HPF → glue → limiter → out
 //
 // Two dynamics stages, both DynamicsCompressorNodes: a gentle glue compressor that holds the mix together and a
-// fast, hard-knee limiter whose ceiling sits at about -1.5 dBFS sample peak, so the true peak stays under -1 dBTP.
+// fast, hard-knee limiter whose ceiling sits at about -2 dBFS sample peak, so the true peak stays under -1 dBTP.
 // The spec's compressor adds an automatic make-up gain (the compressed level of a full-scale input, to the power
-// 0.6), so each stage is followed by a trim that cancels it: below threshold the chain is unity gain. The trims
-// were measured in Chromium (tools/audio-qa.cjs prints them again); change a threshold, knee or ratio and re-measure.
+// 0.6), so each stage is followed by a trim that cancels it: below threshold the chain is unity gain apart from
+// DRIVE. The trims were measured in Chromium (tools/audio-qa.cjs prints them again); change a threshold, knee or
+// ratio and re-measure.
 
 /**
  * Bus levels at the default slider positions: the broadcast mix. Tune here, then measure with tools/audio-qa.cjs
  * (it prints each bus's loudness per scene). Measured in 90 s Toy Runs on autopilot, during play: gameplay effects
- * about -18.5 LUFS, the audience about -20, the music bed about -23, store ambience about -31.5; master -17 to -18.
+ * -17 to -18 LUFS, the audience -18 to -23 (it follows the match), the music bed about -23, store ambience about
+ * -31.5; master -16 to -17.5 with DRIVE.
  */
 export const MIX = {
   sfx: 1.0, // the EFFECTS fader stage (everything below except the music and the voice)
@@ -43,9 +45,17 @@ export const taper = (v: number, def: number) => (v <= 0.001 ? 0 : Math.min(2, M
 const GLUE = { threshold: -18, knee: 12, ratio: 2, attack: 0.012, release: 0.28 };
 const LIMIT = { threshold: -2.5, knee: 0, ratio: 20, attack: 0.001, release: 0.1 };
 // measured make-up gains of the two stages (linear, Chromium, 1 kHz at -50 dBFS); the trims after each stage
-// divide them out. Static curve of the whole master (glue, limiter, both trims), sine peak in → peak out:
-// -12 dBFS → -12.7, 0 → -5.7, +6 → -2.6, +12 → -2.3 dBFS.
+// divide them out. Static curve of the whole master (glue, limiter, both trims, DRIVE), sine peak in → peak out:
+// -24 dBFS → -23.5, -12 → -12.2, 0 → -5.2, +6 → -2.5, +12 → -2.2 dBFS.
 const GLUE_MAKEUP = 1.498, LIMIT_MAKEUP = 1.178;
+// +0.5 dB into the limiter (the glue trim carries it): centres a typical match on -17 LUFS. Four 90 s captures
+// measured -16.9 to -18.4 LUFS in play without it (the spread is the match: how many crowd moments it had).
+const DRIVE = 1.06;
+// Subsonic filter ahead of the dynamics: a 4th-order Butterworth high-pass at 25 Hz (-0.1 dB at 40 Hz, -8 dB at
+// 20 Hz). Nothing below hearing drives the compressors or eats headroom; the synth fallback's looped noise put
+// -26 dB of wander under 8 Hz into the master without it. Web Audio reads a highpass Q in dB: the two stages are
+// Q 0.541 and 1.307.
+const SUBSONIC = { hz: 25, qDb: [-5.33, 2.32] };
 const SYNTH_LIFT = { game: 1.33, crowd: 1.8 }; // see synthOnly()
 const CEIL = 1; // output trim after the limiter: 1 leaves the limiter's threshold as the ceiling
 
@@ -75,11 +85,16 @@ export class Mixer {
     this.master = g(1);
     const glue = ctx.createDynamicsCompressor();
     glue.threshold.value = GLUE.threshold; glue.knee.value = GLUE.knee; glue.ratio.value = GLUE.ratio; glue.attack.value = GLUE.attack; glue.release.value = GLUE.release;
-    const glueTrim = g(1 / GLUE_MAKEUP);
+    const glueTrim = g(DRIVE / GLUE_MAKEUP);
     const lim = ctx.createDynamicsCompressor();
     lim.threshold.value = LIMIT.threshold; lim.knee.value = LIMIT.knee; lim.ratio.value = LIMIT.ratio; lim.attack.value = LIMIT.attack; lim.release.value = LIMIT.release;
     const ceil = g(CEIL / LIMIT_MAKEUP);
-    this.master.connect(glue); glue.connect(glueTrim); glueTrim.connect(lim); lim.connect(ceil); ceil.connect(ctx.destination);
+    let pre: AudioNode = this.master;
+    for (const q of SUBSONIC.qDb) {
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = SUBSONIC.hz; hp.Q.value = q;
+      pre.connect(hp); pre = hp;
+    }
+    pre.connect(glue); glue.connect(glueTrim); glueTrim.connect(lim); lim.connect(ceil); ceil.connect(ctx.destination);
     this.glue = glue; this.limiter = lim; this.out = ceil;
     // effects family
     this.fx = g(MIX.sfx); this.fx.connect(this.master);

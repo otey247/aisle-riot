@@ -91,10 +91,11 @@ function mixerConsts() {
   const src = fs.readFileSync(path.join(root, 'src/client/mixer.ts'), 'utf8');
   const obj = (name) => { const m = new RegExp(`const ${name} = \\{([^}]*)\\}`).exec(src); return m ? Object.fromEntries(m[1].split(',').map(kv => kv.split(':').map(s => s.trim())).filter(kv => kv.length === 2).map(([k, v]) => [k, +v])) : null; };
   const mk = /GLUE_MAKEUP = ([\d.]+), LIMIT_MAKEUP = ([\d.]+)/.exec(src);
+  const dr = /const DRIVE = ([\d.]+)/.exec(src), ce = /const CEIL = ([\d.]+)/.exec(src);
   const eng = fs.readFileSync(path.join(root, 'src/client/audio.ts'), 'utf8');
   const hc = /const HOST_COMP = \{([^}]*)\}/.exec(eng), hm = /const HOST_MAKEUP = ([\d.]+)/.exec(eng);
   const HOST = hc ? Object.fromEntries(hc[1].split(',').map(kv => kv.split(':').map(s => s.trim())).filter(kv => kv.length === 2).map(([k, v]) => [k, +v])) : null;
-  return { GLUE: obj('GLUE'), LIMIT: obj('LIMIT'), GLUE_MAKEUP: mk ? +mk[1] : NaN, LIMIT_MAKEUP: mk ? +mk[2] : NaN, HOST, HOST_MAKEUP: hm ? +hm[1] : NaN };
+  return { GLUE: obj('GLUE'), LIMIT: obj('LIMIT'), GLUE_MAKEUP: mk ? +mk[1] : NaN, LIMIT_MAKEUP: mk ? +mk[2] : NaN, DRIVE: dr ? +dr[1] : 1, CEIL: ce ? +ce[1] : 1, HOST, HOST_MAKEUP: hm ? +hm[1] : NaN };
 }
 async function measureDynamics(page, consts) {
   return page.evaluate(async (k) => {
@@ -120,13 +121,13 @@ async function measureDynamics(page, consts) {
       const g = ctx.createGain(); g.gain.value = lv;
       const mk = (cfg) => { const c = ctx.createDynamicsCompressor(); for (const p of ['threshold', 'knee', 'ratio', 'attack', 'release']) c[p].value = cfg[p]; return c; };
       const a = mk(k.GLUE), t1 = ctx.createGain(), b = mk(k.LIMIT), t2 = ctx.createGain();
-      t1.gain.value = 1 / k.GLUE_MAKEUP; t2.gain.value = 1 / k.LIMIT_MAKEUP;
+      t1.gain.value = k.DRIVE / k.GLUE_MAKEUP; t2.gain.value = k.CEIL / k.LIMIT_MAKEUP;
       o.connect(g); g.connect(a); a.connect(t1); t1.connect(b); b.connect(t2); t2.connect(ctx.destination); o.start();
       const d = (await ctx.startRendering()).getChannelData(0);
       let pk = 0; for (let i = n / 2; i < n; i++) pk = Math.max(pk, Math.abs(d[i]));
       curve.push([db, +(20 * Math.log10(pk)).toFixed(2)]);
     }
-    return { glueMakeup: +glue.toFixed(4), limiterMakeup: +limit.toFixed(4), hostMakeup: +host.toFixed(4), coded: { glue: k.GLUE_MAKEUP, limiter: k.LIMIT_MAKEUP, host: k.HOST_MAKEUP }, masterCurve: curve };
+    return { glueMakeup: +glue.toFixed(4), limiterMakeup: +limit.toFixed(4), hostMakeup: +host.toFixed(4), coded: { glue: k.GLUE_MAKEUP, limiter: k.LIMIT_MAKEUP, host: k.HOST_MAKEUP, drive: k.DRIVE, ceil: k.CEIL }, masterCurve: curve };
   }, consts);
 }
 
