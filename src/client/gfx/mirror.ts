@@ -134,8 +134,9 @@ ${LAMP_FN}
         vec3 sharp = fixturesSeen( vFloorWorld, rf, 0.6 * a, 2.0 * a * rf.y, 1.0 );
         // what the lookups above already hold of them: seen from the probe, through its lobe (the level's GGX, the
         // capture's 0.04 rad blur, the five taps' stretch), where the box projection reads them - displaced and
-        // wide. They are swapped for the sharp ones, not added to them.
-        vec3 dp = floorBoxDir( r );
+        // wide. They are swapped for the sharp ones, not added to them. Off the floor's plane too: taken along the
+        // normal map's grain, the model's sharper edges would overshoot the probe's own and pepper the floor dark.
+        vec3 dp = floorBoxDir( rf );
         float sp = sqrt( pow2( 1.2 * pow2( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) ) ) + 0.0016 );
         vec3 wide = fixturesSeen( uProbePos, dp, sqrt( sp * sp + pow2( 0.52 * roughness * roughness * st ) ), sp, 0.0 ) * ( step( 0.02, dp.y ) * uBoxOn );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
