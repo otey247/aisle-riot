@@ -336,7 +336,9 @@ class Director {
     if (want !== this.lastWant) {
       this.lastWant = want;
       if (want === 'results' || want === 'menu' || want === 'off') {
-        if (this.cur && this.cur.end > e.out.ctx.currentTime) this.cut(e.out.ctx.currentTime, 0.3, 'cut-results');
+        const now = e.out.ctx.currentTime;
+        if (this.cur && this.cur.end > now) this.cut(now, 0.3, 'cut-results');
+        else e.out.release(now); // the duck's hold after the last line ends here: the results sting comes in at full level
         this.cur = null; this.queue.length = 0; this.paused = null; this.closed = true;
       }
     }
