@@ -65,10 +65,12 @@ export const LOOK = {
    */
   highBayNits: 15000, lampK: 5300, skylightNits: 2500, glowGain: 2.6, lensEdgeNits: 300,
   /**
-   * The contestant alcoves' light bars: their downward faces are linear LED diffusers as bright as the lenses (they
-   * are what lights an alcove, see the fixture field); the rest of the bar is a sign at glowGain.
+   * The contestant alcoves' light bars: their downward faces are linear LED diffusers, and what lights an alcove (see
+   * the fixture field). At 7000 cd/m2 an alcove's walls take about the light of the store's: the chase start's wall
+   * reads as it did under the old even light (median 138 against 133 at 1600x900 on high; 171 at 15 000, 93 unlit).
+   * The rest of the bar is a sign at glowGain.
    */
-  barNits: 15000,
+  barNits: 7000,
   /**
    * Additive haze (the court cans' beam cones, the skylight shafts) adds light on top of the room, so it scales
    * with the room: the photometric room is brighter in scene units than the old hand-set one, and at 1 the beams
