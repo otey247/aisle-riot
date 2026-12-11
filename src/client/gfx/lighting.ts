@@ -65,9 +65,10 @@ export const LOOK = {
   /**
    * Additive haze (the court cans' beam cones, the skylight shafts) adds light on top of the room, so it scales
    * with the room: the photometric room is brighter in scene units than the old hand-set one, and at 1 the beams
-   * all but vanish. 1.7 gives the cones back the presence they had (more washes the set out).
+   * all but vanish. 1.7 gave the cones back the presence they had; with the fixture light darkening the galleries
+   * and the set's upper walls, 1.35 keeps them as visible against a darker ground without the disco look.
    */
-  hazeGain: 1.7,
+  hazeGain: 1.35,
   /**
    * air in an 84 m hall: ~11% veil at 80 m. (It was 19%: with the scanned materials in, that much read as a game's
    * distance haze, greying the far wall's signs and stock; the fixture light already darkens what is far up.)
