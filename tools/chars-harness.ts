@@ -176,6 +176,158 @@ import { setSss, RECIPE } from '../src/client/gfx/kids/look';
     for (const k2 of Object.keys(acc)) out[k2] = +(acc[k2] / n).toFixed(3);
     return { kids: kids.length, perFrameMs: out };
   };
+  // ---------- motion checks (fix round) ----------
+  // Yaw of the pelvis (legs), chest (spine_03) and head about the vertical, from each bone's bind-pose forward
+  // (+Z of the pack), in degrees; null while lying (a forward that points up or down has no yaw).
+  const fwdCache = new WeakMap<any, Map<string, number[]>>();
+  const bindFwd = (k: any, name: string): number[] | null => {
+    let m = fwdCache.get(k);
+    if (!m) { m = new Map(); fwdCache.set(k, m); }
+    if (m.has(name)) return m.get(name)!;
+    const mesh = k.lod0[0] ?? k.lod1[0], sk = mesh?.skeleton;
+    if (!sk) return null;
+    const i = sk.bones.findIndex((b: any) => b.name === name);
+    if (i < 0) return null;
+    const M = sk.boneInverses[i].clone().invert(), e = M.elements;
+    // rotation part of the bind matrix (columns normalised), then its inverse applied to +Z
+    const c0 = [e[0], e[1], e[2]], c1 = [e[4], e[5], e[6]], c2 = [e[8], e[9], e[10]];
+    const nrm = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return v.map(x => x / l); };
+    const a = nrm(c0), b = nrm(c1), c = nrm(c2);
+    const f = [a[2], b[2], c[2]]; // R^T * (0,0,1)
+    m.set(name, f);
+    return f;
+  };
+  const yawOf = (k: any, name: string): number | null => {
+    const b = k.bones.get(name), f = bindFwd(k, name);
+    if (!b || !f) return null;
+    const qs = k.scene.getWorldQuaternion(new (k.scene.quaternion.constructor)()).invert();
+    const q = b.getWorldQuaternion(new (b.quaternion.constructor)()).premultiply(qs);
+    const v = new (b.position.constructor)(f[0], f[1], f[2]).applyQuaternion(q);
+    if (Math.abs(v.y) > 0.85) return null;
+    return Math.atan2(v.x, v.z) * 180 / Math.PI;
+  };
+  const wrapDeg = (d: number) => ((d + 540) % 360) - 180;
+  W.kidAng = (id: number) => {
+    const k = V.actors.rigs[id].kid; if (!k?.live) return null;
+    const p = yawOf(k, 'pelvis'), c = yawOf(k, 'spine_03'), h = yawOf(k, 'head');
+    if (p === null || c === null || h === null) return null;
+    return { headLegs: wrapDeg(h - p), chestLegs: wrapDeg(c - p), headChest: wrapDeg(h - c), legs: p };
+  };
+  // A bot match for `secs`, every live kid every frame: how often the head (or chest) is twisted past the limits
+  // against the legs. ok is false when any head-to-legs twist passes 100 degrees.
+  W.spinCheck = (secs = 60, watch = 0) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    view.setMode('chase');
+    let frames = 0, head100 = 0, head110 = 0, chest100 = 0, maxHead = 0, maxChest = 0;
+    const hit = new Set<number>(), worst: any[] = [];
+    for (let i = 0; i < secs * 60; i++) {
+      view.interp.pre(w); w.step();
+      for (const e of w.events) view.event(e, w, watch);
+      view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      view.render(w, watch, watch, 1 / 60, false);
+      for (const r of V.actors.rigs) {
+        const a = W.kidAng(r.id); if (!a) continue;
+        frames++;
+        const hh = Math.abs(a.headLegs), cc = Math.abs(a.chestLegs);
+        if (hh > 100) head100++; if (hh > 110) head110++; if (cc > 100) chest100++;
+        if (hh > 110 || cc > 100) hit.add(r.id);
+        if (hh > maxHead) { maxHead = hh; worst.push({ t: i, id: r.id, state: w.shoppers[r.id].state, sp: +w.shoppers[r.id].speed.toFixed(2), head: +hh.toFixed(0), chest: +cc.toFixed(0) }); }
+        maxChest = Math.max(maxChest, cc);
+      }
+    }
+    return { ok: maxHead <= 100, frames, head100, head110, chest100, maxHead: +maxHead.toFixed(1), maxChest: +maxChest.toFixed(1), kidsHit: hit.size, worst: worst.slice(-4) };
+  };
+  // Largest single-frame change of any bone's local rotation (degrees) on kid id, and which bone.
+  const lastQ = new WeakMap<any, Float32Array>();
+  W.boneDelta = (id: number) => {
+    const k = V.actors.rigs[id].kid; if (!k) return null;
+    const bones = [...k.bones.values()] as any[];
+    let prev = lastQ.get(k); const cur = new Float32Array(bones.length * 4);
+    bones.forEach((b, i) => b.quaternion.toArray(cur, i * 4));
+    let max = 0, which = '';
+    if (prev) for (let i = 0; i < bones.length; i++) {
+      const a = cur.subarray(i * 4, i * 4 + 4), b = prev.subarray(i * 4, i * 4 + 4);
+      const d = Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) / (Math.hypot(a[0], a[1], a[2], a[3]) * Math.hypot(b[0], b[1], b[2], b[3]) || 1);
+      const ang = 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI;
+      if (ang > max) { max = ang; which = bones[i].name; }
+    }
+    lastQ.set(k, cur);
+    return { max: +max.toFixed(1), bone: which };
+  };
+  // Drive staged shopper id by hand for n frames: f(i, s) may change its state each frame (speed, yaw, aim...),
+  // the shopper moves along moveYaw at its speed. Returns per-frame records: the biggest bone change and the
+  // planted-foot speed over the floor.
+  W.drive = (id: number, n: number, f: (i: number, s: any) => void, dt = 1 / 60) => {
+    const s = w.shoppers[id], k = V.actors.rigs[id].kid;
+    const out: any[] = [];
+    let pf: any = null;
+    for (let i = 0; i < n; i++) {
+      view.interp.pre(w);
+      f(i, s);
+      const ddt = dt;
+      s.x += Math.cos(s.moveYaw) * s.speed * ddt; s.y += Math.sin(s.moveYaw) * s.speed * ddt;
+      view.interp.blend(w, 1);
+      followCam();
+      view.render(w, 0, 0, ddt, false);
+      const bd = W.boneDelta(id);
+      const rec: any = { i, d: bd?.max ?? 0, bone: bd?.bone ?? '' };
+      if (k?.live) {
+        const fp = ['ball_l', 'ball_r'].map(n2 => { const b = k.bones.get(n2); return b ? b.getWorldPosition(new (b.position.constructor)()) : null; });
+        if (fp[0] && fp[1]) {
+          const lo = fp[0].y < fp[1].y ? 0 : 1;
+          rec.footY = +fp[lo].y.toFixed(3);
+          if (pf && ddt > 0) {
+            const a = fp[lo], b = pf[lo];
+            rec.slip = Math.hypot(a.x - b.x, a.z - b.z) / ddt;
+            rec.lo = lo;
+          }
+          pf = fp;
+        }
+        const a = W.kidAng(id); if (a) { rec.head = +a.headLegs.toFixed(1); rec.chest = +a.chestLegs.toFixed(1); }
+      }
+      out.push(rec);
+    }
+    return out;
+  };
+  // Median planted-foot speed (m/s) for a shopper moving at v along moveYaw while facing yaw: the lower foot's
+  // speed over the floor on frames where it is within 2.5 cm of its lowest point (the stance phase).
+  W.footSlip = (id: number, v: number, relDeg: number, secs = 3, extra: any = {}) => {
+    const s = w.shoppers[id];
+    const yaw = s.yaw, rel = relDeg * Math.PI / 180;
+    const recs = W.drive(id, Math.round(secs * 60), (_i: number, sh: any) => { Object.assign(sh, { speed: v, yaw, aimYaw: yaw, moveYaw: yaw + rel, state: 'foot' }, extra); });
+    const used = recs.slice(60).filter((r: any) => r.slip !== undefined);
+    const minY = Math.min(...used.map((r: any) => r.footY));
+    const st = used.filter((r: any) => r.footY < minY + 0.025).map((r: any) => r.slip).sort((a: number, b: number) => a - b);
+    const med = st.length ? st[st.length >> 1] : NaN;
+    const maxD = Math.max(...recs.slice(30).map((r: any) => r.d));
+    return { v, relDeg, plantedMed: +med.toFixed(3), ratio: +(med / Math.max(0.01, v)).toFixed(2), stanceFrames: st.length, maxBoneDeg: maxD, maxHead: Math.max(...recs.slice(30).map((r: any) => Math.abs(r.head ?? 0))) };
+  };
+  // Hit-stop: run frames normally, then n frames at dt = 0; returns the largest change of any bone (deg) during
+  // the frozen frames (0 means the pose holds).
+  W.holdCheck = (id: number, setup: (s: any) => void, n = 15, warm = 60) => {
+    const s = w.shoppers[id];
+    W.drive(id, warm, (_i: number, sh: any) => setup(sh));
+    const k = V.actors.rigs[id].kid;
+    const bones = [...k.bones.values()] as any[];
+    const q0 = bones.map(b => b.quaternion.clone());
+    let worst = 0, which = '';
+    const recs = W.drive(id, n, (_i: number, sh: any) => setup(sh), 0);
+    // exact comparison first: the mixer's quaternions are not quite unit length, so angleTo() of a quaternion with
+    // itself reads about half a degree
+    bones.forEach((b, i) => { const ang = b.quaternion.equals(q0[i]) ? 0 : b.quaternion.clone().normalize().angleTo(q0[i].clone().normalize()) * 180 / Math.PI; if (ang > worst) { worst = ang; which = b.name; } });
+    void recs; void s;
+    return { frozenFrames: n, maxDriftDeg: +worst.toFixed(2), bone: which };
+  };
+  // Lowest point of the hands (finger tips included) against the floor, metres; over n frames of the given setup.
+  W.handFloor = (id: number, n: number, setup: (i: number, s: any) => void) => {
+    const k = V.actors.rigs[id].kid; let min = 9, at = -1, bone = '';
+    const names = [...k.bones.keys()].filter((x: string) => /^(hand|thumb|index|middle|ring|pinky)_/.test(x));
+    for (let i = 0; i < n; i++) {
+      W.drive(id, 1, (_j: number, sh: any) => { setup(i, sh); });
+      for (const nm of names) { const b = k.bones.get(nm); const p = b.getWorldPosition(new (b.position.constructor)()); if (p.y < min) { min = p.y; at = i; bone = nm; } }
+    }
+    return { min: +min.toFixed(3), at, bone };
+  };
   document.getElementById('boot')?.remove();
   W.ready = true;
 })();
