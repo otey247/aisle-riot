@@ -1,209 +1,286 @@
 {
-  "format": "mp3 (MPEG-1 Layer III, CBR, 48 kHz stereo, LAME/Xing header with encoder delay+padding)",
-  "loopPoints": "loopStart/loopEnd are seconds on the decoded timeline with the encoder delay and padding removed. Verified: decodeAudioData in Chromium 125 and Firefox 155 (Playwright, 48 kHz OfflineAudioContext) returns exactly the source length at offset 0, the same as ffmpeg. A decoder that ignores the LAME tag would shift everything by +1105 samples (23 ms); the audio around both loop points is identical for >= 0.35 s on either side, so the loop stays seamless in that case too (splice-tested). Safari not tested.",
-  "tracks": [
+ "format": "mp3 (MPEG-1 Layer III, CBR, 48 kHz stereo, LAME/Xing header with encoder delay+padding)",
+ "loopPoints": "loopStart/loopEnd are seconds on the decoded timeline with the encoder delay and padding removed (decodeAudioData in Chromium and ffmpeg return the source length at offset 0). A decoder that ignores the LAME tag shifts everything by +1105 samples (23 ms); the audio around both loop points is identical well beyond that on either side, so the loop stays seamless in that case too (splice-tested).",
+ "tracks": [
+  {
+   "track": "music_menu",
+   "title": "Aisle Riot - Menu Theme (Shop Till You Bop)",
+   "bpm": 103.99965,
+   "key": "E minor (E Dorian vamp)",
+   "loopStart": 4.615396,
+   "loopEnd": 96.923396,
+   "stems": [],
+   "lufs": -19.0,
+   "file": "music_menu.mp3"
+  },
+  {
+   "track": "music_match",
+   "title": "Aisle Riot - Match Loop A (Cart Attack)",
+   "bpm": 128.0,
+   "key": "E minor",
+   "loopStart": 1.875,
+   "loopEnd": 91.875,
+   "stems": [
     {
-      "track": "music_menu",
-      "title": "Aisle Riot - Menu Theme (Shop Till You Bop)",
-      "bpm": 103.99965,
-      "key": "E minor (E Dorian vamp)",
-      "loopStart": 4.615396,
-      "loopEnd": 96.923396,
-      "stems": [],
-      "lufs": -19,
-      "file": "music_menu.mp3",
-      "meta": "music_menu.json"
+     "name": "drums",
+     "file": "music_match_drums.mp3",
+     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
     },
     {
-      "track": "music_match",
-      "title": "Aisle Riot - Match Loop (Cart Attack)",
-      "bpm": 128,
-      "key": "E minor",
-      "loopStart": 1.875,
-      "loopEnd": 91.875,
-      "stems": [
-        {
-          "name": "drums",
-          "file": "music_match_drums.mp3",
-          "contents": "drum machine, gated snare, claps, hats, percussion, crashes (and the final-minute clock)",
-          "layer": 0,
-          "enableAboveIntensity": 0
-        },
-        {
-          "name": "bass",
-          "file": "music_match_bass.mp3",
-          "contents": "slap / synth bass",
-          "layer": 0,
-          "enableAboveIntensity": 0
-        },
-        {
-          "name": "harm",
-          "file": "music_match_harm.mp3",
-          "contents": "brass and synth stabs, electric piano, funk guitar, pads, strings, orchestra hits, timpani",
-          "layer": 1,
-          "enableAboveIntensity": 0.12
-        },
-        {
-          "name": "lead",
-          "file": "music_match_lead.mp3",
-          "contents": "brass-section hook, trumpet, saxophones, horn harmonies",
-          "layer": 2,
-          "enableAboveIntensity": 0.45
-        }
-      ],
-      "lufs": -19,
-      "file": null,
-      "meta": "music_match.json"
+     "name": "bass",
+     "file": "music_match_bass.mp3",
+     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
     },
     {
-      "track": "music_final",
-      "title": "Aisle Riot - Final Minute (Checkout Countdown)",
-      "bpm": 138.01035,
-      "key": "E minor",
-      "loopStart": 1.739,
-      "loopEnd": 57.387,
-      "stems": [
-        {
-          "name": "drums",
-          "file": "music_final_drums.mp3",
-          "contents": "drum machine, gated snare, claps, hats, percussion, crashes (and the final-minute clock)",
-          "layer": 0,
-          "enableAboveIntensity": 0
-        },
-        {
-          "name": "bass",
-          "file": "music_final_bass.mp3",
-          "contents": "slap / synth bass",
-          "layer": 0,
-          "enableAboveIntensity": 0
-        },
-        {
-          "name": "harm",
-          "file": "music_final_harm.mp3",
-          "contents": "brass and synth stabs, electric piano, funk guitar, pads, strings, orchestra hits, timpani",
-          "layer": 1,
-          "enableAboveIntensity": 0.12
-        },
-        {
-          "name": "lead",
-          "file": "music_final_lead.mp3",
-          "contents": "brass-section hook, trumpet, saxophones, horn harmonies",
-          "layer": 2,
-          "enableAboveIntensity": 0.45
-        }
-      ],
-      "lufs": -19,
-      "file": null,
-      "meta": "music_final.json"
+     "name": "harm",
+     "file": "music_match_harm.mp3",
+     "contents": "brass stabs, FM electric piano and clav, guitar, pads, strings, orchestra hits, timpani, mallets",
+     "layer": 1,
+     "enableAboveIntensity": 0.12
     },
     {
-      "track": "music_results",
-      "title": "Aisle Riot - Results (Receipt Fanfare)",
-      "bpm": 96,
-      "key": "G major",
-      "loopStart": 5,
-      "loopEnd": 45,
-      "stems": [],
-      "lufs": -19,
-      "file": "music_results.mp3",
-      "meta": "music_results.json"
+     "name": "lead",
+     "file": "music_match_lead.mp3",
+     "contents": "brass-section hook (trumpets, horns, trombones), alto and tenor sax, muted trumpet, horn harmonies",
+     "layer": 2,
+     "enableAboveIntensity": 0.45
     }
-  ],
-  "stingers": [
+   ],
+   "lufs": -19.0,
+   "file": null
+  },
+  {
+   "track": "music_matchb",
+   "title": "Aisle Riot - Match Loop B (Price Check Scramble)",
+   "bpm": 128.0,
+   "key": "E minor",
+   "loopStart": 1.875,
+   "loopEnd": 91.875,
+   "stems": [
     {
-      "track": "stinger_show_intro",
-      "file": "stinger_show_intro.mp3",
-      "duration": 6.2535,
-      "hitAt": 3.006,
-      "tailStart": 4.05,
-      "lufs": -17
+     "name": "drums",
+     "file": "music_matchb_drums.mp3",
+     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
     },
     {
-      "track": "stinger_score",
-      "file": "stinger_score.mp3",
-      "duration": 2.781,
-      "hitAt": 0.429,
-      "tailStart": 1.15,
-      "lufs": -17
+     "name": "bass",
+     "file": "music_matchb_bass.mp3",
+     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
     },
     {
-      "track": "stinger_big_hit",
-      "file": "stinger_big_hit.mp3",
-      "duration": 3.0448,
-      "hitAt": 0,
-      "tailStart": 0.8,
-      "lufs": -16.99
+     "name": "harm",
+     "file": "music_matchb_harm.mp3",
+     "contents": "brass stabs, FM electric piano and clav, guitar, pads, strings, orchestra hits, timpani, mallets",
+     "layer": 1,
+     "enableAboveIntensity": 0.12
     },
     {
-      "track": "stinger_knockout",
-      "file": "stinger_knockout.mp3",
-      "duration": 4.0594,
-      "hitAt": 0.818,
-      "tailStart": 1.9,
-      "lufs": -17
-    },
-    {
-      "track": "stinger_last_minute",
-      "file": "stinger_last_minute.mp3",
-      "duration": 4.9639,
-      "hitAt": 1.714,
-      "tailStart": 2.6,
-      "lufs": -17
-    },
-    {
-      "track": "stinger_final_buzzer",
-      "file": "stinger_final_buzzer.mp3",
-      "duration": 4.319,
-      "hitAt": 1,
-      "tailStart": 1.75,
-      "lufs": -16.99
-    },
-    {
-      "track": "stinger_winner",
-      "file": "stinger_winner.mp3",
-      "duration": 6.9107,
-      "hitAt": 2.143,
-      "tailStart": 4.45,
-      "lufs": -17
-    },
-    {
-      "track": "stinger_loser",
-      "file": "stinger_loser.mp3",
-      "duration": 5.1318,
-      "hitAt": 1.954,
-      "tailStart": 3.85,
-      "lufs": -17
-    },
-    {
-      "track": "stinger_restock",
-      "file": "stinger_restock.mp3",
-      "duration": 3.01,
-      "hitAt": 0.682,
-      "tailStart": 1.55,
-      "lufs": -16.99
-    },
-    {
-      "track": "stinger_leader_change",
-      "file": "stinger_leader_change.mp3",
-      "duration": 3.7039,
-      "hitAt": 0.455,
-      "tailStart": 1.35,
-      "lufs": -17
-    },
-    {
-      "track": "stinger_round_start",
-      "file": "stinger_round_start.mp3",
-      "duration": 5.195,
-      "hitAt": 1.875,
-      "tailStart": 2.8,
-      "lufs": -17
+     "name": "lead",
+     "file": "music_matchb_lead.mp3",
+     "contents": "brass-section hook (trumpets, horns, trombones), alto and tenor sax, muted trumpet, horn harmonies",
+     "layer": 2,
+     "enableAboveIntensity": 0.45
     }
-  ],
-  "transitions": {
-    "note": "Times are AudioContext times; T = when the stinger starts. hitAt is the stinger downbeat (button) and tailStart the start of its decay tail, both in seconds from its start.",
-    "start_match": "stinger_round_start.start(T); start every music_match stem with src.start(T + 1.875, 1.875) (offset = loopStart, so the first loop downbeat lands on the stinger's hit; both are 128 bpm).",
-    "match_to_final": "stinger_last_minute.start(T); ramp the match stem gains to 0 between T + 1.464 and T + 1.714; start every music_final stem with src.start(T + 1.714, 1.739) (offset = loopStart). Without the stinger: start the final at the match's next bar line with a 50-100 ms crossfade.",
-    "to_results": "Win: stinger_winner.start(T), then start music_results with offset = loopStart (5.0, skipping its own fanfare) at T + 4.450 (the stinger's tailStart), fading it in over 0.5 s. Loss: stinger_loser.start(T), then music_results from loopStart at T + 3.850. Without a stinger, start music_results at offset 0 to hear its fanfare.",
-    "menu": "Optional: stinger_show_intro.start(T), then music_menu.start(T + 3.006, 4.615396) (offset = loopStart) or from offset 0 for the menu's own 2-bar intro."
+   ],
+   "lufs": -19.0,
+   "file": null
+  },
+  {
+   "track": "music_final",
+   "title": "Aisle Riot - Final Minute (Checkout Countdown)",
+   "bpm": 138.01035,
+   "key": "E minor",
+   "loopStart": 1.739,
+   "loopEnd": 57.387,
+   "stems": [
+    {
+     "name": "drums",
+     "file": "music_final_drums.mp3",
+     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
+    },
+    {
+     "name": "bass",
+     "file": "music_final_bass.mp3",
+     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
+     "layer": 0,
+     "enableAboveIntensity": 0.0
+    },
+    {
+     "name": "harm",
+     "file": "music_final_harm.mp3",
+     "contents": "brass stabs, FM electric piano and clav, guitar, pads, strings, orchestra hits, timpani, mallets",
+     "layer": 1,
+     "enableAboveIntensity": 0.12
+    },
+    {
+     "name": "lead",
+     "file": "music_final_lead.mp3",
+     "contents": "brass-section hook (trumpets, horns, trombones), alto and tenor sax, muted trumpet, horn harmonies",
+     "layer": 2,
+     "enableAboveIntensity": 0.45
+    }
+   ],
+   "lufs": -19.0,
+   "file": null
+  },
+  {
+   "track": "music_results",
+   "title": "Aisle Riot - Results (Receipt Fanfare)",
+   "bpm": 96.0,
+   "key": "G major",
+   "loopStart": 5.0,
+   "loopEnd": 45.0,
+   "stems": [],
+   "lufs": -19.0,
+   "file": "music_results.mp3"
   }
+ ],
+ "stingers": [
+  {
+   "track": "stinger_show_intro",
+   "file": "stinger_show_intro.mp3",
+   "duration": 6.3335,
+   "hitAt": 3.009,
+   "tailStart": 4.1,
+   "lufs": -17.01
+  },
+  {
+   "track": "stinger_score",
+   "file": "stinger_score.mp3",
+   "duration": 2.7338,
+   "hitAt": 0.429,
+   "tailStart": 1.2,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_big_hit",
+   "file": "stinger_big_hit.mp3",
+   "duration": 3.3064,
+   "hitAt": 0.0,
+   "tailStart": 0.8,
+   "lufs": -17.09
+  },
+  {
+   "track": "stinger_knockout",
+   "file": "stinger_knockout.mp3",
+   "duration": 4.2705,
+   "hitAt": 0.818,
+   "tailStart": 2.0,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_last_minute",
+   "file": "stinger_last_minute.mp3",
+   "duration": 5.074,
+   "hitAt": 1.714,
+   "tailStart": 2.55,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_final_buzzer",
+   "file": "stinger_final_buzzer.mp3",
+   "duration": 4.3116,
+   "hitAt": 1.0,
+   "tailStart": 1.75,
+   "lufs": -17.03
+  },
+  {
+   "track": "stinger_winner",
+   "file": "stinger_winner.mp3",
+   "duration": 7.0616,
+   "hitAt": 2.143,
+   "tailStart": 4.4,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_loser",
+   "file": "stinger_loser.mp3",
+   "duration": 5.4536,
+   "hitAt": 1.957,
+   "tailStart": 4.25,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_restock",
+   "file": "stinger_restock.mp3",
+   "duration": 3.0059,
+   "hitAt": 0.682,
+   "tailStart": 1.55,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_leader_change",
+   "file": "stinger_leader_change.mp3",
+   "duration": 3.7661,
+   "hitAt": 0.455,
+   "tailStart": 1.4,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_round_start",
+   "file": "stinger_round_start.mp3",
+   "duration": 5.3675,
+   "hitAt": 1.875,
+   "tailStart": 3.0,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_score_b",
+   "file": "stinger_score_b.mp3",
+   "duration": 2.9253,
+   "hitAt": 0.429,
+   "tailStart": 1.25,
+   "lufs": -16.98
+  },
+  {
+   "track": "stinger_big_hit_b",
+   "file": "stinger_big_hit_b.mp3",
+   "duration": 3.3064,
+   "hitAt": 0.0,
+   "tailStart": 0.7,
+   "lufs": -17.02
+  },
+  {
+   "track": "stinger_knockout_b",
+   "file": "stinger_knockout_b.mp3",
+   "duration": 4.1929,
+   "hitAt": 0.818,
+   "tailStart": 2.0,
+   "lufs": -17.01
+  },
+  {
+   "track": "stinger_leader_change_b",
+   "file": "stinger_leader_change_b.mp3",
+   "duration": 3.6978,
+   "hitAt": 0.455,
+   "tailStart": 1.4,
+   "lufs": -17.0
+  },
+  {
+   "track": "stinger_restock_b",
+   "file": "stinger_restock_b.mp3",
+   "duration": 2.8718,
+   "hitAt": 0.682,
+   "tailStart": 1.5,
+   "lufs": -17.01
+  }
+ ],
+ "transitions": {
+  "note": "Times are AudioContext times; T = when the stinger starts. hitAt is the stinger downbeat (button) and tailStart the start of its decay tail, both in seconds from its start.",
+  "start_match": "stinger_round_start.start(T); start every music_match stem with src.start(T + 1.875, 1.875) (offset = loopStart, so the first loop downbeat lands on the stinger's hit; both are 128 bpm).",
+  "match_passes": "music_match (bed A) and music_matchb (bed B) share tempo (128 bpm), key (E minor), length (48 bars) and loop points; a match alternates them one 48-bar pass at a time. At a pass boundary T (the playing bed reaching loopEnd), the next bed starts with src.start(T - 0.03, loopStart - 0.03) on its own pre-roll while the playing bed fades out over the same 30 ms (linear gain ramps), so the downbeat at T is the next bed's own. The *_b stinger variants are bed B's versions of the reactive stingers.",
+  "match_to_final": "stinger_last_minute.start(T); ramp the match stem gains to 0 between T + 1.464 and T + 1.714; start every music_final stem with src.start(T + 1.714, 1.739) (offset = loopStart). Without the stinger: start the final at the match's next bar line with a 50-100 ms crossfade.",
+  "to_results": "Win: stinger_winner.start(T), then start music_results with offset = loopStart (5.0, skipping its own fanfare) at T + 4.400 (the stinger's tailStart), fading it in over 0.5 s. Loss: stinger_loser.start(T), then music_results from loopStart at T + 4.250. Without a stinger, start music_results at offset 0 to hear its fanfare.",
+  "menu": "Optional: stinger_show_intro.start(T), then music_menu.start(T + 3.009, 4.615396) (offset = loopStart) or from offset 0 for the menu's own intro."
+ }
 }
