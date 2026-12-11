@@ -113,6 +113,13 @@ export class Mixer {
     this.music = g(1); this.music.connect(this.gameDuck);
     this.voSting = g(1); this.voSting.connect(this.mus);
     this.sting = g(MIX.sting / MIX.music); this.sting.connect(this.voSting);
+    // a silent source keeps the voice-duck gains running while nothing plays through them (after stopAll, between
+    // tracks): Chrome stops processing a gain whose inputs have all ended, and its automation then picks up again
+    // from the old value when the music returns (the next track would swell up from the duck depth)
+    if (typeof ctx.createConstantSource === 'function') {
+      const keep = ctx.createConstantSource(); keep.offset.value = 0;
+      keep.connect(this.voMusic); keep.connect(this.voSting); keep.connect(this.voCrowd); keep.start();
+    }
     // voice
     this.vox = g(MIX.voice); this.vox.connect(this.master);
     this.voice = g(1); this.voice.connect(this.vox);
