@@ -5,7 +5,7 @@
 // stands in for any music cue that isn't decoded. No network beyond the game's own asset files.
 // Every public method is a safe no-op until unlock() has run inside a user gesture.
 //
-// Voice-over integration (the host clips arrive from a separate track): see VoiceOut below and createAudio().voice().
+// Voice-over: the recorded host and store PA (vo/director.ts) play through VoiceOut below; vo/hooks.ts is the seam.
 import type { World } from '../sim/world';
 import type { SimEvent } from '../sim/state';
 import { CARPET_AT } from '../sim/modes';
@@ -14,6 +14,7 @@ import type { AudioCtl, UiSound } from './api';
 import { Mixer, SYNTH_LIFT, type VoiceKind } from './mixer';
 import { SoundBank, EAGER, LAZY, type Cat } from './audiobank';
 import { Music, STINGS_EARLY, type Cue, type Sting } from './music';
+import { voHooks } from './vo/hooks';
 
 type TrackName = 'menu' | 'match' | 'final' | 'results' | 'off';
 type Dest = AudioNode;
@@ -28,6 +29,9 @@ const COURT = 42, COURT_HALF = 13.5; // the Demo Court: the studio, its audience
 const HOST_COMP = { threshold: -14, knee: 6, ratio: 2.5, attack: 0.005, release: 0.15 }; // 2-4 dB on a line, more on shouts
 const HOST_MAKEUP = 1.594; // the compressor's automatic make-up gain, measured (tools/audio-qa.cjs) and divided out
 const HOST_GAIN = 1.12, PA_GAIN = 0.49; // the PA's drive and 1.6 kHz honk add about 6 dB
+// When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
+// pa2's second note is 12 dB down by 1.05 s, pa3 rings its third note at 1.97 s. Measured from the recordings.
+const CHIME_VOICE: Record<string, number> = { 'show/chime.pa1': 1.14, 'show/chime.pa2': 1.0, 'show/chime.pa3': 2.3 };
 // the generative band's level per scene on the music bus (measured to sit like the produced cues, tools/audio-qa.cjs)
 const SYNTH_GAIN: Record<Exclude<TrackName, 'off'>, number> = { menu: 1.4, match: 0.75, final: 0.75, results: 1.2 };
 const midi = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -108,19 +112,24 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  *   pa = band-limited tannoy (300 Hz-4.2 kHz, +5 dB at 1.6 kHz, light drive, 31/57 ms slap echoes, hall send) → voice
  *   bus, about 1 dB under a host line.
  * - play(buf, kind): the simple path. Plays a decoded clip on the right chain now (or at `when`) and ducks music
- *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times.
- * - duck(kind, start, end): the same duck for a line you start yourself; busy() is how long the current duck lasts.
+ *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times
+ *   and a stop(fade, at) for that clip alone. Options: offset / dur play part of the buffer (a decoder delay to skip),
+ *   duck: false leaves the ducking to the caller (one duck over a whole spliced line).
+ * - duck(kind, start, end): the same duck for a line you start yourself; busy() is how long the current duck lasts;
+ *   release(at) ends it early (a line cut short).
  * - stop(fade): cuts every clip started through play(), e.g. on pause or skip, and releases the duck after the fade
  *   (with nothing playing it does nothing). stopAll() (scene changes) does too.
  * The voice bus is the HOST & STORE PA slider. Browser speech for the PA (announcer setting) ducks the same way and
  * holds the duck while it speaks, so check busy() before starting a host line.
  */
+export interface VoicePlay { start: number; end: number; stop(fade?: number, at?: number): void }
 export interface VoiceOut {
   readonly ctx: AudioContext;
   readonly host: AudioNode;
   readonly pa: AudioNode;
-  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number): { start: number; end: number } | null;
+  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean }): VoicePlay | null;
   duck(kind: VoiceKind, start: number, end: number): void;
+  release(at: number): void;
   busy(): number;
   stop(fade?: number): void;
 }
@@ -229,6 +238,7 @@ class Engine {
     this.mx.hall(this.rev);
     this.buildLoops();
     this.buildVoice();
+    try { voHooks.attach?.({ out: this.voiceOut(), settings: () => this.s, want: () => this.want }); } catch { /* the voice is optional */ }
     this.sb = new SoundBank(ctx, this.lean);
     this.sb.onBank = (b, ok) => this.bankDone(b, ok);
     this.mus = new Music(ctx, this.mx, this.lean);
@@ -638,6 +648,7 @@ class Engine {
 
   frame(w: World, me: number, dt: number, paused: boolean) {
     const c = this.ctx, now = c.currentTime;
+    try { voHooks.frame?.(w, me, dt, paused); } catch { /* the voice must never break the frame */ }
     this.sweep(now);
     this.lastFrame = now;
     const ms = w.ms;
@@ -1651,14 +1662,24 @@ class Engine {
   // ---------- PA voice ----------
   announce(text: string, kind: string) {
     const now = this.ctx.currentTime;
+    let lead = 0.25; // a second line inside the throttle: straight after the one before (the director queues it)
     if (this.throttle('pa', 0.35)) {
-      if (!this.sx('pa', undefined, undefined, false, 0.9, { bus: this.voice, cat: 'show', rate: kind === 'closure' ? 0.94 : 1 })) {
+      // the chime, then the voice once its last note has rung down (CHIME_VOICE: per recording; the synth bells 0.6 s)
+      const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
+      if (p) {
+        const d = this.flat(p.clip.dur / rate, 0.9, this.voice, true);
+        if (d) this.sb.start(p, d, { cat: 'show', when: now, rate, level: this.lastLevel });
+        lead = (CHIME_VOICE[p.ref] ?? 1) / rate;
+      } else {
         const f = this.flat(0.9, 1, this.voice);
         const hi = kind === 'closure' ? 880 : 987.8, lo = kind === 'closure' ? 659.3 : 784;
         this.bell(f, now, hi, 0.35, 0.1); this.bell(f, now + 0.16, lo, 0.5, 0.1);
+        lead = 0.6;
       }
     }
     if (!this.s.announcer || !text) return;
+    // the recorded PA (vo/director.ts) takes the line once its bank is in; browser speech only stands in without it
+    try { if (voHooks.pa?.(text, kind, now + lead)) return; } catch { /* fall through to speech */ }
     try {
       const synth = window.speechSynthesis;
       if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
@@ -1720,21 +1741,33 @@ class Engine {
   voiceOut(): VoiceOut {
     return {
       ctx: this.ctx, host: this.hostIn, pa: this.paIn,
-      play: (buf, kind, when, gain = 1) => {
+      play: (buf, kind, when, gain = 1, o = {}) => {
         try {
           const c = this.ctx, t = Math.max(c.currentTime, when ?? c.currentTime);
+          const off = Math.min(Math.max(0, o.offset ?? 0), buf.duration);
+          const dur = Math.max(0.005, Math.min(o.dur ?? Infinity, buf.duration - off));
           const src = c.createBufferSource(), g = c.createGain(); g.gain.value = gain;
           src.buffer = buf; src.connect(g); g.connect(kind === 'pa' ? this.paIn : this.hostIn);
-          src.start(t);
-          const end = t + buf.duration;
-          this.mx.voDuck(kind, t, end);
+          src.start(t, off, dur);
+          const end = t + dur;
+          if (o.duck !== false) this.mx.voDuck(kind, t, end);
           const v = { src, g };
           this.voSrc.push(v);
           src.onended = () => { try { src.disconnect(); g.disconnect(); } catch { /* gone */ } const i = this.voSrc.indexOf(v); if (i >= 0) this.voSrc.splice(i, 1); };
-          return { start: t, end };
+          const stop = (fade = 0.12, at?: number) => {
+            try {
+              const s = Math.max(c.currentTime, at ?? c.currentTime), f = Math.max(0.005, fade);
+              if (s >= end) return;
+              if (s <= t) { src.stop(Math.max(c.currentTime, Math.min(s, t))); return; } // not started by then: never plays
+              g.gain.cancelScheduledValues(s); g.gain.setValueAtTime(gain, s); g.gain.linearRampToValueAtTime(0, s + f);
+              src.stop(s + f + 0.02);
+            } catch { /* stopped */ }
+          };
+          return { start: t, end, stop };
         } catch { return null; }
       },
       duck: (kind, start, end) => this.mx.voDuck(kind, start, end),
+      release: at => this.mx.voCut(at),
       busy: () => this.mx.voBusy(),
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
     };
@@ -1922,6 +1955,7 @@ class Engine {
     this.pending = 0; this.speaking = 0;
     this.voFade(0.1);
     this.mx.resetDucks();
+    try { voHooks.scene?.(); } catch { /* the voice is optional */ }
   }
   stats(): AudioStats {
     const mb = (n: number) => +(n / 1048576).toFixed(1);

@@ -1,0 +1,411 @@
+// The voice director: makes the show's host and the store PA speak, as a broadcast would.
+// - Host lines come from commentary.ts (line id + slot values), PA lines from the sim's PA strings (reverse-matched
+//   to recorded clips). Lines are composed by VoBank and played through the audio engine's host / PA chains.
+// - One voice at a time. At most one host line waits; play-by-play that has waited ~1.5 s is dropped. Set pieces
+//   (cold open, cast cards, KO calls, final minute, winner) wait longer and are resumed after a pause. The PA wins
+//   over the host: a host line still running when the PA chime ends is faded out.
+// - Never blocks a frame: clips decode asynchronously; a line whose clips are not decoded in time is shown as a
+//   caption only.
+// - The caption shown is exactly what is spoken (the clips' own caption text), revealed word by word.
+// - The announcer setting switches the recorded voices on and off (off: captions only, as before); the HOST & STORE
+//   PA slider is the voice bus. Without the index or the PA bank, the PA falls back to browser speech synthesis
+//   (announce() in audio.ts), and only when the setting is on.
+import { assets } from '../assets';
+import type { World } from '../../sim/world';
+import { VoBank, type Plan, type Slots, type VoIndex, type Word } from './bank';
+import { voHooks, type VoEngine } from './hooks';
+import { capBus } from './captions';
+import type { VoicePlay } from '../audio';
+
+export interface HostLine { id: string; slots: Slots; text: string; pri: number }
+type Src = 'host' | 'pa';
+interface Job {
+  seq: number; src: Src; kind: string; plan: Plan; pri: number;
+  /** live time it was offered, and how long it may wait to start */
+  born: number; ttl: number;
+  /** earliest audio-clock start (the PA starts after its chime) */
+  at: number;
+  /** audio-clock start / end once scheduled */
+  start: number; end: number;
+  /** waiting for decodes since (live time) */
+  wait: number;
+  capOnly?: boolean;
+  /** resume point after a pause: part index and seconds into it */
+  from?: { part: number; off: number };
+  /** the clips playing, and the caption's id on the strip */
+  h?: VoicePlay[]; capId?: number;
+}
+export interface VoLog {
+  t: number; ev: string; line?: string; src?: Src; text?: string; start?: number; end?: number; pri?: number; note?: string;
+  /** 'scheduled': each clip as played ([clip#take, audio-clock start, seconds]) and the word times on the audio clock */
+  parts?: [string, number, number][]; words?: Word[];
+}
+
+const VOICE_PATH = 'voice/';
+const INDEX = VOICE_PATH + 'vo-index.json';
+const STALE = { pbp: 1.5, set: 5, pa: 8 };
+const DECODE_WAIT = { pbp: 0.35, set: 0.9, pa: 1.2 };
+const LEAD = 0.06; // scheduling lead on the audio clock
+const readTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055));
+
+class Director {
+  eng: VoEngine | null = null;
+  bank: VoBank | null = null;
+  private idxState: 'idle' | 'loading' | 'ready' | 'missing' = 'idle';
+  private bankState = new Map<string, 'loading' | 'ready' | 'missing'>();
+  private calibrated = false;
+  private live = 0;
+  private held = false;
+  private closed = false;
+  private cur: Job | null = null;
+  private queue: Job[] = [];
+  private paused: Job | null = null;
+  private seq = 0;
+  private capSeq = 0;
+  private roster: string[] = [];
+  private lastWant = '';
+  /** timeline for tests: caption shown / clip scheduled / ended / dropped (ring, newest last) */
+  log: VoLog[] = [];
+  frameMs = 0; frames = 0;
+
+  constructor() {
+    voHooks.attach = e => this.attach(e);
+    voHooks.pa = (text, kind, at) => this.pa(text, kind, at);
+    voHooks.frame = (w, me, dt, paused) => this.frame(w, me, dt, paused);
+    voHooks.scene = () => this.scene();
+  }
+
+  // ---------- loading ----------
+  private attach(e: VoEngine) {
+    this.eng = e;
+    this.bank?.flush();
+    this.calibrated = false;
+    this.load();
+  }
+  /** Fetch the index and the banks (the lines bank is in the title group; the rest are lazy, pulled forward when a
+   *  match starts). Each bank's bytes are copied out of the loader and released there, so they are held once. */
+  load(all = false) {
+    if (typeof document === 'undefined') return;
+    if (this.idxState === 'idle') {
+      this.idxState = 'loading';
+      void assets.init().then(() => {
+        if (!assets.has(INDEX)) { this.idxState = 'missing'; this.note('index-missing'); return; }
+        return assets.json<VoIndex>(INDEX).then(idx => {
+          if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.note('index-missing'); return; }
+          this.bank = new VoBank(idx);
+          this.idxState = 'ready';
+          this.note('index-ready');
+          this.fetchBank('vo-host-lines.mp3');
+          if (all) for (const b of this.bank.bankNames()) this.fetchBank(b);
+          else void assets.when('title').then(() => { if (this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b, true); });
+        });
+      }).catch(() => { this.idxState = 'missing'; });
+      return;
+    }
+    if (all && this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b);
+  }
+  private fetchBank(name: string, background = false) {
+    if (this.bankState.has(name) || !this.bank) return;
+    const path = VOICE_PATH + name;
+    if (!assets.has(path)) { this.bankState.set(name, 'missing'); this.note('bank-missing', name); return; }
+    this.bankState.set(name, 'loading');
+    const go = () => assets.buffer(path).then(buf => {
+      assets.release(path); // the loader keeps its own copy of buffer() files: hold the bytes once, here
+      if (!buf || !this.bank) { this.bankState.set(name, 'missing'); this.note('bank-missing', name); return; }
+      this.bank.addBank(name, buf);
+      this.bankState.set(name, 'ready');
+      this.note('bank-ready', name);
+      this.afterBank();
+    });
+    // background: let the lazy group bring it (no demand-priority jump), unless a match asks for it first
+    if (background) void assets.prefetch(path, 'lazy').then(go); else void go();
+  }
+  private afterBank() {
+    const ctx = this.eng?.out.ctx;
+    if (!ctx || !this.bank) return;
+    if (!this.calibrated) { this.calibrated = true; void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`)); }
+    this.pinRoster();
+  }
+  /** PA voice state: 'ready' (bank decoded-able), 'loading', or 'missing' (no index or no bank: speech may stand in) */
+  paState(): 'ready' | 'loading' | 'missing' {
+    if (this.idxState === 'missing') return 'missing';
+    const s = this.bankState.get('vo-pa.mp3');
+    if (s === 'missing') return 'missing';
+    if (s === 'ready' && this.idxState === 'ready') return 'ready';
+    return 'loading';
+  }
+
+  // ---------- match ----------
+  /** A match is starting (commentary.reset): pull every bank forward and keep the contestants' names decoded. */
+  matchStart(w: World, me: number) {
+    this.roster = w.shoppers.filter(s => s.id !== me).map(s => s.name.toLowerCase());
+    this.load(true);
+    this.pinRoster();
+  }
+  private pinRoster() {
+    const ctx = this.eng?.out.ctx;
+    if (!ctx || !this.bank || !this.roster.length) return;
+    const ids: string[] = [];
+    for (const n of [...this.roster, 'somebody']) {
+      for (const i of ['ex', 'st', 'q']) ids.push(`name.host.${n}.${i}`);
+      for (const i of ['ex', 'st']) ids.push(`name.pa.${n}.${i}`);
+    }
+    this.bank.pin(ctx, ids.filter(id => this.bank!.idx.clips[id]));
+  }
+
+  private active(): boolean {
+    return !!this.eng && !!this.bank && capBus.attached() && this.eng.settings().announcer && !this.closed;
+  }
+  /** The recorded voices are in use (the commentary then drops stale play-by-play sooner). */
+  on(): boolean { return this.active(); }
+  /** Something is being said or waits to be: the host holds its next line. */
+  busy(): boolean {
+    if (!this.eng) return false;
+    const now = this.eng.out.ctx.currentTime;
+    return (!!this.cur && this.cur.end > now - 0.05) || this.queue.length > 0 || !!this.paused;
+  }
+  /** The store PA is still calling (or about to): the match-end winner call holds the results screen (main.ts). */
+  paBusy(): boolean {
+    if (!this.eng || this.closed) return false;
+    const now = this.eng.out.ctx.currentTime;
+    return (!!this.cur && this.cur.src === 'pa' && this.cur.end + 0.3 > now) || this.queue.some(j => j.src === 'pa');
+  }
+  /** Planned length of a line if it can be voiced now (cast-card fitting), else null. */
+  lineDur(id: string, slots: Slots = {}): number | null {
+    if (!this.active()) return null;
+    const p = this.bank!.compose(id, slots);
+    return p ? p.dur : null;
+  }
+
+  // ---------- offers ----------
+  /** A host line from the commentary. Returns its planned length when the director voices it (its caption then comes
+   *  from here), or null: not voiced, the caller shows its own text. */
+  host(l: HostLine): number | null {
+    if (!this.active()) return null;
+    const plan = this.bank!.compose(l.id, l.slots);
+    if (!plan) { this.note('unvoiced', l.id, l.text); return null; }
+    const set = l.pri >= 3;
+    const job = this.job('host', 'color', plan, l.pri, set ? STALE.set : STALE.pbp, 0);
+    const pend = this.queue.find(j => j.src === 'host');
+    if (pend) {
+      if (pend.pri > l.pri) { this.note('dropped-busy', plan.line); return null; }
+      this.queue.splice(this.queue.indexOf(pend), 1);
+      this.note('replaced', pend.plan.line);
+    }
+    this.queue.push(job);
+    this.warm(job);
+    this.note('offered', plan.line, plan.caption, job);
+    this.pump();
+    return plan.dur;
+  }
+  /** A PA line from the sim (via announce()). true: handled here (voiced, or captioned plainly while the bank loads). */
+  pa(text: string, kind: string, at: number): boolean {
+    if (!this.eng || !capBus.attached() || this.closed) return false;
+    const st = this.paState();
+    if (st === 'missing') return false; // speech synthesis may stand in
+    if (st === 'loading' || !this.bank) { this.note('pa-loading', undefined, text); return true; }
+    const m = this.bank.matchPa(text);
+    const plan = m ? this.bank.compose(m.line, m.slots) : null;
+    if (!plan) { this.note('pa-unmatched', m?.line, text); return true; }
+    capBus.claim(text);
+    const job = this.job('pa', kind, plan, 4, STALE.pa, at);
+    const pas = this.queue.filter(j => j.src === 'pa');
+    if (pas.length >= 2) { this.queue.splice(this.queue.indexOf(pas[0]), 1); this.note('dropped-busy', pas[0].plan.line); }
+    // PA lines go ahead of a waiting host line
+    const hi = this.queue.findIndex(j => j.src === 'host');
+    if (hi >= 0) this.queue.splice(hi, 0, job); else this.queue.push(job);
+    this.warm(job);
+    this.note('offered', plan.line, plan.caption, job);
+    // the host gives way: a host line still talking when the chime ends is faded out under it
+    const c = this.cur, now = this.eng.out.ctx.currentTime;
+    if (c && c.src === 'host' && c.end > at + 0.4) this.cut(Math.max(now, at - 0.2), 0.18, 'cut-by-pa');
+    else if (c && c.src === 'host' && c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId, Math.max(now, at)); c.end = Math.min(c.end, Math.max(now, at)); }
+    this.pump();
+    return true;
+  }
+  private job(src: Src, kind: string, plan: Plan, pri: number, ttl: number, at: number): Job {
+    return { seq: ++this.seq, src, kind, plan, pri, born: this.live, ttl, at, start: 0, end: 0, wait: this.live };
+  }
+  private warm(j: Job) {
+    const ctx = this.eng?.out.ctx;
+    if (!ctx || !this.bank) return;
+    for (const p of j.plan.parts) void this.bank.decode(ctx, p);
+  }
+
+  // ---------- scheduling ----------
+  private pump() {
+    const e = this.eng, b = this.bank;
+    if (!e || !b) return;
+    const ctx = e.out.ctx, now = ctx.currentTime;
+    // the current line has finished
+    if (this.cur && now >= this.cur.end) { this.note(this.cur.capOnly ? 'caption-ended' : 'ended', this.cur.plan.line, undefined, this.cur); this.cur = null; }
+    if (this.held || this.closed) return;
+    // stale lines go
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const j = this.queue[i];
+      if (this.live - j.born > j.ttl) { this.queue.splice(i, 1); this.note('dropped-stale', j.plan.line, undefined, j); }
+    }
+    if (this.cur && this.cur.end > now + 0.04) return;
+    const j = this.queue[0];
+    if (!j) return;
+    const bufs: AudioBuffer[] = [];
+    for (const p of j.plan.parts) { const x = b.ready(p); if (!x) break; bufs.push(x); }
+    if (bufs.length < j.plan.parts.length) {
+      const limit = j.src === 'pa' ? DECODE_WAIT.pa : j.pri >= 3 ? DECODE_WAIT.set : DECODE_WAIT.pbp;
+      if (this.live - j.wait > limit) { this.queue.shift(); this.captionOnly(j, now); }
+      return;
+    }
+    this.queue.shift();
+    const after = this.cur ? this.cur.end + 0.12 : 0;
+    this.play(j, bufs, Math.max(now + LEAD, j.at, after));
+  }
+  private play(j: Job, bufs: AudioBuffer[], t0: number, from = j.from) {
+    const e = this.eng!, prime = this.bank!.prime;
+    const p0 = from?.part ?? 0, off0 = from?.off ?? 0;
+    const base = t0 - (j.plan.parts[p0].at + off0); // line time 0 on the audio clock
+    const h: VoicePlay[] = [];
+    for (let i = p0; i < j.plan.parts.length; i++) {
+      const p = j.plan.parts[i], off = i === p0 ? off0 : 0;
+      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false });
+      if (!r) break;
+      h.push(r);
+    }
+    if (h.length < j.plan.parts.length - p0) { for (const x of h) x.stop(0.03); this.captionOnly(j, e.out.ctx.currentTime); return; }
+    j.h = h;
+    j.start = t0; j.end = base + j.plan.dur; j.from = undefined;
+    e.out.duck(j.plan.voice, t0, j.end);
+    this.cur = j;
+    const words = this.post(j, base, t0);
+    this.note('scheduled', j.plan.line, j.plan.caption, j);
+    const r = this.log[this.log.length - 1];
+    r.parts = j.plan.parts.slice(p0).map((p, i) => [`${p.id}#${p.k}`, +(base + p.at + (i === 0 ? off0 : 0)).toFixed(3), +(p.dur - (i === 0 ? off0 : 0)).toFixed(3)]);
+    r.words = words;
+  }
+  /** Not decoded in time: the line is shown, not spoken, for its reading time (the voice keeps quiet meanwhile). */
+  private captionOnly(j: Job, now: number) {
+    j.capOnly = true; j.start = now; j.end = now + Math.min(readTime(j.plan.caption), Math.max(2.4, j.plan.dur + 0.3));
+    this.cur = j;
+    const id = ++this.capSeq;
+    capBus.post({ id, kind: j.kind, text: j.plan.caption, words: null, start: j.start, end: j.end, clock: () => this.eng!.out.ctx.currentTime });
+    j.capId = id;
+    this.note('caption-only', j.plan.line, j.plan.caption, j);
+  }
+  private post(j: Job, base: number, t0: number): Word[] {
+    const id = ++this.capSeq;
+    j.capId = id;
+    const words: Word[] = j.plan.words.map(([w, a, b]) => [w, +Math.max(t0 - 0.001, base + a).toFixed(3), +Math.max(t0, base + b).toFixed(3)]);
+    capBus.post({ id, kind: j.kind, text: j.plan.caption, words, start: t0, end: j.end, clock: () => this.eng!.out.ctx.currentTime });
+    this.note('caption', j.plan.line, j.plan.caption, j);
+    return words;
+  }
+  /** Stop the current line at `at` (audio clock) with a fade, end its caption there and release the duck. */
+  private cut(at: number, fade: number, why: string) {
+    const c = this.cur, e = this.eng;
+    if (!c || !e) return;
+    const now = e.out.ctx.currentTime, t = Math.max(now, at);
+    for (const h of c.h ?? []) h.stop(fade, t);
+    if (!c.capOnly && c.end > t) e.out.release(t + fade);
+    if (c.capId !== undefined) capBus.cancel(c.capId, t + fade);
+    c.end = Math.min(c.end, t + fade);
+    this.note(why, c.plan.line, undefined, c);
+    if (t <= now + 0.01) this.cur = null; // else pump() lets it go when its (new) end passes
+  }
+
+  // ---------- frame ----------
+  private frame(w: World, _me: number, dt: number, paused: boolean) {
+    const t0 = performance.now();
+    const e = this.eng;
+    if (!e) return;
+    const want = e.want();
+    // the results show: the voice makes way for the results sting
+    if (want !== this.lastWant) {
+      this.lastWant = want;
+      if (want === 'results' || want === 'menu' || want === 'off') {
+        if (this.cur && this.cur.end > e.out.ctx.currentTime) this.cut(e.out.ctx.currentTime, 0.3, 'cut-results');
+        this.cur = null; this.queue.length = 0; this.paused = null; this.closed = true;
+      }
+    }
+    // the match is over: the store PA has the winner call, the host's play-by-play is done
+    if (w.ms.phase === 'ended' && this.queue.some(j => j.src === 'host')) {
+      for (const j of this.queue) if (j.src === 'host') this.note('dropped-end', j.plan.line, undefined, j);
+      this.queue = this.queue.filter(j => j.src !== 'host');
+    }
+    // a pause holds the show (not the match end, whose frames also come as "paused")
+    const held = paused && w.ms.phase !== 'ended' && (want === 'match' || want === 'final');
+    if (held && !this.held) this.hold();
+    else if (!held && this.held) this.resume();
+    this.held = held;
+    if (!held) this.live += dt;
+    if (!e.settings().announcer && (this.cur || this.queue.length)) {
+      if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
+      this.cur = null; this.queue.length = 0; this.paused = null;
+    }
+    this.pump();
+    this.frameMs += performance.now() - t0; this.frames++;
+  }
+  private hold() {
+    const c = this.cur, e = this.eng!;
+    const now = e.out.ctx.currentTime;
+    // waiting play-by-play is stale once the match stops; set pieces and the PA wait for the resume
+    this.queue = this.queue.filter(j => j.src === 'pa' || j.pri >= 3);
+    if (!c) return;
+    if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId); this.cur = null; return; }
+    const keep = (c.src === 'pa' || c.pri >= 3) && c.end > now + 0.3;
+    if (keep) { this.paused = c; c.from = resumePoint(c.plan, Math.max(0, now - (c.end - c.plan.dur))); }
+    this.cut(now, 0.12, keep ? 'paused' : 'cut-pause');
+    this.cur = null;
+  }
+  private resume() {
+    const j = this.paused;
+    this.paused = null;
+    if (!j || !this.bank || !this.eng) return;
+    const bufs: AudioBuffer[] = [];
+    for (const p of j.plan.parts) { const x = this.bank.ready(p); if (!x) return; bufs.push(x); }
+    this.note('resumed', j.plan.line, undefined, j);
+    this.play(j, bufs, this.eng.out.ctx.currentTime + 0.3);
+  }
+  /** stopAll(): new match, restart, quit. Everything stops (the engine fades the clips); nothing carries over. */
+  private scene() {
+    this.cur = null; this.queue.length = 0; this.paused = null; this.held = false; this.closed = false; this.lastWant = '';
+    capBus.clear();
+    this.note('scene');
+  }
+
+  private note(ev: string, line?: string, text?: string, j?: Job) {
+    const t = this.eng ? +this.eng.out.ctx.currentTime.toFixed(3) : 0;
+    const r: VoLog = { t, ev };
+    if (line) r.line = line;
+    if (text) r.text = text;
+    if (j) { r.src = j.src; r.pri = j.pri; if (j.end) { r.start = +j.start.toFixed(3); r.end = +j.end.toFixed(3); } }
+    this.log.push(r);
+    if (this.log.length > 600) this.log.splice(0, this.log.length - 600);
+  }
+  stats() {
+    const b = this.bank;
+    return {
+      index: this.idxState, banks: Object.fromEntries(this.bankState), pa: this.paState(), prime: b?.prime ?? null, primeMeasured: b?.primeMeasured ?? false,
+      heldMB: b ? +(b.heldBytes() / 1048576).toFixed(2) : 0, decodedMB: b ? +(b.decodedBytes() / 1048576).toFixed(2) : 0, cached: b?.cached() ?? 0,
+      decodes: b?.decodes ?? 0, decodeMsAvg: b && b.decodes ? +(b.decodeMs / b.decodes).toFixed(2) : 0, failures: b?.failures ?? 0,
+      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
+    };
+  }
+}
+
+/** Where to pick a paused line up: the start of the word that was being spoken (part index, seconds into it). */
+function resumePoint(plan: Plan, t: number): { part: number; off: number } {
+  for (let i = 0; i < plan.parts.length; i++) {
+    const p = plan.parts[i];
+    if (t < p.at) return { part: i, off: 0 };            // in the gap before this part
+    if (t < p.at + p.dur) {
+      const local = t - p.at;
+      let off = 0;
+      for (const [, a] of p.words) { if (a <= local + 0.02) off = a; else break; }
+      return { part: i, off: Math.max(0, off - 0.05) };
+    }
+  }
+  return { part: plan.parts.length - 1, off: 0 };
+}
+
+export const voice = new Director();
+declare const DEV: boolean;
+if (typeof window !== 'undefined' && typeof DEV !== 'undefined' && DEV) (window as unknown as { __vo: Director }).__vo = voice;
