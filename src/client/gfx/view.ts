@@ -19,23 +19,25 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK } from './lighting';
+import { LightRig, LOOK, fixtureLitAll, updateFixtureLight } from './lighting';
 import { tierRender } from './quality';
 import { StudioGfx } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
+
+declare const DEV: boolean;
 export type CamMode = 'chase' | 'orbit' | 'still';
 
 const FxShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 },
+    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 }, uCon: { value: 1.0 },
     uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uTube: { value: 0 }, uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
     varying vec2 vUv;
     void main(){
       vec2 uv = vUv;
@@ -67,6 +69,8 @@ const FxShader = {
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat);
+      // contrast about a mid grey, on luminance (hue and saturation stay): l -> 0.3 (l / 0.3)^uCon
+      col *= pow(max(l, 1e-4) / 0.3, uCon - 1.0);
       // grade: cool shadows, warm highlights, a gentle shoulder
       col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.05, 1.0, 0.94), smoothstep(0.05, 0.9, l));
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
@@ -90,6 +94,17 @@ const FxShader = {
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
+
+// Low has no post chain and so no grade: its materials tone-map straight to the screen. Its tone curve
+// (CustomToneMapping, set on low only) applies the grade's saturation, contrast and split tone first, then the same
+// Neutral curve, so low keeps the look of the tiers above it at no cost (the curve runs in every lit shader anyway).
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `vec3 CustomToneMapping( vec3 color ) {
+	float l = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+	color = mix( vec3( l ), color, ${FxShader.uniforms.uSat.value.toFixed(3)} );
+	color *= pow( max( l, 1e-4 ) / 0.3, ${(LOOK.contrast - 1).toFixed(3)} );
+	color *= mix( vec3( 0.93, 0.98, 1.08 ), vec3( 1.05, 1.0, 0.94 ), smoothstep( 0.05, 0.9, l ) );
+	return NeutralToneMapping( color );
+}`);
 
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
 // chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
@@ -193,6 +208,9 @@ export class View implements ViewApi {
     r.toneMappingExposure = LOOK.exposure;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+    // release builds skip three's per-program status and log reads at first use: each one waits for the driver to
+    // finish compiling, a stall in the middle of a frame. Dev builds keep them, so shader errors are reported.
+    r.debug.checkShaderErrors = typeof DEV !== 'undefined' && DEV;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
@@ -214,6 +232,10 @@ export class View implements ViewApi {
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
     this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
+    // and their lit surfaces take the light of the fixtures over them (gfx/lighting.ts fixtureLit)
+    fixtureLitAll(this.store.group); fixtureLitAll(this.studio.group);
+    // look development (tools/looktune.cjs): the tunables, live
+    if (typeof DEV !== 'undefined' && DEV) (window as unknown as { __look: unknown }).__look = { LOOK, fixture: updateFixtureLight, view: this };
 
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
     // the store lights itself (gfx/lighting.ts), with the tier's lights in place, so no material compiles twice
@@ -267,6 +289,8 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
+    // post tiers tone-map in OutputPass (scene programs render to a target, untone-mapped); low's own curve, above
+    this.renderer.toneMapping = t.post ? LOOK.toneMapping : THREE.CustomToneMapping;
     // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot.
     // Its programs for the new light set are issued after this tier's first frame, so they are ready by then.
     if (was.shadows !== t.shadows || was.showLights !== t.showLights) { this.rig.invalidateProbe(this.time); this.issueProbe = true; }
@@ -281,7 +305,7 @@ export class View implements ViewApi {
   private buildComposer() {
     const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
     const post = this.post = new PostChain(this.renderer, this.scene, this.camera, this.quality, w, h, FxShader);
-    post.fx.uniforms.uVig.value = LOOK.vignette;
+    post.fx.uniforms.uVig.value = LOOK.vignette; post.fx.uniforms.uCon.value = LOOK.contrast;
     this.composer = post.composer; this.fxPass = post.fx;
   }
 
