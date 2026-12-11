@@ -4,6 +4,7 @@
 //
 //   node tools/audio-qa.cjs [html=out/dev.html] [outDir=out/audio-qa] [--minutes 1.5] [--title 10] [--results 9]
 //                           [--port 8803] [--label run] [--png notes/review/wave3-audio] [--settings '{"announcer":false}']
+//                           [--voice-wav a-recorded-line.wav]
 //
 // --settings is merged into the saved settings before the page loads. The default turns the spoken PA off: browser
 // speech plays outside Web Audio, so a recording with it on has the music ducked under lines it cannot hear.
@@ -23,6 +24,7 @@
 //              shifts and the synth lifts for failed banks
 //   voice      a speech-like test line normalised to the host-line delivery spec (-18 LUFS-I mono) played through
 //              audio.voice() on the title and 20 s into play: the duck levels, and every bus before and under it
+//              (--voice-wav: a real recorded line instead, played as delivered, e.g. from the voice banks' sources)
 //   sliders    the settings sliders still move the buses, and come back
 //   console    every error and warning the page logged
 //   dynamics   the make-up gains of the master compressors, measured again (mixer.ts trims divide them out)
@@ -221,6 +223,13 @@ function normalisedLine(dir, sr, lufs) {
   fs.rmSync(tmp, { force: true });
   return { samples: x, I: chk.I, TP: chk.TP };
 }
+// a recorded line as delivered (no normalising): mono float at the context's rate, with its measured loudness
+function recordedLine(file, sr) {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'f32le', '-ac', '1', '-ar', String(sr), '-'], { maxBuffer: 256 << 20 });
+  const b = r.stdout, samples = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  const m = ebur(file);
+  return { samples, I: m.I, TP: m.TP };
+}
 function writeWav(file, f32, sr, ch = 2) {
   const data = Buffer.from(f32.buffer, f32.byteOffset, f32.byteLength);
   const h = Buffer.alloc(44);
@@ -343,7 +352,9 @@ async function plot(browser, file, frames, marks, total, summary) {
   await mark('title');
   const voiceTest = {};
   const sr0 = await page.evaluate(() => window.__game.audio.__tap().ctx.sampleRate);
-  const line = normalisedLine(outDir, sr0, -18);
+  const vw = flag('voice-wav', null);
+  const line = vw ? recordedLine(path.resolve(vw), sr0) : normalisedLine(outDir, sr0, -18);
+  if (vw) console.log(`voice test line: ${vw} (${line.I} LUFS-I, ${line.TP} dBTP)`);
   const lineB64 = Buffer.from(line.samples.buffer).toString('base64');
   await page.evaluate((b64) => {
     const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
