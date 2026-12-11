@@ -203,6 +203,7 @@ export class View implements ViewApi {
   setQuality(q: Quality) {
     this.studio.setQuality(q);
     this.quality = q;
+    this.actors?.setQuality(q);
     const r = this.renderer;
     const shadows = q !== 'low';
     r.shadowMap.enabled = shadows;
@@ -260,7 +261,7 @@ export class View implements ViewApi {
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
-    this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group);
+    this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
     this.trauma = 0; this.flash = 0; this.danger = 0; this.sat = 1.08;
   }

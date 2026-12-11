@@ -1,5 +1,7 @@
-// Contestants, carts and ride-on cars. Everything is built from primitives and animated procedurally
-// from simulation state: there are no authored clips, so every pose blends with every other.
+// Contestants, carts and ride-on cars. Every kid has a procedural body built from primitives and animated
+// from simulation state. A contestant whose skinned pack ships (assets/characters/kids/<name>/) swaps to it
+// once it has loaded and its shaders are built (kids/kid.ts); the procedural rig keeps running underneath
+// for its timers and slapstick bookkeeping, and stays the body for every kid without a pack.
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import type { Shopper, SimEvent } from '../../sim/state';
@@ -8,9 +10,12 @@ import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Batch } from './batch';
-import { Mold, X, sph, cap, cyl, cone, tor, rbox, buildKid, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
+import { Mold, X, sph, cap, cyl, cone, tor, rbox, buildKid, buildPack, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
 import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
+import type { Quality } from './quality';
+import { kidLib, type KidPack } from './kids/pack';
+import { SkinnedKid, type KidFrame } from './kids/kid';
 
 const INK = 0x22252b;
 export const GUNK = 0x4fdc22; // the show's signature gunk
@@ -137,10 +142,15 @@ class Rig {
   tagY = 2.2; browY = K.browY;
   mats: { dispose(): void }[] = [];
   casters: THREE.Mesh[] = []; shadowOn = true;
+  // the skinned body, once its pack has loaded (null: procedural)
+  kid: SkinnedKid | null = null; kidMeshes: THREE.Mesh[] = []; far = false;
+  hurtK = ''; // what hit them last (picks the flinch)
+  numberM: THREE.Material; look: Look; col: THREE.Color; id: number;
 
   constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
     this.idleSeed = id * 1.731;
-    const col = contestantColor(id);
+    this.id = id; this.look = look;
+    const col = this.col = contestantColor(id);
     const g = buildKid(look, col);
     this.mats.push(g.pelvis, g.thigh, g.shin, g.torso, g.upper, g.fore, g.head);
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0, shadow = true) => {
@@ -167,7 +177,7 @@ class Rig {
       const cx = g.chestX, ch = 0.06;
       nb.plane([cx + 0.008, 0.215, ch], [cx + 0.008, 0.215, -ch], [cx - 0.012, 0.335, -ch], [cx - 0.012, 0.335, ch]);
       const tex = numberTex(id + 1, c.hue, c.sat, c.lit);
-      const nm = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
+      const nm = this.numberM = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 });
       const ng = nb.geometry();
       this.number = add(ng, nm, this.torso, 0, 0, 0, false);
       this.mats.push(tex, nm, ng);
@@ -255,6 +265,7 @@ class Rig {
 
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color();
+const _fr = new THREE.Frustum(), _sp = new THREE.Sphere(new THREE.Vector3(), 1.3);
 
 const CART_CAP = 96;
 
@@ -298,6 +309,12 @@ export class ActorsGfx {
   private me: number;
   private settings: Settings;
   private disposables: { dispose(): void }[] = [];
+  private quality: Quality = 'high';
+  private disposed = false;
+  // renderer, scene and camera from the first frame that draws this group: skinned kids build their shaders
+  // against them before they are shown, so a kid swapping in never stalls a frame
+  private gl: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null = null;
+  private kf: KidFrame = { s: null!, r: null!, w: null!, time: 0, dt: 0, every: 1, lod1: false, face: true, shadow: true, cart: null };
 
   constructor(w: World, me: number, settings: Settings, profile: Profile) {
     this.me = me; this.settings = settings;
@@ -427,8 +444,57 @@ export class ActorsGfx {
     const blobTex = softBlob();
     this.blob = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, opacity: 0.42, depthWrite: false, color: 0x000000 }), w.shoppers.length + CART_CAP + w.rides.length);
     this.blob.frustumCulled = false; this.blob.renderOrder = 3; this.blob.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.blob.onBeforeRender = (renderer, scene, camera) => { if (!this.gl && (scene as THREE.Scene).isScene) this.gl = { renderer, scene: scene as THREE.Scene, camera }; };
     this.group.add(this.blob);
     this.disposables.push(blobTex);
+    this.loadKids();
+  }
+
+  // ----- skinned kids -----
+  /** Graphics tier: the low tier draws skinned kids at their light LOD. */
+  setQuality(q: Quality) { this.quality = q; }
+  /** Contestants whose pack ships get their skinned body as soon as it has loaded (any time, even mid-match). */
+  private loadKids() {
+    for (const r of this.rigs) {
+      const name = kidLib.nameFor(r.id);
+      if (!name) continue;
+      void kidLib.load(name).then(pack => { if (pack && !this.disposed && !r.kid) this.attach(r, pack); });
+    }
+  }
+  private attach(r: Rig, pack: KidPack) {
+    const k = r.kid = new SkinnedKid(pack, r.id);
+    k.holder.visible = false;
+    r.root.add(k.holder);
+    // the show's backpack basket in the contestant's colour, the race number on its back
+    const pg = buildPack(r.look, r.col);
+    const pm = new THREE.Mesh(pg, this.sh.char); pm.castShadow = true;
+    const nb = new Batch(), bx = K.toteX - 0.29, y0 = K.toteY + 0.05, y1 = K.toteY + 0.27, h = 0.11;
+    nb.plane([bx, y0, -h], [bx, y0, h], [bx, y1, h], [bx, y1, -h]);
+    const ng = nb.geometry(), nm = new THREE.Mesh(ng, r.numberM);
+    k.back.add(pm, nm);
+    r.kidMeshes = [pm, nm]; r.mats.push(pg, ng);
+    this.warm(k);
+  }
+  private warming = new Set<SkinnedKid>();
+  private warm(k: SkinnedKid) {
+    const g = this.gl;
+    if (!g || this.warming.has(k)) return; // tried again each frame until something has been drawn
+    this.warming.add(k);
+    k.holder.updateMatrixWorld(true);
+    const done = () => { k.compiled = true; this.warming.delete(k); };
+    try { g.renderer.compileAsync(k.holder, g.camera, g.scene).then(done, done); } catch { done(); }
+  }
+  /** Swap the procedural body for the skinned one: the gadgets move to its fist, the haul and spares to its back. */
+  private goLive(r: Rig) {
+    const k = r.kid!;
+    k.live = true;
+    r.body.visible = false;
+    for (const o of [r.bat, r.blaster, r.ball, r.noodle, r.balloon, r.bag]) k.handR.add(o);
+    for (const o of r.spare) k.back.add(o);
+    k.back.add(r.tote);
+    r.tagY = k.tagY;
+    if (r.tag) r.tag.position.y = r.tagY;
+    if (r.bar) r.bar.position.y = r.tagY - 0.2;
   }
 
   // Cosmetic gunk coat (the KO dump): the kid stays green for a while.
@@ -436,7 +502,7 @@ export class ActorsGfx {
   toteMatrix(id: number) { return this.rigs[id].toteAnchor.matrixWorld; }
   cartMatrix(id: number) { return this.cartMat[id]; }
   cartSway(id: number) { return this.sway[id]; }
-  headPos(id: number, out: THREE.Vector3) { return out.setFromMatrixPosition(this.rigs[id].head.matrixWorld); }
+  headPos(id: number, out: THREE.Vector3) { const r = this.rigs[id]; return out.setFromMatrixPosition(r.kid?.live ? r.kid.headC.matrixWorld : r.head.matrixWorld); }
 
   event(ev: SimEvent, w: World, me: number) {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
@@ -457,25 +523,26 @@ export class ActorsGfx {
       case 'knockdown': if (r) {
         const k = ev.k ?? '';
         r.downKind = k === 'gunk' || k === 'marbles' ? 'slip' : k === 'ram' ? 'ram' : 'back';
-        r.downAge = 0; r.wasDown = true; r.hurtT = 0;
+        r.downAge = 0; r.wasDown = true; r.hurtT = 0; r.hurtK = k;
         r.spinV = r.downKind === 'slip' ? 9 * (ev.a! % 2 ? 1 : -1) : r.downKind === 'ram' ? 15 * (ev.a! % 2 ? 1 : -1) : 0;
       } break;
       case 'slip': if (r) { r.downKind = 'slip'; if (!r.spinV) r.spinV = 9 * (ev.a! % 2 ? 1 : -1); } break;
       case 'getUp': if (r) r.upT = 0; break;
-      case 'guardBreak': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.staggerT = 0; v.hurtT = 0; } break; }
+      case 'guardBreak': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.staggerT = 0; v.hurtT = 0; v.hurtK = 'guard'; } break; }
       case 'taunt': if (r) { r.tauntT = 0; r.tauntN = (ev.n ?? 0) & 3; } break;
       case 'boost': if (r) r.boostT = 0; break;
       case 'ram': if (r) r.lurchT = 0; break;
-      case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) v.hurtT = 0; break; }
-      case 'gunked': if (r) r.hurtT = 0; break;
+      case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = 'noodle'; } break; }
+      case 'gunked': if (r) { r.hurtT = 0; r.hurtK = 'gunk'; } break;
       case 'gadgetBreak': if (r) { r.hurtT = 0.12; r.flexV = 0; } break;
       case 'respawn': if (r) { r.coat = 0; r.gunk = 0; r.spin = 0; r.spinV = 0; r.prone = 0; } break;
       case 'dart': if (r) r.recoil = 1; break;
-      case 'grab': case 'pickup': case 'binTake': case 'snatch': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
+      case 'grab': case 'pickup': case 'binTake': case 'snatch': if (r) { r.grabT = 0; r.grabArm ^= 1; if (ev.type !== 'grab') r.kid?.cheer(); } break;
+      case 'score': if (r && (ev.b ?? 0) > 0) r.kid?.cheer(); break;
       case 'load': case 'binLoad': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
-      case 'hurt': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) v.hurtT = 0; break; }
+      case 'hurt': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = ev.k ?? ''; } break; }
       case 'land': if (r) r.landT = 0; break;
-      case 'impact': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) v.hurtT = 0; break; }
+      case 'impact': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = 'impact'; } break; }
       case 'cartLand': if (ev.a !== undefined && this.cartTilt[ev.a]) this.cartTilt[ev.a].bv = -3.5; break;
       case 'cartCrash': if (ev.a !== undefined && ev.a >= 0 && this.cartTilt[ev.a]) this.cartTilt[ev.a].bv = -Math.min(3, (ev.n ?? 2) * 0.5); break;
     }
@@ -832,9 +899,42 @@ export class ActorsGfx {
       if (bi >= blob.instanceMatrix.count) return;
       _e.set(0, -yaw, 0); _q.setFromEuler(_e); _p.set(x, z + 0.025, y); _s.set(sx, 1, sz); _m.compose(_p, _q, _s); blob.setMatrixAt(bi++, _m);
     };
+    // ----- carts (before the kids: hands go onto this frame's handle) -----
+    this.fitCarts(w.carts.length);
+    for (const c of w.carts) {
+      const p = rs.carts[c.id], tl = this.cartTilt[c.id];
+      const latG = clamp(c.yawRate * c.speed * 0.016, -0.2, 0.2);
+      tl.roll += (latG + (c.skid > 0.3 ? Math.sin(time * 40) * 0.03 * c.skid : 0) - tl.roll) * Math.min(1, dt * 10);
+      // suspension bounce
+      tl.bv += (-tl.bounce * 260 - tl.bv * 14) * dt; tl.bounce += tl.bv * dt;
+      const rattle = c.rattle * 0.012 * Math.sin(time * 61 + c.id);
+      _e.set(tl.roll + rattle, -p.yaw, tl.bounce * 0.4 + (c.air ? -0.12 : 0), 'YXZ'); _q.setFromEuler(_e);
+      _p.set(p.x, p.z + Math.max(-0.05, tl.bounce * 0.08), p.y); _s.set(1, 1, 1);
+      const cm = this.cartMat[c.id]; cm.compose(_p, _q, _s);
+      if (c.id < CART_CAP) { this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm); }
+      this.trims[c.id].matrix.copy(cm); this.flags[c.id].matrix.copy(cm);
+      this.trims[c.id].matrixWorldNeedsUpdate = true; this.flags[c.id].matrixWorldNeedsUpdate = true;
+      // a pennant right in front of the lens would fill the frame: drop it when the camera is on top of the cart
+      { const dx = cam.position.x - p.x, dy = cam.position.y - (p.z + 1.85), dz = cam.position.z - p.y; this.flags[c.id].visible = dx * dx + dy * dy + dz * dz > 4.4; }
+      this.sway[c.id] += (clamp(-c.yawRate * c.speed * 0.012, -0.12, 0.12) + rattle * 2 - this.sway[c.id]) * Math.min(1, dt * 8);
+      if (this.cartOwner[c.id] !== c.owner) {
+        this.cartOwner[c.id] = c.owner;
+        const col = c.owner >= 0 ? contestantColor(c.owner) : _c.set(0x8c9199);
+        const tm = this.trims[c.id].material as THREE.MeshStandardMaterial, fm = this.flags[c.id].material as THREE.MeshStandardMaterial;
+        tm.color.copy(col);
+        if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = c.owner >= 0 ? this.numberFlag(c.owner) : null; fm.color.copy(col); }
+        fm.needsUpdate = true;
+      }
+      blobAt(p.x, p.y, w.groundAt(c.x, c.y, c.z, true), 1.5, 1.05, p.yaw);
+    }
+    this.cartChrome.instanceMatrix.needsUpdate = true; this.cartPlastic.instanceMatrix.needsUpdate = true;
     // ----- shoppers -----
+    _fr.setFromProjectionMatrix(_m2.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const low = this.quality === 'low';
     for (const s of w.shoppers) {
       const r = this.rigs[s.id], p = rs.shoppers[s.id];
+      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else this.warm(r.kid); }
+      const sk = r.kid?.live ? r.kid : null;
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat
       let scale = 1;
@@ -843,9 +943,9 @@ export class ActorsGfx {
       if (!r.root.visible) { blobAt(0, 0, -50, 0.01, 0.01, 0); continue; }
       // level of detail: a shopper two departments away is a blob shadow and nothing else
       const camD = Math.hypot(cam.position.x - p.x, cam.position.z - p.y);
-      r.body.visible = camD < 48 || s.id === watch;
       const faceOn = camD < 15;
-      r.eyes.visible = r.browL.visible = r.browR.visible = faceOn; r.number.visible = camD < 34;
+      if (sk) r.kidMeshes[1].visible = camD < 34;
+      else { r.eyes.visible = r.browL.visible = r.browR.visible = faceOn; r.number.visible = camD < 34; }
       // far shoppers keep their blob but drop out of the shadow pass
       const shadowOn = camD < 30 || s.id === watch;
       if (shadowOn !== r.shadowOn) { r.shadowOn = shadowOn; for (const c of r.casters) c.castShadow = shadowOn; }
@@ -853,7 +953,7 @@ export class ActorsGfx {
       r.root.rotation.y = -p.yaw;
       r.root.scale.setScalar(scale);
       this.pose(s, r, w, time, dt);
-      r.apply();
+      if (!sk) r.apply();
       // foam physics for the noodle, gunk coat, balloon wobble
       if (r.noodle.visible) {
         const fdt = Math.min(dt, 0.033);
@@ -885,8 +985,22 @@ export class ActorsGfx {
           r.gunkCap.scale.set(k, g * wob, k); r.gunkBody.scale.set(k, 0.35 + 0.65 * g * wob, k); r.gunkHat.scale.set(g, g * wob, g);
         }
       }
+      if (sk) {
+        // the skinned body: LOD1 past ~10 m (with a little hysteresis) and always on the low tier, the face only up
+        // close, posing thinned out for kids that are far away or off screen
+        const f = this.kf;
+        f.s = s; f.r = r; f.w = w; f.time = time; f.dt = dt;
+        r.far = low || camD > (r.far ? 9.5 : 11);
+        f.lod1 = r.far; f.face = faceOn;
+        f.shadow = camD < 24 || s.id === watch;
+        _sp.center.set(p.x, p.z + 0.8, p.y);
+        const key = s.id === watch || s.id === me;
+        f.every = key ? 1 : !_fr.intersectsSphere(_sp) ? 4 : camD > 28 ? 3 : camD > 14 ? 2 : 1;
+        f.cart = s.state === 'cart' && s.cartId >= 0 && s.cartId < this.cartMat.length ? this.cartMat[s.cartId] : null;
+        sk.update(f);
+      }
       // face: blink, flinch, dazed, effort
-      {
+      if (!sk) {
         if (!faceOn) { r.mouth.visible = r.mouthO.visible = false; }
         const taunting = s.tauntT > 0 || r.tauntT >= 0;
         const dazed = s.state === 'ko' || s.state === 'out' || s.stun > 0 || s.downT > 0 || r.prone > 0.05 || r.staggerT < T.guardBreakStun, flinch = r.hurtT < 0.45 || (taunting && (s.tauntT > 0 ? s.tauntN & 3 : r.tauntN) !== 2);
@@ -909,7 +1023,8 @@ export class ActorsGfx {
       if (r.tails) { const k = clamp(s.speed / 6, 0, 1); r.tails.rotation.z += ((1.15 - k * 1.0 + Math.sin(time * 17 + s.id) * 0.14 * k) - r.tails.rotation.z) * Math.min(1, dt * 8); }
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
-      r.body.visible = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
+      const bodyOn = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
+      if (sk) { r.body.visible = false; sk.holder.visible = bodyOn; } else r.body.visible = bodyOn;
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
       r.ring.visible = s.state !== 'ride';
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));
@@ -932,36 +1047,8 @@ export class ActorsGfx {
       }
       blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw);
       r.root.updateMatrixWorld(true);
+      if (sk) sk.updateBounds();
     }
-    // ----- carts -----
-    this.fitCarts(w.carts.length);
-    for (const c of w.carts) {
-      const p = rs.carts[c.id], tl = this.cartTilt[c.id];
-      const latG = clamp(c.yawRate * c.speed * 0.016, -0.2, 0.2);
-      tl.roll += (latG + (c.skid > 0.3 ? Math.sin(time * 40) * 0.03 * c.skid : 0) - tl.roll) * Math.min(1, dt * 10);
-      // suspension bounce
-      tl.bv += (-tl.bounce * 260 - tl.bv * 14) * dt; tl.bounce += tl.bv * dt;
-      const rattle = c.rattle * 0.012 * Math.sin(time * 61 + c.id);
-      _e.set(tl.roll + rattle, -p.yaw, tl.bounce * 0.4 + (c.air ? -0.12 : 0), 'YXZ'); _q.setFromEuler(_e);
-      _p.set(p.x, p.z + Math.max(-0.05, tl.bounce * 0.08), p.y); _s.set(1, 1, 1);
-      const cm = this.cartMat[c.id]; cm.compose(_p, _q, _s);
-      if (c.id < CART_CAP) { this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm); }
-      this.trims[c.id].matrix.copy(cm); this.flags[c.id].matrix.copy(cm);
-      this.trims[c.id].matrixWorldNeedsUpdate = true; this.flags[c.id].matrixWorldNeedsUpdate = true;
-      // a pennant right in front of the lens would fill the frame: drop it when the camera is on top of the cart
-      { const dx = cam.position.x - p.x, dy = cam.position.y - (p.z + 1.85), dz = cam.position.z - p.y; this.flags[c.id].visible = dx * dx + dy * dy + dz * dz > 4.4; }
-      this.sway[c.id] += (clamp(-c.yawRate * c.speed * 0.012, -0.12, 0.12) + rattle * 2 - this.sway[c.id]) * Math.min(1, dt * 8);
-      if (this.cartOwner[c.id] !== c.owner) {
-        this.cartOwner[c.id] = c.owner;
-        const col = c.owner >= 0 ? contestantColor(c.owner) : _c.set(0x8c9199);
-        const tm = this.trims[c.id].material as THREE.MeshStandardMaterial, fm = this.flags[c.id].material as THREE.MeshStandardMaterial;
-        tm.color.copy(col);
-        if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = c.owner >= 0 ? this.numberFlag(c.owner) : null; fm.color.copy(col); }
-        fm.needsUpdate = true;
-      }
-      blobAt(p.x, p.y, w.groundAt(c.x, c.y, c.z, true), 1.5, 1.05, p.yaw);
-    }
-    this.cartChrome.instanceMatrix.needsUpdate = true; this.cartPlastic.instanceMatrix.needsUpdate = true;
     // ----- rides -----
     for (const rd of w.rides) {
       const g = this.rides[rd.id], p = rs.rides[rd.id];
@@ -973,6 +1060,8 @@ export class ActorsGfx {
   }
 
   dispose() {
+    this.disposed = true;
+    for (const r of this.rigs) { r.kid?.dispose(); r.kid = null; }
     for (const r of this.rigs) for (const m of r.mats) m.dispose();
     for (const d of this.disposables) d.dispose();
     this.cartChrome.dispose(); this.cartPlastic.dispose(); this.blob.dispose();
