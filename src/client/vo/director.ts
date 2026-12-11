@@ -377,8 +377,9 @@ class Director {
     this.queue = this.queue.filter(j => j.src === 'pa' || j.pri >= 3);
     if (!c) return;
     if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId); this.cur = null; return; }
-    const keep = (c.src === 'pa' || c.pri >= 3) && c.end > now + 0.3;
-    if (keep) { this.paused = c; c.from = resumePoint(c.plan, Math.max(0, now - (c.end - c.plan.dur))); }
+    const from = resumePoint(c.plan, Math.max(0, now - (c.end - c.plan.dur)));
+    const keep = (c.src === 'pa' || c.pri >= 3) && c.end > now + 0.3 && !!from;
+    if (keep) { this.paused = c; c.from = from!; }
     this.cut(now, 0.12, keep ? 'paused' : 'cut-pause');
     this.cur = null;
   }
@@ -425,19 +426,25 @@ function wordEnd(j: Job, t: number): number {
   return j.end;
 }
 
-/** Where to pick a paused line up: the start of the word that was being spoken (part index, seconds into it). */
-function resumePoint(plan: Plan, t: number): { part: number; off: number } {
+/** Where to pick a paused line up (part index, seconds into it): the start of the word that was being spoken, or the
+ *  next word when most of it (60 %) had been heard. null: nothing left to say. */
+function resumePoint(plan: Plan, t: number): { part: number; off: number } | null {
   for (let i = 0; i < plan.parts.length; i++) {
     const p = plan.parts[i];
     if (t < p.at) return { part: i, off: 0 };            // in the gap before this part
     if (t < p.at + p.dur) {
       const local = t - p.at;
-      let off = 0;
-      for (const [, a] of p.words) { if (a <= local + 0.02) off = a; else break; }
-      return { part: i, off: Math.max(0, off - 0.05) };
+      let k = -1;
+      for (let n = 0; n < p.words.length; n++) { if (p.words[n][1] <= local + 0.02) k = n; else break; }
+      if (k < 0) return { part: i, off: 0 };
+      const [, a, b] = p.words[k];
+      if (b > a && (local - a) / (b - a) <= 0.6) return { part: i, off: Math.max(0, a - 0.05) };
+      // heard: go on from the next word (this part's, else the next part's start)
+      if (k + 1 < p.words.length) return { part: i, off: Math.max(0, p.words[k + 1][1] - 0.05) };
+      return i + 1 < plan.parts.length ? { part: i + 1, off: 0 } : null;
     }
   }
-  return { part: plan.parts.length - 1, off: 0 };
+  return null;
 }
 
 export const voice = new Director();
