@@ -351,7 +351,9 @@ export class View implements ViewApi {
     // sprint lens: widens over a third of a second, snaps back twice as fast
     this.fovK += (sprintK - this.fovK) * Math.min(1, dt * (sprintK > this.fovK ? 3.2 : 6.5));
     const down = s.state === 'ko' || s.state === 'out';
-    this.speedK = down ? 0 : driving ? clamp((speed - 6.6) / 4, 0, 1) : riding ? clamp((speed - 8) / 4.6, 0, 1) : Math.max(sprinting * 0.9, clamp((speed - 5.8) / 5, 0, 1));
+    // speed lines are an on-foot cue (sprints, tackles, dodges). In a cart or on a ride the post chain's radial blur
+    // and colour fringe already carry the speed, and lines on top of them were clutter.
+    this.speedK = down || driving || riding ? 0 : Math.max(sprinting * 0.9, clamp((speed - 5.8) / 5, 0, 1));
     const head = riding ? 1.1 : 1.52;
     // follow target: a critically damped spring on the shopper, so starts, stops and turns ease in and out, led a
     // little into the direction of travel (mostly sideways: leading straight ahead would only shorten the boom).
@@ -510,7 +512,9 @@ export class View implements ViewApi {
     // squeezed against a wall the lens widens a little, so the shopper stays a figure rather than a back
     const sq = clamp(1 - this.dist / wantDist, 0, 1);
     this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
-    return this.settings.fov + this.fovK * (this.settings.reduceMotion ? 3 : 8) - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
+    // (8 degrees of sprint lens on foot; vehicles keep the original 7, the blur already sells their speed)
+    const lens = this.settings.reduceMotion ? 3 : driving || riding ? 7 : 8;
+    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
   }
 
   /** The lens side of tiered hits (fx draws the flash, sparks and squash from the same list). */
