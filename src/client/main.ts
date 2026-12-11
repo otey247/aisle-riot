@@ -15,6 +15,7 @@ import { assets } from './assets';
 import { createUi } from './ui/index';
 import type { FrameInfo, MatchRequest, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
+import { voice } from './vo/director';
 
 declare const DEV: boolean;
 
@@ -441,7 +442,7 @@ function boot() {
           view.orbit.a = w.shoppers[win].yaw + 0.4;
           view.setMode('orbit', 1.4);
         }
-        if (endT > (w.mode === 'practice' ? 2.5 : 5.2)) finish();
+        if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 10.5 || !voice.paBusy())) finish(); // the PA's winner call ends first
       }
     }
 
