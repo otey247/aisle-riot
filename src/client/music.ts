@@ -12,8 +12,10 @@
 // passes of one loop each, A B A B ..., each with its own layer plan (PLANS), and the reactive stingers have bed-B
 // versions (*_b) that play during B's passes. A pass hands over to the next on the downbeat where it would loop: the
 // next bed starts 30 ms early on its own pre-roll while the playing one fades out over the same 30 ms (tick(), on
-// the engine's 25 ms clock). Bed B decodes 10 s into the first pass; until it is in, and once the final minute has
-// been asked for (finalAsked), the playing bed just loops on.
+// the engine's 25 ms clock). Bed B decodes 10 s into the first pass; until it is in, the playing bed just loops on.
+// Once the final minute has been asked for (finalAsked, 150 s before it), a switch due within LAST_SWITCH still
+// happens and the final decodes after it, when the bed it left has gone (two beds and the final are never decoded at
+// once); then the playing bed loops on into the final minute.
 //
 // Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
 // (match drums+bass, and the four final stems, which always play together), the menu is released during a match,
@@ -47,7 +49,8 @@ export const STINGS_B: Sting[] = ['score', 'big_hit', 'knockout', 'leader_change
  * thresholds (negative: that layer comes in at a lower intensity), `rest` lists bars of the pass where a layer (by its
  * threshold) sits out whatever the intensity. Both beds run drive 0-7, hook 8-15, climb (A) / scramble (B) 16-23,
  * hook 2 (A) / shout (B) 24-31, breakdown 32-39, drive 40-47. A 10-minute Toy Run plays six passes before its final
- * minute, three on each bed. Lean memory plays one summed layer, so only the beds and stingers alternate there.
+ * minute, three on each bed; a 5-minute one A, B and 60 s of A. Lean memory plays one summed layer, so only the beds
+ * and stingers alternate there.
  */
 export interface Rest { thr: number; from: number; to: number; }
 export interface PassPlan { bias: number; rest: Rest[]; }
@@ -66,6 +69,7 @@ export const PLANS: Record<'match' | 'matchb', PassPlan[]> = {
 const SWITCH_AHEAD = 1.0; // seconds before a pass boundary that the next pass is scheduled
 const XF = 0.03; // the pass crossfade, ending on the downbeat
 const B_AFTER = 10; // seconds into the first pass that bed B starts decoding
+const LAST_SWITCH = 45; // a switch due this soon after the final minute is asked for still happens (and the final waits)
 
 interface StemDef { name: string; file: string; enableAboveIntensity: number; }
 export interface TrackDef { track: string; bpm: number; loopStart: number; loopEnd: number; stems: StemDef[]; file: string | null; }
@@ -133,9 +137,11 @@ export class Music {
   cur: Playing | null = null;
   /** the next pass of the match bed, scheduled to take over on cur's loop end */
   private nxt: Playing | null = null;
-  /** the final minute has been asked for in this match: the match bed stays on the bed it is on, the other one goes
-   *  (a match short enough to ask for it on its first frame never decodes bed B) */
+  /** the final minute has been asked for in this match: after the last switch (finalWait) the match bed stays on the
+   *  bed it is on and the other one goes (a match short enough to ask for it on its first frame never decodes bed B) */
   private finalAsked = false;
+  /** the final's decode, held until the last switch is done (see the header) */
+  private finalWait: { promise: Promise<boolean>; resolve: (v: boolean | Promise<boolean>) => void } | null = null;
   private bAsked = false; // bed B has been asked for in this match (a failed decode is not retried every tick)
   private planN: Record<'match' | 'matchb', number> = { match: 0, matchb: 0 };
   /** the match's pass boundaries (restarted when a match bed starts from its first pass) */
@@ -181,10 +187,13 @@ export class Music {
 
   /** A match is starting (audio.ts, on entering one): its bed opens on its base layers (not on the last match's
    *  final-minute intensity), on bed A. */
-  newMatch() { this.intensity = 0; this.finalAsked = false; this.bAsked = false; }
+  newMatch() { void this.releaseFinal(false); this.intensity = 0; this.finalAsked = false; this.bAsked = false; }
   /** Decode a cue or bed (stems with the same threshold are summed into one buffer as they arrive). */
   prepare(cue: Bed): Promise<boolean> {
-    if (cue === 'final') this.finalAsked = true; // the last minute is coming: no more switches
+    if (cue === 'final') {
+      if (this.finalWait) return this.releaseFinal(true); // asked again: the final minute is here, decode it now
+      if (!this.finalAsked) { this.finalAsked = true; const w = this.holdFinal(); if (w) return w; } // the last minute is coming
+    }
     if (this.cues.has(cue)) return Promise.resolve(true);
     let p = this.pending.get(cue);
     if (!p) {
@@ -216,6 +225,29 @@ export class Music {
       this.pending.set(cue, p);
     }
     return p;
+  }
+  /** The final minute was just asked for: when the playing pass hands over to the other bed within LAST_SWITCH, the
+   *  final's decode waits for that switch (promote) and the passes alternate to the end. */
+  private holdFinal(): Promise<boolean> | null {
+    const p = this.cur;
+    if (!p || p.cue !== 'match' || this.cues.has('final') || this.pending.has('final')) return null;
+    const other: Bed = p.bed === 'match' ? 'matchb' : 'match';
+    const end = p.passT0 + p.def.loopEnd - p.def.loopStart;
+    if (!(this.nxt || this.cues.has(other)) || end - this.ctx.currentTime > LAST_SWITCH) return null;
+    let resolve!: (v: boolean | Promise<boolean>) => void;
+    const promise = new Promise<boolean>(r => { resolve = r; });
+    this.finalWait = { promise, resolve };
+    return promise;
+  }
+  /** End the hold: decode the final now (the bed not playing goes first, unless a switch is under way), or not at all
+   *  (a new match, or no match bed). */
+  private releaseFinal(decode: boolean): Promise<boolean> {
+    const w = this.finalWait; if (!w) return Promise.resolve(false);
+    this.finalWait = null;
+    if (!decode) { w.resolve(false); return w.promise; }
+    const p = this.cur;
+    if (p && p.cue === 'match' && !this.nxt) this.drop(p.bed === 'match' ? 'matchb' : 'match');
+    const d = this.prepare('final'); w.resolve(d); return d;
   }
   /** Drop a cue's decoded audio (not while it plays). 'match' drops both beds. */
   release(cue: Cue) {
@@ -358,16 +390,16 @@ export class Music {
    * The match bed's passes, on the engine's 25 ms clock: about a second before the playing pass reaches its loop
    * end, the next pass's bed is scheduled to take over on that downbeat (30 ms crossfade on the incoming bed's own
    * pre-roll); once the downbeat has passed, it is the playing pass. Bed B decodes 10 s into the first pass, its
-   * stingers with it. With the next bed not decoded, or after the final minute was asked for, the playing bed loops
-   * on (the pass count still moves, and the layer plans with it).
+   * stingers with it. With the next bed not decoded, or once the final minute was asked for (after the last switch, see
+   * the header), the playing bed loops on (the pass count still moves, and the layer plans with it).
    */
   tick(now: number) {
     const p = this.cur;
-    if (!p || p.cue !== 'match') return;
+    if (!p || p.cue !== 'match') { if (this.finalWait) void this.releaseFinal(false); return; }
     if (this.nxt) { if (now >= this.nxt.passT0) this.promote(); return; }
     if (this.finalAsked) {
       const other: Bed = p.bed === 'match' ? 'matchb' : 'match';
-      if (this.cues.has(other) || this.pending.has(other)) this.drop(other);
+      if (!this.finalWait && (this.cues.has(other) || this.pending.has(other))) this.drop(other);
     } else if (!this.bAsked && now - p.passT0 > B_AFTER && !this.missing) {
       this.bAsked = true;
       void this.prepare('matchb').then(ok => { if (ok) void this.loadStingers(STINGS_B.map(s => `${s}_b` as const)); });
@@ -376,9 +408,10 @@ export class Music {
     if (now >= end) { // looped on: the same bed, its next plan
       p.pass++; p.passT0 = end; p.plan = this.nextPlan(p.bed as 'match' | 'matchb');
       this.passLog.push({ pass: p.pass, bed: p.bed, at: +end.toFixed(3) });
+      if (this.finalWait) void this.releaseFinal(true); // the last switch did not come (the other bed went): decode now
       return;
     }
-    if (end - now > SWITCH_AHEAD || end - now < XF + 0.05 || this.finalAsked) return;
+    if (end - now > SWITCH_AHEAD || end - now < XF + 0.05 || (this.finalAsked && !this.finalWait)) return;
     const other = p.bed === 'match' ? 'matchb' : 'match';
     if (this.cues.has(other)) this.switchTo(p, other, end);
   }
@@ -387,6 +420,7 @@ export class Music {
     const old = this.cur, n = this.nxt; if (!n) return;
     this.cur = n; this.nxt = null;
     if (old) setTimeout(() => { try { old.out.disconnect(); } catch { /* gone */ } }, (Math.max(0, n.passT0 - this.ctx.currentTime) + 0.5) * 1000);
+    if (this.finalWait) void this.releaseFinal(true); // the last switch is done: the bed it left goes, the final decodes
   }
   /** Schedule the next pass, on bed `bed`, to take over from `p` at its loop end `T`. */
   private switchTo(p: Playing, bed: 'match' | 'matchb', T: number) {
