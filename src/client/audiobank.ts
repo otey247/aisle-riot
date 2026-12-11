@@ -156,7 +156,7 @@ export class SoundBank {
         for (const f of files) {
           if (this.bufs.has(f)) { any = true; continue; }
           let buf = await assets.audio(DIR + f, this.decoder(lean ? spec.lean : spec.full));
-          // the loader memoises decodes: let go of its copy (the stereo original, when it is folded below)
+          // the loader memoises decodes: drop its reference to the buffer, so a folded bank's stereo original can go
           assets.release(DIR + f);
           if (!buf) continue;
           if (f === b + '.mp3') this.calibrate(b, f, buf); // sprite banks carry the blip; the beds' loops don't
