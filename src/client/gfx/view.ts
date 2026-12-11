@@ -13,6 +13,8 @@ import type { ViewApi } from '../api';
 import { buildStore, StoreGfx, CEIL } from './store';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
+import { Impacts, TIERS, ATTACKER, HEAVY, type Hit } from './impact';
+import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
@@ -20,8 +22,6 @@ import { FloorMirror } from './mirror';
 import { ScenePass } from './ao';
 import { StudioGfx } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
-import { Impacts, TIERS, ATTACKER, HEAVY, type Hit } from './impact';
-import { CamFeel } from './camfeel';
 
 export type { Quality } from './quality';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -219,10 +219,6 @@ export class View implements ViewApi {
       pm.dispose();
     } catch { /* direct light only */ }
 
-    // camera feel: the speed-lines overlay is on layer 1, which only this camera renders (not the mirror, not shadows)
-    this.scene.add(this.feel.lines);
-    this.camera.layers.enable(1);
-
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
     this.resize();
   }
@@ -323,9 +319,7 @@ export class View implements ViewApi {
     if (dx || dy) this.idleLook = 0;
   }
   shake(amount: number) { this.feel.addTrauma(amount); }
-  /** Full-screen white flashes are retired (photosensitivity): impacts flash small, at the contact point, at most
-   *  three bright ones a second (fx.ts). Kept so older callers still compile; it does nothing. */
-  hitFlash(_amount: number) { /* no full-screen flash */ }
+  hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
   setMode(m: CamMode, blend = 0) {
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
     this.mode = m;
@@ -583,7 +577,8 @@ export class View implements ViewApi {
     this.impact.update(dt, this.hold);
     const subj = w ? w.shoppers[watch] : null;
     const still = !!subj && subj.state === 'foot' && subj.speed < 0.4 && this.lockId < 0 && time - this.lastHit > 3;
-    this.feel.linesAllowed = atLeast(this.quality, 'medium');
+    this.feel.attach(this.scene, cam);
+    this.feel.linesAllowed = this.quality !== 'low';
     this.feel.update(dt, this.mode === 'chase' && !!subj, this.idleLook, still, this.mode === 'chase' ? this.speedK : 0);
     fov += this.feel.fov;
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }

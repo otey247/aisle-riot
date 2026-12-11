@@ -64,22 +64,35 @@ export class CamFeel {
   private dp = 0; private dv = 0; // landing dip
   private drift = 0;
   private lineK = 0;
-  /** speed lines overlay: lives on layer 1, which only the main camera renders (not the floor mirror, not shadows) */
-  lines: THREE.Mesh;
-  private linesMat: THREE.ShaderMaterial;
+  /** speed lines overlay: lives on layer 1, which only the main camera renders (not the floor mirror, not shadows).
+   *  Built by the first attach(), not at boot: three draws Math.random for every new object's uuid, and anything
+   *  built before the title world's seed is drawn would move that seed (and every parity capture with it). */
+  private lines: THREE.Mesh | null = null;
+  private linesMat: THREE.ShaderMaterial | null = null;
   /** set by the view from the quality tier */
   linesAllowed = false;
-  private primed = false; // the lines draw once, invisibly, on the first frame: their program compiles then, not on the first sprint
+  private primed = false; // the lines draw once, invisibly, on the first frame they are allowed: their program compiles then, not on the first sprint
 
-  constructor(private getSettings: () => Settings) {
-    this.linesMat = new THREE.ShaderMaterial({
-      uniforms: { uK: { value: 0 }, uT: { value: 0 }, uAspect: { value: 1.6 } },
-      vertexShader: LINES_VS, fragmentShader: LINES_FS,
-      transparent: true, depthTest: false, depthWrite: false, fog: false,
-    });
-    this.lines = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.linesMat);
-    this.lines.frustumCulled = false; this.lines.renderOrder = 50; this.lines.visible = false;
-    this.lines.layers.set(1); this.lines.matrixAutoUpdate = false;
+  constructor(private getSettings: () => Settings) {}
+
+  /**
+   * Hook the speed-lines overlay into the scene and let `cam` (the view's main camera) see layer 1. Idempotent: the
+   * view calls it every frame from its camera block, so nothing in the renderer set-up has to know about the lines.
+   * Layer 1 is seen by this camera only: the floor mirror, the shadow cameras and the store probe keep layer 0.
+   */
+  attach(scene: THREE.Scene, cam: THREE.Camera) {
+    if (!this.lines) {
+      this.linesMat = new THREE.ShaderMaterial({
+        uniforms: { uK: { value: 0 }, uT: { value: 0 }, uAspect: { value: 1.6 } },
+        vertexShader: LINES_VS, fragmentShader: LINES_FS,
+        transparent: true, depthTest: false, depthWrite: false, fog: false,
+      });
+      this.lines = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.linesMat);
+      this.lines.frustumCulled = false; this.lines.renderOrder = 50; this.lines.visible = false;
+      this.lines.layers.set(1); this.lines.matrixAutoUpdate = false;
+    }
+    if (this.lines.parent !== scene) scene.add(this.lines);
+    cam.layers.enable(1);
   }
 
   /** 0 with reduce motion, else the shake slider */
@@ -87,7 +100,7 @@ export class CamFeel {
 
   reset() {
     this.trauma = 0; this.fov = 0; this.kp.set(0, 0, 0); this.kv.set(0, 0, 0); this.rp.set(0, 0, 0); this.rv.set(0, 0, 0);
-    this.dp = this.dv = 0; this.drift = 0; this.lineK = 0; this.lines.visible = false;
+    this.dp = this.dv = 0; this.drift = 0; this.lineK = 0; if (this.lines) this.lines.visible = false;
   }
 
   addTrauma(a: number) { this.trauma = Math.min(1, this.trauma + a * this.gain); }
@@ -172,17 +185,21 @@ export class CamFeel {
     if (px || py || pz) { _e.set(px, py, pz, 'YXZ'); _q.setFromEuler(_e); cam.quaternion.multiply(_q); }
     cam.updateMatrixWorld();
 
-    // speed lines: a camera-locked quad just past the near plane, sized to fill the frame
-    const on = this.lineK > 0.02 || !this.primed;
-    this.primed = true;
-    this.lines.visible = on;
+    // speed lines: a camera-locked quad just past the near plane, sized to fill the frame. They draw once, invisibly,
+    // on the first frame of a tier that allows them (low never compiles their program)
+    const L = this.lines, M = this.linesMat;
+    if (!L || !M) return;
+    const prime = !this.primed && this.linesAllowed;
+    if (prime) this.primed = true;
+    const on = this.lineK > 0.02 || prime;
+    L.visible = on;
     if (on) {
       const d = cam.near * 1.5, hgt = 2 * d * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
-      this.lines.matrix.copy(cam.matrixWorld).multiply(_m.makeTranslation(0, 0, -d)).multiply(_m2.makeScale(hgt * cam.aspect * 1.02, hgt * 1.02, 1));
-      this.lines.matrixWorld.copy(this.lines.matrix);
-      const u = this.linesMat.uniforms; u.uK.value = this.lineK; u.uT.value = time % 1000; u.uAspect.value = cam.aspect;
+      L.matrix.copy(cam.matrixWorld).multiply(_m.makeTranslation(0, 0, -d)).multiply(_m2.makeScale(hgt * cam.aspect * 1.02, hgt * 1.02, 1));
+      L.matrixWorld.copy(L.matrix);
+      const u = M.uniforms; u.uK.value = this.lineK; u.uT.value = time % 1000; u.uAspect.value = cam.aspect;
     }
   }
 
-  dispose() { this.lines.geometry.dispose(); this.linesMat.dispose(); }
+  dispose() { this.lines?.geometry.dispose(); this.linesMat?.dispose(); }
 }
