@@ -11,6 +11,7 @@ import { View } from './gfx/view';
 import { stepDown } from './gfx/quality';
 import { Input } from './input';
 import { createAudio } from './audio';
+import { assets } from './assets';
 import { createUi } from './ui/index';
 import type { FrameInfo, MatchRequest, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
@@ -486,7 +487,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, view, input, ui, audio, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, view, input, ui, audio, assets, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
@@ -494,15 +495,29 @@ function boot() {
 
 // fonts first: every texture and sign is drawn with them
 (async () => {
+  // asset files marked 'boot' (assets/groups.json) start downloading at once, alongside the fonts
+  void assets.load('boot');
   try {
     await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('500 40px "Barlow Condensed"'), document.fonts.load('700 40px "Barlow Condensed"'), document.fonts.load('400 40px "Inter Tight"')]);
   } catch { /* fall back to system faces */ }
   const splash = document.getElementById('boot'), note = document.getElementById('boot-s');
+  // the splash counts the boot group's bytes; a stalled or slow download never holds the game: past the
+  // deadline it boots with the procedural versions and the files keep arriving in the background
+  try {
+    await assets.init();
+    if (assets.groupBytes('boot') > 0) {
+      const label = note?.textContent ?? '';
+      await assets.loadWithin('boot', { stallMs: 8000, maxMs: 30000, onProgress: (got, total) => { if (note) note.textContent = `${label} ${Math.min(100, Math.floor((100 * got) / Math.max(1, total)))}%`; } });
+    }
+  } catch { /* no assets */ }
   // two frames so the splash paints before the store is built
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   try {
     boot();
     if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
+    // the title screen is up: what it shows comes first, then everything else trickles in unless data is scarce
+    const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    void assets.load('title').then(() => { if (!saveData) void assets.load('lazy'); });
   } catch (e) {
     // no WebGL, or the context was refused: say so instead of leaving a black page
     if (note) note.textContent = 'THIS STORE NEEDS WEBGL 2. TRY A CURRENT DESKTOP BROWSER WITH HARDWARE ACCELERATION ON.';
