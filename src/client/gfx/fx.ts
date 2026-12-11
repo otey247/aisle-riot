@@ -29,6 +29,9 @@ type Word = typeof WORDS[number];
 // Comic words read as printed stickers slapped on the scene: chunky display type, a thick ink outline, a stepped
 // drop "extrusion" down and to the right, and a fill that is lighter at the top.
 const shade = (hex: string, to: string, k: number) => '#' + new THREE.Color(hex).lerp(new THREE.Color(to), k).getHexString();
+// The ink silhouette (outline and body) is rasterised once on a scratch canvas and stamped down the extrusion:
+// three text rasters per word instead of twenty, so a word's first appearance costs about what the old flat one did.
+let inkCanvas: HTMLCanvasElement | null = null;
 function wordTex(text: string, fill: string): THREE.Texture {
   const c = document.createElement('canvas'); c.width = 512; c.height = 208;
   const g = c.getContext('2d')!;
@@ -36,12 +39,18 @@ function wordTex(text: string, fill: string): THREE.Texture {
   g.font = `${size}px ${DISPLAY_FONT}`;
   const wide = g.measureText(text).width;
   if (wide > 430) { size = Math.floor(size * 430 / wide); g.font = `${size}px ${DISPLAY_FONT}`; }
+  const ink = inkCanvas ??= document.createElement('canvas');
+  ink.width = 512; ink.height = 208; // also clears it and resets its state
+  const k = ink.getContext('2d')!;
+  k.font = g.font; k.textAlign = 'center'; k.textBaseline = 'middle';
+  k.translate(250, 98); k.rotate(-0.07);
+  k.lineJoin = 'round'; k.lineCap = 'round';
+  k.strokeStyle = k.fillStyle = '#0b0c0f'; k.lineWidth = 23;
+  k.strokeText(text, 0, 0); k.fillText(text, 0, 0);
+  // down and to the right along the word's own tilt
+  for (let i = 8; i >= 0; i--) g.drawImage(ink, i * 1.26, i * 1.47);
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.translate(250, 98); g.rotate(-0.07);
-  g.lineJoin = 'round'; g.lineCap = 'round';
-  g.strokeStyle = g.fillStyle = '#0b0c0f'; g.lineWidth = 22;
-  for (let k = 8; k >= 1; k--) { g.strokeText(text, k * 1.15, k * 1.55); g.fillText(text, k * 1.15, k * 1.55); }
-  g.lineWidth = 24; g.strokeText(text, 0, 0);
   const grad = g.createLinearGradient(0, -size * 0.42, 0, size * 0.42);
   grad.addColorStop(0, shade(fill, '#ffffff', 0.55)); grad.addColorStop(0.45, fill); grad.addColorStop(1, shade(fill, '#000000', 0.2));
   g.fillStyle = grad; g.fillText(text, 0, 0);

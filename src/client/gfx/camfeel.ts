@@ -69,6 +69,7 @@ export class CamFeel {
   private linesMat: THREE.ShaderMaterial;
   /** set by the view from the quality tier */
   linesAllowed = false;
+  private primed = false; // the lines draw once, invisibly, on the first frame: their program compiles then, not on the first sprint
 
   constructor(private getSettings: () => Settings) {
     this.linesMat = new THREE.ShaderMaterial({
@@ -172,7 +173,8 @@ export class CamFeel {
     cam.updateMatrixWorld();
 
     // speed lines: a camera-locked quad just past the near plane, sized to fill the frame
-    const on = this.lineK > 0.02;
+    const on = this.lineK > 0.02 || !this.primed;
+    this.primed = true;
     this.lines.visible = on;
     if (on) {
       const d = cam.near * 1.5, hgt = 2 * d * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);

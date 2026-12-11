@@ -10,6 +10,17 @@ import * as THREE from 'three';
 
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
 const _r = new THREE.Vector3(), _u = new THREE.Vector3(), _f = new THREE.Vector3(), _d = new THREE.Vector3(), _c = new THREE.Color();
+const _zero = new THREE.Matrix4().makeScale(0, 0, 0);
+/**
+ * The first frame a pool is in the scene it draws one empty (zero-sized) instance, so three compiles its program
+ * then, with the real lights, passes and targets, and not on the first hit of the match, where it would hitch.
+ * Returns the instance count to draw.
+ */
+function prime(mesh: THREE.InstancedMesh, n: number): number {
+  if (n) return n;
+  mesh.setMatrixAt(0, _zero); mesh.instanceMatrix.needsUpdate = true;
+  return 1;
+}
 
 // ---------- glow atlas: 0 soft dot, 1 streak, 2 four-point glint, 3 impact burst ----------
 let atlas: THREE.Texture | null = null, atlasUsers = 0;
@@ -69,6 +80,7 @@ export const SPARK = 1, DOT = 0, GLINT = 2, FLASH = 3;
 export class GlowPool {
   mesh: THREE.InstancedMesh;
   private N: number;
+  private primed = false;
   private pos: Float32Array; private vel: Float32Array; private col: Float32Array;
   private life: Float32Array; private max: Float32Array; private size: Float32Array; private rot: Float32Array; private grav: Float32Array; private drag: Float32Array;
   private kind: Uint8Array;
@@ -187,6 +199,7 @@ export class GlowPool {
       n++;
     }
     this.live = n;
+    if (!this.primed) { this.primed = true; if (!n) { cellA[1] = 0; this.cell.needsUpdate = true; } n = prime(this.mesh, n); }
     this.mesh.count = n; this.mesh.visible = n > 0;
     if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor!.needsUpdate = true; this.cell.needsUpdate = true; }
   }
@@ -198,6 +211,7 @@ export class GlowPool {
 export class RingPool {
   mesh: THREE.InstancedMesh;
   private N: number;
+  private primed = false;
   private at: Float32Array; private t: Float32Array; private life: Float32Array; private r0: Float32Array; private r1: Float32Array; private col: Float32Array; private floor: Uint8Array; private wid: Float32Array;
   private prm: THREE.InstancedBufferAttribute;
   private head = 0;
@@ -270,6 +284,7 @@ export class RingPool {
       pa[n * 2] = 0.9 * Math.pow(1 - u, 1.3); pa[n * 2 + 1] = Math.max(0.05, this.wid[i] * (1 - 0.75 * e));
       n++;
     }
+    if (!this.primed) { this.primed = true; if (!n) pa[0] = 0; n = prime(this.mesh, n); }
     this.mesh.count = n; this.mesh.visible = n > 0;
     if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor!.needsUpdate = true; this.prm.needsUpdate = true; }
   }
@@ -300,6 +315,7 @@ const KRAFT = [0xc9a26f, 0xb58a57, 0xd6b585, 0xa97f4f];
 export class CardboardPool {
   mesh: THREE.InstancedMesh;
   private N: number;
+  private primed = false;
   private p: Float32Array; private v: Float32Array; private ax: Float32Array; private ang: Float32Array; private w: Float32Array;
   private sz: Float32Array; private life: Float32Array; private flap: Uint8Array; private col: Float32Array;
   private head = 0;
@@ -364,6 +380,7 @@ export class CardboardPool {
       this.mesh.setColorAt(n, _c.setRGB(this.col[k], this.col[k + 1], this.col[k + 2]));
       n++;
     }
+    if (!this.primed) { this.primed = true; n = prime(this.mesh, n); }
     this.mesh.count = n; this.mesh.visible = n > 0;
     if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor!.needsUpdate = true; }
   }
