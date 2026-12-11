@@ -1,0 +1,199 @@
+// The look track's own checks, in node (no browser): node tools/lookcheck.cjs
+//   - three's shader chunks still have the shape the fixture light and the low tier's tone curve are spliced into
+//     (gfx/lighting.ts CHUNKS), and the spliced chunks hold what they should;
+//   - the fixture field, as the shaders read it (the texture's own half floats, trilinear), against an independent
+//     sum over every fixture: over the floor, over walls 1.2 m up, on every face of the map's solids, and across the
+//     old neighbourhood boundaries (where the model used to step);
+//   - the same face test for the old neighbourhood model (the one the field replaced), for comparison;
+//   - the grade's tone curve (gfx/lighting.ts GRADE_GLSL) is monotonic, and what it does to the deep shadows.
+// Exits 1 if a check fails.
+const path = require('path');
+const fs = require('fs');
+const root = path.resolve(__dirname, '..');
+const esbuild = require(path.join(root, 'node_modules/esbuild'));
+
+// three's chunks as they are before gfx/lighting.ts changes them (this module is evaluated first)
+const ORIG = `import * as THREE from 'three'; export const origBegin = THREE.ShaderChunk.lights_fragment_begin;`;
+const ENTRY = `
+import { origBegin } from 'lookcheck:orig';
+import * as THREE from 'three';
+import { CHUNKS, installLowToneCurve, setFixtureBars, alcoveBars, fixtureE, fixtureStats, FIELD, LOOK } from './src/client/gfx/lighting';
+import { buildMap } from './src/sim/map';
+const map = buildMap();
+setFixtureBars(alcoveBars(map.spawns));
+module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns) };
+`;
+
+(async () => {
+  const res = await esbuild.build({
+    stdin: { contents: ENTRY, resolveDir: root, loader: 'ts', sourcefile: 'lookcheck-entry.ts' },
+    bundle: true, platform: 'node', format: 'cjs', write: false, define: { DEV: 'true' }, logLevel: 'error',
+    plugins: [{ name: 'orig', setup(b) {
+      b.onResolve({ filter: /^lookcheck:orig$/ }, () => ({ path: 'orig', namespace: 'lookcheck' }));
+      b.onLoad({ filter: /.*/, namespace: 'lookcheck' }, () => ({ contents: ORIG, resolveDir: root, loader: 'ts' }));
+    } }],
+  });
+  const out = path.join(root, 'out', 'lookcheck.cjs');
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, res.outputFiles[0].text);
+  const L = require(out);
+  const fails = [];
+  const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAIL ') + msg); if (!ok) fails.push(msg); };
+
+  // ---- chunks ----
+  const C = L.THREE.ShaderChunk;
+  check(L.CHUNKS.fixture, 'fixture light installed in three\'s chunks');
+  check(L.installLowToneCurve(1.08) && L.CHUNKS.toneCurve, 'low tier tone curve installed');
+  check(C.transmission_pars_fragment.includes('float fixtureE( vec3 P, vec3 N )') && C.transmission_pars_fragment.includes('uniform highp sampler3D tFix;'), 'transmission_pars_fragment carries the field reader');
+  const begin = C.lights_fragment_begin;
+  check(begin.includes('fixtureKey( directLight,') && begin.includes('directLight.color *= fixK;'), 'lights_fragment_begin: fixture key (rigid) and scaled key (skinned)');
+  // three's chunk calls RE_Direct once per kind of light; the fixture branch keeps every call (the directional one
+  // for the scaled key) and the #else branch (low's main pass, opted-out materials) is three's chunk unchanged
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const tail = '\n#else\n' + L.origBegin + '\n#endif', fixBranch = begin.slice(0, begin.length - tail.length);
+  const calls = [fixBranch, L.origBegin].map(h => h.split(call).length - 1);
+  check(begin.endsWith(tail) && calls[0] === calls[1] && calls[0] >= 3, `lights_fragment_begin: three's chunk kept whole in the #else branch, its ${calls[1]} light calls all kept in the fixture branch`);
+  check(C.lights_fragment_end.includes('iblIrradiance *= mix( 1.0, m,') && C.lights_fragment_end.includes('if ( uFixS.z > 0.0 )'), 'lights_fragment_end: probe follows the field; shadow occlusion skipped without shadows');
+  check(C.tonemapping_pars_fragment.includes('vec3 lookGrade(') && C.tonemapping_pars_fragment.includes('NeutralToneMapping( lookGrade('), 'tonemapping_pars_fragment: CustomToneMapping = grade + Neutral');
+  const U = L.THREE.ShaderLib.physical.uniforms, cl = L.THREE.UniformsUtils.clone(U);
+  check(['tFix', 'uFix', 'uFixC', 'uFixS', 'uFixO'].every(k => U[k] && cl[k].value === U[k].value), 'fixture uniforms shared, not copied, by every program\'s uniforms');
+
+  // ---- the field against an independent sum ----
+  const st = L.fixtureStats;
+  console.log(`bake: ${st.ms.toFixed(1)} ms, floor mean ${st.eh.toExponential(4)}, sides' mean ${st.ev.toExponential(4)} (${(st.ev / st.eh).toFixed(3)} of the floor's)`);
+  const W = L.LOOK.fixture, lamps = [], skies = [];
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 12; j++) if (!(i >= 2 && i <= 3 && j >= 5 && j <= 6)) lamps.push([7 + 14 * i, 9.3, 3.5 + 7 * j]);
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) if (!(i >= 2 && i <= 3 && j >= 2 && j <= 3)) skies.push([7 + 14 * i, 13, 7 + 14 * j]);
+  check(lamps.length === 68 && skies.length === 32 && L.bars.length === 16, `sources: ${lamps.length} high bays, ${skies.length} skylights, the oculus, ${L.bars.length} light bars`);
+  function lampsE(px, py, pz, nx, ny, nz, sel) {
+    let e = 0;
+    for (const [x, y, z] of sel || lamps) {
+      const lx = x - px, ly = y - py, lz = z - pz, r2 = lx * lx + ly * ly + lz * lz + 0.5, c = Math.max(ly, 0) / r2;
+      e += W.lamp * c * c * Math.max(nx * lx + ny * ly + nz * lz, 0) / Math.sqrt(r2);
+    }
+    return e;
+  }
+  function skyE(px, py, pz, nx, ny, nz, sel) {
+    let s = 0;
+    for (const [x, y, z] of sel || skies) {
+      const lx = x - px, ly = y - py, lz = z - pz, r2 = lx * lx + ly * ly + lz * lz + 2;
+      s += W.sky * Math.max(ly, 0) * Math.max(nx * lx + ny * ly + nz * lz, 0) / (r2 * r2);
+    }
+    return s;
+  }
+  function ocE(px, py, pz, nx, ny, nz) {
+    const lx = 42 - px, ly = 13 - py, lz = 42 - pz, r2 = Math.max(lx * lx + ly * ly + lz * lz, 1e-6);
+    return W.oculus * Math.max(ly, 0) * Math.max(nx * lx + ny * ly + nz * lz, 0) / (r2 * (r2 + 8.2 * 8.2));
+  }
+  function barE(px, py, pz, nx, ny, nz) {
+    let b = 0;
+    for (const B of L.bars) {
+      const w = W.bar * L.LOOK.barNits * Math.abs(B.x1 - B.x0) * Math.abs(B.z1 - B.z0) / (L.LOOK.highBayNits * 3.4 * 0.32);
+      // integrate along the bar finely (the field uses four points)
+      const K = 32, alongX = Math.abs(B.x1 - B.x0) > Math.abs(B.z1 - B.z0);
+      for (let k = 0; k < K; k++) {
+        const t = (k + 0.5) / K, x = alongX ? B.x0 + (B.x1 - B.x0) * t : (B.x0 + B.x1) / 2, z = alongX ? (B.z0 + B.z1) / 2 : B.z0 + (B.z1 - B.z0) * t;
+        const lx = x - px, ly = B.y - py, lz = z - pz, r2 = lx * lx + ly * ly + lz * lz + 0.3;
+        b += w / K * Math.max(ly, 0) * Math.max(nx * lx + ny * ly + nz * lz, 0) / (r2 * r2);
+      }
+    }
+    return b;
+  }
+  const full = (x, y, z, nx, ny, nz) => (lampsE(x, y, z, nx, ny, nz) + skyE(x, y, z, nx, ny, nz) + ocE(x, y, z, nx, ny, nz) + barE(x, y, z, nx, ny, nz)) / st.eh;
+  // the field's ambient cube is exact for faces turned along an axis; compare those
+  const N5 = { up: [0, 1, 0], px: [1, 0, 0], nx: [-1, 0, 0], pz: [0, 0, 1], nz: [0, 0, -1] };
+  function compare(label, pts, floorRel) {
+    let worst = 0, at = null, sum = 0, n = 0;
+    for (const [x, y, z, nn] of pts) {
+      const n3 = N5[nn], f = full(x, y, z, ...n3); if (f < 1e-3) continue;
+      const t = L.fixtureE(x, y, z, ...n3), e = (t - f) / Math.max(f, floorRel);
+      sum += Math.abs(e); n++; if (Math.abs(e) > Math.abs(worst)) { worst = e; at = [x, y, z, nn]; }
+    }
+    console.log(`     ${label}: mean |err| ${(100 * sum / n).toFixed(2)}%, worst ${(100 * worst).toFixed(1)}% at ${JSON.stringify(at)} (${n} points)`);
+    return { mean: sum / n, worst: Math.abs(worst) };
+  }
+  const floorPts = [], wallPts = [];
+  for (let x = 0.25; x < 84; x += 0.5) for (let z = 0.25; z < 84; z += 0.5) floorPts.push([x, 0, z, 'up']);
+  for (let x = 0.5; x < 84; x += 1.5) for (let z = 0.5; z < 84; z += 1.5) for (const nn of ['px', 'nx', 'pz', 'nz']) wallPts.push([x, 1.2, z, nn]);
+  // errors relative to the light there, or to a third of the sides' mean where that is less (a face turned almost
+  // edge-on to a lamp row: the field's 1 m interpolation rounds the kink where the row's light starts)
+  const a = compare('floor, every 0.5 m', floorPts, 0), b = compare('sides 1.2 m up, every 1.5 m', wallPts, st.ev / st.eh / 3);
+  check(a.mean < 0.01 && a.worst < 0.05, 'field matches the sum over every fixture on the floor (mean < 1%, worst < 5%)');
+  check(b.mean < 0.02 && b.worst < 0.2, 'field matches the sum over every fixture on sides (mean < 2%, worst < 20%)');
+
+  // the map's solids: each side at mid-height (up to 1.2 m) and each top, against every fixture; the old
+  // neighbourhood model (2 lamp columns x 4 rows, 2 x 2 skylights, the oculus) on the same faces
+  function oldE(px, py, pz, nx, ny, nz) {
+    const ci = Math.floor((px - 7) / 14), rj = Math.floor((pz - 3.5) / 7), ls = [];
+    for (let a = 0; a < 2; a++) for (let b = -1; b < 3; b++) { const i = ci + a, j = rj + b; if (i < 0 || i > 5 || j < 0 || j > 11 || (i >= 2 && i <= 3 && j >= 5 && j <= 6)) continue; ls.push([7 + 14 * i, 9.3, 3.5 + 7 * j]); }
+    const si = Math.floor((px - 7) / 14), sj = Math.floor((pz - 7) / 14), ss = [];
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) { const i = si + a, j = sj + b; if (i < 0 || i > 5 || j < 0 || j > 5 || (i >= 2 && i <= 3 && j >= 2 && j <= 3)) continue; ss.push([7 + 14 * i, 13, 7 + 14 * j]); }
+    return lampsE(px, py, pz, nx, ny, nz, ls) + skyE(px, py, pz, nx, ny, nz, ss) + ocE(px, py, pz, nx, ny, nz);
+  }
+  const allNoBars = (x, y, z, nx, ny, nz) => lampsE(x, y, z, nx, ny, nz) + skyE(x, y, z, nx, ny, nz) + ocE(x, y, z, nx, ny, nz);
+  const faces = [];
+  for (const s of L.map.solids) {
+    if (s.x0 < -0.01 || s.y0 < -0.01 || s.x1 > 84.01 || s.y1 > 84.01) continue; // the alcoves' own walls: the old model had no light there at all
+    const xm = (s.x0 + s.x1) / 2, zm = (s.y0 + s.y1) / 2, y = (s.base || 0) + Math.min(1.2, (s.top - (s.base || 0)) / 2);
+    faces.push([s.x1 + 0.01, y, zm, 'px'], [s.x0 - 0.01, y, zm, 'nx'], [xm, y, s.y1 + 0.01, 'pz'], [xm, y, s.y0 - 0.01, 'nz']);
+    if (s.top < 8) faces.push([xm, s.top + 0.01, zm, 'up']);
+  }
+  const tally = (fn, ref) => { let lo = 0, zero = 0, hi = 0, n = 0; for (const [x, y, z, nn] of faces) { const n3 = N5[nn], r = ref(x, y, z, ...n3); if (r <= 0) continue; const q = fn(x, y, z, ...n3) / r; n++; if (q <= 1e-6) zero++; if (q < 0.7) lo++; if (q > 1.3) hi++; } return { n, lo, zero, hi }; };
+  // each as its shader saw it: divided by its own floor mean
+  let ho = 0, hn = 0;
+  for (let x = 0.5; x < 84; x += 1) for (let z = 0.5; z < 84; z += 1) { if (Math.abs(x - 42) < 14 && Math.abs(z - 42) < 14) continue; ho += oldE(x, 0, z, 0, 1, 0) / st.eh; hn++; }
+  const oldMean = ho / hn;
+  const told = tally((x, y, z, nx, ny, nz) => oldE(x, y, z, nx, ny, nz) / st.eh / oldMean, (x, y, z, nx, ny, nz) => allNoBars(x, y, z, nx, ny, nz) / st.eh);
+  const tnew2 = tally((x, y, z, nx, ny, nz) => L.fixtureE(x, y, z, nx, ny, nz), (x, y, z, nx, ny, nz) => full(x, y, z, nx, ny, nz));
+  console.log(`     faces of the map's solids: old model ${told.lo}/${told.n} under 0.7x every fixture's light (${told.zero} at zero), ${told.hi} over 1.3x; field ${tnew2.lo}/${tnew2.n} under, ${tnew2.hi} over`);
+  check(tnew2.lo === 0 && tnew2.hi === 0, 'field: no face of a solid under 0.7x or over 1.3x the light of every fixture');
+
+  // steps where the old neighbourhood set changed (x = 7, 21, ...; z = 3.5, 10.5, ...): the change over 2 cm
+  // across the line against the change over the 2 cm beside it (a step is many times the local gradient; the old
+  // model's ran to 10% and more at the store's edge and round the court)
+  let jump = 0, jat = null, stepOld = 0, soat = null;
+  const scan = (fn, rec) => {
+    for (const nn of ['up', 'px', 'nx', 'pz', 'nz']) {
+      const y = nn === 'up' ? 0 : 1.2, n3 = N5[nn];
+      const lines = [];
+      for (const xb of [7, 21, 35, 49, 63, 77]) for (let z = 0.5; z < 84; z += 0.5) lines.push([xb, z, 1, 0]);
+      for (const zb of [3.5, 10.5, 17.5, 24.5, 31.5, 38.5, 45.5, 52.5, 59.5, 66.5, 73.5, 80.5, 7, 21, 35, 49, 63, 77]) for (let x = 0.5; x < 84; x += 0.5) lines.push([x, zb, 0, 1]);
+      for (const [x, z, dx, dz] of lines) {
+        const e = (k) => fn(x + dx * k, y, z + dz * k, ...n3);
+        const p = e(-0.01), q = e(0.01), m = (p + q) / 2;
+        if (m < 0.02) continue;
+        const local = Math.max(Math.abs(e(-0.01) - e(-0.03)), Math.abs(e(0.03) - e(0.01)));
+        rec(Math.max(0, Math.abs(q - p) - 2 * local) / m, [nn, dx ? 'x' : 'z', dx ? x : z, dx ? z : x]);
+      }
+    }
+  };
+  scan(L.fixtureE, (r, at) => { if (r > jump) { jump = r; jat = at; } });
+  scan((x, y, z, nx, ny, nz) => oldE(x, y, z, nx, ny, nz) / st.eh / oldMean, (r, at) => { if (r > stepOld) { stepOld = r; soat = at; } });
+  console.log(`     worst step (beyond twice the local gradient) across the old boundaries: old model ${(100 * stepOld).toFixed(1)}% at ${JSON.stringify(soat)}, field ${(100 * jump).toFixed(2)}%`);
+  check(jump < 0.005, 'field continuous across the old boundaries (no step over 0.5%)');
+  // the alcoves (the chase starts in one): lit by their bars, not left in the dark
+  const sideMean = st.ev / st.eh, oldRel = (x, y, z, n, mean) => oldE(x, y, z, ...n) / st.eh / oldMean / mean;
+  const AP = [[86.5, 0, 17, [0, 1, 0], 1], [86.5, 1.5, 13.1, [0, 0, 1], sideMean], [86.5, 1.5, 20.9, [0, 0, -1], sideMean]];
+  const alc = AP.map(([x, y, z, n, mean]) => L.fixtureE(x, y, z, ...n) / mean), alcOld = AP.map(([x, y, z, n, mean]) => oldRel(x, y, z, n, mean));
+  console.log(`     east alcove (x 84-89, z 13-21): floor ${alc[0].toFixed(2)} of the floor's mean (old model ${alcOld[0].toFixed(2)}); side walls ${alc[1].toFixed(2)}, ${alc[2].toFixed(2)} of the sides' mean (old ${alcOld[1].toFixed(2)}, ${alcOld[2].toFixed(2)})`);
+  check(alc.every(v => v > 0.45), 'alcoves lit (floor and side walls above 0.45 of the store\'s means)');
+
+  // ---- the grade's tone curve ----
+  const grade = (l, con, eased = true) => {
+    const s = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    const lum = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+    const k = (con - 1) * (eased ? s(0, 0.1, l) : 1);
+    const f = Math.pow(Math.max(l, 1e-4) / 0.3, k);
+    const tone = mix(mix([0.93, 0.98, 1.08], [1, 1, 1], s(0, 0.12, l)), [1.05, 1, 0.94], s(0.35, 0.9, l));
+    return lum(tone) * l * f;
+  };
+  let mono = true, prev = 0;
+  for (let e = -4; e <= 1.3; e += 0.001) { const l = Math.pow(10, e), o = grade(l, L.LOOK.contrast); if (o < prev - 1e-12) mono = false; prev = o; }
+  check(mono, 'grade monotonic in luminance over 1e-4..20');
+  const row = [0.002, 0.005, 0.01, 0.03, 0.1, 0.3, 1].map(l => `${l}: ${(grade(l, L.LOOK.contrast) / l).toFixed(3)} (was ${(grade(l, L.LOOK.contrast, false) / l).toFixed(3)})`);
+  console.log('     grade gain by luminance (output / input), now and with the full contrast:', row.join(', '));
+
+  console.log(fails.length ? `\n${fails.length} check(s) failed` : '\nall look checks passed');
+  process.exit(fails.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });
