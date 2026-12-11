@@ -390,6 +390,9 @@ body.touch .ar-ui .combo, body.touch .ar-ui .downw { font-size: 1.25em; }
 .cap[data-kind='closure'] .cap-who { background: var(--redplate); color: #fff; }
 .cap-who .ic { font-size: 1.2em; }
 .cap-text { padding: 0.46em 0.9em 0.44em; font: 500 1em/1.36 'Inter Tight', sans-serif; }
+/* spoken lines: the whole line is laid out at once and each word appears as the voice reaches it */
+.cap-text .cw { transition: opacity 0.07s linear; }
+.cap-text .cw-off { opacity: 0; }
 .toast { background: #fff; color: #000; font: 700 0.95em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; padding: 0.4em 0.9em 0.34em; }
 .ar-ui[data-screen='title'] .caps, .ar-ui[data-screen='results'] .caps { left: auto; right: 2.4em; transform: none; align-items: flex-end; }
 .ar-ui[data-screen='results'] .cap { display: none; }

@@ -13,6 +13,7 @@ import { ordinal } from '../settings';
 import { div, span, el, Txt, Flag, Sty, Vis, clamp, mmss, mmssFloor } from './dom';
 import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
+import { capBus, type VoCaption } from '../vo/captions';
 
 export const chipCss = (id: number) => { const c = CONTESTANTS[id % CONTESTANTS.length]; return `hsl(${c.hue} ${c.sat}% ${c.lit}%)`; };
 const up = (s: string) => s.toUpperCase();
@@ -1385,41 +1386,63 @@ export class Hud {
 }
 
 // ---------- PA captions + toasts (live on every screen) ----------
+// Two sources. Spoken lines come from the voice director (vo/captions.ts): shown when the voice starts, each word
+// revealed as it is spoken (audio clock), held a moment after the voice ends. Unvoiced lines (the coach, the PA
+// while its bank loads, the host with the voices off) come through push() and queue as before.
+const who = (kind: string) => (kind === 'tutorial' ? 'COACH' : kind === 'color' ? 'HOST' : kind === 'closure' ? 'PA · CLOSING' : kind === 'alert' ? 'PA · FLOOR' : 'PA');
+const VO_HOLD = 0.9; // seconds a spoken caption stays after the voice (a line cut short: a quarter second)
+const hold = (c: VoCaption) => (c.cut ? 0.25 : VO_HOLD);
 export class Captions {
   private wrap: HTMLElement; private box: HTMLElement; private who: Txt; private text: Txt; private vis: Vis;
   private queue: { text: string; kind: string }[] = [];
   private until = 0; private now = 0;
   private toastEl: HTMLElement; private toastVis: Vis; private toastTxt: Txt; private toastUntil = 0;
+  // spoken captions, in start order; `vo` is the one on the strip (null: the strip shows push() lines)
+  private voList: VoCaption[] = [];
+  private vo: VoCaption | null = null;
+  private voWords: HTMLElement[] = [];
+  private voShown = -1;
   constructor(parent: HTMLElement, private host: UiHost) {
     this.wrap = div('caps', parent);
     this.box = div('cap off', this.wrap); this.vis = new Vis(this.box);
     const w = span('cap-who', this.box); ico('speaker', '', w); this.who = new Txt(span('', w, 'PA'));
     this.text = new Txt(span('cap-text', this.box));
     this.toastEl = div('toast off', this.wrap); this.toastVis = new Vis(this.toastEl); this.toastTxt = new Txt(this.toastEl);
+    capBus.attach({
+      post: c => { this.voList.push(c); this.voList.sort((a, b) => a.start - b.start); if (this.voList.length > 4) this.voList.shift(); },
+      cancel: (id, at) => {
+        for (const c of this.voList) if (c.id === id) { c.end = Math.min(c.end, at ?? c.clock()); c.cut = true; }
+        if (this.vo && this.vo.id === id) { this.vo.end = Math.min(this.vo.end, at ?? this.vo.clock()); this.vo.cut = true; }
+      },
+      clear: () => { this.voList.length = 0; if (this.vo) { this.vo = null; this.until = 0; } },
+    });
   }
   private showing = '';
   // Host colour commentary (kind 'color') is filler: a real announcement cuts it off and clears any that are waiting.
   push(text: string, kind: string) {
     if (!text) return;
+    if (capBus.claimed(text)) return; // the director speaks this PA line and shows it itself
     if (kind === 'color') { if (this.queue.length > 1 || this.queue.some(q => q.kind !== 'color')) return; }
     else {
       this.queue = this.queue.filter(q => q.kind !== 'color');
       if (this.showing === 'color') this.until = 0;
+      if (this.vo && this.vo.kind === 'color') { this.vo = null; } // an unvoiced announcement still beats host colour on the strip
     }
     if (this.queue.length > 3) this.queue.shift();
     this.queue.push({ text, kind });
   }
   toast(text: string) { this.toastTxt.set(text); this.toastVis.set(true); this.toastUntil = this.now + 3.2; }
-  clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); }
+  clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); this.voList.length = 0; this.vo = null; }
   tick(dt: number) {
     this.now += dt;
     const set = this.host.settings;
     if (this.box.dataset.size !== String(set.captionSize)) this.box.dataset.size = String(set.captionSize);
+    if (this.voTick(set.captions)) { if (this.toastVis.on && this.now > this.toastUntil) this.toastVis.set(false); return; }
     if (this.now >= this.until) {
       const n = this.queue.shift();
       if (n && set.captions) {
         this.showing = n.kind;
-        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'color' ? 'HOST' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
+        this.who.set(who(n.kind));
         if (this.box.dataset.kind !== n.kind) this.box.dataset.kind = n.kind;
         this.text.set(n.text);
         const dur = clamp(1.6 + n.text.length * 0.055, 2.4, 6.5);
@@ -1428,6 +1451,47 @@ export class Captions {
       } else if (this.vis.on) this.vis.set(false);
     }
     if (this.toastVis.on && this.now > this.toastUntil) this.toastVis.set(false);
+  }
+  /** Spoken captions: true while one owns the strip. */
+  private voTick(on: boolean): boolean {
+    if (!this.voList.length && !this.vo) return false;
+    const t = (this.voList[0] ?? this.vo)!.clock();
+    // the newest caption whose voice has started takes the strip; finished ones go after their hold
+    let cur: VoCaption | null = null;
+    for (const c of this.voList) if (c.start <= t + 0.03 && t < c.end + hold(c)) cur = c;
+    this.voList = this.voList.filter(c => t < c.end + hold(c));
+    if (cur && cur !== this.vo) {
+      // a newer spoken line replaces an older one still holding
+      this.vo = cur;
+      this.showing = cur.kind; this.until = 0;
+      this.who.set(who(cur.kind));
+      if (this.box.dataset.kind !== cur.kind) this.box.dataset.kind = cur.kind;
+      this.voLay(cur);
+    }
+    if (this.vo && !cur) { this.vo = null; this.voWords.length = 0; this.text.set(''); this.vis.set(false); return false; }
+    if (!this.vo) return false;
+    if (!on) { if (this.vis.on) this.vis.set(false); return true; }
+    // reveal the words spoken so far
+    const ws = this.vo.words;
+    let n = ws ? 0 : this.voWords.length;
+    if (ws) while (n < ws.length && ws[n][1] <= t + 0.02) n++;
+    if (t >= this.vo.end && !this.vo.cut) n = this.voWords.length;
+    if (n !== this.voShown) {
+      for (let i = 0; i < this.voWords.length; i++) this.voWords[i].classList.toggle('cw-off', i >= n);
+      this.voShown = n;
+    }
+    this.vis.set(true);
+    return true;
+  }
+  /** Lay the whole line out (so the box does not grow word by word), every word hidden until it is spoken. */
+  private voLay(c: VoCaption) {
+    const box = this.text.el;
+    // Txt skips a set() equal to its last value: leave it a value no plain line has, so the next set() always lands
+    this.text.set('\u0000');
+    box.textContent = '';
+    const words = c.words ? c.words.map(w => w[0]) : c.text.split(/\s+/);
+    this.voWords = words.map((w, i) => { const e = span('cw', box, w); if (i < words.length - 1) box.appendChild(document.createTextNode(' ')); return e; });
+    this.voShown = -1;
   }
 }
 void el;
