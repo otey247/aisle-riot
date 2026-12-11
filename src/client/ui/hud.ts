@@ -1414,7 +1414,8 @@ export class Captions {
         for (const c of this.voList) if (c.id === id) { c.end = Math.min(c.end, at ?? c.clock()); c.cut = true; }
         if (this.vo && this.vo.id === id) { this.vo.end = Math.min(this.vo.end, at ?? this.vo.clock()); this.vo.cut = true; }
       },
-      clear: () => { this.voList.length = 0; if (this.vo) { this.vo = null; this.until = 0; } },
+      // a scene change (restart, quit) stops the voice at once: its caption goes with it, not on the next HUD tick
+      clear: () => { this.voList.length = 0; if (this.vo) { this.vo = null; this.until = 0; this.voWords.length = 0; this.text.set(''); this.vis.set(false); } },
     });
   }
   private showing = '';
