@@ -57,8 +57,10 @@ export const LOOK = {
    * Emitter luminance, cd/m2. The game hangs one long high-bay every 98 m2 where a real store hangs three or four,
    * so each lens carries their light: ~15 000 cd/m2 over its 1.1 m2. The camera is white-balanced to the lamps
    * (lampK), so they read white and the skylights read a little cool. Every other unlit glow panel x glowGain.
+   * Only the downward faces of the lens and skylight boxes are the diffusers; their thin sides are the fixture's
+   * rim, at lensEdgeNits: seen from up near the roof they read as a light line on a dark housing, not a bar.
    */
-  highBayNits: 15000, lampK: 5300, skylightNits: 2500, glowGain: 2.6,
+  highBayNits: 15000, lampK: 5300, skylightNits: 2500, glowGain: 2.6, lensEdgeNits: 300,
   /**
    * Additive haze (the court cans' beam cones, the skylight shafts) adds light on top of the room, so it scales
    * with the room: the photometric room is brighter in scene units than the old hand-set one, and at 1 the beams
@@ -76,8 +78,20 @@ export const LOOK = {
 // Demo Court show rig: these mirror the ring and the cans studio.ts builds (RING_R, RING_Y, CX/CZ, CAN colours).
 const RING_R = 9.6, RING_Y = 9.0, CX = 42, CZ = 42;
 const CAN: [number, number, number][] = [[2.6, 0.25, 1.9], [0.3, 1.9, 2.4], [2.4, 1.5, 0.3], [0.5, 2.3, 0.5]];
+/**
+ * The show rig. Two of studio.ts's eight cans really light the court: each wash sits in its can and lands inside
+ * that can's haze beam (which ends 3.6 m from the centre, turned 0.55 rad from the can), so the pool is where the
+ * beam is seen to land. `can` is studio.ts's index k (bearing pi/8 + k pi/4, colour CAN[k % 4]); `twist` (rad)
+ * turns the landing further round, to keep a pool off a demo table (the four tables stand 6.4 m out on the
+ * diagonals). Washes: cd on axis, how far toward white the gel is (0 = the can's colour), cone and penumbra (the
+ * beam's own cone is 0.12 rad). Keys: 3400 K fresnels that carry the set.
+ */
+export const SHOW = {
+  washes: [{ can: 0, twist: 0.2 }, { can: 5, twist: 0 }],
+  washCd: 90000, washWhite: 0.3, washCone: 0.17, washPenumbra: 0.6, keyCd: 30000,
+};
 
-const _c = new THREE.Color(), _d = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _c = new THREE.Color(), _w = new THREE.Color(1, 1, 1), _d = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
 
 export class LightRig {
   group = new THREE.Group();
@@ -105,21 +119,21 @@ export class LightRig {
     this.ax.setFromMatrixColumn(_m, 0); this.ay.setFromMatrixColumn(_m, 1);
 
     // ---- Demo Court: two coloured washes and two warm keys from the ring ----
-    // Four lights, not one per can: every lit shader unrolls every spot light, so each costs compile time (about
-    // a third of a second per light on a cold shader cache at high, measured) and a little per pixel across the
-    // whole store. The cans studio.ts draws keep their haze beams; these two carry the colour onto the set.
-    for (const [a, k] of [[Math.PI * 0.25, 0], [-Math.PI * 0.75, 1]] as const) {
-      const col = CAN[k];
-      _c.setRGB(col[0], col[1], col[2]); _c.multiplyScalar(1 / luma(_c));
-      // ~60 000 cd on axis: ~330 lx of magenta / cyan across the court, a back light at about half the floor's level
-      const s = new THREE.SpotLight(_c.clone(), cd(60000), 40, 0.5, 0.8, 2);
+    // Four lights, not one per can: every lit shader unrolls every spot light, so each costs compile time and a
+    // little per pixel across the whole store. The other cans keep their haze beams only.
+    // The washes are tight pools on the court floor, clear of the demo tables, so white counter tops stay white
+    // and yellow pedestals yellow; the keys light the set.
+    for (const { can, twist } of SHOW.washes) {
+      const a = Math.PI / 8 + can * Math.PI / 4, col = CAN[can % 4], t = a + 0.55 + twist;
+      _c.setRGB(col[0], col[1], col[2]); _c.multiplyScalar(1 / luma(_c)).lerp(_w, SHOW.washWhite); _c.multiplyScalar(1 / luma(_c));
+      const s = new THREE.SpotLight(_c.clone(), cd(SHOW.washCd), 40, SHOW.washCone, SHOW.washPenumbra, 2);
       s.position.set(CX + Math.cos(a) * RING_R, RING_Y - 0.4, CZ + Math.sin(a) * RING_R);
-      s.target.position.set(CX - Math.cos(a) * 1.5, 1.0, CZ - Math.sin(a) * 1.5);
+      s.target.position.set(CX + Math.cos(t) * 3.6, 0, CZ + Math.sin(t) * 3.6);
       this.show.push(s);
     }
     for (const a of [Math.PI * 0.75, -Math.PI * 0.25]) {
       // 3400 K fresnels on the ring: the set reads warmer and brighter than the sales floor (~300 lx more)
-      const s = new THREE.SpotLight(kelvin(3400), cd(30000), 40, 0.62, 0.85, 2);
+      const s = new THREE.SpotLight(kelvin(3400), cd(SHOW.keyCd), 40, 0.62, 0.85, 2);
       s.position.set(CX + Math.cos(a) * RING_R, RING_Y + 0.2, CZ + Math.sin(a) * RING_R);
       s.target.position.set(CX - Math.cos(a) * 2, 0.8, CZ - Math.sin(a) * 2);
       this.show.push(s);
@@ -164,6 +178,8 @@ export class LightRig {
     const lamp = hue(new THREE.Color(1.75, 1.66, 1.48)), sky = hue(new THREE.Color(1.22, 1.4, 1.68));
     const lampCol = kelvin(LOOK.lampK).multiplyScalar(nits(LOOK.highBayNits));
     const skyCol = sky.clone().multiplyScalar(nits(LOOK.skylightNits)), gOther = LOOK.glowGain;
+    // the boxes' sides and tops: the fixture's rim, lit by its own lens edge, not a second diffuser
+    const lampRim = kelvin(LOOK.lampK).multiplyScalar(nits(LOOK.lensEdgeNits)), skyRim = sky.clone().multiplyScalar(nits(LOOK.lensEdgeNits));
     const near = (a: THREE.Color, b: THREE.Color) => Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) < 0.02;
     const _h = new THREE.Color();
     root.traverse((o) => {
@@ -180,11 +196,14 @@ export class LightRig {
         return;
       }
       if (!(mat as any).isMeshBasicMaterial || mat.toneMapped !== false || mat.transparent || mat.map) return;
+      // downward faces are the diffusers (Batch writes face normals; geometry without them is all diffuser)
+      const nrm = m.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
       for (let i = 0; i < col.count; i++) {
         _c.setRGB(col.getX(i), col.getY(i), col.getZ(i));
         hue(_h.copy(_c));
-        if (luma(_c) > 0.5 && near(_h, lamp)) col.setXYZ(i, lampCol.r, lampCol.g, lampCol.b);
-        else if (luma(_c) > 0.5 && near(_h, sky)) col.setXYZ(i, skyCol.r, skyCol.g, skyCol.b);
+        const down = !nrm || nrm.getY(i) < -0.5;
+        if (luma(_c) > 0.5 && near(_h, lamp)) { const c = down ? lampCol : lampRim; col.setXYZ(i, c.r, c.g, c.b); }
+        else if (luma(_c) > 0.5 && near(_h, sky)) { const c = down ? skyCol : skyRim; col.setXYZ(i, c.r, c.g, c.b); }
         else col.setXYZ(i, _c.r * gOther, _c.g * gOther, _c.b * gOther);
       }
       col.needsUpdate = true;
