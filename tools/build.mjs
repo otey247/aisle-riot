@@ -9,6 +9,7 @@
 //   assets/groups.json  optional load groups: { "boot": ["ui/**"], "title": ["audio/music/title.mp3"] }
 //                       boot loads behind the splash, title right after the title screen appears, the rest
 //                       (lazy) on first use or in the background later. Globs: ** any path, * within a folder.
+//   assets/_meta/{groups,credits}.<area>.json  per-area fragments merged into the two files above (not shipped).
 //   assets/credits.json [{ file, title, author, source_url, license }]: one entry per third-party work (file
 //                       may name a folder ending in /). title, author and license are required; NC, ND, SA,
 //                       GPL and unknown licences fail the build, unfamiliar spellings warn (use SPDX ids).
@@ -68,10 +69,28 @@ if (existsSync(srcAssets) && statSync(srcAssets).isDirectory()) {
     credits = readJson(cfile, 'assets/credits.json');
     if (!Array.isArray(credits)) errors.push('credits.json must be an array of { file, title, author, source_url, license }');
   }
+  // Fragments, so separate areas never edit the same file: assets/_meta/groups.<area>.json and
+  // assets/_meta/credits.<area>.json are merged (in file-name order) after the top-level files. _meta is not shipped.
+  const metaDir = resolve(srcAssets, '_meta');
+  if (existsSync(metaDir) && statSync(metaDir).isDirectory()) {
+    for (const name of readdirSync(metaDir).sort()) {
+      const m = /^(groups|credits)\.[\w-]+\.json$/.exec(name);
+      if (!m) { if (!name.startsWith('.') && !name.endsWith('.md')) errors.push(`_meta/${name}: expected groups.<area>.json or credits.<area>.json`); continue; }
+      const v = readJson(resolve(metaDir, name), `assets/_meta/${name}`);
+      if (m[1] === 'groups') {
+        for (const [group, globs] of Object.entries(v)) {
+          if (!GROUPS.includes(group)) errors.push(`_meta/${name}: unknown group "${group}" (boot, title, lazy)`);
+          else for (const glob of [].concat(globs)) rules.push({ group, re: globRe(String(glob)) });
+        }
+      } else if (Array.isArray(v) && Array.isArray(credits)) credits = credits.concat(v);
+      else errors.push(`_meta/${name} must be an array of { file, title, author, source_url, license }`);
+    }
+  }
   for (const abs of walk(srcAssets)) {
     const rel = posix(relative(srcAssets, abs));
     const ext = extname(rel).toLowerCase();
     if (!rel.includes('/') && META.has(rel)) continue;
+    if (rel.startsWith('_meta/')) continue;
     if (ext === '.md' || /(^|\/)(thumbs\.db|desktop\.ini)$/i.test(rel)) continue;
     const bytes = statSync(abs).size;
     if (!SHIP.has(ext)) { errors.push(`${rel}: ${ext || 'no extension'} is not a shipped format`); continue; }
@@ -83,7 +102,8 @@ if (existsSync(srcAssets) && statSync(srcAssets).isDirectory()) {
 // credits: what it is, who made it, under which licence. Licences the shipping rules exclude fail the build.
 const warnings = [];
 if (Array.isArray(credits)) {
-  const LIC_OK = /^(CC0(-1\.0)?|PUBLIC-DOMAIN|MIT|APACHE-2\.0|CC-BY(-[1-4]\.0)?|OFL(-1\.1)?)$/;
+  // ORIGINAL: made for this game (composed, recorded or generated here), owned by the game's author.
+  const LIC_OK = /^(CC0(-1\.0)?|PUBLIC-DOMAIN|MIT|APACHE-2\.0|CC-BY(-[1-4]\.0)?|OFL(-1\.1)?|ORIGINAL)$/;
   const LIC_BAD = /(^|-)(NC|ND|SA)(-|$)|GPL|PROPRIETARY|ALL-RIGHTS|UNKNOWN|EDITORIAL/;
   credits.forEach((c, i) => {
     const at = `credits.json[${i}]` + (c && typeof c.file === 'string' ? ` (${c.file})` : '');
