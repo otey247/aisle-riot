@@ -39,18 +39,23 @@ const BOX_FN = /* glsl */`
     r = normalize( mix( r, normal, pow4( roughness ) ) );
     r = transformDirectionByInverseViewMatrix( r, viewMatrix );
     float mip = roughnessToMip( roughness );
-    if ( uMirrorK > 0.999 ) return textureLod( envMap, envMapRotation * floorBoxDir( r ), mip ).rgb * envMapIntensity;
-    vec3 n = transformDirectionByInverseViewMatrix( normal, viewMatrix );
-    float st = clamp( 1.0 / max( dot( normal, viewDir ), 0.05 ), 1.0, 3.0 ) - 1.0;
-    vec3 e = n - r * dot( n, r ); // across the reflection, toward the normal
-    e *= inversesqrt( max( dot( e, e ), 1e-8 ) );
-    // taps 0.45 alpha apart per unit of stretch (the reflected lobe's half width is ~1.3 alpha), each read a little
-    // rougher the longer the streak, so they blend into one streak instead of a string of beads
-    vec3 o = e * ( 0.45 * roughness * roughness * st );
-    float ms = roughnessToMip( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) );
-    vec3 c = 3.0 * floorEnv( r, ms ) + 2.0 * ( floorEnv( r + o, ms ) + floorEnv( r - o, ms ) )
-      + floorEnv( r + 2.0 * o, ms ) + floorEnv( r - 2.0 * o, ms );
-    return c * ( envMapIntensity / 9.0 );
+    // one exit: an early return made the D3D compiler warn of an uninitialised result (X4000)
+    vec3 c = vec3( 0.0 );
+    if ( uMirrorK > 0.999 ) {
+      c = textureLod( envMap, envMapRotation * floorBoxDir( r ), mip ).rgb;
+    } else {
+      vec3 n = transformDirectionByInverseViewMatrix( normal, viewMatrix );
+      float st = clamp( 1.0 / max( dot( normal, viewDir ), 0.05 ), 1.0, 3.0 ) - 1.0;
+      vec3 e = n - r * dot( n, r ); // across the reflection, toward the normal
+      e *= inversesqrt( max( dot( e, e ), 1e-8 ) );
+      // taps 0.45 alpha apart per unit of stretch (the reflected lobe's half width is ~1.3 alpha), each read a little
+      // rougher the longer the streak, so they blend into one streak instead of a string of beads
+      vec3 o = e * ( 0.45 * roughness * roughness * st );
+      float ms = roughnessToMip( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) );
+      c = ( 3.0 * floorEnv( r, ms ) + 2.0 * ( floorEnv( r + o, ms ) + floorEnv( r - o, ms ) )
+        + floorEnv( r + 2.0 * o, ms ) + floorEnv( r - 2.0 * o, ms ) ) / 9.0;
+    }
+    return c * envMapIntensity;
   }
 #endif
 `;
