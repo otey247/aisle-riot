@@ -3,8 +3,10 @@
 //
 // The art pipeline writes its runtime recipe into each glTF material (extras.aisleRiot: kind, envMapIntensity,
 // sss {wrap, scatterColor, scatterStrength, normalBlend}, alphaToCoverage) next to the physical extensions
-// (clearcoat cornea, cloth sheen, hair anisotropy). A material that carries it is rendered the way the pack says;
-// RECIPE fills in for packs without it and is the single place to retune those by hand.
+// (clearcoat cornea, cloth sheen, hair anisotropy) and the core alpha modes. A material that carries it is rendered
+// the way the pack says (the art track's runtime recipe: notes/characters-appeal-report.md section 6, kidmat.js):
+// what the extras leave out stays as the glTF loaded it. RECIPE fills in for packs without extras and is the single
+// place to retune those by hand.
 import * as THREE from 'three';
 import { addPatch, inject } from '../patch';
 
@@ -72,11 +74,18 @@ export function applyRecipe(mat: THREE.Material, part: KidPart) {
       break;
     }
     case 'lashes':
-      // alpha-tested even when the pack asks for blending: blended cards sort badly against the face they sit on,
-      // and with MSAA alpha-to-coverage gives them the soft edge back
-      m.alphaTest = RECIPE.lashes.alphaTest; m.transparent = false; m.depthWrite = true; m.side = THREE.DoubleSide;
+      m.side = THREE.DoubleSide;
+      if (x) {
+        // the pack's way: blended cards that write no depth (soft lash and brow edges; they sit in front of the
+        // opaque face, so the only sorting is against other kids' transparent bits), or alpha-to-coverage if it asks
+        if (x.alphaToCoverage) m.alphaToCoverage = true;
+        if (x.envMapIntensity !== undefined) m.envMapIntensity = x.envMapIntensity;
+        break;
+      }
+      // no recipe in the pack: alpha-tested, with MSAA alpha-to-coverage for the soft edge
+      m.alphaTest = RECIPE.lashes.alphaTest; m.transparent = false; m.depthWrite = true;
       m.alphaToCoverage = true;
-      m.envMapIntensity = x?.envMapIntensity ?? RECIPE.lashes.envMapIntensity;
+      m.envMapIntensity = RECIPE.lashes.envMapIntensity;
       break;
     case 'hair': {
       const r = RECIPE.hair;
@@ -88,8 +97,9 @@ export function applyRecipe(mat: THREE.Material, part: KidPart) {
       break;
     }
     case 'cloth':
-      m.envMapIntensity = x?.envMapIntensity ?? RECIPE.cloth.envMapIntensity;
-      if (!x) m.roughness = Math.max(m.roughness, RECIPE.cloth.roughnessMin);
+      if (x) { if (x.envMapIntensity !== undefined) m.envMapIntensity = x.envMapIntensity; break; } // sheen and ORM from the pack
+      m.envMapIntensity = RECIPE.cloth.envMapIntensity;
+      m.roughness = Math.max(m.roughness, RECIPE.cloth.roughnessMin);
       break;
   }
 }

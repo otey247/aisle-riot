@@ -5,7 +5,8 @@
 //
 // - kids/<name>/ (one folder per contestant, lower-case name; "you" is contestant 0), anims/, shared/ and
 //   props/ are copied with their relative layout, so a glTF that points at ../../shared/x.webp keeps working.
-//   Only shipped formats are copied (gltf, json, webp, png, jpg); scripts and review files stay behind.
+//   Only shipped formats are copied (gltf, json, webp, png, jpg); scripts, review files, the unused close-up
+//   atlases (*_1k.webp) and the pipeline's texture-memory report (kids/cast_gpu.json) stay behind.
 // - assets/_meta/groups.chars.json puts every character file in the 'title' group: the kids stream in while
 //   the title screen shows and are ready before the first match.
 // - assets/_meta/credits.chars.json comes from the art track's credits.json: its comma-separated file lists
@@ -46,6 +47,11 @@ for (const area of AREAS) {
     const rel = posix(relative(ship, abs));
     if (!SHIP_EXT.has(extname(rel).toLowerCase())) continue;
     if (/(^|\/)(review|_review|preview|src|work)\//i.test(rel)) continue;
+    // close-up variants (x_1k.webp) are not referenced by any pack and the game never loads them: they would only
+    // add bytes and requests to the title group
+    if (/_1k\.(webp|png|jpe?g)$/i.test(rel)) continue;
+    // the pipeline's texture-memory summary is a report, not something the game reads
+    if (rel === 'kids/cast_gpu.json') continue;
     const out = resolve(dest, rel);
     mkdirSync(dirname(out), { recursive: true });
     copyFileSync(abs, out);
@@ -115,10 +121,6 @@ for (const f of copied.filter(p => !credited.has(p) && /_1k\.(webp|png)$/.test(p
   if (!same.length) continue;
   for (const c of same) out.push({ ...c, file: 'characters/' + f });
   credited.add(f);
-}
-if (have.has('kids/cast_gpu.json')) {
-  out.push({ file: 'characters/kids/cast_gpu.json', title: 'Cast texture-memory summary written by the character pipeline', author: 'Aisle Riot team', license: 'ORIGINAL' });
-  credited.add('kids/cast_gpu.json');
 }
 // maps the pipeline bakes from scratch (flat ORM masks and the like) that the art track's list leaves out
 const baked = copied.filter(p => !credited.has(p) && /^kids\/[a-z0-9_-]+\/[a-z0-9_-]+_(bc|n|orm)\.(webp|png)$/.test(p));
