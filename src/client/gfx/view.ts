@@ -88,8 +88,9 @@ const FxShader = {
 
 const HAZE = 0x9db0cc;
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
-// chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical
-const FOLLOW_H = 30, FOLLOW_V = 14;
+// chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
+// (m, at the usual 2.9 m boom: less when a wall has pulled the lens in close, where the same lag is a bigger angle)
+const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
 const _cs = { x: 0, v: 0 };
 /** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
 function crit(x: number, v: number, goal: number, omega: number, dt: number) {
@@ -147,6 +148,8 @@ export class View implements ViewApi {
   private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
+  private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
   private flash = 0;
   private danger = 0;
   private sat = 1.08;
@@ -342,7 +345,11 @@ export class View implements ViewApi {
     const s = w.shoppers[watch], p = this.interp.shoppers[watch];
     const driving = s.state === 'cart', riding = s.state === 'ride';
     const aiming = s.aiming || !!s.preview;
-    const speed = s.speed;
+    // real ground speed over two ticks or more, never above what the sim says (so a teleport cannot spike it)
+    const rs = this.real;
+    if (rs.id !== watch || w.time < rs.t || w.time - rs.t > 0.5) { rs.id = watch; rs.t = w.time; rs.x = s.x; rs.y = s.y; rs.v = s.speed; }
+    else if (w.time - rs.t >= 1 / 30 - 1e-6) { rs.v = Math.hypot(s.x - rs.x, s.y - rs.y) / (w.time - rs.t); rs.t = w.time; rs.x = s.x; rs.y = s.y; }
+    const speed = Math.min(s.speed, rs.v);
     // a sprint on foot is only 7 m/s, so the sprint itself counts for half the lens and the lines; real speed
     // (dodges, tackles, carts, rides) takes them the rest of the way
     const sprinting = s.state === 'foot' && s.cmd.sprint && speed > 6.2 ? 0.5 : 0;
@@ -356,7 +363,8 @@ export class View implements ViewApi {
     // little into the direction of travel (mostly sideways: leading straight ahead would only shorten the boom).
     // Softer vertically so vaults and stairs do not jolt.
     const leadT = down ? 0 : driving || riding ? 0.1 : 0.09, leadMax = driving || riding ? 0.9 : 0.6;
-    let lx = s.vx * leadT, ly = s.vy * leadT;
+    const leadK = s.speed > 0.1 ? speed / s.speed : 0;
+    let lx = s.vx * leadT * leadK, ly = s.vy * leadT * leadK;
     const ll = Math.hypot(lx, ly); if (ll > leadMax) { lx *= leadMax / ll; ly *= leadMax / ll; }
     const cfx = Math.cos(this.camYaw), cfy = Math.sin(this.camYaw), along = lx * cfx + ly * cfy;
     lx -= cfx * along * 0.7; ly -= cfy * along * 0.7;
@@ -367,6 +375,9 @@ export class View implements ViewApi {
     let c = crit(this.tgt.x, this.tgtV.x, gx, FOLLOW_H, dt); this.tgt.x = c.x; this.tgtV.x = c.v;
     c = crit(this.tgt.z, this.tgtV.z, gy, FOLLOW_H, dt); this.tgt.z = c.x; this.tgtV.z = c.v;
     c = crit(this.tgt.y, this.tgtV.y, gz, FOLLOW_V, dt); this.tgt.y = c.x; this.tgtV.y = c.v;
+    // a long drop (or a launch) must not carry the shopper out of frame: the height lag is capped
+    const vmax = FOLLOW_VMAX * clamp(this.dist / 2.9, 0.35, 1.2);
+    if (Math.abs(this.tgt.y - gz) > vmax) { this.tgt.y = gz + Math.sign(this.tgt.y - gz) * vmax; this.tgtV.y = s.vz; }
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
     // lock-on: the camera turns to keep the rival on the reticle; the right stick only switches targets
     const lt = this.lockId >= 0 && this.lockId !== watch ? w.shoppers[this.lockId] : null;

@@ -553,8 +553,8 @@ export class Hud {
       { transform: `translate(${x0}px, ${y0 - em * 0.8}px) scale(1.35)`, opacity: 1, offset: 0.16 },
       { transform: `translate(${mx}px, ${my}px) scale(1.1)`, opacity: 1, offset: 0.5 },
       { transform: `translate(${x1}px, ${y1}px) scale(0.55)`, opacity: 1 },
-    ], { duration: 470, easing: 'cubic-bezier(.45,0,.75,.6)' });
-    a.onfinish = () => { fl.classList.add('off'); this.flyers.push(fl); land(); };
+    ], { duration: 470, easing: 'cubic-bezier(.45,0,.75,.6)', fill: 'forwards' });
+    a.onfinish = () => { fl.classList.add('off'); a.cancel(); this.flyers.push(fl); land(); };
   }
   /** "K.O.! · NAME" when we knock someone out: slams in, holds, slides off. */
   private elimShow(word: string, v: number, extra: string) {
@@ -565,15 +565,17 @@ export class Hud {
     this.elim.set(true);
     this.elimAnim?.cancel();
     const rm = this.host.settings.reduceMotion;
+    // easing per segment (an easing on the whole run would squeeze the hold): slam in, settle, hold, whip out
     this.elimAnim = this.elimEl.animate(rm ? [{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }] : [
-      { opacity: 0, transform: 'translateX(-50%) translateX(-2.5em) scale(1.6) skewX(-14deg)' },
-      { opacity: 1, transform: 'translateX(-50%) scale(0.94) skewX(0deg)', offset: 0.07 },
-      { opacity: 1, transform: 'translateX(-50%) scale(1.03)', offset: 0.11 },
+      { opacity: 0, transform: 'translateX(-50%) translateX(-2.5em) scale(1.6) skewX(-14deg)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+      { opacity: 1, transform: 'translateX(-50%) scale(0.94) skewX(0deg)', offset: 0.07, easing: 'ease-out' },
+      { opacity: 1, transform: 'translateX(-50%) scale(1.03)', offset: 0.11, easing: 'ease-in-out' },
       { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.15 },
-      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.86 },
+      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.88, easing: 'cubic-bezier(.5,0,.9,.4)' },
       { opacity: 0, transform: 'translateX(-50%) translateX(2em) skewX(-10deg)' },
-    ], { duration: 2200, easing: 'cubic-bezier(.2,.8,.3,1)' });
-    this.elimAnim.onfinish = () => { this.elim.set(false); this.elimAnim = null; };
+    ], { duration: 2200, fill: 'forwards' }); // held at its last frame (gone) even if the finish event comes late
+    const a = this.elimAnim;
+    a.onfinish = () => { this.elim.set(false); a.cancel(); if (this.elimAnim === a) this.elimAnim = null; };
   }
   private hitFrom(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = w.shoppers[f.me];
@@ -696,7 +698,7 @@ export class Hud {
       const on = !this.koBox.classList.contains('off');
       if (on && !this.koWas && !set.reduceMotion) {
         (this.koTitle.el as HTMLElement).animate([{ transform: 'scale(2.4) rotate(-6deg)', opacity: 0 }, { transform: 'scale(0.92) rotate(-1deg)', opacity: 1, offset: 0.5 }, { transform: 'scale(1.04) rotate(-2deg)', offset: 0.75 }, { transform: 'scale(1) rotate(-1.5deg)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'forwards' });
-        (this.koSub.el as HTMLElement).animate([{ transform: 'translateY(0.8em)', opacity: 0 }, { transform: 'translateY(0.8em)', opacity: 0, offset: 0.4 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 520, easing: 'ease-out' });
+        (this.koSub.el as HTMLElement).animate([{ transform: 'translateY(0.8em)', opacity: 0 }, { transform: 'translateY(0.8em)', opacity: 0, offset: 0.4, easing: 'ease-out' }, { transform: 'translateY(0)', opacity: 1 }], { duration: 520 });
       }
       this.koWas = on;
     }
