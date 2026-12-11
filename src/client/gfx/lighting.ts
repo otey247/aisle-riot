@@ -10,6 +10,7 @@
 // exposed for the floor and lets the fixtures clip and bloom.
 import * as THREE from 'three';
 import { Quality, tierRender } from './quality';
+import { addPatch, inject } from './patch';
 
 export const FLOOR_LUX = 800;
 const K = Math.PI / FLOOR_LUX;
@@ -67,8 +68,16 @@ export const LOOK = {
    * all but vanish. 1.7 gives the cones back the presence they had (more washes the set out).
    */
   hazeGain: 1.7,
-  /** air in an 84 m hall: ~19% veil at 80 m */
-  fogColor: 0xc3c6c9, fogDensity: 0.0058,
+  /**
+   * air in an 84 m hall: ~11% veil at 80 m. (It was 19%: with the scanned materials in, that much read as a game's
+   * distance haze, greying the far wall's signs and stock; the fixture light already darkens what is far up.)
+   */
+  fogColor: 0xc3c6c9, fogDensity: 0.0042,
+  /**
+   * The grade's contrast (view.ts FxShader): luminance l -> 0.3 (l / 0.3)^contrast before the tone curve. A
+   * broadcast camera's gamma is steeper than the eye's; shadows under fixtures go deep, highlights stay crisp.
+   */
+  contrast: 1.12,
   /** lens fall-off toward the corners (FxShader uVig): about half a stop, a real wide zoom's worth */
   vignette: 0.3,
   /** meshes whose lowest point hangs above this (m) cast no key shadow (see LightRig.liftHighCasters) */
@@ -82,7 +91,184 @@ export const LOOK = {
   seedRadiance: 0.75,
   /** the probe is retaken once the store has stopped changing for this long (s) */
   probeQuiet: 1.0,
+  /**
+   * Fixture-grid light (see fixtureLit below): how bright each kind of source is relative to one high bay (lamps
+   * are cos^2 downlights, skylights and the oculus Lambertian diffusers; the oculus also loses light down its
+   * drum), how much of the probe's diffuse light follows the grid (the rest is bounce, which is smoother), and the
+   * clamps: the key's diffuse never goes above keyCap times the floor's mean, the probe's stays in probeMin..probeMax.
+   */
+  fixture: { lamp: 1, sky: 0.8, oculus: 7.5, probe: 0.9, keyCap: 2.0, probeMin: 0.2, probeMax: 1.4, shadowUp: 0.2, shadowSide: 0.4 },
 };
+
+// ---------- fixture-grid light ----------
+// One directional key lights every box from the same side and every square metre of floor the same: the look of
+// a game. The store's light really comes from its fixtures, and they are laid out on a grid (store.ts): 68 high
+// bays at 9.3 m (x = 7 + 14 i, z = 3.5 + 7 j, none over the oculus), 32 skylights at 13 m (x, z = 7 + 14 i, none
+// near the oculus) and the oculus over the Demo Court. fixtureE() sums the illuminance those fixtures put on a
+// surface (position and normal) from the ones near it, analytically: brighter pools under the lamp rows, walls
+// bright at the bottom and falling off above the lamps, scallops where a lamp hangs near a wall, a darker
+// perimeter, the court a stage brighter than the floor. Two uses in every store material's lighting:
+//   - the key keeps its direction for specular highlights and its shadow map, but its diffuse light is the
+//     grid's, scaled so the floor's mean stays the key's old floor light: sides of boxes are lit by the lamps
+//     they face, not by which way the one key points.
+//   - the probe's diffuse light (captured at one spot) follows the grid by LOOK.fixture.probe, relative to the
+//     mean for that orientation; faces turned down (ceilings, undersides) are bounce-lit and keep the probe.
+//   - where the key's shadow map says the lamps overhead are blocked (stock under a shelf deck, the sides of a
+//     cubby), the probe's diffuse light is partly blocked too, by shadowSide on sides and less (shadowUp) on faces
+//     turned up: one key's shadow falls one way, and the floor's light comes from every lamp around, so a floor
+//     dark only on one side of a gondola reads as sunlight (the floor gets its contact shade from the floor map,
+//     textures.ts, and from the AO). It fades out toward the edge of the shadow map, which follows the camera.
+// About 70 ALU per pixel and no texture reads; one program per material as before (no variant by tier).
+const FIX_LAMP = { x0: 7, dx: 14, nx: 6, z0: 3.5, dz: 7, nz: 12, y: 9.3, gapI: [2, 3], gapJ: [5, 6] };
+const FIX_SKY = { x0: 7, d: 14, n: 6, y: 13, gap: [2, 3] };
+const FIX_OCULUS = { x: 42, z: 42, y: 13, r: 8.2 };
+const FIX_FN = /* glsl */`
+uniform vec4 uFix; // x: key diffuse per unit of fixtureE, y: probe share, z: floor mean E, w: wall mean E
+uniform vec4 uFixW; // x: lamp, y: skylight, z: oculus weight, w: cap on the key's diffuse factor
+uniform vec2 uFixC; // probe factor range
+uniform vec4 uFixS; // x, y: world x and z of the key's shadow map centre; z: its half size (0: no shadows); w: unused
+uniform vec2 uFixO; // the probe blocked under the key's shadow: faces turned up, sides
+float fixtureE( vec3 P, vec3 N ) {
+	float e = 0.0, s = 0.0;
+	// the high bays of the two lamp columns and four rows around P: the set changes where the dropped and the
+	// added lamp are the same distance away, so the sum is continuous
+	float ci = floor( ( P.x - ${FIX_LAMP.x0.toFixed(1)} ) / ${FIX_LAMP.dx.toFixed(1)} ), rj = floor( ( P.z - ${FIX_LAMP.z0.toFixed(1)} ) / ${FIX_LAMP.dz.toFixed(1)} );
+	for ( int a = 0; a < 2; a ++ ) {
+		for ( int b = - 1; b < 3; b ++ ) {
+			float i = ci + float( a ), j = rj + float( b );
+			if ( i < - 0.5 || i > ${(FIX_LAMP.nx - 0.5).toFixed(1)} || j < - 0.5 || j > ${(FIX_LAMP.nz - 0.5).toFixed(1)} || ( i > ${(FIX_LAMP.gapI[0] - 0.5).toFixed(1)} && i < ${(FIX_LAMP.gapI[1] + 0.5).toFixed(1)} && j > ${(FIX_LAMP.gapJ[0] - 0.5).toFixed(1)} && j < ${(FIX_LAMP.gapJ[1] + 0.5).toFixed(1)} ) ) continue;
+			vec3 L = vec3( ${FIX_LAMP.x0.toFixed(1)} + ${FIX_LAMP.dx.toFixed(1)} * i, ${FIX_LAMP.y.toFixed(2)}, ${FIX_LAMP.z0.toFixed(1)} + ${FIX_LAMP.dz.toFixed(1)} * j ) - P;
+			float r2 = dot( L, L ) + 0.5, c = max( L.y, 0.0 ) / r2;
+			e += c * c * max( dot( N, L ), 0.0 ) * inversesqrt( r2 ); // cos^2 from the nadir x cos of incidence / r^2
+		}
+	}
+	// the skylights of the two columns and rows around P
+	float si = floor( ( P.x - ${FIX_SKY.x0.toFixed(1)} ) / ${FIX_SKY.d.toFixed(1)} ), sj = floor( ( P.z - ${FIX_SKY.x0.toFixed(1)} ) / ${FIX_SKY.d.toFixed(1)} );
+	for ( int a = 0; a < 2; a ++ ) {
+		for ( int b = 0; b < 2; b ++ ) {
+			float i = si + float( a ), j = sj + float( b );
+			if ( i < - 0.5 || i > ${(FIX_SKY.n - 0.5).toFixed(1)} || j < - 0.5 || j > ${(FIX_SKY.n - 0.5).toFixed(1)} || ( i > ${(FIX_SKY.gap[0] - 0.5).toFixed(1)} && i < ${(FIX_SKY.gap[1] + 0.5).toFixed(1)} && j > ${(FIX_SKY.gap[0] - 0.5).toFixed(1)} && j < ${(FIX_SKY.gap[1] + 0.5).toFixed(1)} ) ) continue;
+			vec3 L = vec3( ${FIX_SKY.x0.toFixed(1)} + ${FIX_SKY.d.toFixed(1)} * i, ${FIX_SKY.y.toFixed(1)}, ${FIX_SKY.x0.toFixed(1)} + ${FIX_SKY.d.toFixed(1)} * j ) - P;
+			float r2 = dot( L, L ) + 2.0;
+			s += max( L.y, 0.0 ) * max( dot( N, L ), 0.0 ) / ( r2 * r2 );
+		}
+	}
+	// the oculus, a Lambertian disc: on its axis this is exactly pi L R^2 / ( h^2 + R^2 )
+	vec3 L = vec3( ${FIX_OCULUS.x.toFixed(1)}, ${FIX_OCULUS.y.toFixed(1)}, ${FIX_OCULUS.z.toFixed(1)} ) - P;
+	float r2 = dot( L, L );
+	float o = max( L.y, 0.0 ) * max( dot( N, L ), 0.0 ) / ( r2 * ( r2 + ${(FIX_OCULUS.r * FIX_OCULUS.r).toFixed(2)} ) );
+	return uFixW.x * e + uFixW.y * s + uFixW.z * o;
+}
+// the key: specular (and clear coat, sheen) from its direction as before; diffuse from the fixtures. Its shadow is
+// kept where the face looks toward it (on faces turned away the map holds the object's own front, not a shadow).
+void fixtureKey( const in IncidentLight directLight, const in vec3 keyColor, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in float fixE, inout float fixSh ) {
+	PhysicalMaterial specOnly = material;
+	specOnly.diffuseColor = vec3( 0.0 ); specOnly.diffuseContribution = vec3( 0.0 );
+	RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, specOnly, reflectedLight );
+	float sh = dot( directLight.color, vec3( 1.0 ) ) / max( dot( keyColor, vec3( 1.0 ) ), 1e-6 );
+	sh = mix( 1.0, sh, smoothstep( 0.0, 0.25, dot( geometryNormal, directLight.direction ) ) );
+	fixSh = sh;
+	reflectedLight.directDiffuse += keyColor * ( sh * min( fixE * uFix.x, uFixW.w ) ) * BRDF_Lambert( material.diffuseContribution );
+}
+`;
+const FIX_DIR_CALL = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+/** lights_fragment_begin with the directional lights' call swapped for fixtureKey (null if three's chunk changed shape) */
+const FIX_BEGIN = (() => {
+  const src = THREE.ShaderChunk.lights_fragment_begin;
+  const a = src.indexOf('getDirectionalLightInfo( directionalLight, directLight );'), b = src.indexOf('#if ( NUM_RECT_AREA_LIGHTS > 0 )');
+  if (a < 0 || b < a) return null;
+  const mid = src.slice(a, b);
+  if (mid.split(FIX_DIR_CALL).length !== 2) return null;
+  return `vec3 fixP = ( ( vec4( - vViewPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
+vec3 fixN = inverseTransformDirection( normal, viewMatrix );
+float fixE = fixtureE( fixP, fixN ), fixSh = 1.0;
+` + src.slice(0, a) + mid.replace(FIX_DIR_CALL, 'fixtureKey( directLight, directionalLight.color, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight, fixE, fixSh );') + src.slice(b);
+})();
+// after the probe's diffuse is read: follow the grid, relative to the mean for this orientation
+const FIX_PROBE = /* glsl */`
+#if defined( RE_IndirectDiffuse ) && defined( USE_ENVMAP )
+{
+	float up = max( fixN.y, 0.0 );
+	float m = clamp( fixE / mix( uFix.w, uFix.z, up ), uFixC.x, uFixC.y );
+	iblIrradiance *= mix( 1.0, m, uFix.y * ( 1.0 - smoothstep( 0.0, 0.7, - fixN.y ) ) );
+	float occ = uFixO.x * up + uFixO.y * ( 1.0 - abs( fixN.y ) );
+	occ *= 1.0 - smoothstep( 0.7 * uFixS.z, 0.95 * uFixS.z, length( fixP.xz - uFixS.xy ) );
+	iblIrradiance *= 1.0 - occ * ( 1.0 - fixSh );
+}
+#endif`;
+
+/** fixtureE() in JS (same sources, same neighbourhoods), for the means the shader normalises by */
+function fixtureE(px: number, py: number, pz: number, nx: number, ny: number, nz: number): number {
+  const W = LOOK.fixture;
+  let e = 0, s = 0;
+  const ci = Math.floor((px - FIX_LAMP.x0) / FIX_LAMP.dx), rj = Math.floor((pz - FIX_LAMP.z0) / FIX_LAMP.dz);
+  for (let a = 0; a < 2; a++) for (let b = -1; b < 3; b++) {
+    const i = ci + a, j = rj + b;
+    if (i < 0 || i >= FIX_LAMP.nx || j < 0 || j >= FIX_LAMP.nz || (i >= FIX_LAMP.gapI[0] && i <= FIX_LAMP.gapI[1] && j >= FIX_LAMP.gapJ[0] && j <= FIX_LAMP.gapJ[1])) continue;
+    const lx = FIX_LAMP.x0 + FIX_LAMP.dx * i - px, ly = FIX_LAMP.y - py, lz = FIX_LAMP.z0 + FIX_LAMP.dz * j - pz;
+    const r2 = lx * lx + ly * ly + lz * lz + 0.5, c = Math.max(ly, 0) / r2;
+    e += c * c * Math.max(nx * lx + ny * ly + nz * lz, 0) / Math.sqrt(r2);
+  }
+  const si = Math.floor((px - FIX_SKY.x0) / FIX_SKY.d), sj = Math.floor((pz - FIX_SKY.x0) / FIX_SKY.d);
+  for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+    const i = si + a, j = sj + b;
+    if (i < 0 || i >= FIX_SKY.n || j < 0 || j >= FIX_SKY.n || (i >= FIX_SKY.gap[0] && i <= FIX_SKY.gap[1] && j >= FIX_SKY.gap[0] && j <= FIX_SKY.gap[1])) continue;
+    const lx = FIX_SKY.x0 + FIX_SKY.d * i - px, ly = FIX_SKY.y - py, lz = FIX_SKY.x0 + FIX_SKY.d * j - pz;
+    const r2 = lx * lx + ly * ly + lz * lz + 2;
+    s += Math.max(ly, 0) * Math.max(nx * lx + ny * ly + nz * lz, 0) / (r2 * r2);
+  }
+  const lx = FIX_OCULUS.x - px, ly = FIX_OCULUS.y - py, lz = FIX_OCULUS.z - pz, r2 = lx * lx + ly * ly + lz * lz;
+  const o = Math.max(ly, 0) * Math.max(nx * lx + ny * ly + nz * lz, 0) / (r2 * (r2 + FIX_OCULUS.r * FIX_OCULUS.r));
+  return W.lamp * e + W.sky * s + W.oculus * o;
+}
+
+const FIX_U = {
+  uFix: { value: new THREE.Vector4() }, uFixW: { value: new THREE.Vector4() }, uFixC: { value: new THREE.Vector2() },
+  uFixS: { value: new THREE.Vector4(42, 42, 0, 0) }, uFixO: { value: new THREE.Vector2() },
+};
+/**
+ * Recompute the means and weights from LOOK.fixture (call after changing it; the shaders read uniforms).
+ * Means over the sales floor (the Demo Court's department left out): the floor's, facing up, and the mean of
+ * walls' and fixtures' sides 1.5 m up facing the four ways, which is what the probe (captured on the sales floor)
+ * already holds for a side.
+ */
+export function updateFixtureLight(keyDir = new THREE.Vector3(9, -30, 6.5).normalize()) {
+  const W = LOOK.fixture;
+  let h = 0, hn = 0, v = 0, vn = 0;
+  for (let x = 0.5; x < 84; x += 1) for (let z = 0.5; z < 84; z += 1) {
+    if (Math.abs(x - 42) < 14 && Math.abs(z - 42) < 14) continue;
+    h += fixtureE(x, 0, z, 0, 1, 0); hn++;
+    if (x > 3 && x < 81 && z > 3 && z < 81) { v += fixtureE(x, 1.5, z, 1, 0, 0) + fixtureE(x, 1.5, z, -1, 0, 0) + fixtureE(x, 1.5, z, 0, 0, 1) + fixtureE(x, 1.5, z, 0, 0, -1); vn += 4; }
+  }
+  const eh = h / hn, ev = v / vn;
+  FIX_U.uFix.value.set(-keyDir.y / eh, W.probe, eh, ev);
+  FIX_U.uFixW.value.set(W.lamp, W.sky, W.oculus, W.keyCap);
+  FIX_U.uFixC.value.set(W.probeMin, W.probeMax);
+  FIX_U.uFixO.value.set(W.shadowUp, W.shadowSide);
+}
+updateFixtureLight();
+
+/**
+ * Light a store material by its fixtures (see above). Standard and physical materials only; others are left as
+ * they are. Upgrades made with copyPatches() carry it. Returns the material.
+ */
+export function fixtureLit<M extends THREE.Material>(mat: M): M {
+  if (!FIX_BEGIN || !(mat as unknown as THREE.MeshStandardMaterial).isMeshStandardMaterial) return mat;
+  return addPatch(mat, 'fixture-light', sh => {
+    Object.assign(sh.uniforms, FIX_U);
+    sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_physical_pars_fragment>', FIX_FN);
+    sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_fragment_begin>', FIX_BEGIN, 'replace');
+    sh.fragmentShader = inject(sh.fragmentShader, '#include <lights_fragment_end>', FIX_PROBE, 'before');
+  });
+}
+/** fixtureLit on every lit mesh material under `root` (unlit glow panels, haze and sprites are skipped). */
+export function fixtureLitAll(root: THREE.Object3D) {
+  root.traverse(o => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) if (mat) fixtureLit(mat);
+  });
+}
 
 // Demo Court show rig: these mirror the ring and the cans studio.ts builds (RING_R, RING_Y, CX/CZ, CAN colours).
 const RING_R = 9.6, RING_Y = 9.0, CX = 42, CZ = 42;
@@ -169,6 +355,7 @@ export class LightRig {
     // a wider penumbra where the map is finer, so the softness stays about the same in metres (~8 cm)
     key.shadow.radius = 1.4 + 0.6 * (t.shadowSize / 2048);
     this.texel = (r * 2) / t.shadowSize;
+    FIX_U.uFixS.value.z = t.shadows ? r : 0;
     // the light set changes only between low and the rest (see quality.ts): medium, high and ultra share programs
     for (const s of this.show) s.visible = t.showLights;
   }
@@ -181,6 +368,7 @@ export class LightRig {
     const u = _d.dot(this.ax), v = _d.dot(this.ay);
     _d.addScaledVector(this.ax, Math.round(u / t) * t - u).addScaledVector(this.ay, Math.round(v / t) * t - v);
     this.key.target.position.copy(_d);
+    FIX_U.uFixS.value.x = _d.x; FIX_U.uFixS.value.y = _d.z;
     this.key.position.copy(_d).addScaledVector(this.dir, -34);
     this.key.target.updateMatrixWorld();
   }

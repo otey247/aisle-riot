@@ -109,10 +109,12 @@ export class ScenePass extends Pass {
   private compMat: THREE.ShaderMaterial;
   private fsq = new FullScreenQuad();
   /** world-space reach of the broad occlusion, metres */
-  radius = 1.1;
+  radius = 1.3;
   /** world-space reach of the contact occlusion, metres */
   contact = 0.28;
-  intensity = 0.62;
+  // with the fixture light (lighting.ts) the open floor and the stock facing the aisle keep their light, and what
+  // the AO darkens is what a sky of lamps cannot reach: shelf undersides, cubbies, the toe of every fixture
+  intensity = 0.8;
   strength = 0.95;
 
   /** `aoScale`: the AO buffer's size relative to the frame (0.5 or 1). */

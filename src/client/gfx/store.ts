@@ -10,6 +10,7 @@ import * as TX from './textures';
 import type { FloorMirror } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
+import { fixtureLit } from './lighting';
 import { PropsGfx, type RackSpot } from './props';
 import { prewarmPackaging } from './items';
 
@@ -994,9 +995,9 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   slots.push(MT.slot([furMesh], furMat, () => ['fur'], (lvl, s) => {
     const sm = s.fur;
     if (!sm) return null;
-    const m = lvl >= 3
+    const m = fixtureLit(lvl >= 3
       ? new THREE.MeshPhysicalMaterial({ vertexColors: true, sheen: 1, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xe8c99a) })
-      : new THREE.MeshStandardMaterial({ vertexColors: true });
+      : new THREE.MeshStandardMaterial({ vertexColors: true }));
     return { mat: m, own: MT.applySet(m, sm, { rough: 0.86 }) };
   }, { owner, key: lvl => (lvl >= 3 ? 'sheen' : '') }));
 
@@ -1071,7 +1072,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         if (!atl || gone) { atl?.tex.dispose(); return; }
         if (!built) { place(atl.uv); posterMesh.geometry = pb.geometry(); ownExtra.push(posterMesh.geometry); }
         built = want;
-        const m = applyCutout(new THREE.MeshStandardMaterial({ map: atl.tex, roughness: 0.36, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+        const m = fixtureLit(applyCutout(new THREE.MeshStandardMaterial({ map: atl.tex, roughness: 0.36, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })));
         ownExtra.push(m, atl.tex);
         MT.swapWhenReady([posterMesh], m, [atl.tex], { owner }).promise.then(ok => {
           if (!ok || gone) return;
