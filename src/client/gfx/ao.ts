@@ -13,7 +13,7 @@ const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positi
 // compiles nothing here (the loop's bound is uniform across the frame, so the break costs nothing measurable).
 const MAX_TAPS = 16;
 const AO_FRAG = `
-  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar; uniform int uTaps;
+  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar, uThick; uniform int uTaps;
   varying vec2 vUv;
   vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
   void main(){
@@ -44,7 +44,9 @@ const AO_FRAG = `
       float f = max(r2 - vv, 0.0) / r2;
       // f^3 falloff, cosine-weighted; scaled by the reach so the two scales are comparable
       float c = f * f * f * max((vn - bias) / (vv + 0.06 * r2), 0.0) * sqrt(r2);
-      if (near) sumS += c; else sumL += c;
+      // the broad term counts an occluder only as deep as things in a store are: a contestant (or a cart) a metre in
+      // front of a wall shades the wall at its feet, not in a halo around its silhouette
+      if (near) sumS += c; else sumL += c * (1.0 - smoothstep(uThick, 2.0 * uThick + 1e-3, v.z));
     }
     float k = uIntensity * 10.0 / float(max(1, uTaps));
     float ao = max(0.0, 1.0 - sumL * k) * max(0.0, 1.0 - sumS * k);
@@ -115,6 +117,8 @@ export class ScenePass extends Pass {
   // with the fixture light (lighting.ts) the open floor and the stock facing the aisle keep their light, and what
   // the AO darkens is what a sky of lamps cannot reach: shelf undersides, cubbies, the toe of every fixture
   intensity = 0.8;
+  /** how deep an occluder of the broad term is taken to be, metres (view depth in front of the shaded point) */
+  thickness = 0.45;
   strength = 0.95;
 
   /** `aoScale`: the AO buffer's size relative to the frame (0.5 or 1). */
@@ -136,7 +140,7 @@ export class ScenePass extends Pass {
       const mk = () => new THREE.WebGLRenderTarget(aw, ah, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       this.aoA = mk(); this.aoB = mk();
       this.aoMat = new THREE.ShaderMaterial({
-        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
+        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uThick: { value: 0.45 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
         vertexShader: VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false,
       });
       this.blurMat = new THREE.ShaderMaterial({ uniforms: { tAo: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
@@ -163,7 +167,7 @@ export class ScenePass extends Pass {
       const u = this.aoMat.uniforms;
       u.uProjInv.value.copy(cam.projectionMatrixInverse);
       u.uTexel.value.set(1 / this.rt.width, 1 / this.rt.height);
-      u.uRadius.value = this.radius; u.uContact.value = this.contact; u.uIntensity.value = this.intensity;
+      u.uRadius.value = this.radius; u.uContact.value = this.contact; u.uIntensity.value = this.intensity; u.uThick.value = this.thickness;
       u.uProjScale.value = 0.5 * cam.projectionMatrix.elements[5];
       u.uAspectInv.value = this.rt.height / this.rt.width;
       u.uFar.value = cam.far;
