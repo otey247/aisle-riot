@@ -24,6 +24,10 @@ const VIEWS = {
   poster: { px: 32.2, py: 61.2, pz: 1.75, lx: 30.3, ly: 56.5, lz: 1.6, fov: 55 },
   checkout: { px: 42, py: 67.5, pz: 2.5, lx: 33.5, ly: 61.5, lz: 0.9, fov: 60 },
   racking: { px: 5.5, py: 10.5, pz: 2.2, lx: 5.5, ly: 0, lz: 3.7, fov: 62 },
+  // review close-ups: a checkout's register and pole display, grime at a gondola base, a block partition's base course
+  pos: { px: 48.9, py: 62.1, pz: 2.1, lx: 47.6, ly: 64.1, lz: 1.6, fov: 48 },
+  grime: { px: 18.4, py: 44.0, pz: 1.3, lx: 20.6, ly: 49.0, lz: 0.05, fov: 56 },
+  block: { px: 24.6, py: 67.6, pz: 1.5, lx: 27.5, ly: 69.6, lz: 0.75, fov: 58 },
 };
 
 function parityInit() {
