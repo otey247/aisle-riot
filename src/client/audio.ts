@@ -1719,23 +1719,27 @@ class Engine {
     const air = c.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 5000; air.gain.value = 2;
     hp.connect(comp); comp.connect(trim); trim.connect(air); air.connect(this.voice);
     this.hostIn = hp;
-    // the store PA: two high-passes, a low-pass, the horn's honk, a little drive, two slap echoes off the ceiling
+    // the store PA: two high-passes, a low-pass, the horn's honk, a little drive (oversampled, then the horn's own
+    // roll-off), two slap echoes off the ceiling
     const h1 = c.createBiquadFilter(); h1.type = 'highpass'; h1.frequency.value = 300;
     const h2 = c.createBiquadFilter(); h2.type = 'highpass'; h2.frequency.value = 300;
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
     const pk = c.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 1600; pk.Q.value = 1.2; pk.gain.value = 5;
     const sh = c.createWaveShaper(); const curve = new Float32Array(1025); const k = 1.5, norm = Math.tanh(k);
     for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; curve[i] = Math.tanh(k * x) / norm; }
-    sh.curve = curve;
+    sh.curve = curve; sh.oversample = '4x';
+    // the horn rolls off above about 6 kHz: the drive's harmonics stop there (no ticks up to Nyquist on plosives)
+    const horn = c.createBiquadFilter(); horn.type = 'lowpass'; horn.frequency.value = 6000; horn.Q.value = 0.6;
+    sh.connect(horn);
     const dry = c.createGain(); dry.gain.value = 0.8;
     const paOut = c.createGain(); paOut.gain.value = PA_GAIN; paOut.connect(this.voice);
-    h1.connect(h2); h2.connect(lp); lp.connect(pk); pk.connect(sh); sh.connect(dry); dry.connect(paOut);
+    h1.connect(h2); h2.connect(lp); lp.connect(pk); pk.connect(sh); horn.connect(dry); dry.connect(paOut);
     for (const [ms, g, p] of [[0.031, 0.35, -0.4], [0.057, 0.22, 0.5]] as [number, number, number][]) {
       const dl = c.createDelay(0.2); dl.delayTime.value = ms; const dg = c.createGain(); dg.gain.value = g;
-      sh.connect(dl); dl.connect(dg);
+      horn.connect(dl); dl.connect(dg);
       if (typeof c.createStereoPanner === 'function') { const pn = c.createStereoPanner(); pn.pan.value = p; dg.connect(pn); pn.connect(paOut); } else dg.connect(paOut);
     }
-    const hs = c.createGain(); hs.gain.value = 0.45; sh.connect(hs); hs.connect(this.revIn);
+    const hs = c.createGain(); hs.gain.value = 0.45; horn.connect(hs); hs.connect(this.revIn);
     this.paIn = h1;
   }
   voiceOut(): VoiceOut {
