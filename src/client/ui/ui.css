@@ -716,3 +716,12 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .cr-lic { flex: none; font: 700 0.8em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.12em; padding: 0.42em 0.6em 0.36em; background: var(--ink3); white-space: nowrap; }
 .cr-row.is-focus .cr-lic { background: #fff; color: #000; }
 .cr-fine { font: 500 0.86em/1.4 'Inter Tight', sans-serif; color: var(--dim); margin-top: 1em; max-width: 26em; }
+
+/* ---- feel track: our own knockouts, grabbed boxes flying to the counter ---- */
+.elim { left: 50%; top: 19%; transform: translateX(-50%); display: flex; align-items: stretch; white-space: nowrap; z-index: 7; filter: drop-shadow(0 0.1em 0.3em rgba(0, 0, 0, 0.55)); }
+.elim-t { background: var(--yel); color: #000; font: 400 2em/1 Anton, sans-serif; letter-spacing: 0.02em; padding: 0.1em 0.3em 0.02em; transform: skewX(-8deg); text-shadow: none; }
+.elim-n { display: flex; align-items: center; gap: 0.45em; background: var(--chip); font: 700 1.3em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; padding: 0 0.75em 0 0.65em; transform: skewX(-8deg); }
+.elim-n > * { transform: skewX(8deg); }
+.elim-n .chip { width: 0.8em; height: 0.8em; }
+.grab-fly { left: 0; top: 0; z-index: 8; display: flex; padding: 0.42em; border-radius: 50%; background: var(--chip); box-shadow: 0 0 0 0.12em var(--yel), 0 0.15em 0.5em rgba(0, 0, 0, 0.5); color: #fff; font-size: 1.25em; will-change: transform, opacity; }
+.grab-fly .ic { font-size: 1.3em; }

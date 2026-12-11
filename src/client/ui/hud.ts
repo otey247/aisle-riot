@@ -104,6 +104,10 @@ export class Hud {
   private hot: HotSlot[] = []; private hotState: HotState[] = []; private hotKinds: (ItemKind | null)[] = [null, null, null];
   private hotName: Txt; private hotMeta: Txt; private hotMore: Txt; private hotMoreVis: Vis; private gearKey: Txt; private hotAcc = 1;
   private stolenBy = -1; private stolenAt = -99; private elimAt = -99;
+  // juice: score roll-up, grab fly-in, clock pulse, knockout banners
+  private toteRow!: HTMLElement; private cartRow!: HTMLElement; private flyers: HTMLElement[] = []; private flyQ: SimEvent[] = [];
+  private clockSec = -1; private koWas = false; private koBox!: HTMLElement;
+  private elim!: Vis; private elimEl!: HTMLElement; private elimT!: Txt; private elimN!: Txt; private elimChip!: Sty; private elimAnim: Animation | null = null;
   // markers
   private mCart: Marker; private mBin: Marker; private mThief: Marker;
   private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
@@ -251,8 +255,12 @@ export class Hud {
 
     // ---- big numerals, KO, spectate ----
     this.big = div('big', r); this.bigTxt = new Txt(div('big-n', this.big)); this.bigSub = new Txt(div('big-s', this.big));
-    const ko = div('ko off', r); this.ko = new Vis(ko);
+    const ko = this.koBox = div('ko off', r); this.ko = new Vis(ko);
     this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko));
+    // our own knockouts: a plate that slams in above the action and slides away
+    const el2 = this.elimEl = div('elim off', r); this.elim = new Vis(el2);
+    this.elimT = new Txt(span('elim-t', el2, 'K.O.!'));
+    const en = span('elim-n', el2); this.elimChip = new Sty(span('chip', en), 'background'); this.elimN = new Txt(span('elim-nn', en));
     const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
 
@@ -278,9 +286,9 @@ export class Hud {
     const cnt = div('cnt', br);
     const pw = div('cnt-row off', cnt); this.pieceWrap = new Vis(pw); ico('wall', '', pw); span('cnt-l', pw, 'BUILT'); this.pieceCount = new Txt(span('cnt-n', pw, '0/6'));
     const bw = div('cnt-row off', cnt); this.binWrap = new Vis(bw); ico('bin', '', bw); span('cnt-l', bw, 'BIN'); this.binCount = new Txt(span('cnt-n', bw, '0/8'));
-    const cw = div('cnt-row', cnt); this.cartFull = new Flag(cw, 'full'); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
+    const cw = this.cartRow = div('cnt-row', cnt); this.cartFull = new Flag(cw, 'full'); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
     const cst2 = span('cnt-s', cw); this.cartStatus = new Txt(cst2); this.cartBad = new Flag(cst2, 'bad');
-    const tw = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
+    const tw = this.toteRow = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
     const tc = span('tote-cells', tw);
     for (let i = 0; i < T.toteCap; i++) { const e = span('tcell off', tc); const ic = ico('game', '', e); this.toteCells.push({ root: e, vis: new Vis(e), ic, kind: '' }); }
     const hb = div('hot', br);
@@ -334,7 +342,8 @@ export class Hud {
   reset(w: World, me: number) {
     this.w = w; this.me = me; this.now = 0;
     this.shown = -1; this.target = 0; this.timed.length = 0; this.feed.length = 0; this.feedDirty = true;
-    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
+    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = '';
+    this.clockSec = -1; this.koWas = false; this.elimAnim?.cancel(); this.elimAnim = null; this.elim.set(false); this.flyQ.length = 0; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
     this.comboUntil = -9; this.tipAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
@@ -395,6 +404,10 @@ export class Hud {
       case 'score':
         if (ev.a === me && ev.b) this.flyout(ev.b);
         break;
+      case 'grab': case 'pickup':
+        // flown once the counters have caught up this frame, so the slot it lands in is already showing
+        if (ev.a === me && f.watch === me && this.flyQ.length < 6) this.flyQ.push(ev);
+        break;
       case 'retagDone': {
         const prev = Number(ev.k);
         if (prev === me) {
@@ -424,12 +437,13 @@ export class Hud {
         const by = ev.a ?? -1, v = ev.b!;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
         if (w.mode !== 'lss') this.pushFeed(by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`);
-        if (by === me && v !== me) this.tip('taunt');
+        if (by === me && v !== me) { this.tip('taunt'); if (w.mode !== 'lss') this.elimShow('K.O.!', v, ''); }
         break;
       }
       case 'eliminated': {
         const v = ev.b!, by = ev.a ?? -1;
         if (v === me) this.elimAt = this.now;
+        else if (by === me && ev.k !== 'closing time') { const left = w.aliveCount(); this.elimShow('ELIMINATED', v, left > 1 ? `${left} LEFT` : ''); }
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
         this.pushFeed(by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`);
         break;
@@ -510,8 +524,56 @@ export class Hud {
     fl.textContent = (d > 0 ? '+' : '−') + Math.abs(d);
     fl.classList.toggle('neg', d < 0);
     const rm = this.host.settings.reduceMotion;
-    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em)' }, { opacity: 1, transform: 'translateY(0)', offset: 0.15 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
-    if (!rm) this.totNumEl.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em) scale(0.6)' }, { opacity: 1, transform: 'translateY(0) scale(1.15)', offset: 0.12 }, { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.22 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
+  }
+  /** A grabbed box flies from where it was picked up into its slot on the counter, which pops when it lands. */
+  private grabFly(ev: SimEvent, f: FrameInfo) {
+    const w = f.w, it = ev.b !== undefined ? w.items[ev.b] : null, s = w.shoppers[f.me];
+    if (!it || !s) return;
+    const slot = s.tote.indexOf(it.id);
+    const cell = slot >= 0 && slot < this.toteCells.length ? this.toteCells[slot].root : null;
+    const dest = cell ?? (s.state === 'cart' ? this.cartRow : this.toteRow);
+    const land = () => {
+      dest.animate([{ transform: 'scale(1.7)', filter: 'brightness(1.8)' }, { transform: 'scale(0.9)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+      if (cell) this.toteRow.animate([{ transform: 'translateX(-0.12em)' }, { transform: 'translateX(0)' }], { duration: 160, easing: 'ease-out' });
+    };
+    if (this.host.settings.reduceMotion || !f.view.project(ev.x ?? it.x, ev.y ?? it.y, (ev.z ?? it.z) + 0.25, this.prj)) { land(); return; }
+    const root = this.root.getBoundingClientRect(), to = dest.getBoundingClientRect();
+    if (!to.width) { land(); return; }
+    const fl = this.flyers.pop() ?? (() => { const e = div('grab-fly off', this.root); ico('game', '', e); return e; })();
+    setIco(fl.firstElementChild as HTMLElement, it.kind);
+    fl.classList.remove('off');
+    const em = parseFloat(getComputedStyle(this.root).fontSize) || 16, half = fl.offsetWidth / 2 || em;
+    const x0 = this.prj.x - half, y0 = this.prj.y - half; // projected points share the HUD layer's origin
+    const x1 = to.left - root.left + to.width / 2 - half, y1 = to.top - root.top + to.height / 2 - half;
+    // a short hop up out of the shelf, then a quick swoop to the slot
+    const mx = x0 + (x1 - x0) * 0.35, my = Math.min(y0, y1) - em * 2.2;
+    const a = fl.animate([
+      { transform: `translate(${x0}px, ${y0}px) scale(0.6)`, opacity: 0 },
+      { transform: `translate(${x0}px, ${y0 - em * 0.8}px) scale(1.35)`, opacity: 1, offset: 0.16 },
+      { transform: `translate(${mx}px, ${my}px) scale(1.1)`, opacity: 1, offset: 0.5 },
+      { transform: `translate(${x1}px, ${y1}px) scale(0.55)`, opacity: 1 },
+    ], { duration: 470, easing: 'cubic-bezier(.45,0,.75,.6)' });
+    a.onfinish = () => { fl.classList.add('off'); this.flyers.push(fl); land(); };
+  }
+  /** "K.O.! · NAME" when we knock someone out: slams in, holds, slides off. */
+  private elimShow(word: string, v: number, extra: string) {
+    const w = this.w; if (!w || !w.shoppers[v]) return;
+    this.elimT.set(word);
+    this.elimN.set(up(w.shoppers[v].name) + (extra ? ' · ' + extra : ''));
+    this.elimChip.set(chipCss(v));
+    this.elim.set(true);
+    this.elimAnim?.cancel();
+    const rm = this.host.settings.reduceMotion;
+    this.elimAnim = this.elimEl.animate(rm ? [{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }] : [
+      { opacity: 0, transform: 'translateX(-50%) translateX(-2.5em) scale(1.6) skewX(-14deg)' },
+      { opacity: 1, transform: 'translateX(-50%) scale(0.94) skewX(0deg)', offset: 0.07 },
+      { opacity: 1, transform: 'translateX(-50%) scale(1.03)', offset: 0.11 },
+      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.15 },
+      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.86 },
+      { opacity: 0, transform: 'translateX(-50%) translateX(2em) skewX(-10deg)' },
+    ], { duration: 2200, easing: 'cubic-bezier(.2,.8,.3,1)' });
+    this.elimAnim.onfinish = () => { this.elim.set(false); this.elimAnim = null; };
   }
   private hitFrom(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = w.shoppers[f.me];
@@ -563,6 +625,19 @@ export class Hud {
     this.clockShort.set((this.clockTime.el.textContent || '').length < 5);
     if (clockIc !== this.clockIcName) { this.clockIcName = clockIc; setIco(this.clockIc, clockIc); }
     if (this.clockEl.dataset.u !== String(urgency)) this.clockEl.dataset.u = String(urgency);
+    // last minute: the clock beats once every five seconds, then every second for the last ten
+    {
+      const left = live && w.mode === 'toyrun' ? ms.duration - w.time : live && lss && ms.nextClose >= 0 ? ms.nextClose : -1;
+      const sec = left > 0 ? Math.ceil(left) : -1;
+      if (sec !== this.clockSec) {
+        const prev = this.clockSec; this.clockSec = sec;
+        const lim = w.mode === 'toyrun' ? 10 : 5;
+        if (prev > 0 && sec > 0 && sec < prev && !set.reduceMotion && (sec <= lim || (urgency >= 1 && sec % 5 === 0))) {
+          const big = sec <= lim, base = urgency >= 2 ? 1.1 : 1;
+          this.clockEl.animate([{ transform: `scale(${base * (big ? 1.32 : 1.14)})`, filter: 'brightness(1.6)' }, { transform: `scale(${base})`, filter: 'brightness(1)' }], { duration: big ? 380 : 300, easing: 'cubic-bezier(.2,.9,.3,1)' });
+        }
+      }
+    }
     const alive = lss ? w.aliveCount() : w.shoppers.length;
     this.left.set(alive); this.leftLab.set(lss ? 'LEFT' : '');
 
@@ -571,9 +646,20 @@ export class Hud {
     this.target = me.score;
     if (this.shown < 0) this.shown = this.target;
     if (this.shown !== this.target) {
+      const gap = Math.abs(this.target - this.shown), step = clamp(0.3 / gap, 0.03, 0.075);
       this.stepAcc += f.dt;
-      if (this.stepAcc > 0.05) { this.stepAcc = 0; this.shown += Math.sign(this.target - this.shown); }
-    }
+      if (this.stepAcc >= step) {
+        this.stepAcc = 0;
+        const up1 = this.target > this.shown;
+        this.shown += up1 ? 1 : -1;
+        if (!set.reduceMotion) {
+          const done = this.shown === this.target;
+          this.totNumEl.animate(done
+            ? [{ transform: 'scale(1.5)', color: up1 ? '#ffffff' : '#ff6b72' }, { transform: 'scale(0.93)', offset: 0.45 }, { transform: 'scale(1)' }]
+            : [{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: done ? 340 : 120, easing: 'ease-out' });
+        }
+      }
+    } else this.stepAcc = 0;
     this.totNum.set(this.shown); this.totUnit.set(lss ? (this.shown === 1 ? 'BOX HELD' : 'BOXES HELD') : this.shown === 1 ? 'BOX' : 'BOXES');
     this.splitRow.set(!lss);
     this.sTote.set(me.sTote); this.sCart.set(me.sCart); this.sBin.set(me.sBin);
@@ -606,6 +692,14 @@ export class Hud {
       this.koTitle.set('ELIMINATED');
       this.koSub.set(`${ordinal(me.place || w.aliveCount() + 1).toUpperCase()} OF ${w.shoppers.length}${me.cause ? ' · ' + (CAUSE[me.cause] ?? up(me.cause)) : ''}`);
     } else this.ko.set(false);
+    {
+      const on = !this.koBox.classList.contains('off');
+      if (on && !this.koWas && !set.reduceMotion) {
+        (this.koTitle.el as HTMLElement).animate([{ transform: 'scale(2.4) rotate(-6deg)', opacity: 0 }, { transform: 'scale(0.92) rotate(-1deg)', opacity: 1, offset: 0.5 }, { transform: 'scale(1.04) rotate(-2deg)', offset: 0.75 }, { transform: 'scale(1) rotate(-1.5deg)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'forwards' });
+        (this.koSub.el as HTMLElement).animate([{ transform: 'translateY(0.8em)', opacity: 0 }, { transform: 'translateY(0.8em)', opacity: 0, offset: 0.4 }, { transform: 'translateY(0)', opacity: 1 }], { duration: 520, easing: 'ease-out' });
+      }
+      this.koWas = on;
+    }
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
     if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
 
@@ -654,6 +748,7 @@ export class Hud {
 
     // ---- counts + hotbar ----
     this.updateMeters(w, sub, f.me === sub.id);
+    if (this.flyQ.length) { for (const ev of this.flyQ) this.grabFly(ev, f); this.flyQ.length = 0; }
     this.hotAcc += f.dt;
     if (this.hotAcc >= 0.1) { this.hotAcc = 0; this.buildHot(w, sub); }
     this.paintHot(w, sub, f);
