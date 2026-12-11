@@ -3,7 +3,7 @@
 //   to recorded clips). Lines are composed by VoBank and played through the audio engine's host / PA chains.
 // - One voice at a time. At most one host line waits; play-by-play that has waited ~1.5 s is dropped. Set pieces
 //   (cold open, cast cards, KO calls, final minute, winner) wait longer and are resumed after a pause. The PA wins
-//   over the host: a host line still running when the PA chime ends is faded out.
+//   over the host: a host line that would still be running when the PA chime ends stops at the end of its word.
 // - Never blocks a frame: clips decode asynchronously; a line whose clips are not decoded in time is shown as a
 //   caption only.
 // - The caption shown is exactly what is spoken (the clips' own caption text), revealed word by word.
@@ -226,10 +226,10 @@ class Director {
     this.warm(job);
     this.note('offered', plan.line, plan.caption, job);
     // the host gives way: a host line that would still be talking when the chime ends stops at the end of the word it
-    // is on (by the chime's end at the latest)
+    // is on (by the chime's end at the latest); one that has not started yet does not start
     const c = this.cur, now = this.eng.out.ctx.currentTime;
     if (c && c.src === 'host' && c.end > at + 0.4) {
-      const tc = Math.min(Math.max(now, at - 0.2), wordEnd(c, now + 0.12));
+      const tc = c.start > now ? now : Math.min(Math.max(now, at - 0.2), wordEnd(c, now + 0.12));
       this.cut(tc, 0.1, 'cut-by-pa');
       this.eng.out.duck('pa', tc, at); // the music stays down through the rest of the chime
     }
@@ -319,7 +319,8 @@ class Director {
     const now = e.out.ctx.currentTime, t = Math.max(now, at);
     for (const h of c.h ?? []) h.stop(fade, t);
     if (!c.capOnly && c.end > t) e.out.release(t + fade);
-    if (c.capId !== undefined) capBus.cancel(c.capId, t + fade);
+    // a line stopped before its first clip starts never shows its caption (it would flash up with no words)
+    if (c.capId !== undefined) capBus.cancel(c.capId, c.start > t ? c.start - 1 : t + fade);
     c.end = Math.min(c.end, t + fade);
     this.note(why, c.plan.line, undefined, c);
     if (t <= now + 0.01) this.cur = null; // else pump() lets it go when its (new) end passes
