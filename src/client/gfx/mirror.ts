@@ -1,6 +1,7 @@
 // Planar reflection for the polished sales floor: the scene is rendered once more from a camera mirrored
 // through y = 0 and blended into the floor material by Fresnel and gloss.
 import * as THREE from 'three';
+import { addPatch } from './patch';
 
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
 
@@ -19,7 +20,7 @@ export class FloorMirror {
   setSize(w: number, h: number) { this.rt.setSize(Math.max(2, w), Math.max(2, h)); }
 
   patch(mat: THREE.MeshStandardMaterial) {
-    mat.onBeforeCompile = (sh) => {
+    addPatch(mat, 'floor-mirror', (sh) => {
       sh.uniforms.tMirror = this.uniforms.tMirror; sh.uniforms.uMirrorMatrix = this.uniforms.uMirrorMatrix; sh.uniforms.uMirrorK = this.uniforms.uMirrorK;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform mat4 uMirrorMatrix; varying vec4 vMirrorUv;')
@@ -41,8 +42,7 @@ export class FloorMirror {
             outgoingLight += min(refl, vec3(0.85)) * fres * gloss * gloss * uMirrorK;
           }
           #include <opaque_fragment>`);
-    };
-    mat.customProgramCacheKey = () => 'floor-mirror';
+    });
   }
 
   // Render the mirrored view. Call before the main pass; `hide` are objects that must not appear (the floor itself).

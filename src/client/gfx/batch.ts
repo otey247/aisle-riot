@@ -1,5 +1,6 @@
 // Geometry batching: thousands of coloured boxes collapse into a handful of draw calls.
 import * as THREE from 'three';
+import { addPatch } from './patch';
 
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
@@ -113,7 +114,7 @@ export class Batch {
 export const cutUniforms = { uCutView: { value: new THREE.Vector3(0, 0, -5) }, uCutR: { value: 1.25 }, uCutOn: { value: 1 } };
 
 export function applyCutout<M extends THREE.Material>(mat: M): M {
-  mat.onBeforeCompile = (shader) => {
+  return addPatch(mat, 'cutout', (shader) => {
     shader.uniforms.uCutView = cutUniforms.uCutView;
     shader.uniforms.uCutR = cutUniforms.uCutR;
     shader.uniforms.uCutOn = cutUniforms.uCutOn;
@@ -135,7 +136,5 @@ float bayer4(vec2 p){ vec2 a=floor(mod(p,4.0)); float i=a.x+a.y*4.0;
       if (a < bayer4(gl_FragCoord.xy)) discard;
     }
   }`);
-  };
-  mat.customProgramCacheKey = () => 'cutout';
-  return mat;
+  });
 }

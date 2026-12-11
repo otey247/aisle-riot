@@ -7,6 +7,7 @@ import type { SimEvent } from '../../sim/state';
 import type { StoreMap } from '../../sim/map';
 import { CONTESTANTS } from '../../sim/defs';
 import { Batch } from './batch';
+import { addPatch } from './patch';
 import { MIRROR_HIDE } from './store';
 import { studioAtlas, Scoreboard, BANNER_CELLS, LOGO_CELL, GUNK_CELL, HOST_CELL, APPLAUSE_CELL, ONAIR_CELL, Cell, BoardRow } from './studiotex';
 
@@ -341,7 +342,7 @@ export class StudioGfx {
     const c = new THREE.Color();
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const uTime = this.uTime, uPop = this.uPop;
-    mat.onBeforeCompile = (sh) => {
+    addPatch(mat, 'studio-crowd', (sh) => {
       sh.uniforms.uTime = uTime; sh.uniforms.uPop = uPop;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 aTint; attribute vec3 aHair; attribute vec4 aSeed; uniform float uTime; uniform float uPop;')
@@ -354,8 +355,7 @@ export class StudioGfx {
     transformed.y += (0.012 + 0.07 * ex) * bob + ex * 0.2 * aSeed.w;
     transformed.x += 0.02 * sin(uTime * 1.3 + aSeed.x * 2.0);
     if (uv.y > 0.5) { transformed.y += ex * (0.36 + 0.12 * sin(uTime * 11.0 + aSeed.x * 3.0)); transformed.x *= 1.0 + ex * 0.25; } }`);
-    };
-    mat.customProgramCacheKey = () => 'studio-crowd';
+    });
     const mesh = new THREE.InstancedMesh(geo, mat, N);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     seats.forEach((s, i) => {
