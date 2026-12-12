@@ -2,11 +2,12 @@
 //
 // Every tier: the floor's image-based reflection is parallax-corrected ("box-projected") against the store's
 // volume, so the rows of high-bay lamps reflect under the lamps instead of sliding along with the camera.
-// Low, medium and high: that is all the floor reflects, except the fixtures overhead - high bays, skylights, the
-// oculus - worked out from their grids (LAMP_FN): the probe sees them from one point and blurs them, so on its own
-// it gives a dull sheen where the lamps should run down the floor as bright streaks. Medium and high swap the
-// probe's share of them for the lenses themselves seen through the floor's own lobe. Nothing stands in their way
-// there: a gondola does not hide a lamp's reflection the way it does in the mirror.
+// Low, medium and high: that is all the floor reflects. The probe sees the fixtures overhead - high bays, skylights,
+// the oculus - from one point and blurs them, so on its own it gives a dull sheen where the lamps should run down
+// the floor as bright streaks. Medium and high (TierRender.floorLamps) swap the probe's share of them for the
+// lenses themselves, worked out from their grids (LAMP_FN) and seen through the floor's own lobe; low keeps the
+// probe's sheen. Nothing stands in their way: a gondola does not hide a lamp's reflection the way it does in the
+// mirror.
 // Ultra: the scene is also rendered from a camera mirrored through y = 0. The floor takes that image as
 // its incoming specular light, and three's split-sum BRDF applies Fresnel and roughness to it exactly as it does
 // to the probe, so nothing is counted twice. The image is read from its mip chain at a level set by how far the
