@@ -585,16 +585,21 @@ export class Hud {
     this.comboUntil = this.now + (fin ? 1.1 : T.comboWindow + 0.35);
     if (!this.host.settings.reduceMotion) this.comboEl.animate([{ transform: `translate(-100%,-50%) scale(${fin ? 1.7 : 1.3})` }, { transform: 'translate(-100%,-50%) scale(1)' }], { duration: fin ? 260 : 160, easing: 'cubic-bezier(.2,.9,.2,1)' });
   }
-  /** A new sole leader is called on the alert line (the one-minute call has the last minute); our place pops when it climbs. */
+  /**
+   * A new sole leader is called on the alert line (the one-minute call has the last minute): always when it is us or
+   * we lose it, otherwise only while we are in the race (top three, or within five boxes; the standings panel already
+   * shows the top three to everyone else). Our place pops when it climbs.
+   */
   private leadCheck(w: World, ord: Shopper[], meId: number, place: number) {
     const top = ord[0], second = ord[1];
     const sole = top && second && top.score > second.score && top.score >= 3 ? top.id : -1;
     if (sole >= 0 && sole !== this.leadId) {
       const prev = this.leadId; this.leadId = sole;
       if (w.time > 15 && w.ms.duration - w.time > 62) {
+        const inRace = place <= 3 || top.score - w.shoppers[meId].score <= 5;
         if (sole === meId) this.pushAlert('lead', `YOU TAKE THE LEAD · ${top.score} BOXES`, 1, 'crown', 4, 2);
         else if (prev === meId) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD FROM YOU`, 2, 'crown', 4, 2);
-        else if (this.now - this.leadAt > 25) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD · ${top.score} BOXES`, 0, 'crown', 3.5, 6);
+        else if (inRace && this.now - this.leadAt > 25) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD · ${top.score} BOXES`, 0, 'crown', 3.5, 6);
         this.leadAt = this.now;
       }
     }
