@@ -11,8 +11,9 @@
 //   cardtime  a card nobody acts on steps away after 45 s, comes back once in the next episode, then counts as read;
 //             a full cart passes over the push lesson
 //   rebind    the lesson card's key chips follow a rebound key
-//   skip      the Last Shopper skip: a hold carried through the knockout does nothing; a fresh hold skips; a press
-//             stops it; HOLDS LATCH arms on a press and a second press cancels; results match an unskipped run
+//   skip      the Last Shopper skip: a hold carried through the knockout does nothing, nor one pressed as it lands;
+//             a fresh hold skips; a press stops it; HOLDS LATCH arms on a press and a second press cancels; results
+//             match an unskipped run
 //   tie       the one-minute call (FINAL MINUTE line and alert) on a tie, a sole lead, a small and a large gap
 //   spectate  no interact prompt for the shopper being watched
 //   lineup    the practice receipt's FIRST EPISODE, by keyboard and by a scripted pad: tonight's contestants with
@@ -280,12 +281,13 @@ async function skip() {
   const seed = 777;
   const pill = (page) => page.evaluate(() => { const e = document.querySelector('.spec-h'); return e ? { text: e.innerText.replace(/\s+/g, ' ').trim(), arming: e.classList.contains('arming'), fill: e.style.getPropertyValue('--p') } : null; });
   const prompt = (page) => page.evaluate(() => { const p = document.querySelector('.ar-ui .prompt'); return !!p && !p.classList.contains('off'); });
-  // on the sim autopilot from the horn; run in place until the player is out
-  async function toOut(page, holdE = false) {
+  // on the sim autopilot from the horn; run in place until the player is out, then wait `settle` ms (by default
+  // past the 1.5 s after the knockout in which a press does not count yet)
+  async function toOut(page, holdE = false, settle = 1900) {
     await start(page, 'lss', seed, { auto: true });
     if (holdE) { await page.keyboard.down('KeyE'); await sleep(300); }
     const o = await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); return { t: w.time, st: s.state, alive: w.shoppers.filter((x) => x.state !== 'out').length }; });
-    await sleep(400);
+    await sleep(settle);
     return o;
   }
   // sim seconds gained over `ms` of real time
@@ -307,6 +309,18 @@ async function skip() {
   await shot(page, 'skip-1-held-through-knockout');
   await page.keyboard.up('KeyE');
   ok(r1 < 6, 'a hold carried through the knockout does not start a skip', `${r1.toFixed(1)} sim s in 3.5 s real; pill "${p1 && p1.text}"`);
+  await page.close();
+  // 1b. a press made as the knockout lands (the sweep it broke, pressed again by reflex) and held
+  page = await open();
+  o = await toOut(page, false, 250);
+  const p1b0 = await pill(page);
+  await page.keyboard.down('KeyE');
+  const r1b = await rate(page, 3500);
+  const p1b1 = await pill(page);
+  await shot(page, 'skip-1b-pressed-at-the-knockout');
+  await page.keyboard.up('KeyE');
+  ok(r1b < 6, 'a press in the first moments after the knockout, held, does not start a skip', `${r1b.toFixed(1)} sim s in 3.5 s real`);
+  ok(p1b0 && !p1b0.text && p1b1 && /SKIP TO THE BUZZER/.test(p1b1.text), 'the pill offers the skip only once a press counts', `"${p1b0 && p1b0.text}" then "${p1b1 && p1b1.text}"`);
   await page.close();
   // 2. a fresh hold after the knockout
   page = await open();

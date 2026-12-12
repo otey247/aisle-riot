@@ -826,7 +826,8 @@ export class Hud {
       this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id));
       // out early: the rest of the episode can be run ahead to the buzzer (ui/skip.ts) instead of watched
       const sk = skipAhead, g = f.glyph('interact');
-      const st = w.mode !== 'lss' || ms.phase !== 'play' ? '' : sk.on ? 'ff' : sk.t >= 0 ? (sk.latch ? 'arm-l' : 'arm-h') : sk.latch ? 'l' : 'h';
+      // (not in the first moments after the knockout, while ELIMINATED is being read: a press does nothing yet)
+      const st = w.mode !== 'lss' || ms.phase !== 'play' ? '' : sk.on ? 'ff' : !sk.ready ? '' : sk.t >= 0 ? (sk.latch ? 'arm-l' : 'arm-h') : sk.latch ? 'l' : 'h';
       const key = st && st + g;
       if (key !== this.specKey) {
         this.specKey = key;
