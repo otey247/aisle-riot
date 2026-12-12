@@ -20,6 +20,7 @@
 // place to retune those by hand.
 import * as THREE from 'three';
 import { addPatch, inject } from '../patch';
+import { KID_MARK } from '../ao';
 
 export type KidPart = 'skin' | 'eyes' | 'lashes' | 'mouth' | 'hair' | 'cloth' | 'other';
 
@@ -69,6 +70,12 @@ export function applyRecipe(mat: THREE.Material, part: KidPart, hairShade?: Part
   const m = mat as Std;
   if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
   const x = packLook(m);
+  // body and clothes mark their pixels in the colour buffer's alpha, and the scene pass keeps most of its screen-space
+  // occlusion off them (ao.ts): a crease between two legs, or under a seat, is not drawn as a dark line. Only while
+  // the material is opaque: a blended or alpha-to-coverage one needs its alpha for itself
+  if (part === 'skin' || part === 'cloth') addPatch(m, 'kid-ao-mark', sh => {
+    sh.fragmentShader = inject(sh.fragmentShader, '#include <dithering_fragment>', `#ifdef OPAQUE\n  gl_FragColor.a = ${KID_MARK};\n#endif`);
+  });
   switch (part) {
     case 'skin': {
       const r = RECIPE.skin, s = x?.sss;

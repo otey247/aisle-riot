@@ -36,7 +36,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const SEAT = { strength: 0.92, backFull: 0.02, backEnd: 0.08, frontFull: 0, frontEnd: 0.05, frontX0: 0.05, frontX1: 0.085, sideKeep: 0.5, sideX: 0.035, maxThigh: 0.15,
-  gusset: 0.016, dropBack: 0.025, dropMid: 0.012, insetBack: 0.005, webNz: -0.5, webFull: 0.3, version: 4 };
+  gusset: 0.016, dropBack: 0.025, dropMid: 0.012, insetBack: 0.005, webNz: -0.5, webFull: 0.3, insetWall: 0.003, version: 5 };
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** How rigid on the pelvis a leg-garment vertex at bind position (x, y, z) is to be, 0..1. S is meta.safety. */
@@ -137,6 +137,34 @@ function recutRise(j, S, { pr, P, Nn, I, leg }) {
     moved[k] = 1; n++;
   }
   if (!n) return 0;
+  // a wall vertex that went out with the seam may now stand behind the seat itself, where the seat's own triangles
+  // (which look back, and which it is no corner of) cover the same spot: the web would fold out through the seat and
+  // show its other side from behind, a dark fleck (LOD1, whose triangles are large). It stops just inside the seat.
+  const at = (k) => `${Math.round(P.get(k, 0) * 5000)},${Math.round(P.get(k, 1) * 5000)},${Math.round(P.get(k, 2) * 5000)}`;
+  const seatTris = [];
+  for (let t = 0; t < I.count; t += 3) {
+    const a = I.raw(t, 0), b = I.raw(t + 1, 0), c = I.raw(t + 2, 0);
+    if (leg[a] !== 1 || leg[b] !== 1 || leg[c] !== 1) continue;
+    const ax = P.get(a, 0), ay = P.get(a, 1), az = P.get(a, 2);
+    if (az > mid || Math.abs(ax) > 0.08 || ay < S.crotch_y - 0.08 || ay > S.crotch_y + 0.12) continue;
+    const ux = P.get(b, 0) - ax, uy = P.get(b, 1) - ay, uz = P.get(b, 2) - az, vx = P.get(c, 0) - ax, vy = P.get(c, 1) - ay, vz = P.get(c, 2) - az;
+    const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx, l = Math.hypot(fx, fy, fz);
+    if (l < 1e-12 || fz > -0.5 * l) continue; // not a triangle that looks back
+    seatTris.push({ a, b, c, ax, ay, az, ux, uy, vx, vy, fx, fy, fz, keys: [at(a), at(b), at(c)] });
+  }
+  for (let k = 0; k < P.count; k++) {
+    if (!moved[k] || Math.abs(P.get(k, 0)) < 0.002 || P.get(k, 2) >= mid) continue;
+    const x = P.get(k, 0), y = P.get(k, 1), q = at(k);
+    let zs = -1e9;
+    for (const T of seatTris) {
+      if (T.keys.includes(q)) continue;
+      const d = T.ux * T.vy - T.uy * T.vx; if (Math.abs(d) < 1e-12) continue;
+      const px = x - T.ax, py = y - T.ay, s = (px * T.vy - py * T.vx) / d, r = (T.ux * py - T.uy * px) / d;
+      if (s < -0.02 || r < -0.02 || s + r > 1.02) continue;
+      zs = Math.max(zs, T.az - (T.fx * px + T.fy * py) / T.fz); // the seat's depth at this spot
+    }
+    if (zs > -1e8 && P.get(k, 2) < zs + SEAT.insetWall) P.set(k, 2, zs + SEAT.insetWall);
+  }
   // normals again for what moved and its neighbours: area-weighted face normals, shared by vertices at one position
   const touch = new Uint8Array(P.count), key = (k) => `${Math.round(P.get(k, 0) * 5000)},${Math.round(P.get(k, 1) * 5000)},${Math.round(P.get(k, 2) * 5000)}`;
   for (let t = 0; t < I.count; t += 3) { const a = I.raw(t, 0), b = I.raw(t + 1, 0), c = I.raw(t + 2, 0); if (moved[a] || moved[b] || moved[c]) touch[a] = touch[b] = touch[c] = 1; }
