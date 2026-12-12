@@ -896,6 +896,8 @@ class Engine {
     // menu / results
     this.armed = false;
     if (name === 'results' && (this.prod === 'results' || this.track?.name === 'results')) return; // already rolling from the end sequence
+    // out of a match (a quit): its beds and final go before this cue decodes, not 2.5 s after it starts
+    if (inMatch(prev)) { this.mus.stop(0.9); this.prod = null; this.mus.release('match'); this.mus.release('final'); }
     void this.mus.prepare(name as Cue);
     if (this.mus.ready(name as Cue)) {
       this.stopSynth(); this.mus.cutSting(now, 0.5);
@@ -957,7 +959,8 @@ class Engine {
     if (eff === 'match' && ms.phase === 'play' && ((w.mode === 'toyrun' && ms.duration - w.time <= 60) || ms.carpetOn)) eff = 'final';
     if (this.want === 'match' && ms.phase === 'play') {
       const left = w.mode === 'toyrun' ? ms.duration - w.time : w.mode === 'lss' ? CARPET_AT - w.time : 1e9;
-      if (left < 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final'); }
+      // asked for with when the final minute is due: the bed keeps alternating until then (music.ts, holdFinal)
+      if (left < 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final', w.mode === 'toyrun' ? left - 60 : left); }
       if (left < 40 && !this.seq.resultsAsked) { this.seq.resultsAsked = true; void this.mus.prepare('results'); }
     }
     if (this.want === 'match' && w.mode === 'toyrun' && ms.duration <= 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final'); }

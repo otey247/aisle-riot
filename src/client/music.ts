@@ -12,10 +12,11 @@
 // passes of one loop each, A B A B ..., each with its own layer plan (PLANS), and the reactive stingers have bed-B
 // versions (*_b) that play during B's passes. A pass hands over to the next on the downbeat where it would loop: the
 // next bed starts 30 ms early on its own pre-roll while the playing one fades out over the same 30 ms (tick(), on
-// the engine's 25 ms clock). Bed B decodes 10 s into the first pass; until it is in, the playing bed just loops on.
-// Once the final minute has been asked for (finalAsked, 150 s before it), a switch due within LAST_SWITCH still
-// happens and the final decodes after it, when the bed it left has gone (two beds and the final are never decoded at
-// once); then the playing bed loops on into the final minute.
+// the engine's 25 ms clock); until the next bed is decoded, the playing bed just loops on. The final minute is asked
+// for ahead (finalAsked: 90 s ahead in a Toy Run, 150 s in Last Shopper Standing), with when it is due: a switch due
+// at least FINAL_LEAD before then still happens and the final decodes after it, when the bed it left has gone (two
+// beds and the final are never decoded at once); then the playing bed loops on into the final minute. So both modes
+// alternate to the final minute (the bed loops on for at most FINAL_LEAD).
 //
 // Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
 // (match drums+bass, and the four final stems, which always play together), the menu is released during a match,
@@ -23,11 +24,13 @@
 // final after the results begin. Only the two stingers that open a match decode on the title; the rest decode when a
 // match starts, the bed-B versions with bed B.
 // full: cues decode at the context's rate and the raw MP3 bytes stay in the asset loader, so a released cue decodes
-//   again without a download.
+//   again without a download. So a match keeps one bed decoded (106 MB at 48 kHz): the next one decodes PRE_DECODE
+//   before its switch and the bed it takes over from goes after it.
 // lean (low quality, touch devices, 4 GB or less; see audio.ts): cues and stingers decode at 32 kHz (the MP3s stop
 //   near 16 kHz), the four stems of each match bed are summed into one layer (no intensity layering) and folded to
 //   mono, so beds A and B together take the memory one stereo bed took (the beds' side signal is 9.5 dB under the
-//   mid, L/R correlation 0.8), and the raw bytes are let go (a cue decoded again comes from the HTTP cache).
+//   mid, L/R correlation 0.8), and the raw bytes are let go (a cue decoded again comes from the HTTP cache). Bed B
+//   decodes 10 s into the first pass, and both beds stay.
 import { assets } from './assets';
 import type { Mixer } from './mixer';
 
@@ -68,8 +71,10 @@ export const PLANS: Record<'match' | 'matchb', PassPlan[]> = {
 };
 const SWITCH_AHEAD = 1.0; // seconds before a pass boundary that the next pass is scheduled
 const XF = 0.03; // the pass crossfade, ending on the downbeat
-const B_AFTER = 10; // seconds into the first pass that bed B starts decoding
-const LAST_SWITCH = 45; // a switch due this soon after the final minute is asked for still happens (and the final waits)
+const B_AFTER = 10; // lean: seconds into the first pass that bed B starts decoding (both beds then stay decoded)
+const PRE_DECODE = 20; // full: seconds before a switch that the bed taking over starts decoding (the other goes after it)
+const FINAL_LEAD = 25; // the final's decode starts at least this long before the final minute is due
+const LAST_SWITCH = 45; // asked for without a due time: a switch due this soon after the ask still happens
 
 interface StemDef { name: string; file: string; enableAboveIntensity: number; }
 export interface TrackDef { track: string; bpm: number; loopStart: number; loopEnd: number; stems: StemDef[]; file: string | null; }
@@ -101,19 +106,41 @@ export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1.12, final: 1
 // layered bed's typical level.
 const LEAN_MATCH_TRIM = 0.63;
 
-function sumInto(acc: AudioBuffer, b: AudioBuffer) {
-  const n = Math.min(acc.length, b.length);
-  for (let ch = 0; ch < acc.numberOfChannels; ch++) {
-    const a = acc.getChannelData(ch), x = b.getChannelData(Math.min(ch, b.numberOfChannels - 1));
-    for (let i = 0; i < n; i++) a[i] += x[i];
-  }
-}
 // Lean match beds fold to mono as their stems arrive: 0.5 x (L + R), +0.46 dB for the side signal's power (measured
 // on both beds' summed stems: -9.5 and -9.3 dB under the mid).
 const MONO_FOLD = 0.527;
-function foldInto(acc: AudioBuffer, b: AudioBuffer) {
-  const n = Math.min(acc.length, b.length), a = acc.getChannelData(0), l = b.getChannelData(0), r = b.getChannelData(Math.min(1, b.numberOfChannels - 1));
-  for (let i = 0; i < n; i++) a[i] += MONO_FOLD * (l[i] + r[i]);
+// Summing or folding a stem is a loop over every sample (a 92 s stereo stem at 48 kHz is 8.9 M adds: 8-14 ms on a
+// desktop, 40 ms with a 4x CPU throttle), and beds decode during play. So the loops run in slices of SLICE_MS on the
+// main thread, each slice its own task (a MessageChannel message: no timer clamping, and not throttled in a background
+// tab the way timers are), and a frame never waits on more than one slice.
+const SLICE_MS = 2, BLOCK = 16384;
+let chan: MessageChannel | null = null;
+const waiting: (() => void)[] = [];
+function nextTask(): Promise<void> {
+  return new Promise(res => {
+    if (typeof MessageChannel === 'undefined') { setTimeout(res, 0); return; }
+    if (!chan) { chan = new MessageChannel(); chan.port1.onmessage = () => { const f = waiting.shift(); if (f) f(); }; }
+    waiting.push(res); chan.port2.postMessage(0);
+  });
+}
+/** acc += b (channel by channel; a mono b adds to both sides), or with `fold`, acc (mono) += MONO_FOLD x (L + R) of b.
+ *  False when `alive` turns false between slices (the cue was released while it was being mixed). */
+async function mixInto(acc: AudioBuffer, b: AudioBuffer, fold: boolean, alive: () => boolean): Promise<boolean> {
+  const n = Math.min(acc.length, b.length), now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const a0 = acc.getChannelData(0), a1 = !fold && acc.numberOfChannels > 1 ? acc.getChannelData(1) : null;
+  const l = b.getChannelData(0), r = b.getChannelData(Math.min(1, b.numberOfChannels - 1));
+  let i = 0;
+  while (i < n) {
+    const t0 = now();
+    do {
+      const e = Math.min(n, i + BLOCK);
+      if (fold) for (let k = i; k < e; k++) a0[k] += MONO_FOLD * (l[k] + r[k]);
+      else { for (let k = i; k < e; k++) a0[k] += l[k]; if (a1) for (let k = i; k < e; k++) a1[k] += r[k]; }
+      i = e;
+    } while (i < n && now() - t0 < SLICE_MS);
+    if (i < n) { await nextTask(); if (!alive()) return false; }
+  }
+  return true;
 }
 const isMatchBed = (b: Bed) => b === 'match' || b === 'matchb';
 
@@ -140,9 +167,11 @@ export class Music {
   /** the final minute has been asked for in this match: after the last switch (finalWait) the match bed stays on the
    *  bed it is on and the other one goes (a match short enough to ask for it on its first frame never decodes bed B) */
   private finalAsked = false;
+  /** when the final minute is due on the audio clock (from the ask's dueIn; Infinity when not given) */
+  private finalDue = Infinity;
   /** the final's decode, held until the last switch is done (see the header) */
   private finalWait: { promise: Promise<boolean>; resolve: (v: boolean | Promise<boolean>) => void } | null = null;
-  private bAsked = false; // bed B has been asked for in this match (a failed decode is not retried every tick)
+  private askedFor = -1; // the pass that last asked for the other bed (a failed decode is retried once a pass, not every tick)
   private planN: Record<'match' | 'matchb', number> = { match: 0, matchb: 0 };
   /** the match's pass boundaries (restarted when a match bed starts from its first pass) */
   passLog: PassLog[] = [];
@@ -185,14 +214,21 @@ export class Music {
     try { return await this.ctx.decodeAudioData(raw); } catch { return null; }
   }
 
-  /** A match is starting (audio.ts, on entering one): its bed opens on its base layers (not on the last match's
-   *  final-minute intensity), on bed A. */
-  newMatch() { void this.releaseFinal(false); this.intensity = 0; this.finalAsked = false; this.bAsked = false; }
-  /** Decode a cue or bed (stems with the same threshold are summed into one buffer as they arrive). */
-  prepare(cue: Bed): Promise<boolean> {
+  /** A match is starting (audio.ts, on entering one, after the last bed was stopped): its bed opens on its base layers
+   *  (not on the last match's final-minute intensity), on bed A. Full memory lets bed B go until its first switch. */
+  newMatch() {
+    void this.releaseFinal(false); this.intensity = 0; this.finalAsked = false; this.finalDue = Infinity; this.askedFor = -1;
+    if (!this.lean && !this.cur) this.drop('matchb');
+  }
+  /** Decode a cue or bed (stems with the same threshold are summed into one buffer as they arrive). The first ask for
+   *  'final' in a match says the final minute is coming, `dueIn` seconds from now (see the header). */
+  prepare(cue: Bed, dueIn?: number): Promise<boolean> {
     if (cue === 'final') {
       if (this.finalWait) return this.releaseFinal(true); // asked again: the final minute is here, decode it now
-      if (!this.finalAsked) { this.finalAsked = true; const w = this.holdFinal(); if (w) return w; } // the last minute is coming
+      if (!this.finalAsked) { // the last minute is coming
+        this.finalAsked = true; this.finalDue = dueIn !== undefined && Number.isFinite(dueIn) ? this.ctx.currentTime + dueIn : Infinity;
+        const w = this.holdFinal(); if (w) return w;
+      }
     }
     if (this.cues.has(cue)) return Promise.resolve(true);
     let p = this.pending.get(cue);
@@ -206,15 +242,15 @@ export class Music {
         const lean = this.lean, one = cue === 'final' || lean, mono = lean && isMatchBed(cue) && def.stems.length > 1;
         if (def.stems.length) for (const s of def.stems) { const thr = one ? 0 : s.enableAboveIntensity; if (!groups.has(thr)) groups.set(thr, []); groups.get(thr)!.push(s.file); }
         else if (def.file) groups.set(0, [def.file]);
-        const layers: Layer[] = [];
+        const layers: Layer[] = [], alive = () => (this.gen.get(cue) ?? 0) === g;
         for (const [thr, files] of [...groups].sort((a, b) => a[0] - b[0])) {
           let acc: AudioBuffer | null = null;
           for (const f of files) {
             const b = await this.decode(DIR + f);
-            if ((this.gen.get(cue) ?? 0) !== g) return false; // released while decoding
+            if (!alive()) return false; // released while decoding
             if (!b) continue;
-            if (mono) { if (!acc) acc = this.ctx.createBuffer(1, b.length, b.sampleRate); foldInto(acc, b); } // the stereo stem goes
-            else if (!acc) acc = b; else sumInto(acc, b);
+            if (mono) { if (!acc) acc = this.ctx.createBuffer(1, b.length, b.sampleRate); if (!(await mixInto(acc, b, true, alive))) return false; } // the stereo stem goes
+            else if (!acc) acc = b; else if (!(await mixInto(acc, b, false, alive))) return false;
           }
           if (acc) layers.push({ buf: acc, thr, name: files.join('+') });
         }
@@ -226,14 +262,15 @@ export class Music {
     }
     return p;
   }
-  /** The final minute was just asked for: when the playing pass hands over to the other bed within LAST_SWITCH, the
-   *  final's decode waits for that switch (promote) and the passes alternate to the end. */
+  /** The final minute was just asked for: when the playing pass hands over to the other bed early enough that the
+   *  final can still decode FINAL_LEAD before it is due (or, with no due time, within LAST_SWITCH), the final's decode
+   *  waits for that switch (promote) and the passes alternate to the end. */
   private holdFinal(): Promise<boolean> | null {
     const p = this.cur;
-    if (!p || p.cue !== 'match' || this.cues.has('final') || this.pending.has('final')) return null;
-    const other: Bed = p.bed === 'match' ? 'matchb' : 'match';
+    if (!p || p.cue !== 'match' || this.missing || this.cues.has('final') || this.pending.has('final')) return null;
     const end = p.passT0 + p.def.loopEnd - p.def.loopStart;
-    if (!(this.nxt || this.cues.has(other)) || end - this.ctx.currentTime > LAST_SWITCH) return null;
+    const last = Number.isFinite(this.finalDue) ? this.finalDue - FINAL_LEAD : this.ctx.currentTime + LAST_SWITCH;
+    if (end > last || !this.def(p.bed === 'match' ? 'matchb' : 'match')) return null;
     let resolve!: (v: boolean | Promise<boolean>) => void;
     const promise = new Promise<boolean>(r => { resolve = r; });
     this.finalWait = { promise, resolve };
@@ -306,10 +343,11 @@ export class Music {
     this.cur = { cue, bed: cue, def, out, voices, t0: when - offset, start: when, lvl, pass: 0, passT0, plan: cue === 'match' ? this.nextPlan('match') : null };
     return true;
   }
-  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go (a pass scheduled to take
-   *  over from it is called off). */
+  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go. A pass switch under way:
+   *  once its 30 ms crossfade has begun, the incoming pass is the one that fades (the outgoing one finishes its own
+   *  fade); before, the switch is called off. */
   stop(fade = 0.6, at?: number) {
-    this.dropNext();
+    if (this.nxt) { if (this.ctx.currentTime >= this.nxt.start) this.promote(false); else this.dropNext(); }
     const p = this.cur; if (!p) return;
     this.cur = null;
     const c = this.ctx, t = Math.max(c.currentTime, at ?? c.currentTime);
@@ -323,8 +361,8 @@ export class Music {
     for (const v of p.voices) { try { v.src.stop(t); } catch { /* stopped */ } v.src.onended = () => { try { v.src.disconnect(); v.g.disconnect(); } catch { /* gone */ } }; }
     setTimeout(() => { try { p.out.disconnect(); } catch { /* gone */ } }, Math.max(0, after) * 1000);
   }
-  /** Call off a scheduled pass switch: the incoming bed never sounds, and if the crossfade has not begun, the playing
-   *  bed plays on. */
+  /** Call off a scheduled pass switch before its crossfade begins: the incoming bed never sounds and the playing bed
+   *  plays on. */
   private dropNext() {
     const n = this.nxt; if (!n) return;
     this.nxt = null;
@@ -389,38 +427,45 @@ export class Music {
   /**
    * The match bed's passes, on the engine's 25 ms clock: about a second before the playing pass reaches its loop
    * end, the next pass's bed is scheduled to take over on that downbeat (30 ms crossfade on the incoming bed's own
-   * pre-roll); once the downbeat has passed, it is the playing pass. Bed B decodes 10 s into the first pass, its
-   * stingers with it. With the next bed not decoded, or once the final minute was asked for (after the last switch, see
-   * the header), the playing bed loops on (the pass count still moves, and the layer plans with it).
+   * pre-roll); once the downbeat has passed, it is the playing pass. The bed not playing decodes PRE_DECODE before
+   * the switch (lean: bed B 10 s into the first pass), the bed-B stingers with bed B the first time. With the next bed
+   * not decoded, or once the final minute was asked for (after the last switch, see the header), the playing bed loops
+   * on (the pass count still moves, and the layer plans with it).
    */
   tick(now: number) {
     const p = this.cur;
     if (!p || p.cue !== 'match') { if (this.finalWait) void this.releaseFinal(false); return; }
     if (this.nxt) { if (now >= this.nxt.passT0) this.promote(); return; }
-    if (this.finalAsked) {
-      const other: Bed = p.bed === 'match' ? 'matchb' : 'match';
-      if (!this.finalWait && (this.cues.has(other) || this.pending.has(other))) this.drop(other);
-    } else if (!this.bAsked && now - p.passT0 > B_AFTER && !this.missing) {
-      this.bAsked = true;
-      void this.prepare('matchb').then(ok => { if (ok) void this.loadStingers(STINGS_B.map(s => `${s}_b` as const)); });
-    }
+    const other: 'match' | 'matchb' = p.bed === 'match' ? 'matchb' : 'match';
     const len = p.def.loopEnd - p.def.loopStart, end = p.passT0 + len;
+    const last = this.finalAsked && !this.finalWait; // no switch left: the bed plays on into the final minute
+    if (last) {
+      if (this.cues.has(other) || this.pending.has(other)) this.drop(other);
+    } else if (this.askedFor !== p.pass && !this.missing && !this.cues.has(other) && !this.pending.has(other)
+      && (this.lean ? now - p.passT0 > B_AFTER : end - now <= PRE_DECODE)) {
+      this.askedFor = p.pass;
+      void this.prepare(other).then(ok => { if (ok && other === 'matchb') void this.loadStingers(STINGS_B.map(s => `${s}_b` as const)); });
+    }
     if (now >= end) { // looped on: the same bed, its next plan
       p.pass++; p.passT0 = end; p.plan = this.nextPlan(p.bed as 'match' | 'matchb');
       this.passLog.push({ pass: p.pass, bed: p.bed, at: +end.toFixed(3) });
       if (this.finalWait) void this.releaseFinal(true); // the last switch did not come (the other bed went): decode now
       return;
     }
-    if (end - now > SWITCH_AHEAD || end - now < XF + 0.05 || (this.finalAsked && !this.finalWait)) return;
-    const other = p.bed === 'match' ? 'matchb' : 'match';
+    if (end - now > SWITCH_AHEAD || end - now < XF + 0.05 || last) return;
     if (this.cues.has(other)) this.switchTo(p, other, end);
   }
-  /** The scheduled pass is the playing one; the one it took over from has stopped (or stops on the downbeat). */
-  private promote() {
+  /** The scheduled pass is the playing one; the one it took over from has stopped (or stops on the downbeat). Full
+   *  memory lets the bed it left go (it decodes again before its next pass). With `final`, a held final decodes now
+   *  (the last switch is done; not when the bed is being stopped). */
+  private promote(final = true) {
     const old = this.cur, n = this.nxt; if (!n) return;
     this.cur = n; this.nxt = null;
-    if (old) setTimeout(() => { try { old.out.disconnect(); } catch { /* gone */ } }, (Math.max(0, n.passT0 - this.ctx.currentTime) + 0.5) * 1000);
-    if (this.finalWait) void this.releaseFinal(true); // the last switch is done: the bed it left goes, the final decodes
+    if (old) {
+      setTimeout(() => { try { old.out.disconnect(); } catch { /* gone */ } }, (Math.max(0, n.passT0 - this.ctx.currentTime) + 0.5) * 1000);
+      if (!this.lean && old.bed !== n.bed) this.drop(old.bed);
+    }
+    if (this.finalWait && final) void this.releaseFinal(true); // the bed it left goes, the final decodes
   }
   /** Schedule the next pass, on bed `bed`, to take over from `p` at its loop end `T`. */
   private switchTo(p: Playing, bed: 'match' | 'matchb', T: number) {
