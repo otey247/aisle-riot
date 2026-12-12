@@ -149,6 +149,11 @@ export const LOOK = {
 // the mirror's) has it on every tier, so the probe low is lit by matches the other tiers'.
 /** the high bays' grid (store.ts): lens centres x = x0 + dx i, z = z0 + dz j, the lens's underside at y - 0.03 */
 export const FIX_LAMP = { x0: 7, dx: 14, nx: 6, z0: 3.5, dz: 7, nz: 12, y: 9.3, gapI: [2, 3], gapJ: [5, 6] };
+/**
+ * the hanging department signs (store.ts): an open square of boards w wide, h tall, centred at height y, round the
+ * centre of each department (d apart) but the middle one (the court), with a rail rail deep above and below
+ */
+export const FIX_SIGNS = { d: 28, w: 5.4, h: 1.35, y: 6.5, rail: 0.09, skip: 4 };
 /** the skylights (store.ts): centres x, z = x0 + d i, none where i and j are both in gap; their glazing at y - 0.06 */
 export const FIX_SKY = { x0: 7, d: 14, n: 6, y: 13, gap: [2, 3] };
 /** the oculus: the hole in the roof at y, its glazed top 2.8 m above it */

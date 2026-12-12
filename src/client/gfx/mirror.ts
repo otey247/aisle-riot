@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { addPatch } from './patch';
-import { FIX_LAMP, FIX_SKY, FIX_OCULUS, lensRadiance } from './lighting';
+import { FIX_LAMP, FIX_SKY, FIX_OCULUS, FIX_SIGNS, lensRadiance } from './lighting';
 
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
 
@@ -36,19 +36,32 @@ export interface Occluder { x0: number; z0: number; x1: number; z1: number; top:
 export const HORIZON = { x0: -1, cell: 0.25, n: 344, dirs: 32 };
 // How the floor reads it (lampClear). Each of the two directions either side of a ray's azimuth is read on a ray
 // parallel to its own, from the point where that ray meets the reflected one at the distance out to which an occluder
-// `height` tall can still hide the lobe (no further than `cap`), and twice, `soft` times the lobe's spread across
-// either side, so a streak fades out at a gondola's end instead of stopping on a cell's edge. Read at the floor point
+// `height` tall can still hide the lobe (no further than `cap`), and three times across it (1/4, 1/2, 1/4: on it and
+// `soft` times the lobe's spread across either side), so a streak fades out at a gondola's end instead of stopping
+// on a cell's edge; each read is a smoothstep from `below` times the lobe's spread in elevation under the horizon to
+// `above` times it over. Read at the floor point
 // itself, a ray 11 degrees round from one running down an aisle meets the end of the gondola that the reflected ray
 // clears: in the lab's aisle view on high, 56% of what the planar mirror adds was at pixels where the lamps added
 // nothing (2% on head), and the streaks down the aisle broke into stubs. Read this way, 21%, and the lamps' light
 // where the mirror adds none went from 16.5% of theirs to 10%; the lab's nine other views move by under a point.
-export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1 };
+// The map's 32 directions and 25 cm cells still left the streaks' sides in steps (the two directions' edges sit apart
+// and each is a digital line), which crawled as the camera moved; read three times across and softer in elevation
+// the steps melt into the fade the planar mirror shows. Softer both ways (twice the lobe's spread under the horizon
+// as well as over it) let a lamp up to 16 degrees behind a low occluder through: faint streak light on open floor
+// where the mirror has none (lab, high, the lamps' light where the mirror's lamps add none, frame / away from the
+// frame's edge: season 14.6 / 0.5% at one tap to 26.4 / 20.4%, gondola 16.6 / 5.1 to 21.6 / 16.9). So the fade is
+// one-sided: the lobe's own spread under the horizon, twice it over. Season 14.0 / 3.5%, gondola 15.0 / 7.7,
+// checkout 15.4 / 6.5 (was 15.5 / 6.3 at one tap), gallery 10.5 / 2.7 (10.8 / 2.5); the mirror's lamp light the
+// lamps miss stays under the one-tap read's in all sixteen views (aisle 40% at one tap, 23% softened both ways,
+// 28% so), and a hidden streak still does not leave the floor darker than with the lamps off.
+export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1.4, below: 1, above: 2 };
 // the lenses' plane: nothing above it stands between the floor and a lamp, so taller things count as this tall and
 // the horizon is exact for the high bays (the skylights and the oculus sit higher still, over the same floor)
 const LENS_Y = FIX_LAMP.y - 0.03;
 
 /**
- * Bake the horizon (HORIZON) of a set of occluders, as the texture's bytes (4 n x 2 n texels, RGBA). Each direction is
+ * Bake the horizon (HORIZON) of a set of occluders, as the texture's bytes (4 n x 2 n texels, RGBA), at once (lookcheck;
+ * the game bakes it off the main thread: bakeAsync). Each direction is
  * swept along digital lines across the grid, from the far end back, keeping the upper convex hull of the profile
  * passed so far: the steepest line from a cell to that hull is its horizon, so a cell costs a few comparisons whatever
  * the distance to what hides it (45-60 ms for the store, 75-90 ms on the first call while the code is still cold). A
@@ -57,25 +70,63 @@ const LENS_Y = FIX_LAMP.y - 0.03;
  * at its foot.
  */
 export function bakeHorizon(occ: Occluder[]): Uint8Array {
-  const { x0: X0, cell: C, n: N, dirs: K } = HORIZON, NN = N * N;
-  const H = new Float32Array(NN);
-  const cellOf = (v: number) => Math.floor((v - X0) / C);
-  for (const o of occ) {
-    const top = Math.min(o.top, LENS_Y);
-    if (!(top > 0)) continue;
-    let i0 = Math.ceil((o.x0 - X0) / C - 0.5), i1 = Math.floor((o.x1 - X0) / C - 0.5);
-    let j0 = Math.ceil((o.z0 - X0) / C - 0.5), j1 = Math.floor((o.z1 - X0) / C - 0.5);
-    if (i1 < i0) i0 = i1 = cellOf((o.x0 + o.x1) / 2);
-    if (j1 < j0) j0 = j1 = cellOf((o.z0 + o.z1) / 2);
-    for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) {
-      const c = j * N + i;
-      if (H[c] < top) H[c] = top;
+  const job = horizonJob(occ, HORIZON.x0, HORIZON.cell, HORIZON.n, HORIZON.dirs, LENS_Y);
+  for (;;) { const r = job.step(); if (r) return r; }
+}
+
+// The bake as a job: step() sweeps one direction and returns null, then the texture's bytes. It refers to nothing
+// outside its own text: the horizon worker is made from that text (bakeAsync), and the main thread's fallback runs
+// it a few steps at a time. Its loops are plain functions, which the engine optimises as they run.
+function horizonJob(occ: Occluder[], X0: number, C: number, N: number, K: number, lensY: number): { step(): Uint8Array | null } {
+  const NN = N * N, HZ_Q = 255 / (Math.PI / 2);
+  // One digital line of the sweep, from its far end (k0) back: the cell of step k is b * bStride + a * aStride with
+  // b = q + rT[k], a = sg * (tLo + k). Each open cell's horizon goes to out[at + 4 c] (quarter turns in 255ths); a
+  // cell under an occluder is left for the fill. The hull is kept in stS (distance along the ray) and stH (height).
+  // Its own function: called a few thousand times, it is optimised early.
+  function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Float64Array, stH: Float64Array, rT: Int32Array, N: number,
+    q: number, k0: number, tLo: number, sg: number, ds: number, bStride: number, aStride: number) {
+    let top = 0;
+    for (let k = k0; k >= 0; k--) {
+      const b = q + rT[k];
+      if (b < 0 || b >= N) break; // b runs one way: once off the grid it stays off
+      const t = tLo + k, c = b * bStride + sg * t * aStride, s = t * ds, h = H[c];
+      // pop the hull points that the next one along hides from here
+      while (top >= 2 && (stH[top - 1] - h) * (stS[top - 2] - s) <= (stH[top - 2] - h) * (stS[top - 1] - s)) top--;
+      if (top && h === 0) {
+        // atan of the slope to the hull, for x >= 0 to 0.0015 rad (the texture keeps 0.006)
+        const x = (stH[top - 1] - h) / (stS[top - 1] - s);
+        let e = 0;
+        if (x > 0) {
+          const y = x <= 1 ? x : 1 / x, a = y * (0.7853982 - (y - 1) * (0.2447 + 0.0663 * y));
+          e = x <= 1 ? a : 1.5707963 - a;
+        }
+        out[at + 4 * c] = e * HZ_Q;
+      }
+      stS[top] = s; stH[top] = h; top++;
     }
   }
+  // the occluders' tops on the grid
+  function heights(): Float32Array {
+    const H = new Float32Array(NN);
+    const cellOf = (v: number) => Math.floor((v - X0) / C);
+    for (const o of occ) {
+      const top = Math.min(o.top, lensY);
+      if (!(top > 0)) continue;
+      let i0 = Math.ceil((o.x0 - X0) / C - 0.5), i1 = Math.floor((o.x1 - X0) / C - 0.5);
+      let j0 = Math.ceil((o.z0 - X0) / C - 0.5), j1 = Math.floor((o.z1 - X0) / C - 0.5);
+      if (i1 < i0) i0 = i1 = cellOf((o.x0 + o.x1) / 2);
+      if (j1 < j0) j0 = j1 = cellOf((o.z0 + o.z1) / 2);
+      for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) {
+        const c = j * N + i;
+        if (H[c] < top) H[c] = top;
+      }
+    }
+    return H;
+  }
   // the cells under an occluder that take their open neighbours' mean, three cells deep, in order (worked out once)
-  const fill = new Int32Array(NN), fillNb = new Int32Array(4 * NN);
+  const H = heights(), fill = new Int32Array(NN), fillNb = new Int32Array(4 * NN);
   let nf = 0;
-  {
+  (() => {
     const done = new Uint8Array(NN), add = new Int32Array(NN);
     for (let c = 0; c < NN; c++) done[c] = H[c] > 0 ? 0 : 1;
     for (let pass = 0; pass < 3; pass++) {
@@ -92,11 +143,11 @@ export function bakeHorizon(occ: Occluder[]): Uint8Array {
       }
       for (let k = 0; k < na; k++) done[add[k]] = 1;
     }
-  }
+  })();
   // quantised as it goes: the clamped array rounds and clamps on assignment
   const out = new Uint8ClampedArray(NN * K);
   const stS = new Float64Array(N + 1), stH = new Float64Array(N + 1), rT = new Int32Array(N);
-  for (let d = 0; d < K; d++) {
+  function direction(d: number) {
     const at = (d >> 2) * NN * 4 + (d & 3); // cell c of direction d is out[at + 4 c]
     const az = (d / K) * Math.PI * 2, ux = Math.cos(az), uz = Math.sin(az);
     // march along the major axis one cell a step; the minor axis follows at m cells a step (|m| <= 1)
@@ -121,41 +172,65 @@ export function bakeHorizon(occ: Occluder[]): Uint8Array {
     }
   }
   // the eight layers into the texture, four across and two down
-  const atlas = new Uint8Array(NN * K), row = 4 * N;
-  for (let L = 0; L < K / 4; L++) for (let j = 0; j < N; j++) {
-    const from = (L * NN + j * N) * 4;
-    atlas.set(out.subarray(from, from + row), (((L >> 2) * N + j) * 4 * N + (L & 3) * N) * 4);
+  function atlas(): Uint8Array {
+    const A = new Uint8Array(NN * K), row = 4 * N;
+    for (let L = 0; L < K / 4; L++) for (let j = 0; j < N; j++) {
+      const from = (L * NN + j * N) * 4;
+      A.set(out.subarray(from, from + row), (((L >> 2) * N + j) * 4 * N + (L & 3) * N) * 4);
+    }
+    return A;
   }
-  return atlas;
+  let d = 0;
+  return { step: () => (d < K ? (direction(d++), null) : atlas()) };
 }
 
-// One digital line of the sweep (bakeHorizon), from its far end (k0) back: the cell of step k is b * bStride +
-// a * aStride with b = q + rT[k], a = sg * (tLo + k). Each open cell's horizon goes to out[at + 4 c] (quarter turns
-// in 255ths); a cell under an occluder is left for bakeHorizon's fill. The hull is kept in stS (distance along the
-// ray) and stH (height). Its own function: called a few thousand times, it is optimised early instead of running in
-// the interpreter until the bake's one long call is replaced on the stack.
-const HZ_Q = 255 / (Math.PI / 2);
-function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Float64Array, stH: Float64Array, rT: Int32Array, N: number,
-  q: number, k0: number, tLo: number, sg: number, ds: number, bStride: number, aStride: number) {
-  let top = 0;
-  for (let k = k0; k >= 0; k--) {
-    const b = q + rT[k];
-    if (b < 0 || b >= N) break; // b runs one way: once off the grid it stays off
-    const t = tLo + k, c = b * bStride + sg * t * aStride, s = t * ds, h = H[c];
-    // pop the hull points that the next one along hides from here
-    while (top >= 2 && (stH[top - 1] - h) * (stS[top - 2] - s) <= (stH[top - 2] - h) * (stS[top - 1] - s)) top--;
-    if (top && h === 0) {
-      // atan of the slope to the hull, for x >= 0 to 0.0015 rad (the texture keeps 0.006)
-      const x = (stH[top - 1] - h) / (stS[top - 1] - s);
-      let e = 0;
-      if (x > 0) {
-        const y = x <= 1 ? x : 1 / x, a = y * (0.7853982 - (y - 1) * (0.2447 + 0.0663 * y));
-        e = x <= 1 ? a : 1.5707963 - a;
-      }
-      out[at + 4 * c] = e * HZ_Q;
-    }
-    stS[top] = s; stH[top] = h; top++;
+// The horizon worker: one a page, made at the first bake from horizonJob's own text through a blob URL (the build
+// is one file). Where none can be made or it fails (a policy without blob: workers), or it has not answered in 4 s
+// of the page's own time, the bake runs on the main thread instead, a few ms at a time between frames. Those 4 s
+// are counted in quarter-second ticks, each for no more than it asked: while the page is stopped (a driver finishing
+// programs for seconds at boot, where it does not compile in parallel) the worker's answer waits in the queue behind
+// that, and a wall-clock timer would fire first and throw a finished bake away. done gets the texture's bytes.
+let hzWorker: Worker | null | undefined;
+const HZ_PATIENCE = 4000, HZ_TICK = 250;
+function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
+  const P = { occ, x0: HORIZON.x0, cell: HORIZON.cell, n: HORIZON.n, dirs: HORIZON.dirs, lensY: LENS_Y };
+  const sliced = () => {
+    const job = horizonJob(occ, P.x0, P.cell, P.n, P.dirs, P.lensY);
+    const run = () => {
+      const t0 = performance.now();
+      for (;;) { const r = job.step(); if (r) { done(r); return; } if (performance.now() - t0 > 6) break; }
+      setTimeout(run, 0);
+    };
+    setTimeout(run, 0);
+  };
+  if (hzWorker === undefined) {
+    hzWorker = null;
+    try {
+      const src = `const job = ${horizonJob.toString()};\nonmessage = (e) => { const p = e.data, j = job(p.occ, p.x0, p.cell, p.n, p.dirs, p.lensY); let r = j.step(); while (!r) r = j.step(); postMessage(r, [r.buffer]); };`;
+      hzWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    } catch { hzWorker = null; }
   }
+  const w = hzWorker;
+  if (!w) { sliced(); return; }
+  let settled = false, waited = 0, last = performance.now(), timer = 0;
+  const finish = (data: Uint8Array | null) => {
+    if (settled) return;
+    settled = true; clearTimeout(timer);
+    w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr);
+    if (data) { done(data); return; }
+    if (hzWorker === w) { hzWorker = null; w.terminate(); }
+    sliced();
+  };
+  const onMsg = (e: MessageEvent) => finish(e.data instanceof Uint8Array ? e.data : null);
+  const onErr = (e: Event) => { e.preventDefault(); finish(null); };
+  const tick = () => {
+    const now = performance.now();
+    waited += Math.min(now - last, HZ_TICK * 1.2); last = now;
+    if (waited >= HZ_PATIENCE) finish(null); else timer = setTimeout(tick, HZ_TICK) as unknown as number;
+  };
+  timer = setTimeout(tick, HZ_TICK) as unknown as number;
+  w.addEventListener('message', onMsg); w.addEventListener('error', onErr);
+  w.postMessage(P);
 }
 
 // The fixtures overhead, worked out: for a gaussian footprint on a fixture's plane, the share of it that falls on
@@ -163,12 +238,14 @@ function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Flo
 // exactly (error functions), the rest of the row at its mean density; each near one fades into that mean between
 // 0.5 and 1.5 cells, so the sum stays continuous as the nearest fixture changes, and a footprint wider than the grid
 // comes out as the mean. The ones over the oculus (the gap) are taken out as the product of their rows.
-const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2);
+const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, G = FIX_SIGNS, f1 = (v: number) => v.toFixed(2), f3 = (v: number) => v.toFixed(3);
+/** how many doorway headers the floor tests a lamp's ray against (FloorMirror.setHeaders; the store has twelve) */
+export const HEADS = 12;
 // a row: pitch, first centre, count, half-size
 const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
 const LAMP_FN = /* glsl */`
 #ifdef FLOOR_LAMPS
-  uniform vec3 uLampL, uSkyL; uniform float uLampOn;
+  uniform vec3 uLampL, uSkyL; uniform float uLampOn; uniform vec4 uHeads[ ${HEADS} ]; uniform vec2 uHeadY;
   float lampErf( float x ) { return tanh( clamp( 1.2025 * x, -9.0, 9.0 ) ); }
   // a row along one axis (g: pitch, first centre, count, half-size; gap: the gap's first and last index), the
   // footprint centred at h with deviation s. x: the whole row, y: the gap's fixtures alone
@@ -233,10 +310,11 @@ const LAMP_FN = /* glsl */`
   vec2 horizonUv( vec2 xz ) {
     return clamp( ( xz - ${f1(HORIZON.x0)} ) / ${f1(HORIZON.n * HORIZON.cell)}, ${(0.5 / HORIZON.n).toFixed(6)}, ${(1 - 0.5 / HORIZON.n).toFixed(6)} );
   }
-  // the share of a lobe at elevation e, its spread in elevation hw, that clears the horizon in direction k at xz
+  // the share of a lobe at elevation e, its spread in elevation hw, that clears the horizon in direction k at xz:
+  // no light from further under the horizon than the lobe reaches, a softer rise over it (HORIZON_LOOKUP)
   float clearOf( vec2 xz, float k, float e, float hw ) {
     float h = horizonAt( horizonUv( xz ), k );
-    return smoothstep( h - hw, h + hw, e );
+    return smoothstep( h - ${f1(HORIZON_LOOKUP.below)} * hw, h + ${f1(HORIZON_LOOKUP.above)} * hw, e );
   }
   // the share of a lobe toward d (its spread in elevation hw, across it the angle across) that clears what stands on
   // the floor at p: taken in the two directions either side of d's azimuth, bilinear over the floor, and blended. The
@@ -252,7 +330,52 @@ const LAMP_FN = /* glsl */`
     float a0 = i0 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)}, a1 = i1 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)};
     vec2 o = p.xz + r * d.xz / l, c0 = vec2( cos( a0 ), sin( a0 ) ), c1 = vec2( cos( a1 ), sin( a1 ) );
     vec2 q0 = o - r * c0, q1 = o - r * c1, s0 = w * vec2( - c0.y, c0.x ), s1 = w * vec2( - c1.y, c1.x );
-    return 0.5 * mix( clearOf( q0 + s0, i0, e, hw ) + clearOf( q0 - s0, i0, e, hw ), clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ), f - i0 );
+    float g0 = 0.25 * ( clearOf( q0 + s0, i0, e, hw ) + clearOf( q0 - s0, i0, e, hw ) ) + 0.5 * clearOf( q0, i0, e, hw );
+    float g1 = 0.25 * ( clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ) ) + 0.5 * clearOf( q1, i1, e, hw );
+    return mix( g0, g1, f - i0 );
+  }
+  // the share of a lobe from p along d that passes the hanging signs (FIX_SIGNS: an open square of boards round each
+  // department's centre, too high for the horizon, which stands everything on the floor). The ray meets a board
+  // where it crosses the square's edge between the boards' foot and top; that is softened over the lobe's spread
+  // in elevation hw taken as a height at the boards (a quarter of it: half of it blurred the gap the forced mirror
+  // shows in the floor's streaks past the boards), and a ray that only clips a corner hides the lamp in part
+  float signsClear( vec3 p, vec3 d, float hw ) {
+    vec2 dh = d.xz / max( d.y, 0.02 ), dir = vec2( dh.x < 0.0 ? -1.0 : 1.0, dh.y < 0.0 ? -1.0 : 1.0 );
+    vec2 inv = dir / max( abs( dh ), 1e-4 );
+    float run = length( dh ), sw = clamp( ${f1(G.y)} * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 1.5 );
+    float y0 = ${f3(G.y - G.h / 2 - G.rail)} - p.y, y1 = ${f3(G.y + G.h / 2 + G.rail)} - p.y, clear = 1.0;
+    // (the bound is a uniform, 1 here, so the D3D compiler keeps a loop instead of unrolling it: unrolled, this loop
+    // and the headers' cost the floor's program 0.3 s and 0.5 s of compile, and it is the last one the boot waits for)
+    for ( int i = 0; i < 9 * int( uLampOn ); i++ ) {
+      if ( i == ${G.skip} ) continue;
+      vec2 c = ( vec2( mod( float( i ), 3.0 ), floor( float( i ) / 3.0 ) ) + 0.5 ) * ${f1(G.d)} - p.xz;
+      vec2 t0 = ( c - ${f3(G.w / 2)} ) * inv, t1 = ( c + ${f3(G.w / 2)} ) * inv;
+      vec2 lo = min( t0, t1 ), hi = max( t0, t1 );
+      // the heights over p where the ray's run enters the square and leaves it
+      float yin = max( lo.x, lo.y ), yout = min( hi.x, hi.y );
+      float bin = smoothstep( y0 - sw, y0 + sw, yin ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, yin ) );
+      float bout = smoothstep( y0 - sw, y0 + sw, yout ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, yout ) );
+      clear *= 1.0 - smoothstep( - sw, sw, yout - yin ) * max( bin, bout );
+    }
+    return clear;
+  }
+  // the share of a lobe from p along d that passes the doorway headers (uHeads: each slab's plan, x0 z0 x1 z1; uHeadY
+  // its foot and top; store.ts storeHeaders). They hang over the lanes, so the horizon leaves them out, and a lamp
+  // beyond a doorway showed in the floor where the planar mirror shows the header. The ray is over a slab's plan
+  // between two heights; it is hidden where the middle of those lies between the slab's foot and top (softened like
+  // the signs) and its run over the plan is more than a cell's width
+  float headsClear( vec3 p, vec3 d, float hw ) {
+    vec2 dh = d.xz / max( d.y, 0.02 ), dir = vec2( dh.x < 0.0 ? -1.0 : 1.0, dh.y < 0.0 ? -1.0 : 1.0 );
+    vec2 inv = dir / max( abs( dh ), 1e-4 );
+    float run = length( dh ), y0 = uHeadY.x - p.y, y1 = uHeadY.y - p.y, clear = 1.0;
+    float sw = clamp( 0.5 * ( uHeadY.x + uHeadY.y ) * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 0.6 );
+    for ( int i = 0; i < ${HEADS} * int( uLampOn ); i++ ) { // a uniform bound: kept a loop, as in signsClear
+      vec2 t0 = ( uHeads[ i ].xy - p.xz ) * inv, t1 = ( uHeads[ i ].zw - p.xz ) * inv;
+      vec2 lo = min( t0, t1 ), hi = max( t0, t1 );
+      float yin = max( lo.x, lo.y ), yout = min( hi.x, hi.y ), ym = 0.5 * ( yin + yout );
+      clear *= 1.0 - smoothstep( - 0.25, 0.25, ( yout - yin ) * run ) * smoothstep( y0 - sw, y0 + sw, ym ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, ym ) );
+    }
+    return clear;
   }
 #endif
 `;
@@ -327,14 +450,19 @@ ${LAMP_FN}
         }
         wide *= step( 0.02, dp.y ) * uBoxOn;
         // what stands on the floor hides the fixtures behind it: the share of the lobe's spread in elevation (0.6
-        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon. The probe's copy
-        // stays whole: it is taken out wherever the sharp ones are swapped in, hidden or not, since the probe saw the
-        // lamps from its own point over the shelves
-        sharp *= lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y );
+        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon.
+        // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
+        // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
+        float clr = lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
-        c = max( c + k * ( sharp - wide ), 0.3 * c );
+        vec3 swap = k * clr * ( sharp - wide );
+        // the hanging signs and the doorway headers are tested (a loop each) only where there is a streak to hide:
+        // most of the floor lies outside every lamp's reflection
+        if ( abs( swap.x ) + abs( swap.y ) + abs( swap.z ) > 1e-4 )
+          swap *= signsClear( vFloorWorld, rf, 1.14 * a + 0.03 ) * headsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
+        c = max( c + swap, 0.3 * c );
       }
 #endif
     }
@@ -415,13 +543,18 @@ export class FloorMirror {
     uProbePos: { value: new THREE.Vector3(42, 3, 19) }, uBoxMin: { value: new THREE.Vector3(0, 0, 0) }, uBoxMax: { value: new THREE.Vector3(84, 10, 84) }, uBoxOn: { value: 0 },
     /** the fixtures' worked-out reflection (no mirror): on (setLamps), and the high bays' and skylights' lens radiance */
     uLampOn: { value: 0 }, uLampL: { value: new THREE.Vector3() }, uSkyL: { value: new THREE.Vector3() },
+    // the doorway headers (setHeaders); a slab that is not there lies far off, where no ray up from the floor meets it
+    uHeads: { value: Array.from({ length: HEADS }, () => new THREE.Vector4(1e5, 1e5, 1e5, 1e5)) }, uHeadY: { value: new THREE.Vector2(3, 4.8) },
   };
   enabled = false;
   /** the materials carrying the floor's patch, and the copies made of them (follow) */
   private patched = new Set<THREE.Material>();
   private occluders: Occluder[] = [];
   private horizonDue = false;
-  /** ms the last horizon bake took (look development) */
+  /** the bake in flight (bakeAsync), and its number: a later bake (bakeNow) makes its result stale */
+  private baking: Promise<void> | null = null;
+  private bakeId = 0;
+  /** ms the last horizon bake took, worker start and all (look development) */
   horizonMs = 0;
   /** what hides the worked-out lamps (bakeHorizon), read through tMirrorLogD while the mirror is off; until it is baked, nothing */
   private horizon = horizonTexture(new Uint8Array(4 * 2 * 4), 1);
@@ -469,17 +602,52 @@ export class FloorMirror {
   }
 
   /**
-   * Bake the occluders' horizon if it is wanted and stale (50-110 ms at boot, once). render() calls it; the view's
-   * boot calls it first, while the driver compiles the programs it has just issued, so the two overlap.
+   * The doorway headers (store.ts storeHeaders), in plan, with their foot and top: slabs that hang over the lanes,
+   * so the horizon cannot hold them; the floor tests a lamp's ray against each (headsClear). At most HEADS of them.
+   */
+  setHeaders(boxes: { x0: number; z0: number; x1: number; z1: number }[], y0: number, y1: number) {
+    const u = this.uniforms.uHeads.value;
+    if (boxes.length > HEADS) console.warn(`floor: ${boxes.length} doorway headers, ${HEADS} tested`);
+    for (let i = 0; i < HEADS; i++) { const b = boxes[i]; if (b) u[i].set(b.x0, b.z0, b.x1, b.z1); else u[i].set(1e5, 1e5, 1e5, 1e5); }
+    this.uniforms.uHeadY.value.set(y0, y1);
+  }
+
+  /**
+   * Start baking the occluders' horizon if it is wanted and stale: in the horizon worker (bakeAsync), so its 50-110 ms
+   * never hold a frame. render() calls it; the view's boot and a tier change first (horizonReady), and hold the frame
+   * until it is in, so the lamps never show through what should hide them. Ultra bakes it too, though its mirror
+   * replaces it: the watchdog's step down to high then finds it ready.
    */
   bakeIfDue() {
-    if (!this.horizonDue || this.uniforms.uLampOn.value < 0.5) return;
+    if (!this.horizonDue || this.uniforms.uLampOn.value < 0.5 || this.baking) return;
     this.horizonDue = false;
-    const t0 = performance.now(), data = bakeHorizon(this.occluders);
+    const id = ++this.bakeId, t0 = performance.now();
+    this.baking = new Promise<void>((resolve) => bakeAsync(this.occluders, (data) => {
+      if (id === this.bakeId) { this.horizonMs = performance.now() - t0; this.install(data); this.baking = null; }
+      resolve();
+      this.bakeIfDue(); // the occluders changed while it baked
+    }));
+  }
+
+  /** Bake on this thread now if a bake is due or in flight (a view drawn without its boot hold: the dev harnesses). */
+  bakeNow() {
+    if (this.uniforms.uLampOn.value < 0.5 || (!this.horizonDue && !this.baking)) return;
+    this.horizonDue = false; this.bakeId++; this.baking = null;
+    const t0 = performance.now();
+    this.install(bakeHorizon(this.occluders));
     this.horizonMs = performance.now() - t0;
+  }
+
+  private install(data: Uint8Array) {
     this.horizon.dispose();
     this.horizon = horizonTexture(data, HORIZON.n);
     if (this.uniforms.uMirrorK.value < 0.5) this.uniforms.tMirrorLogD.value = this.horizon;
+  }
+
+  /** Resolves once the horizon the lamps need is in (at once with the lamps off, or baked already). */
+  horizonReady(): Promise<void> {
+    this.bakeIfDue();
+    return this.baking ?? Promise.resolve();
   }
 
   /**
@@ -510,7 +678,7 @@ export class FloorMirror {
     const boxMaps = maps.includes(call) ? maps.replace(call, 'floorIBLRadiance( geometryViewDir, geometryNormal, material.roughness )') : maps;
     addPatch(mat, 'floor-mirror', (sh) => {
       const u = this.uniforms;
-      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn, uLampOn: u.uLampOn, uLampL: u.uLampL, uSkyL: u.uSkyL });
+      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn, uLampOn: u.uLampOn, uLampL: u.uLampL, uSkyL: u.uSkyL, uHeads: u.uHeads, uHeadY: u.uHeadY });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform mat4 uMirrorMatrix; varying vec4 vMirrorUv; varying vec3 vFloorWorld;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 floorW = modelMatrix * vec4(transformed, 1.0); vFloorWorld = floorW.xyz; vMirrorUv = uMirrorMatrix * floorW;');

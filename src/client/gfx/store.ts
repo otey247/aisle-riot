@@ -10,7 +10,7 @@ import * as TX from './textures';
 import type { FloorMirror, Occluder } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
-import { setFixtureBars, alcoveBars } from './lighting';
+import { setFixtureBars, alcoveBars, FIX_SIGNS } from './lighting';
 import { PropsGfx, type RackSpot } from './props';
 import { prewarmPackaging } from './items';
 
@@ -59,12 +59,23 @@ const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
 const TRUSS = 1.7; // truss depth below the deck
 const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
+/** the doorway headers: slabs over the partitions' openings, from HEADER.y0 to HEADER.y1 above the floor, `lip` proud of the wall */
+export const HEADER = { y0: 3.0, y1: 4.8, lip: 0.08 };
+/**
+ * The doorway headers in plan (world x, z), for the floor's worked-out lamp reflections (FloorMirror.setHeaders):
+ * storeOccluders leaves them out, so the floor tests a lamp's ray against each slab itself.
+ */
+export function storeHeaders(map: StoreMap): { x0: number; z0: number; x1: number; z1: number }[] {
+  return map.doors.map(d => d.axis === 0
+    ? { x0: d.x0 - HEADER.lip, z0: d.y0, x1: d.x1 + HEADER.lip, z1: d.y1 }
+    : { x0: d.x0, z0: d.y0 - HEADER.lip, x1: d.x1, z1: d.y1 + HEADER.lip });
+}
 /**
  * What stands on the sales floor as the floor's worked-out lamp reflections see it (FloorMirror.setOccluders): each
  * fixture a box from the floor to the top of what buildStore puts on it, in world x, z. Loose things count at a
  * typical height: the overstock cartons on a gondola (up to 0.85 m over 60% of its top) as 0.45 m, the pallets in the
  * perimeter racking as 5.3 m, a cardboard standee (cut out, with gaps between) as 1.7 m. Things that hang (signs, the
- * doorway headers) are left out: a box from the floor would close the doorway under them.
+ * doorway headers) are left out: a box from the floor would close the doorway under them (storeHeaders).
  */
 export function storeOccluders(map: StoreMap): Occluder[] {
   const out: Occluder[] = [];
@@ -118,10 +129,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const prop = new Batch(); // big toys and landmarks (smooth shaded)
   const lane = new Batch(); // numbered checkout lights
   const shaft = new Batch(); // light shafts under the skylights
+  const topB = new Batch(); // printed topper cards on the gondola ends and over the endcaps
+  const slotB = new Batch(); // slot columns down the shelving uprights' faces
+  const steelB = new Batch(); // stainless steel (a metal, so not the painted fixtures' material): the checkouts' lip guards and scanner beds
   const signB = new Map<number, Batch>();
   const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
   const posterSpots: { x: number; y: number; nx: number; ny: number; w: number; top: number }[] = [];
+  const topperSpots: { x: number; y: number; nx: number; ny: number; w: number; z: number }[] = [];
+  const slotSeen = new Set<string>();
   const rackSpots: RackSpot[] = [];
   const ownExtra: { dispose(): void }[] = []; // upgrades made here (posters, printed decor), freed with the store
   const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
@@ -404,19 +420,30 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, STEEL_LT, { bottom: true });
       if (o.header !== undefined) { const hh = o.headerH ?? 0.2; bx(fix, s.x0 - 0.025, s.y0 - 0.025, s.x1 + 0.025, s.y1 + 0.025, capTop - hh, capTop + 0.02, o.header, { bottom: true }); }
     } else if (openTop && o.header !== undefined) bx(fix, cx0 - 0.02, cy0 - 0.02, cx1 + 0.02, cy1 + 0.02, capTop - 0.16, capTop + 0.02, o.header);
-    // end panels on faces without shelves (gondola and endcap ends also take sponsor posters)
-    const upTop = openTop ? zTop + 0.42 : capTop - 0.06;
+    // a printed topper card stands on the header band over each end of a gondola, and over an endcap's shelves
+    if ((s.kind === 'gondola' || s.kind === 'endcap') && !openTop && head > 0.1 && o.header !== undefined) {
+      for (let d = 0; d < 4; d++) {
+        if (s.kind === 'endcap' ? !depth[d] : s.axis === 0 ? d % 2 : !(d % 2)) continue;
+        const nx = d === 0 ? 1 : d === 2 ? -1 : 0, ny = d === 1 ? 1 : d === 3 ? -1 : 0, fw = nx ? s.y1 - s.y0 : s.x1 - s.x0;
+        if (fw < 0.9) continue;
+        topperSpots.push({ x: nx > 0 ? s.x1 : nx < 0 ? s.x0 : (s.x0 + s.x1) / 2, y: ny > 0 ? s.y1 : ny < 0 ? s.y0 : (s.y0 + s.y1) / 2, nx, ny, w: Math.min(1.12, fw - 0.12), z: capTop + 0.02 });
+      }
+    }
+    // end panels on faces without shelves (gondola and endcap ends also take sponsor posters). Each stands EP proud
+    // of the fixture's end and ES past its sides: the core, the shelf boards and the end uprights all stop at the
+    // fixture's end, and a panel flush with them z-fought them in bands that crawled as the camera moved.
+    const upTop = openTop ? zTop + 0.42 : capTop - 0.06, EP = 0.005, ES = 0.003, PO = EP + 0.006;
     if (s.kind === 'gondola' || s.kind === 'endcap') {
       const cxm = (s.x0 + s.x1) / 2, cym = (s.y0 + s.y1) / 2;
-      if (!depth[0] && (depth[1] || depth[3])) posterSpots.push({ x: s.x1 + 0.006, y: cym, nx: 1, ny: 0, w: s.y1 - s.y0, top: upTop });
-      if (!depth[2] && (depth[1] || depth[3])) posterSpots.push({ x: s.x0 - 0.006, y: cym, nx: -1, ny: 0, w: s.y1 - s.y0, top: upTop });
-      if (!depth[1] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y1 + 0.006, nx: 0, ny: 1, w: s.x1 - s.x0, top: upTop });
-      if (!depth[3] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y0 - 0.006, nx: 0, ny: -1, w: s.x1 - s.x0, top: upTop });
+      if (!depth[0] && (depth[1] || depth[3])) posterSpots.push({ x: s.x1 + PO, y: cym, nx: 1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[2] && (depth[1] || depth[3])) posterSpots.push({ x: s.x0 - PO, y: cym, nx: -1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[1] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y1 + PO, nx: 0, ny: 1, w: s.x1 - s.x0, top: upTop });
+      if (!depth[3] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y0 - PO, nx: 0, ny: -1, w: s.x1 - s.x0, top: upTop });
     }
-    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0, s.x1, s.y1, 0, upTop, STEEL);
-    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0, s.y0, s.x0 + 0.04, s.y1, 0, upTop, STEEL);
-    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0, s.y1 - 0.04, s.x1, s.y1, 0, upTop, STEEL);
-    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0, s.y0, s.x1, s.y0 + 0.04, 0, upTop, STEEL);
+    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0 - ES, s.x1 + EP, s.y1 + ES, 0, upTop, STEEL);
+    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0 - EP, s.y0 - ES, s.x0 + 0.04, s.y1 + ES, 0, upTop, STEEL);
+    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0 - ES, s.y1 - 0.04, s.x1 + ES, s.y1 + EP, 0, upTop, STEEL);
+    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0 - ES, s.y0 - EP, s.x1 + ES, s.y0 + 0.04, 0, upTop, STEEL);
     for (const e of list) {
       const tx = -e.ny, ty = e.nx, h = e.len / 2;
       const ax = e.x - tx * h, ay = e.y - ty * h, bxx = e.x + tx * h, byy = e.y + ty * h; // face segment ends
@@ -470,6 +497,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const ux0 = Math.min(ex, ex + ix) - Math.abs(tx) * 0.02, ux1 = Math.max(ex, ex + ix) + Math.abs(tx) * 0.02;
         const uy0 = Math.min(ey, ey + iy) - Math.abs(ty) * 0.02, uy1 = Math.max(ey, ey + iy) + Math.abs(ty) * 0.02;
         bx(fix, Math.max(ux0, s.x0), Math.max(uy0, s.y0), Math.min(ux1, s.x1), Math.min(uy1, s.y1), e.z - 0.03, upTop, STEEL);
+        // the column of slots the shelf brackets hook into, once where two segments share an upright
+        const key = `${Math.round(ex * 100)},${Math.round(ey * 100)},${e.nx},${e.ny}`;
+        if (slotSeen.has(key)) continue;
+        slotSeen.add(key);
+        const sx = ex + e.nx * 0.0015, sy = ey + e.ny * 0.0015, rx = e.ny * 0.013, rz = -e.nx * 0.013, z0 = e.z + 0.02, z1 = upTop - 0.03;
+        if (z1 - z0 > 0.2) slotB.plane([sx - rx, z0, sy - rz], [sx + rx, z0, sy + rz], [sx + rx, z1, sy + rz], [sx - rx, z1, sy - rz], 0xffffff, [0, z0 / 0.05, 1, z1 / 0.05]);
       }
     }
     if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.6, s.id);
@@ -541,7 +574,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     }
   }
 
-  let standeeN = 0;
+  let standeeN = 0, beltN = 0;
   const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
   for (const s of map.solids) {
     const dc = deptColor(s.dept, 46), dcDark = deptColor(s.dept, 32), dcLight = deptColor(s.dept, 62, 80);
@@ -637,10 +670,21 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, 0.3, ROYAL_DK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.12, s.top - 0.03, STEEL_LT, { bottom: true });
         bx(fix, s.x0 + 0.07, s.y0 + 0.1, s.x1 - 0.07, s.y1 - 0.1, s.top - 0.03, s.top, 0x2a2e36);
-        for (let y = s.y0 + 0.5; y < s.y1 - 0.2; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x3d434d);
+        for (let y = s.y0 + 0.5; y < s.y1 - 1.4; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x3d434d);
         bx(fix, s.x0, s.y0 - 0.04, s.x1, s.y0, 0, s.top, STEEL);
         // bagging shelf and divider rail at the far end
         bx(fix, s.x0 - 0.02, s.y1 - 0.9, s.x1 + 0.02, s.y1, s.top - 0.03, s.top + 0.06, STEEL, { bottom: true });
+        // stainless lip guards along the belt, the scanner's bed before the bagging shelf (a red laser cross under its
+        // glass) and a divider bar left lying on the belt, each lane's a little differently
+        const cx = (s.x0 + s.x1) / 2, ys = s.y1 - 1.36, n = beltN++;
+        for (const [a0, a1] of [[s.x0 - 0.012, s.x0 + 0.07], [s.x1 - 0.07, s.x1 + 0.012]]) bx(steelB, a0, s.y0 + 0.02, a1, ys, s.top - 0.03, s.top + 0.024, CHROME, { bottom: true });
+        bx(steelB, s.x0 - 0.012, ys, s.x1 + 0.012, s.y1 - 0.9, s.top - 0.03, s.top + 0.012, CHROME, { bottom: true });
+        bx(fix, cx - 0.17, ys + 0.08, cx + 0.17, ys + 0.38, s.top + 0.012, s.top + 0.0145, 0x18221f);
+        bx(glow, cx - 0.12, ys + 0.224, cx + 0.12, ys + 0.236, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
+        bx(glow, cx - 0.006, ys + 0.12, cx + 0.006, ys + 0.34, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
+        const dy = s.y0 + 0.9 + ((n * 0.37) % 1) * 1.6;
+        // a three-sided prism across the belt, lying on a face (its foot 2 mm clear of the belt)
+        fix.add(new THREE.CylinderGeometry(0.034, 0.034, s.x1 - s.x0 - 0.24, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2), mA.makeRotationY((n % 3 - 1) * 0.05).premultiply(mB.makeTranslation(cx, s.top + 0.019, dy)), 0x2b3038);
         break;
       }
       case 'standee': {
@@ -733,8 +777,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   for (const d of map.doors) {
     const alongY = d.axis === 0; // partition runs along y; the door spans y
     const len = alongY ? d.y1 - d.y0 : d.x1 - d.x0;
-    bx(wall, d.x0 - (alongY ? 0.08 : 0), d.y0 - (alongY ? 0 : 0.08), d.x1 + (alongY ? 0.08 : 0), d.y1 + (alongY ? 0 : 0.08), 3.0, 4.7, ROYAL_DK, { bottom: true });
-    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), 4.7, 4.8, STEEL);
+    bx(wall, d.x0 - (alongY ? HEADER.lip : 0), d.y0 - (alongY ? 0 : HEADER.lip), d.x1 + (alongY ? HEADER.lip : 0), d.y1 + (alongY ? 0 : HEADER.lip), HEADER.y0, HEADER.y1 - 0.1, ROYAL_DK, { bottom: true });
+    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), HEADER.y1 - 0.1, HEADER.y1, STEEL);
     for (const o of [-1, 1]) {
       if (alongY) bx(wall, d.cx + o * 0.59 - 0.02, d.y0, d.cx + o * 0.59 + 0.02, d.y1, 2.98, 3.06, YELLOW, { bottom: true });
       else bx(wall, d.x0, d.cy + o * 0.59 - 0.02, d.x1, d.cy + o * 0.59 + 0.02, 2.98, 3.06, YELLOW, { bottom: true });
@@ -790,16 +834,16 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
 
   // ---------- hanging department signs ----------
   for (let dpt = 0; dpt < 9; dpt++) {
-    if (dpt === 4) continue;
+    if (dpt === FIX_SIGNS.skip) continue;
     const cx = (dpt % 3) * D + D / 2, cy = Math.floor(dpt / 3) * D + D / 2;
-    const W = 5.4, H = 1.35, y = 6.5;
+    const W = FIX_SIGNS.w, H = FIX_SIGNS.h, y = FIX_SIGNS.y; // the floor's lamp reflections pass behind them (mirror.ts signsClear)
     for (let k = 0; k < 4; k++) {
       const a = k * Math.PI / 2;
       signFor(dpt).add(new THREE.PlaneGeometry(W, H), mA.makeTranslation(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2).multiply(mB.makeRotationY(a)), 0xffffff);
     }
     // open square frame: rails top and bottom, a dark liner inside, four rods up to the trusses
     const q = W / 2;
-    for (const [z0, z1] of [[y + H / 2, y + H / 2 + 0.09], [y - H / 2 - 0.09, y - H / 2]]) for (const o of [-1, 1]) {
+    for (const [z0, z1] of [[y + H / 2, y + H / 2 + FIX_SIGNS.rail], [y - H / 2 - FIX_SIGNS.rail, y - H / 2]]) for (const o of [-1, 1]) {
       bx(wall, cx - q - 0.05, cy + o * q - 0.05, cx + q + 0.05, cy + o * q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
       bx(wall, cx + o * q - 0.05, cy - q - 0.05, cx + o * q + 0.05, cy + q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
     }
@@ -976,9 +1020,36 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   carpetOut.rotation.x = -Math.PI / 2; carpetOut.position.set(42, 0.03, 42); carpetOut.visible = false; carpetOut.renderOrder = 2;
   group.add(carpet, carpetOut);
 
+  // ---------- topper cards: printed both sides, in a steel frame on two legs ----------
+  const topT = topperSpots.length ? TX.topperAtlas() : null;
+  if (topT) {
+    topT.tex.anisotropy = maxAniso;
+    topperSpots.forEach((sp, i) => {
+      const w = sp.w, h = w / 4, zb = sp.z + 0.07, zt = zb + h, x = sp.x - sp.nx * 0.03, y = sp.y - sp.ny * 0.03;
+      const rx = sp.ny * w / 2, rz = -sp.nx * w / 2, fx = sp.nx * 0.008, fy = sp.ny * 0.008; // render right = (ny, 0, -nx)
+      const uv = topT.uv(i * 5 + 3);
+      topB.plane([x + fx - rx, zb, y + fy - rz], [x + fx + rx, zb, y + fy + rz], [x + fx + rx, zt, y + fy + rz], [x + fx - rx, zt, y + fy - rz], 0xffffff, uv);
+      topB.plane([x - fx + rx, zb, y - fy + rz], [x - fx - rx, zb, y - fy - rz], [x - fx - rx, zt, y - fy - rz], [x - fx + rx, zt, y - fy + rz], 0xffffff, uv);
+      // a box across the card's plane: a0..a1 along the card from its centre, t either side of it, z0..z1
+      const rail = (a0: number, a1: number, t: number, z0: number, z1: number) => (sp.nx
+        ? bx(fix, x - t, y + a0, x + t, y + a1, z0, z1, STEEL_DK, { bottom: true })
+        : bx(fix, x + a0, y - t, x + a1, y + t, z0, z1, STEEL_DK, { bottom: true }));
+      const e = 0.014;
+      rail(-w / 2 - e, w / 2 + e, 0.012, zb - e, zb); rail(-w / 2 - e, w / 2 + e, 0.012, zt, zt + e);
+      rail(-w / 2 - e, -w / 2, 0.012, zb, zt); rail(w / 2, w / 2 + e, 0.012, zb, zt);
+      for (const a of [-w / 2 + 0.12, w / 2 - 0.12]) rail(a - 0.01, a + 0.01, 0.01, sp.z, zb - e);
+    });
+  }
+
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
+  if (!steelB.empty) {
+    // brushed stainless shows what it mirrors (the lamps and the ceiling in the probe), not a paint colour: as a
+    // dielectric in the fixtures' material it read as light grey paint. It is cut out with the checkout it sits on
+    const m = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 1 }));
+    const sm = steelB.mesh(m, false); sm.name = 'stainless'; group.add(sm); ownExtra.push(m);
+  }
   const cmuMesh = cmu.mesh(cmuMat, false); group.add(cmuMesh);
   const furMesh = fur.mesh(furMat); group.add(furMesh);
   const cladMesh = clad.mesh(cladMat, false); group.add(cladMesh);
@@ -988,6 +1059,16 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const decorMesh = decor.mesh(decorMat, false); group.add(decorMesh);
   const propMesh = prop.mesh(propMat); group.add(propMesh);
   const glowMesh = glow.mesh(glowMat, false); glowMesh.receiveShadow = false; group.add(glowMesh);
+  if (topT) {
+    const m = applyCutout(new THREE.MeshStandardMaterial({ map: topT.tex, roughness: 0.42, metalness: 0 }));
+    group.add(topB.mesh(m, false)); ownExtra.push(m, topT.tex);
+  }
+  if (!slotB.empty) {
+    // drawn over the uprights' faces: clear but for the slots, so every tier's steel shows round them
+    const st = TX.slotTex();
+    const m = applyCutout(new THREE.MeshStandardMaterial({ map: st, transparent: true, depthWrite: false, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const sm = slotB.mesh(m, false); sm.name = 'slots'; group.add(sm); ownExtra.push(m, st);
+  }
   if (!lane.empty) {
     const lt = TX.laneTex(); lt.anisotropy = Math.min(8, maxAniso);
     const lm = lane.mesh(new THREE.MeshStandardMaterial({ map: lt, emissiveMap: lt, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.4 }), false);
@@ -1184,7 +1265,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
 }
 
 // ---------- checkout hardware ----------
-const PUTTY = 0xcdc3a9, POS_DARK = 0x2c2f35, VFD = new THREE.Color(0.14, 0.62, 0.46);
+const PUTTY = 0xcdc3a9, POS_DARK = 0x2c2f35, VFD = new THREE.Color(0.14, 0.62, 0.46), CHROME = 0xd5dbe3, LASER = new THREE.Color(2.4, 0.16, 0.1);
 const _box = new THREE.BoxGeometry(1, 1, 1), _pm = new THREE.Matrix4(), _pr = new THREE.Matrix4(), _ps = new THREE.Matrix4(), _pq = new THREE.Matrix4();
 /**
  * An electronic cash register of the period, at sim (x, y) on a counter at height z, front (keyboard) toward
