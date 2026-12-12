@@ -498,6 +498,10 @@ export class ActorsGfx {
   // ----- skinned kids -----
   /** Graphics tier: the low tier draws skinned kids at their light LOD. */
   setQuality(q: Quality) { this.quality = q; kidLib.lowTex = q === 'low'; }
+  /** The skinned bodies on the floor, whole (both LODs, shown or not). A tier change issues their programs with the
+   *  rest of what is drawn (View.issuePrograms): the tier and the distance decide which LOD is drawn next, and a LOD
+   *  hidden at the change would otherwise compile at its first frame, after the hold has let go. */
+  kidRoots(): THREE.Object3D[] { const out: THREE.Object3D[] = []; for (const r of this.rigs) if (r.kid) out.push(r.kid.holder); return out; }
   /** Contestants whose pack ships get their skinned body as soon as it has loaded (any time, even mid-match). */
   private loadKids() {
     for (const r of this.rigs) {

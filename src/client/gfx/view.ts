@@ -511,6 +511,8 @@ export class View implements ViewApi {
     try {
       r.setRenderTarget(rt); issue(canvas ? [this.store.group, this.studio.group] : roots);
       if (canvas) { r.setRenderTarget(null); issue(roots); }
+      // a tier change: the skinned kids' hidden LOD too (the main pass's target is still set: see ActorsGfx.kidRoots)
+      if (drawn) for (const k of this.actors?.kidRoots() ?? []) r.compile(k, this.camera, this.scene);
     } catch { /* compiled at first draw instead */ }
     r.setRenderTarget(prev); rt.dispose();
   }
