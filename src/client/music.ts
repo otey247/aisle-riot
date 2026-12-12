@@ -72,6 +72,9 @@ export const PLANS: Record<'match' | 'matchb', PassPlan[]> = {
 };
 const SWITCH_AHEAD = 1.0; // seconds before a pass boundary that the next pass is scheduled
 const XF = 0.03; // the pass crossfade, ending on the downbeat
+// a switch this close to its crossfade (or in it) is let run when the bed stops or goes to the final: the audio thread
+// renders ahead of currentTime by up to an output buffer, so calling it off then could cut into a fade already playing
+const XF_GUARD = 0.05;
 const B_AFTER = 10; // lean: seconds into the first pass that bed B starts decoding (both beds then stay decoded)
 const PRE_DECODE = 20; // full: seconds before a switch that the bed taking over starts decoding (the other goes after it)
 const FINAL_LEAD = 25; // the final's decode starts at least this long before the final minute is due
@@ -346,16 +349,21 @@ export class Music {
     this.cur = { cue, bed: cue, def, out, voices, t0: when - offset, start: when, lvl, pass: 0, passT0, plan: cue === 'match' ? this.nextPlan('match') : null };
     return true;
   }
-  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go. A pass switch under way:
-   *  once its 30 ms crossfade has begun, the incoming pass is the one that fades (the outgoing one finishes its own
-   *  fade); before, the switch is called off. */
+  /** Fade the current cue out from `at` (default now) over `fade` seconds and let it go. A pass switch under way (its
+   *  30 ms crossfade begun, or XF_GUARD from it) runs to its downbeat: the outgoing pass finishes its own fade and the
+   *  incoming one fades from the downbeat, from the level its ramp ends on (a gain read back mid-ramp is a render
+   *  quantum old, and holding it is a step). A switch further off is called off. */
   stop(fade = 0.6, at?: number) {
-    if (this.nxt) { if (this.ctx.currentTime >= this.nxt.start) this.promote(false); else this.dropNext(); }
+    let from = 0;
+    if (this.nxt) { if (this.ctx.currentTime >= this.nxt.start - XF_GUARD) { from = this.nxt.passT0; this.promote(false); } else this.dropNext(); }
     const p = this.cur; if (!p) return;
     this.cur = null;
-    const c = this.ctx, t = Math.max(c.currentTime, at ?? c.currentTime);
-    p.out.gain.cancelScheduledValues(t);
-    if (t <= c.currentTime + 0.005) p.out.gain.setValueAtTime(p.out.gain.value, t);
+    const c = this.ctx, t = Math.max(c.currentTime, at ?? c.currentTime, from);
+    if (t > from) { // (at the downbeat itself the ramp's last event is on t and nothing is scheduled after it)
+      p.out.gain.cancelScheduledValues(t);
+      // past the downbeat of a switch that has not been promoted yet, the ramp is over: its level, not a read-back
+      if (t <= c.currentTime + 0.005) p.out.gain.setValueAtTime(from ? p.lvl : p.out.gain.value, t);
+    }
     if (fade > 0.02) p.out.gain.setTargetAtTime(0, t, fade / 4); else p.out.gain.setValueAtTime(0, t);
     this.retire(p, t + fade + 0.1, t - c.currentTime + fade + 0.3);
   }
@@ -565,10 +573,10 @@ export class Music {
   toFinal(): boolean {
     const fin = this.def('final'); if (!fin || !this.cues.has('final')) return false;
     const c = this.ctx, now = c.currentTime;
-    // a pass switch: once its crossfade has begun, the incoming pass is the bed that goes out (its fade-in is kept);
-    // before, it is called off
+    // a pass switch: once its crossfade has begun (or XF_GUARD from it), the incoming pass is the bed that goes out
+    // (its fade-in is kept); before, it is called off
     let hold = now;
-    if (this.nxt) { if (now >= this.nxt.start) { hold = this.nxt.passT0 + 1e-4; this.promote(); } else this.dropNext(); }
+    if (this.nxt) { if (now >= this.nxt.start - XF_GUARD) { hold = this.nxt.passT0 + 1e-4; this.promote(); } else this.dropNext(); }
     this.dropStingsB(); // the final minute plays the base stingers
     const sd = this.stingDef('last_minute');
     if (sd && this.hasSting('last_minute')) {
