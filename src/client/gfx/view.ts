@@ -101,6 +101,8 @@ const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3
 // chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
 // (m, at the usual 2.9 m boom: less when a wall has pulled the lens in close, where the same lag is a bigger angle)
 const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
+/** metres from the lens to a winner's orbit past which the move there is a cut, not a blend */
+const ORBIT_CUT = 15;
 const _cs = { x: 0, v: 0 };
 /** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
 function crit(x: number, v: number, goal: number, omega: number, dt: number) {
@@ -177,6 +179,8 @@ export class View implements ViewApi {
   private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
   orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false, sight: false };
   private orbitK = 1;
+  /** the orbit was cut to: its pull-in starts where it belongs instead of easing there in shot */
+  private orbitSnap = false;
   // a winner's orbit keeps its subject in sight: shelves and standing build pieces count too (set orbit.sight before
   // setMode('orbit'); the flag is taken by that call)
   private orbitSight = false;
@@ -397,7 +401,11 @@ export class View implements ViewApi {
   shake(amount: number) { this.feel.addTrauma(amount); }
   hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
   setMode(m: CamMode, blend = 0) {
+    // a winner far across the store is cut to, as a broadcast would: a blend drags the lens over the floor and
+    // through the shelves between for a second
+    if (m === 'orbit' && this.orbit.sight && Math.hypot(this.lastPos.x - this.orbit.x, this.lastPos.z - this.orbit.y) > ORBIT_CUT) blend = 0;
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
+    this.orbitSnap = m === 'orbit' && blend <= 0;
     this.mode = m;
     this.orbitSight = m === 'orbit' && this.orbit.sight; this.orbit.sight = false;
     if (this.orbitSight) this.pickOrbit();
@@ -685,7 +693,8 @@ export class View implements ViewApi {
           const ts = this.sightT(w, o.a);
           if (ts < 1) k = Math.min(k, Math.max(0.22, (0.6 + ts * (o.r - 0.3) - 0.45) / o.r));
         }
-        this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
+        if (this.orbitSnap) this.orbitK = k; else this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
+        this.orbitSnap = false;
         k = this.orbitK;
       } else this.orbitK = 1;
       pos.set(o.x + Math.cos(o.a) * o.r * k, o.z + (o.h - o.z) * (0.35 + 0.65 * k), o.y + Math.sin(o.a) * o.r * k); look.set(o.x, o.z, o.y); fov = o.fov;

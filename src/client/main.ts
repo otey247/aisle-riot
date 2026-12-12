@@ -444,12 +444,13 @@ function boot() {
       }
       if (state === 'ending') {
         endT += dt;
-        if (endT > 1.2 && view.mode === 'chase') {
+        // (a fast-forward that ran to this buzzer left no shot to hold: it cuts straight to the winner)
+        if ((endT > 1.2 || skipAhead.on) && view.mode === 'chase') {
           const win = ms.winners.length ? ms.winners[0] : me;
           const p = view.interp.shoppers[win];
           view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50; view.orbit.collide = true; view.orbit.sight = true;
           view.orbit.a = w.shoppers[win].yaw + 0.4;
-          view.setMode('orbit', 1.4);
+          view.setMode('orbit', skipAhead.on ? 0 : 1.4);
         }
         if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 10.5 || !voice.paBusy())) finish(); // the PA's winner call ends first
       }
