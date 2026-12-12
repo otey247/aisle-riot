@@ -453,12 +453,16 @@ ${LAMP_FN}
         // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon.
         // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
         // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
-        float clr = lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y )
-          * signsClear( vFloorWorld, rf, 1.14 * a + 0.03 ) * headsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
+        float clr = lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
-        c = max( c + k * clr * ( sharp - wide ), 0.3 * c );
+        vec3 swap = k * clr * ( sharp - wide );
+        // the hanging signs and the doorway headers are tested (a loop each) only where there is a streak to hide:
+        // most of the floor lies outside every lamp's reflection
+        if ( abs( swap.x ) + abs( swap.y ) + abs( swap.z ) > 1e-4 )
+          swap *= signsClear( vFloorWorld, rf, 1.14 * a + 0.03 ) * headsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
+        c = max( c + swap, 0.3 * c );
       }
 #endif
     }
