@@ -625,6 +625,28 @@ async function veteran() {
   await shot(page, 'veteran-5-next-lss-no-card');
   ok(on >= 40 && on <= 50 && h5.includes('ob-last~1') && !c5, 'left alone, a veteran\'s rules card steps away after about 45 s and does not come back', `${on.toFixed(1)} s on screen, gone at ${gone.toFixed(1)} s; seenHints ${JSON.stringify(h5)}; next episode: ${c5 ? c5.text.slice(0, 40) : 'no card'}`);
   await page.close();
+  // 6. a save as it was written before the hints existed (no practiceDone, no seenHints): nine episodes, a Toy Run
+  //    win, no Last Shopper win. Nothing in a Toy Run; the Last Shopper rules card is owed once, and a hit clears it
+  page = await open({ profile: { version: 1, xp: 2400, matches: 9, wins: 1, bestToyRun: 22, bestPlace: 1, stamps: ['first-win', 'podium'], outfit: 'outfit-floor', decal: 'decal-plain' } });
+  await start(page, 'toyrun', 4242);
+  await sleep(1200);
+  const c6a = await card(page);
+  await start(page, 'lss', 777);
+  await sleep(1200);
+  const c6b = await card(page);
+  await shot(page, 'veteran-6-old-save-lss');
+  // test-only: a rival stands still in front of the player, who jabs
+  let hit6 = false;
+  for (let k = 0; k < 14 && !hit6; k++) {
+    await page.evaluate(() => { const g = window.__game, s = g.w.shoppers[g.me], t = g.w.shoppers[1]; const a = g.view.camYaw; t.x = s.x + Math.cos(a) * 1.0; t.y = s.y + Math.sin(a) * 1.0; t.z = s.z; t.vx = t.vy = 0; t.bot = false; t.state = 'foot'; t.cmd = g.emptyCmd(); g.view.interp.reset(g.w); s.yaw = a; });
+    await page.mouse.move(+W / 2, +H / 2); await page.mouse.down(); await sleep(90); await page.mouse.up(); await sleep(450);
+    hit6 = (await hints(page)).includes('ob-last');
+  }
+  await sleep(1600);
+  const c6c = await card(page), h6 = await hints(page);
+  ok(!c6a && c6b && /LAST ONE STANDING/.test(c6b.text), 'a save from before the hints: no card in a Toy Run, the rules card in its next Last Shopper', `${c6a ? c6a.text.slice(0, 40) : 'no card'} | ${c6b ? c6b.text.slice(22, 60) : 'no card'}`);
+  ok(hit6 && !c6c, 'and a landed hit clears it for good', `seenHints ${JSON.stringify(h6)}; card after: ${c6c ? c6c.text.slice(0, 40) : 'none'}`);
+  await page.close();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
