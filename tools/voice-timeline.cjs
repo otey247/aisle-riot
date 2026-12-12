@@ -8,13 +8,15 @@
 // through __game.dispatch, with chance() forced so each fires); a KO call; pause and resume mid set piece and mid
 // play-by-play, and a PA line in its chime (it chimes again after the pause); the announcer setting off and on
 // mid-line; the store PA (closures, cleanups, counts, a "You" line, the PA cutting in on the host, a set piece queued
-// behind a PA line); the final-minute call; the winner call into the results; a restart mid-line and a
+// behind a PA line); the final-minute call; the winner call into the results; match ends in new matches: a Toy Run
+// tie that includes the player (the sim's end string with "You and Koji", substituted at the buzzer), an LSS won by
+// one shopper (the rest put out on one tick), an LSS shared by three (all out on one tick); a restart mid-line and a
 // quit to the title mid-line.
 // Writes <out>/timeline.json (everything), <out>/<scene>.wav (master, 32-bit float) and <out>/<scene>-vox.wav (voice
 // bus) per scene, and prints the checks: sync (caption up with the voice, each word revealed as it is spoken), no
 // overlaps (one line at a time), no orphans (nothing plays or shows after a restart / quit), the results waiting for
-// the winner call (6 s from the buzzer at most: a longer call reads on under the results, and nothing new starts
-// there), a host line that starts inside a PA line's duck hold at the host's depth (music 0.63, effects 1), join gaps and level steps inside spliced lines, loudness and ducking per scene.
+// the winner call (every match-end call over within 5 s of the match end, the results up by 6 s: nothing reads on under
+// them, and nothing new starts there), a host line that starts inside a PA line's duck hold at the host's depth (music 0.63, effects 1), join gaps and level steps inside spliced lines, loudness and ducking per scene.
 //   node tools/voice-timeline.cjs [out/dev.html] [--port 8840] [--out J:/aisle-riot-work/voice/qa/timeline]
 //        [--only coldopen,ko,...] [--settings '{"announcer":true}']
 const { chromium } = require('playwright');
@@ -161,6 +163,10 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       };
       requestAnimationFrame(look);
       window.__voStop = () => node.port.postMessage('stop');
+      // the end scenes swap the sim's match-end PA string for a test one (a tie with the player)
+      const ev0 = g.audio.event.bind(g.audio);
+      window.__tlSub = null;
+      g.audio.event = (ev, ...rest) => ev0(ev && ev.type === 'pa' && window.__tlSub && /^That is the buzzer!/.test(ev.s || '') ? { ...ev, s: window.__tlSub } : ev, ...rest);
       g.input.requestLock = () => {};
       return ctx.sampleRate;
     }, WORKLET);
@@ -379,6 +385,34 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       await sleep(6000);
       return { line: e ? e.line : null, end: e ? e.end : null, results: +tr.toFixed(3) };
     });
+    // a match-end call in a new match: `force` ends it (in the page); the call, the results and 6 s after them
+    const endScene = (name, mode, force, sub = null) => scene(name, async () => {
+      await page.evaluate((mode) => { const g = window.__game; g.startMatch({ mode, minutes: 10, difficulty: 1 }); g.autopilot(true); }, mode);
+      await page.waitForFunction(() => window.__game.w && window.__game.w.ms.phase === 'play', null, { timeout: 30000 });
+      await idle(25, 1.0);
+      const n0 = (await log()).length;
+      await page.evaluate((sub) => { window.__tlSub = sub; }, sub);
+      await force();
+      const e = await waitLog((x, i) => i >= n0 && x.ev === 'scheduled' && /^pa\.end\./.test(x.line || ''), 10);
+      const t0 = Date.now();
+      while (Date.now() - t0 < 15000 && (await page.evaluate(() => window.__game.state)) !== 'results') await sleep(50);
+      const tr = await T();
+      out.states.push({ state: 'results', t: +tr.toFixed(3), scene: name });
+      await sleep(6000);
+      await page.evaluate(() => { window.__tlSub = null; });
+      return { line: e ? e.line : null, end: e ? e.end : null, results: +tr.toFixed(3), text: e ? e.text : null };
+    });
+    await endScene('tie', 'toyrun', () => page.evaluate(() => { const w = window.__game.w; w.ms.duration = w.time + 0.6; }),
+      'That is the buzzer! You and Koji share first place with 23. Split the prize nicely.');
+    // LSS: everyone but one CPU shopper out on the next tick (the sim's own finishing order and end call)
+    const outNext = (keep) => page.evaluate((keep) => {
+      const w = window.__game.w, alive = w.shoppers.filter(s => s.state !== 'out');
+      const stay = alive.filter(s => s.name !== 'You').slice(0, keep);
+      for (const s of alive) if (!stay.includes(s)) { s.state = 'out'; s.outAt = w.tick + 1; }
+      return stay.map(s => s.name);
+    }, keep);
+    await endScene('lss', 'lss', () => outNext(1));
+    await endScene('lsstie', 'lss', async () => { await outNext(3); await sleep(1500); await outNext(0); });
     await scene('restart', async () => {
       // a new match, restarted 1.5 s into the open line, then quit to the title 1.5 s into the next open line
       let n0 = (await log()).length;
@@ -474,7 +508,16 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       const rows = before ? [before, ...d] : d;
       hostAfterPa.push({ line: s.line, after: pa.line, gap: +(s.start - pa.end).toFixed(3), musicMin: rows.length ? Math.min(...rows.map(x => x[1])) : null, fxMin: rows.length ? Math.min(...rows.map(x => x[3])) : null });
     }
-    // the winner call and the results
+    // the match-end calls and the results: each results screen against the end call before it
+    const ends = out.states.filter(s => s.state === 'results').map(r => {
+      const c = sched.filter(s => /^pa\.end\./.test(s.line) && s.start < r.t + 0.5).pop();
+      if (!c) return { scene: r.scene ?? 'winner', line: null };
+      const q = L.find(e => (e.ev === 'cue-buzzer' || e.ev === 'chime' || e.ev === 'chime-shared') && e.line === c.line && e.start <= c.start + 0.01 && e.start > c.start - 3);
+      const nextSc = L.find(e => e.ev === 'scene' && e.t > r.t);
+      return { scene: r.scene ?? 'winner', line: c.line, text: c.text, cue: q ? q.ev : null, voiceIn: q ? +(c.start - q.start).toFixed(2) : null, endAfterCue: q ? +(c.end - q.start).toFixed(2) : null,
+        resultsAfterCue: q ? +(r.t - q.start).toFixed(2) : null, underResults: +Math.max(0, c.end - r.t).toFixed(2),
+        startedAfterResults: sched.filter(s => s.start > r.t + 0.05 && (!nextSc || s.start < nextSc.t)).map(s => s.line) };
+    });
     const win = sched.find(s => /^pa\.end\./.test(s.line));
     const res = out.states.find(s => s.state === 'results');
     // the buzzer: the end call's chime or buzzer cue (vo/director.ts), and what starts after the results are up
@@ -513,7 +556,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       scheduled: sched.length, overlaps,
       captionAppearLag: { median: q(capLag, 0.5), p95: q(capLag, 0.95), max: q(capLag, 1), n: capLag.length }, linesWithoutCaption: noCap, unspoken, shownUnspoken,
       wordRevealLag: { median: q(wordLag, 0.5), p95: q(wordLag, 0.95), max: q(wordLag, 1), min: q(wordLag, 0), n: wordLag.length },
-      hostAfterPa, orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null,
+      hostAfterPa, orphans: orph, ends, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null,
         resultsAfterBuzzer: res && cue ? +(res.t - cue.start).toFixed(2) : null, underResults: res ? +Math.max(0, win.end - res.t).toFixed(2) : null, startedAfterResults: afterResults } : null,
       joins: { n: joins.length, gapMedian: q(joins.map(j => j.gap), 0.5), gapMax: q(joins.map(j => j.gap), 1), levelStepAbsMedianDb: q(joins.map(j => Math.abs(j.levelStepDb)), 0.5), levelStepAbsP90Db: q(joins.map(j => Math.abs(j.levelStepDb)), 0.9) },
       categories: { n: out.cats.length, voiced: out.cats.filter(c => c.result === 'scheduled').length, missing: out.cats.filter(c => c.result !== 'scheduled').map(c => `${c.key}:${c.result}`) },
@@ -528,6 +571,8 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     if (overlaps.length || noCap.length || shownUnspoken.length || out.errors.length || orph.some(o => o.voxDb > -60 || o.captionsAfter)) code = 1;
     if (hostAfterPa.some(h => h.musicMin !== null && (h.musicMin < 0.6 || h.fxMin < 0.97))) code = 1;
     if (w && ((w.resultsAfterBuzzer !== null && w.resultsAfterBuzzer > 6.5) || w.startedAfterResults.length)) code = 1;
+    // every end call over within 5 s of its cue (the buzzer, or the chime: both are at the match end), nothing under the results
+    if (ends.some(x => !x.line || (x.endAfterCue !== null && x.endAfterCue > 5.05) || x.underResults > 0 || x.startedAfterResults.length)) code = 1;
   } catch (e) { console.error(e); code = 1; } finally {
     await browser.close();
     srv.kill();

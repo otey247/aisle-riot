@@ -45,6 +45,6 @@
     "author": "Generated for Aisle Riot by its voice pipeline from the Qwen3-TTS renders and the game script",
     "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
     "license": "Apache-2.0",
-    "note": "Data derived from the generated audio and the Aisle Riot script (word times from Whisper, per-take start and end pitch from a pulse-based F0 estimate)."
+    "note": "Data derived from the generated audio and the Aisle Riot script (word times from Whisper; per-take start and end pitch from a pYIN F0 estimate and per-take start and end level, which the take choice and the join levelling read)."
   }
 ]
