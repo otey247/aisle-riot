@@ -173,8 +173,8 @@ if __name__ == '__main__':
                     x = np.sort([r[key] for r in rows if r['voice'] == v and r.get('cls') == c and r[key] is not None])
                     if len(x):
                         a.plot(x, np.linspace(0, 1, len(x)), color=cols[n % 4], lw=1.5, label='spliced, %s: median %+.1f, |p90| %.1f (n %d)' % (tag, np.median(x), np.percentile(np.abs(x), 90), len(x)))
-                a.axvline(0, color='k', lw=0.4); a.axhline(0.5, color='k', lw=0.4); a.grid(alpha=0.3); a.legend(fontsize=8, loc='lower right')
-                a.set_xlim((-16, 16) if key == 'st' else (-20, 20))
+                a.axvline(0, color='k', lw=0.4); a.axhline(0.5, color='k', lw=0.4); a.grid(alpha=0.3); a.legend(fontsize=7, loc='upper left', framealpha=0.9)
+                a.set_xlim((-16, 16) if key == 'st' else (-20, 20)); a.set_ylim(-0.02, 1.38); a.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
                 a.set_title('%s, %s boundary: %s step (%s; + = the next phrase starts %s)' % (v, name, 'pitch' if key == 'st' else 'level', unit, 'higher' if key == 'st' else 'louder'), fontsize=9)
                 a.set_xlabel('step (signed)'); a.set_ylabel('share of boundaries')
         fig.suptitle('Steps at phrase boundaries: the voice inside its own unspliced takes (black) against the spliced joins (pYIN 150 ms edges; active level 400 ms)', fontsize=11)
