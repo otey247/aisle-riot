@@ -154,8 +154,9 @@ export class Coach {
     const w = f.w, me = f.me;
     if (w !== this.w) return;
     const s = w.shoppers[me];
-    // a step the player cleared (the buzzer and the closing call move on by themselves)
-    if (ev.type === 'tutorial') { const n = ev.n ?? 0; if (n > 0 && n !== 6 && n < 7) this.celebrate('STEP CLEAR'); return; }
+    // a step the player cleared. Not the one that sounds the buzzer: BUZZER! takes the centre in the same instant
+    // and the receipt is its payoff (the buzzer and the closing call then move on by themselves)
+    if (ev.type === 'tutorial') { const n = ev.n ?? 0; if (n > 0 && n < 5) this.celebrate('STEP CLEAR'); return; }
     // the practice aisle teaches its own moves: the episode lessons are learned in episodes
     if (w.ms.tut) return;
     switch (ev.type) {
