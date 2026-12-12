@@ -101,6 +101,28 @@ export interface KidGeo {
   hatTop: number; eyeOut: number; chestX: number;
 }
 
+// The backpack basket in the torso frame: open-topped so the haul shows. The skinned kids wear it too
+// (without the moulded straps, which only fit the primitive torso).
+function addPack(m: Mold, L: Look, col: Col, straps: boolean) {
+  const ox = K.toteX, oy = K.toteY;
+  const rr = (x0: number, x1: number, zh: number, r: number) => { const s = new THREE.Shape(); s.moveTo(x0 + r, -zh); s.lineTo(x1 - r, -zh); s.quadraticCurveTo(x1, -zh, x1, -zh + r); s.lineTo(x1, zh - r); s.quadraticCurveTo(x1, zh, x1 - r, zh); s.lineTo(x0 + r, zh); s.quadraticCurveTo(x0, zh, x0, zh - r); s.lineTo(x0, -zh + r); s.quadraticCurveTo(x0, -zh, x0 + r, -zh); return s; };
+  const ring = (x0: number, x1: number, zh: number, r: number, t: number, h: number) => { const s = rr(x0, x1, zh, r); const hole = rr(x0 + t, x1 - t, zh - t, Math.max(0.005, r - t)); s.holes.push(hole as unknown as THREE.Path); return new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 5 }).rotateX(-Math.PI / 2); };
+  const body = shade(col, 0.78), trim = mix(L.pack, col, 0.12);
+  m.add(ring(-0.285, 0.005, 0.272, 0.09, 0.022, 0.3), body, X(ox, oy, 0));
+  m.add(new THREE.ExtrudeGeometry(rr(-0.28, 0, 0.268, 0.088), { depth: 0.03, bevelEnabled: false, curveSegments: 5 }).rotateX(-Math.PI / 2), shade(col, 0.5), X(ox, oy - 0.012, 0));
+  m.add(ring(-0.293, 0.011, 0.28, 0.096, 0.03, 0.045), trim, X(ox, oy - 0.02, 0));
+  m.add(ring(-0.296, 0.012, 0.283, 0.098, 0.034, 0.04), col, X(ox, oy + 0.283, 0));
+  // side pockets and a haul loop
+  for (const s of [-1, 1]) m.add(rbox(0.15, 0.14, 0.05, 0.022), shade(col, 0.66), X(ox - 0.13, oy + 0.11, s * 0.272));
+  m.add(tor(0.04, 0.01, 6, 12, Math.PI), trim, X(ox - 0.292, oy + 0.3, 0, 0, Math.PI / 2, 0));
+  if (straps) for (const s of [-1, 1]) m.add(tor(0.2, 0.015, 6, 16, Math.PI * 1.12), trim, X(-0.03, 0.262, s * 0.115, 0, 0, -0.42, 1, 0.98, 1.7));
+}
+export function buildPack(L: Look, col: THREE.Color, straps = false): THREE.BufferGeometry {
+  const m = new Mold();
+  addPack(m, L, col, straps);
+  return m.geometry();
+}
+
 export function buildKid(L: Look, colIn: THREE.Color): KidGeo {
   const col = colIn.clone();
   const skin = SKIN[L.skin], skinD = shade(skin, 0.86);
@@ -223,20 +245,7 @@ export function buildKid(L: Look, colIn: THREE.Color): KidGeo {
       for (const y of [0.3, 0.38]) m.add(rbox(0.044, 0.03, 0.094, 0.012, 1), col, X(0.15 + (0.36 - y) * 0.15, y, 0.085, 0, 0, 0.15));
     }
     // backpack basket: open-topped so the haul shows; straps over both shoulders
-    {
-      const ox = K.toteX, oy = K.toteY;
-      const rr = (x0: number, x1: number, zh: number, r: number) => { const s = new THREE.Shape(); s.moveTo(x0 + r, -zh); s.lineTo(x1 - r, -zh); s.quadraticCurveTo(x1, -zh, x1, -zh + r); s.lineTo(x1, zh - r); s.quadraticCurveTo(x1, zh, x1 - r, zh); s.lineTo(x0 + r, zh); s.quadraticCurveTo(x0, zh, x0, zh - r); s.lineTo(x0, -zh + r); s.quadraticCurveTo(x0, -zh, x0 + r, -zh); return s; };
-      const ring = (x0: number, x1: number, zh: number, r: number, t: number, h: number) => { const s = rr(x0, x1, zh, r); const hole = rr(x0 + t, x1 - t, zh - t, Math.max(0.005, r - t)); s.holes.push(hole as unknown as THREE.Path); return new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 5 }).rotateX(-Math.PI / 2); };
-      const body = shade(col, 0.78), trim = mix(L.pack, col, 0.12);
-      m.add(ring(-0.285, 0.005, 0.272, 0.09, 0.022, 0.3), body, X(ox, oy, 0));
-      m.add(new THREE.ExtrudeGeometry(rr(-0.28, 0, 0.268, 0.088), { depth: 0.03, bevelEnabled: false, curveSegments: 5 }).rotateX(-Math.PI / 2), shade(col, 0.5), X(ox, oy - 0.012, 0));
-      m.add(ring(-0.293, 0.011, 0.28, 0.096, 0.03, 0.045), trim, X(ox, oy - 0.02, 0));
-      m.add(ring(-0.296, 0.012, 0.283, 0.098, 0.034, 0.04), col, X(ox, oy + 0.283, 0));
-      // side pockets and a haul loop
-      for (const s of [-1, 1]) m.add(rbox(0.15, 0.14, 0.05, 0.022), shade(col, 0.66), X(ox - 0.13, oy + 0.11, s * 0.272));
-      m.add(tor(0.04, 0.01, 6, 12, Math.PI), trim, X(ox - 0.292, oy + 0.3, 0, 0, Math.PI / 2, 0));
-      for (const s of [-1, 1]) m.add(tor(0.2, 0.015, 6, 16, Math.PI * 1.12), trim, X(-0.03, 0.262, s * 0.115, 0, 0, -0.42, 1, 0.98, 1.7));
-    }
+    addPack(m, L, col, true);
     out.torso = m.geometry();
     out.chestX = 0.9 * profR(0.27) + (dung || L.top === 'apron' || L.hat === 'robot' ? 0.016 : 0.006);
   }

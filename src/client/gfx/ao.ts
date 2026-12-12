@@ -7,6 +7,9 @@
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
+/** What an opaque kid material writes to the colour buffer's alpha (everything else writes 1): see COMP_FRAG. */
+export const KID_MARK = '0.5';
+
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 // The tap count is a uniform, not a constant: medium, high and ultra then share one AO program, so a tier change
@@ -76,7 +79,7 @@ const BLUR_FRAG = `
   }`;
 
 const COMP_FRAG = `
-  uniform sampler2D tColor, tAo, tDepth; uniform mat4 uProjInv; uniform vec2 uAoRes; uniform float uFar, uStrength; uniform vec3 uTint;
+  uniform sampler2D tColor, tAo, tDepth; uniform mat4 uProjInv; uniform vec2 uAoRes; uniform float uFar, uStrength, uKidKeep; uniform vec3 uTint;
   varying vec2 vUv;
   void main(){
     vec4 col = texture2D(tColor, vUv);
@@ -97,12 +100,20 @@ const COMP_FRAG = `
       // light sources do not occlude themselves: lamp lenses and lit panels keep their edges
       float l = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
       ao = mix(ao, 1.0, smoothstep(2.5, 8.0, l));
+      // a contestant's body and clothes mark their pixels (alpha ${KID_MARK}, gfx/kids/look.ts) and keep only uKidKeep
+      // of the occlusion: the crease where two legs meet, or a seat meets the legs, is not drawn as a dark line.
+      // The floor under a kid is not a kid's pixel: the contact shade at the feet stays
+      float kid = clamp((1.0 - col.a) / (1.0 - ${KID_MARK}), 0.0, 1.0);
+      ao = mix(ao, 1.0, kid * (1.0 - uKidKeep));
       col.rgb *= mix(uTint, vec3(1.0), ao);
       #ifdef DEBUG_AO
         col.rgb = vec3(ao);
       #endif
+      #ifdef DEBUG_KID
+        col.rgb = vec3(kid);
+      #endif
     #endif
-    gl_FragColor = col;
+    gl_FragColor = vec4(col.rgb, 1.0);
   }`;
 
 export class ScenePass extends Pass {
@@ -113,6 +124,15 @@ export class ScenePass extends Pass {
   private blurMat: THREE.ShaderMaterial | null = null;
   private compMat: THREE.ShaderMaterial;
   private fsq = new FullScreenQuad();
+  /**
+   * Keeps the kid mark (the colour buffer's alpha) through the blended part of the frame. A light beam, a glow or a
+   * ring drawn over a kid adds its own alpha to the buffer's and the mark is gone, so the first thing in the
+   * transparent list is this empty mesh, and what it does before it is drawn is switch alpha writes off for the rest
+   * of this pass's own scene render (not a mirror's or a probe's: those go to other targets). render() switches
+   * them back on.
+   */
+  private alphaGuard: THREE.Mesh;
+  private guarding = false;
   /** world-space reach of the broad occlusion, metres */
   radius = 1.3;
   /** world-space reach of the contact occlusion, metres */
@@ -129,6 +149,8 @@ export class ScenePass extends Pass {
    */
   vertMin = 0.5;
   strength = 0.95;
+  /** how much of the occlusion a contestant's own body and clothes keep (0 none, 1 all of it) */
+  kidKeep = 0.2;
 
   /** `aoScale`: the AO buffer's size relative to the frame (0.5 or 1). */
   constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, w: number, h: number, msaa: number, private taps: number, private aoScale = 0.5) {
@@ -137,11 +159,22 @@ export class ScenePass extends Pass {
     this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: msaa });
     this.rt.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
     this.rt.depthTexture.minFilter = this.rt.depthTexture.magFilter = THREE.NearestFilter;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)); // one triangle of no size
+    const guard = this.alphaGuard = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+    guard.name = 'ao-alpha-guard'; guard.frustumCulled = false; guard.renderOrder = -1e9; guard.castShadow = guard.receiveShadow = false;
+    guard.onBeforeRender = (r) => {
+      if (this.guarding || r.getRenderTarget() !== this.rt) return;
+      this.guarding = true;
+      r.getContext().colorMask(true, true, true, false);
+      r.state.buffers.color.setLocked(true);
+    };
+    scene.add(guard);
     const ao = taps > 0;
     this.compMat = new THREE.ShaderMaterial({
       defines: ao ? { USE_AO: 1 } : {},
       // occlusion darkens toward a neutral, slightly cool shade: what is left in a crevice is sky- and floor-bounce
-      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 1 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.1, 0.105, 0.12) } },
+      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 1 }, uKidKeep: { value: 0.2 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.1, 0.105, 0.12) } },
       vertexShader: VERT, fragmentShader: COMP_FRAG, depthTest: false, depthWrite: false,
     });
     if (ao) {
@@ -171,6 +204,12 @@ export class ScenePass extends Pass {
     renderer.setRenderTarget(this.rt);
     renderer.clear();
     renderer.render(this.scene, cam);
+    if (this.guarding) {
+      // alpha writes back on, and three's own record of the mask made to agree with the context again
+      const cb = renderer.state.buffers.color;
+      this.guarding = false;
+      cb.setLocked(false); cb.setMask(false); cb.setMask(true);
+    }
     const cu = this.compMat.uniforms;
     if (this.aoMat && this.blurMat && this.aoA && this.aoB) {
       const u = this.aoMat.uniforms;
@@ -190,7 +229,7 @@ export class ScenePass extends Pass {
       b.tAo.value = this.aoB.texture; b.uDir.value.set(0, 1 / this.aoA.height);
       renderer.setRenderTarget(this.aoA); this.fsq.render(renderer);
       cu.tAo.value = this.aoA.texture; cu.uAoRes.value.set(this.aoA.width, this.aoA.height);
-      cu.uProjInv.value.copy(cam.projectionMatrixInverse); cu.uFar.value = cam.far; cu.uStrength.value = this.strength;
+      cu.uProjInv.value.copy(cam.projectionMatrixInverse); cu.uFar.value = cam.far; cu.uStrength.value = this.strength; cu.uKidKeep.value = this.kidKeep;
     }
     this.fsq.material = this.compMat;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
@@ -198,9 +237,10 @@ export class ScenePass extends Pass {
   }
 
   /** Frees the GPU buffers now; the materials (whose programs a replacement pass may share) go with dispose(). */
-  releaseTargets() { this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose(); }
+  releaseTargets() { this.alphaGuard.removeFromParent(); this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose(); }
 
   dispose() {
+    this.alphaGuard.removeFromParent(); this.alphaGuard.geometry.dispose(); (this.alphaGuard.material as THREE.Material).dispose();
     this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose();
     this.aoMat?.dispose(); this.blurMat?.dispose(); this.compMat.dispose(); this.fsq.dispose();
   }

@@ -511,6 +511,8 @@ export class View implements ViewApi {
     try {
       r.setRenderTarget(rt); issue(canvas ? [this.store.group, this.studio.group] : roots);
       if (canvas) { r.setRenderTarget(null); issue(roots); }
+      // a tier change: the skinned kids' hidden LOD too (the main pass's target is still set: see ActorsGfx.kidRoots)
+      if (drawn) for (const k of this.actors?.kidRoots() ?? []) r.compile(k, this.camera, this.scene);
     } catch { /* compiled at first draw instead */ }
     r.setRenderTarget(prev); rt.dispose();
   }
@@ -572,6 +574,7 @@ export class View implements ViewApi {
     this.studio.setQuality(q);
     MT.setTier(q); // env: store materials, props and packaging follow the tier
     this.quality = q;
+    this.actors?.setQuality(q); // chars: skinned kids' LOD and pose rate follow the tier
     const t = tierRender(q);
     this.renderer.shadowMap.enabled = t.shadows;
     this.rig.setQuality(q);
@@ -648,7 +651,7 @@ export class View implements ViewApi {
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
-    this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group);
+    this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
     this.flash = 0; this.danger = 0; this.sat = 1.08;
     this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
@@ -1015,6 +1018,7 @@ export class View implements ViewApi {
         k = this.orbitK;
       } else this.orbitK = 1;
       pos.set(o.x + Math.cos(o.a) * o.r * k, o.z + (o.h - o.z) * (0.35 + 0.65 * k), o.y + Math.sin(o.a) * o.r * k); look.set(o.x, o.z, o.y); fov = o.fov;
+      if (this.actors) pos.y = this.actors.camClear(pos, dt); // no kid's head nearer than about 2.5 m: the camera rises instead
     } else { const s = this.still; pos.set(s.px, s.pz, s.py); look.set(s.lx, s.lz, s.ly); fov = s.fov; }
     if (this.blendDur > 0) {
       this.blendT += dt;
