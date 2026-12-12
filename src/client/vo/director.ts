@@ -525,6 +525,8 @@ class Director {
     // again when it comes up)
     this.queue = this.queue.filter(j => j.src === 'pa' || j.pri >= 3);
     for (const j of this.queue) if (j.src === 'pa') { j.chimed = false; j.at = 0; }
+    // a chime still ringing stops with the show: the PA line it rang for chimes again after the pause
+    e.out.chimeStop(now, 0.08);
     this.chimeEnd = -1;
     if (!c) return;
     if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId); this.cur = null; return; }

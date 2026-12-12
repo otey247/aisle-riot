@@ -126,6 +126,7 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  *   (with nothing playing it does nothing). stopAll() (scene changes) does too.
  * - chime(kind, when): the store chime (a recorded one, or the synth bells) on the voice bus; returns the time the PA
  *   voice comes in. The voice director rings it for the PA lines it voices; announce() rings it for the rest.
+ *   chimeStop(at, fade) fades out the last one if it still rings (a pause: its PA line chimes again after it).
  * The voice bus is the HOST & STORE PA slider. Browser speech for the PA (announcer setting) ducks the same way and
  * holds the duck while it speaks, so check busy() before starting a host line.
  */
@@ -142,6 +143,8 @@ export interface VoiceOut {
   /** the store chime ahead of a PA line, at `when` (default now); returns when the voice comes in (its last note has
    *  rung down) */
   chime(kind: string, when?: number): number;
+  /** fade the last store chime out from `at` if it still rings */
+  chimeStop(at: number, fade?: number): void;
 }
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
@@ -211,6 +214,8 @@ class Engine {
   pending = 0; speaking = 0; voicePick: SpeechSynthesisVoice | null = null; utter: SpeechSynthesisUtterance[] = [];
   /** the last store chime rings until here (audio clock): its voice-in time. No second chime starts over it. */
   chimeQuiet = 0;
+  /** the last store chime's gain, and when its sound ends (paChimeStop) */
+  chimeOut: { g: GainNode; end: number } | null = null;
   hostIn!: AudioNode; paIn!: AudioNode; voSrc: { src: AudioBufferSourceNode; g: GainNode }[] = [];
 
   constructor(ctx: AudioContext, s: Settings) {
@@ -1679,13 +1684,23 @@ class Engine {
     const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
     if (p) {
       const d = this.flat(t - now + p.clip.dur / rate, 0.9, this.voice, true);
-      if (d) this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel });
+      if (d) { this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel }); this.chimeOut = { g: d as GainNode, end: t + p.clip.dur / rate }; }
       return (this.chimeQuiet = t + (CHIME_VOICE[p.ref] ?? 1) / rate);
     }
     const f = this.flat(t - now + 0.9, 1, this.voice);
     const hi = kind === 'closure' ? 880 : 987.8, lo = kind === 'closure' ? 659.3 : 784;
     this.bell(f, t, hi, 0.35, 0.1); this.bell(f, t + 0.16, lo, 0.5, 0.1);
+    this.chimeOut = { g: f as GainNode, end: t + 0.9 };
     return (this.chimeQuiet = t + 0.6);
+  }
+  /** Fade the last store chime out from `at` over `fade` if it still rings (a pause: the PA line it rang for chimes
+   *  again after the pause). A chime scheduled to start after the fade never sounds. */
+  paChimeStop(at: number, fade: number) {
+    const c = this.chimeOut, s = Math.max(this.ctx.currentTime, at), f = Math.max(0.01, fade);
+    if (!c || c.end <= s) return;
+    this.chimeOut = null;
+    try { c.g.gain.cancelScheduledValues(s); c.g.gain.setValueAtTime(c.g.gain.value, s); c.g.gain.linearRampToValueAtTime(0, s + f); } catch { /* gone */ }
+    this.chimeQuiet = Math.min(this.chimeQuiet, s + f);
   }
   announce(text: string, kind: string) {
     // the recorded PA (vo/director.ts) takes the line, chime and all, once its index is in: it rings the chime when the
@@ -1792,6 +1807,7 @@ class Engine {
       busy: () => this.mx.voBusy(),
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
       chime: (kind, when) => { try { return this.paChime(kind, when ?? this.ctx.currentTime); } catch { return (when ?? this.ctx.currentTime) + 0.6; } },
+      chimeStop: (at, fade = 0.08) => this.paChimeStop(at, fade),
     };
   }
   /** Fade the voice clips out, a linear ramp from wherever each one is, then stop it: a line cut mid-word
@@ -1974,7 +1990,7 @@ class Engine {
     this.sb.silence(['player', 'hit', 'world', 'step', 'crowd', 'show']);
     this.mus.cutSting(now, 0.2);
     try { window.speechSynthesis?.cancel(); } catch { /* none */ }
-    this.pending = 0; this.speaking = 0; this.chimeQuiet = 0;
+    this.pending = 0; this.speaking = 0; this.chimeQuiet = 0; this.chimeOut = null;
     this.voFade(0.1);
     this.mx.resetDucks();
     try { voHooks.scene?.(); } catch { /* the voice is optional */ }
