@@ -99,6 +99,12 @@ class Director {
     voHooks.pa = (text, kind) => this.pa(text, kind);
     voHooks.frame = (w, me, dt, paused) => this.frame(w, me, dt, paused);
     voHooks.scene = () => this.scene();
+    // the index and the open bank download from page load (once the boot group is in), ahead of the rest of the title
+    // group: on a slow link a quick click from the title into a match still has the cold open's voice
+    if (typeof document !== 'undefined') void assets.when('boot').then(() => {
+      const first = [INDEX, VOICE_PATH + FIRST_BANKS[0]].filter(f => assets.has(f));
+      if (first.length) void assets.prefetch(first, 'title');
+    });
   }
 
   // ---------- loading ----------
@@ -235,6 +241,15 @@ class Director {
     const now = this.eng.out.ctx.currentTime, c = this.cur;
     if (c && c.src === 'pa' && c.plan.line.startsWith('pa.end.') && c.chimeAt !== undefined && now > c.chimeAt + RESULTS_UNDER) return false;
     return (!!c && c.src === 'pa' && c.end + 0.3 > now) || this.queue.some(j => j.src === 'pa');
+  }
+  /** The recorded voice is on its way: the index, or the bank with the start of a match, still downloading (the cold
+   *  open waits a little for it, commentary.ts). */
+  warming(): boolean {
+    if (!this.eng || this.closed || !capBus.attached() || !this.audible()) return false;
+    if (this.idxState === 'loading') return true;
+    if (this.idxState !== 'ready' || !this.bank) return false;
+    const names = this.bank.bankNames(), first = FIRST_BANKS.find(b => names.includes(b));
+    return !!first && this.bankState.get(first) === 'loading';
   }
   /** Planned length of a line if it can be voiced now (cast-card fitting), else null. */
   lineDur(id: string, slots: Slots = {}): number | null {

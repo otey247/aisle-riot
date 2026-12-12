@@ -527,6 +527,9 @@ interface Offer { text: string; pri: number; until: number; key?: string; id?: s
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
 const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on']);
 const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055)); // mirrors the caption strip
+// the cold open's title line waits this long into the intro for a recorded voice still downloading (a 6.4 s line still
+// ends before the horn at 10.5 s)
+const OPEN_WAIT = 3.0;
 
 export class Commentary {
   // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial | color). Lines the voice
@@ -752,7 +755,8 @@ export class Commentary {
     // cold open over the flyover: the title line, then a couple of contestant cards
     if (ms.phase === 'intro') {
       this.introT += dt;
-      if (!this.opened && this.introT > 0.5) { this.opened = true; const i = this.pickI('open'); if (i >= 0) this.emit(L.open[i], `host.open.${i}`, {}, 3); }
+      // the title line, at 0.5 s; on a slow link it waits up to OPEN_WAIT for the recorded voice still downloading
+      if (!this.opened && this.introT > 0.5 && (this.introT > OPEN_WAIT || !voice.warming())) { this.opened = true; const i = this.pickI('open'); if (i >= 0) this.emit(L.open[i], `host.open.${i}`, {}, 3); }
       else if (this.opened && this.now >= this.free && !voice.busy() && this.introN < 1 && w.shoppers.length > 2) {
         this.introN++;
         // a contestant card that ends before the horn (the PA has the floor then): seconds left of intro + countdown
