@@ -2,6 +2,7 @@
 // and the receipt (what you banked, where you finished, what it earned).
 import type { World } from '../../sim/world';
 import type { Shopper } from '../../sim/state';
+import type { Mode } from '../../sim/defs';
 import type { UiHost, NavKey } from '../api';
 import { MODE_INFO } from '../api';
 import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, XP_PER_LEVEL } from '../settings';
@@ -33,6 +34,8 @@ export class Results {
   private btns: HTMLElement[] = []; private focus = 0;
   private timers: number[] = [];
   open = false;
+  /** the title with this mode's contestants introduced, ROLL TAPE focused (set by the shell: ui/index.ts) */
+  toLineup: ((mode: Mode) => void) | null = null;
   constructor(parent: HTMLElement, private host: UiHost) { this.root = div('results off', parent); }
 
   hide() { this.open = false; this.root.classList.add('off'); for (const t of this.timers) clearTimeout(t); this.timers.length = 0; this.root.textContent = ''; }
@@ -214,9 +217,18 @@ export class Results {
       (b as any)._act = act;
       this.btns.push(b);
     };
-    mk('btn-primary', practice ? 'PRACTICE AGAIN' : 'NEXT EPISODE', () => this.host.restart());
+    if (practice) {
+      // on to a real episode: the practice aisle was the warm-up for this. Like every episode it opens with
+      // tonight's contestants (and the clock it will run), one more press from there
+      const first = this.host.profile.matches === 0;
+      mk('btn-primary', first ? 'FIRST EPISODE: TOY RUN' : 'PLAY A TOY RUN', () => {
+        if (this.toLineup) this.toLineup('toyrun');
+        else { const st = this.host.settings; this.host.startMatch({ mode: 'toyrun', minutes: st.minutes, difficulty: st.difficulty }); }
+      });
+      mk('', 'PRACTICE AGAIN', () => this.host.restart());
+    } else mk('btn-primary', 'NEXT EPISODE', () => this.host.restart());
     mk('', 'MAIN MENU', () => this.host.quitToMenu());
-    this.focus = -1; this.setFocus(practice ? 1 : 0);
+    this.focus = -1; this.setFocus(0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });
   }
   private setFocus(i: number) { this.focus = i; this.btns.forEach((b, k) => b.classList.toggle('is-focus', k === i)); }
@@ -225,6 +237,6 @@ export class Results {
     if (k === 'left' || k === 'up') { this.setFocus(Math.max(0, this.focus - 1)); this.host.sound('hover'); }
     else if (k === 'right' || k === 'down') { this.setFocus(Math.min(this.btns.length - 1, this.focus + 1)); this.host.sound('hover'); }
     else if (k === 'accept') { const b = this.btns[this.focus]; if (b) { this.host.sound('click'); (b as any)._act(); } }
-    else if (k === 'back') { this.host.sound('back'); this.setFocus(1); }
+    else if (k === 'back') { this.host.sound('back'); this.setFocus(this.btns.length - 1); }
   }
 }

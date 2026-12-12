@@ -101,6 +101,8 @@ const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3
 // chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
 // (m, at the usual 2.9 m boom: less when a wall has pulled the lens in close, where the same lag is a bigger angle)
 const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
+/** metres from the lens to a winner's orbit past which the move there is a cut, not a blend */
+const ORBIT_CUT = 15;
 const _cs = { x: 0, v: 0 };
 /** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
 function crit(x: number, v: number, goal: number, omega: number, dt: number) {
@@ -262,6 +264,7 @@ export class View implements ViewApi {
   private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  private fightK = 0; // in a scrap at arm's length: a little more boom and lens so both fighters stay in the picture
   /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
   private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
   private flash = 0;
@@ -271,8 +274,21 @@ export class View implements ViewApi {
   private blendT = 0; private blendDur = 0;
   private fromPos = new THREE.Vector3(); private fromLook = new THREE.Vector3(); private fromFov = 72;
   private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
-  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false };
+  /** span (with sight): `a` is the way the subject faces and the shot lasts about this many seconds; the turn is
+   *  then laid out to cross their face half way through (pickOrbit). 0: `a` is where the lens starts. */
+  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false, sight: false, span: 0 };
   private orbitK = 1;
+  /** the orbit was cut to: its pull-in starts where it belongs instead of easing there in shot */
+  private orbitSnap = false;
+  // a winner's orbit keeps its subject in sight: shelves and standing build pieces count too (set orbit.sight before
+  // setMode('orbit'); the flag is taken by that call)
+  private orbitSight = false;
+  private tall: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
+  private near: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
+  // whoever goes down is gunked from the ceiling (fx.ts): for a second and a half a column of it stands over their
+  // head. The winner's orbit starts clear of the last few (x, y: where they fell; hx, hy: where the pour lands, for
+  // they land on their back with the head a pace behind where they faced; t: seconds of pour left)
+  private pours = [0, 1, 2].map(() => ({ x: 0, y: 0, hx: 0, hy: 0, t: 0 }));
   still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
   idleLook = 0;
   // aim solution for the local player (sim space)
@@ -323,6 +339,7 @@ export class View implements ViewApi {
     this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     this.mirror.setHeaders(storeHeaders(this.map), HEADER.y0, HEADER.y1);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
+    for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
 
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
@@ -656,6 +673,12 @@ export class View implements ViewApi {
         }
       }
     }
+    if ((ev.type === 'ko' || ev.type === 'eliminated') && ev.b !== undefined && w.shoppers[ev.b]) {
+      const s = w.shoppers[ev.b];
+      let slot = this.pours[0];
+      for (const p of this.pours) { if (p.t > 0 && Math.hypot(p.x - s.x, p.y - s.y) < 1.5) { slot = p; break; } if (p.t < slot.t) slot = p; }
+      slot.x = s.x; slot.y = s.y; slot.hx = s.x - Math.cos(s.yaw) * 0.95; slot.hy = s.y - Math.sin(s.yaw) * 0.95; slot.t = 1.9;
+    }
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
     this.studio.event(ev, w, me);
@@ -670,10 +693,72 @@ export class View implements ViewApi {
   shake(amount: number) { this.feel.addTrauma(amount); }
   hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
   setMode(m: CamMode, blend = 0) {
+    // a winner far across the store is cut to, as a broadcast would: a blend drags the lens over the floor and
+    // through the shelves between for a second
+    if (m === 'orbit' && this.orbit.sight && Math.hypot(this.lastPos.x - this.orbit.x, this.lastPos.z - this.orbit.y) > ORBIT_CUT) blend = 0;
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
+    this.orbitSnap = m === 'orbit' && blend <= 0;
     this.mode = m;
+    this.orbitSight = m === 'orbit' && this.orbit.sight; this.orbit.sight = false;
+    if (this.orbitSight) this.pickOrbit(blend);
+    this.orbit.span = 0;
+  }
+  /** The winner's orbit starts where it can see them for the next several seconds, turning whichever way stays clear
+   *  (near the requested angle, which faces them). */
+  private pickOrbit(blend = 0) {
+    const o = this.orbit, R = o.r + 1;
+    this.near.length = 0;
+    for (const b of this.tall) if (b.x1 > o.x - R && b.x0 < o.x + R && b.y1 > o.y - R && b.y0 < o.y + R) this.near.push(b);
+    let bestA = o.a, bestS = -1e9, bestDir = 1;
+    const sp = Math.abs(o.speed);
+    // The winner's shot (span): the turn starts half of it before their face and crosses the face mid-shot, so the
+    // lens is in front of them from the cut to the results. Started just off the face it was behind them in two
+    // seconds, and showed their back as the PA named them.
+    const face = o.a, half = sp * o.span / 2;
+    for (let i = 0; i < 24; i++) {
+      for (let dir = -1; dir <= 1; dir += 2) {
+        const want = face - dir * half, a0 = want + (i / 24) * Math.PI * 2;
+        let clear = 0, n = 0, front = 0, m = 0;
+        for (let t = 0; t <= 6; t += 0.5, n++) if (this.sightT(null, a0 + dir * sp * t) >= 0.999) clear++;
+        // (a pour counts for what is left of it when the lens arrives: a blend takes its time getting there)
+        for (const p of this.pours) for (let t = blend; t < p.t; t += 0.2) if (this.pourBlocks(p, a0 + dir * sp * t)) clear -= 2;
+        if (o.span > 0) for (let t = 0; t <= o.span; t += 0.4, m++) if (Math.abs(wrapAngle(a0 + dir * sp * t - face)) < 1.25) front++;
+        const sc = clear / n + (m ? 0.8 * front / m : 0) - Math.abs(wrapAngle(a0 - want)) / Math.PI * 0.3;
+        if (sc > bestS) { bestS = sc; bestA = a0; bestDir = dir; }
+      }
+    }
+    o.a = bestA; o.speed = sp * bestDir;
+  }
+  /** Whether a gunk pour stands between the orbit's lens at angle a and its subject (wider the nearer the lens). */
+  private pourBlocks(p: { x: number; y: number; hx: number; hy: number }, a: number): boolean {
+    const o = this.orbit, c = Math.cos(a), s = Math.sin(a);
+    for (let i = 0; i < 2; i++) {
+      const dx = (i ? p.hx : p.x) - o.x, dy = (i ? p.hy : p.y) - o.y, along = dx * c + dy * s;
+      if (along > 0.3 && along < o.r + 0.5 && Math.abs(dy * c - dx * s) < 0.75 + 0.5 * along / o.r) return true;
+    }
+    return false;
+  }
+  /** How far out along the orbit's line of sight at angle a the first tall fixture or standing piece sits (0..1). */
+  private sightT(w: World | null, a: number): number {
+    const o = this.orbit, c = Math.cos(a), s = Math.sin(a), L = o.r + 0.3;
+    const x0 = o.x + c * 0.6, y0 = o.y + s * 0.6, z0 = o.z + (o.h - o.z) * 0.6 / o.r, x1 = o.x + c * L, y1 = o.y + s * L, z1 = o.h;
+    let best = 1;
+    for (const b of this.near) { const t = segAabb(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1); if (t >= 0 && t < best && z0 + (z1 - z0) * t < b.top) best = t; }
+    if (w) for (const p of w.pieces) {
+      if (!p.alive) continue;
+      const t = segAabb(x0, y0, x1, y1, p.x0, p.y0, p.x1, p.y1);
+      if (t >= 0 && t < best && z0 + (z1 - z0) * t < p.top + 0.1) best = t;
+    }
+    return best;
   }
   snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.15; }
+  /** A cut to a fixed wide shot of the centre court from its south side, under the scoreboard: the Last Shopper
+   *  fast-forward is watched from here (main.ts), where the red carpet's last stand is played out. */
+  courtShot() {
+    const s = this.still;
+    s.px = 42; s.py = 53; s.pz = 4; s.lx = 42; s.ly = 42; s.lz = 1; s.fov = 62;
+    this.setMode('still', 0);
+  }
 
   private hardHit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
     let best = 1;
@@ -747,7 +832,11 @@ export class View implements ViewApi {
       }
     }
     // over the shoulder: close enough that the shopper is a character, not a token
-    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0);
+    let near = 99;
+    if (s.state === 'foot' && this.time - this.lastHit < 2.5) for (const o of w.shoppers) if (o.id !== watch && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - s.x, o.y - s.y));
+    const fightT = near < 3.8 ? 1 : 0;
+    this.fightK += (fightT - this.fightK) * Math.min(1, dt * (fightT > this.fightK ? 2.5 : 1.2));
+    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55;
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
     let so = (driving ? 0.62 : aiming ? 0.8 : 0.72) * this.shoulderK;
     // keep the shoulder pivot out of walls
@@ -863,7 +952,7 @@ export class View implements ViewApi {
     this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
     // (8 degrees of sprint lens on foot; vehicles keep the original 7, the blur already sells their speed)
     const lens = this.settings.reduceMotion ? 3 : driving || riding ? 7 : 8;
-    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
+    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov + this.fightK * 4;
   }
 
   /** The lens side of tiered hits (fx draws the flash, sparks and squash from the same list). */
@@ -903,6 +992,7 @@ export class View implements ViewApi {
     this.renderer.info.reset();
     this.time += dt;
     const time = this.time;
+    for (const p of this.pours) if (p.t > 0) p.t -= dt;
     this.idleLook += dt;
     const pos = _p, look = _q;
     let fov = this.settings.fov;
@@ -915,7 +1005,13 @@ export class View implements ViewApi {
         // room-level broadcast camera: never leaves the room its subject is in
         const t = this.hardHit(o.x, o.y, o.z, o.x + Math.cos(o.a) * (o.r + 0.5), o.y + Math.sin(o.a) * (o.r + 0.5), o.h);
         k = t < 1 ? Math.max(0.22, t - 0.5 / o.r) : 1;
-        this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
+        if (this.orbitSight) {
+          // a shelf between the lens and the winner: come in past it
+          const ts = this.sightT(w, o.a);
+          if (ts < 1) k = Math.min(k, Math.max(0.22, (0.6 + ts * (o.r - 0.3) - 0.45) / o.r));
+        }
+        if (this.orbitSnap) this.orbitK = k; else this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
+        this.orbitSnap = false;
         k = this.orbitK;
       } else this.orbitK = 1;
       pos.set(o.x + Math.cos(o.a) * o.r * k, o.z + (o.h - o.z) * (0.35 + 0.65 * k), o.y + Math.sin(o.a) * o.r * k); look.set(o.x, o.z, o.y); fov = o.fov;

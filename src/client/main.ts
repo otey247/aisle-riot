@@ -13,6 +13,7 @@ import { Input } from './input';
 import { createAudio } from './audio';
 import { assets } from './assets';
 import { createUi } from './ui/index';
+import { skipAhead, SKIP_FRAME } from './ui/skip';
 import type { FrameInfo, MatchRequest, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
 import { voice } from './vo/director';
@@ -51,6 +52,8 @@ function boot(): Booted {
   let watch = 0;
   let paused = false;
   let acc = 0;
+  let redraw = false; // the window changed size: the canvas went blank with it, so this frame is drawn whatever is being held
+  let ffT = -1; // Last Shopper fast-forward: seconds since its time-lapse picture was last drawn, or -1 while it is not running
   let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
   const HIT_STOP_MAX = 0.14; // the tiers ask for 45 ms (light) to 130 ms (knockout): see gfx/impact.ts
   let lastReq: MatchRequest = { mode: 'toyrun', minutes: settings.minutes, difficulty: settings.difficulty };
@@ -129,7 +132,7 @@ function boot(): Booted {
       mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
       shoppers: mode === 'practice' ? 2 : 16, humans: [0], skill: SKILL[req.difficulty] ?? 0.62,
     });
-    me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false;
+    me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false; skipAhead.reset(); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me);
@@ -187,7 +190,7 @@ function boot(): Booted {
     if (state === 'play' && paused && ui.screen === 'pause') { resume(); skipPause = true; }
     else if (state !== 'play' || paused) ui.nav('accept');
   };
-  window.addEventListener('resize', () => view.resize());
+  window.addEventListener('resize', () => { view.resize(); redraw = true; });
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
   // first gesture anywhere unlocks audio for the title music
   const unlock = () => { audio.unlock(); };
@@ -281,6 +284,8 @@ function boot(): Booted {
       if (watch === me || w.shoppers[watch].state === 'out') nextAlive(1);
       if (input.pressed('attack') || input.pressed('right')) nextAlive(1);
       if (input.pressed('brace') || input.pressed('left')) nextAlive(-1);
+      // out early: interact runs the rest of the episode ahead to the buzzer (ui/skip.ts)
+      skipAhead.update(dt, input.pressed('interact'), input.down('interact'), settings.holdToggle);
     } else watch = me;
 
     input.move(mv);
@@ -375,6 +380,7 @@ function boot(): Booted {
     // the picture is held while a tier's programs compile (View.holdFor: behind the splash, and after a change of
     // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
     const held = view.busy;
+    let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)
 
     if (state === 'title') {
       // attract: a live bot match under a broadcast camera
@@ -398,6 +404,23 @@ function boot(): Booted {
         else {
           // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
+          if (skipAhead.on && w.ms.phase === 'play') {
+            // a cut to one wide shot of the centre court, and from there a time-lapse (SKIP_FRAME): followed and
+            // drawn every frame, each frame was a different place, a full-screen strobe for as long as the skip ran
+            const first = ffT < 0;
+            if (first) { ffT = 0; view.courtShot(); }
+            ffT += dt;
+            draw = first || (ffT >= SKIP_FRAME && !settings.reduceMotion);
+            if (draw && !first) ffT = 0;
+            // the same sim run ahead at the skip's pace, 25 ms a frame at most; only the step that ends the match is voiced and shown
+            const t0 = performance.now();
+            for (let n = skipAhead.steps(dt, w.ms.duration - w.time, TICK); n > 0 && w.ms.phase === 'play' && performance.now() - t0 < 25; n--) { view.interp.pre(w); w.step(); if (w.ms.phase !== 'play') for (const ev of w.events) dispatch(ev); }
+            acc = 0; warm = 0; slow = 0; // (long frames by design: not a reason to drop the quality)
+            if (w.ms.phase !== 'play') draw = true; // the buzzer: straight to the winner
+          } else if (ffT >= 0) {
+            // stopped before the buzzer: back behind whoever is being watched, as a cut
+            ffT = -1; view.snapBehind(w.shoppers[watch].yaw); view.setMode('chase', 0);
+          }
           const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;
@@ -429,24 +452,28 @@ function boot(): Booted {
         while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
         if (n === 3) acc = 0;
       }
-      view.interp.blend(w, paused ? 1 : acc / TICK);
+      if (redraw) { draw = true; redraw = false; }
+      // (between two frames of the fast-forward's time-lapse the floor holds too)
+      if (draw) view.interp.blend(w, paused ? 1 : acc / TICK);
       if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
 
       // camera direction through the match phases
       const ms = w.ms;
       if (state === 'play') {
         if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
-        else if (ms.phase !== 'intro' && view.mode !== 'chase') { introCut = true; view.setMode('chase', 0.8); }
-        if (ms.phase === 'ended') { state = 'ending'; endT = 0; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } }
+        else if (ms.phase !== 'intro' && view.mode !== 'chase' && ffT < 0) { introCut = true; view.setMode('chase', 0.8); }
+        if (ms.phase === 'ended') { state = 'ending'; endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } }
       }
       if (state === 'ending') {
         endT += dt;
-        if (endT > 1.2 && view.mode === 'chase') {
+        // (a fast-forward that ran to this buzzer left no shot to hold: it cuts straight to the winner)
+        if ((endT > 1.2 || skipAhead.on) && view.mode !== 'orbit') {
           const win = ms.winners.length ? ms.winners[0] : me;
           const p = view.interp.shoppers[win];
-          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50; view.orbit.collide = true;
-          view.orbit.a = w.shoppers[win].yaw + 0.4;
-          view.setMode('orbit', 1.4);
+          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.42; view.orbit.fov = 50; view.orbit.collide = true; view.orbit.sight = true;
+          // the winner's shot, to the results: the turn crosses their face half way through it (View.pickOrbit)
+          view.orbit.a = w.shoppers[win].yaw; view.orbit.span = Math.max(2, (w.mode === 'practice' ? 2.5 : 5.2) - endT);
+          view.setMode('orbit', skipAhead.on ? 0 : 1.4);
         }
         if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 6.0 || !voice.paBusy())) finish(); // the PA's winner call ends first (by 5 s)
       }
@@ -454,7 +481,8 @@ function boot(): Booted {
 
     // presentation
     const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && endT > 1.2;
-    view.render(w, watch < 0 ? 0 : watch, me, dt, paused);
+    // (a frame not drawn leaves the last one on the canvas: the fast-forward's held picture)
+    if (draw) view.render(w, watch < 0 ? 0 : watch, me, dt, paused);
     frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
     fpsAvg += (1 / dt - fpsAvg) * 0.05; frameInfo.fps = fpsAvg;
