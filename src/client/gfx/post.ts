@@ -16,6 +16,30 @@ import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { ScenePass } from './ao';
 import { Quality, tierRender } from './quality';
 
+// the composer's own full-screen triangle (position and uv, no normals): a pass's program key depends on it
+let TRI: THREE.BufferGeometry | null = null;
+function fullTri(): THREE.BufferGeometry {
+  if (TRI) return TRI;
+  const g = TRI = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+  return g;
+}
+
+// OutputPass sets its defines from the renderer's tone mapping and output space at its first render (three r187):
+// set them the same way first, so the program issued ahead is the one it draws with
+function outputDefines(pass: OutputPass, renderer: THREE.WebGLRenderer) {
+  const p = pass as unknown as { _outputColorSpace: string; _toneMapping: THREE.ToneMapping };
+  if (p._outputColorSpace === renderer.outputColorSpace && p._toneMapping === renderer.toneMapping) return;
+  p._outputColorSpace = renderer.outputColorSpace; p._toneMapping = renderer.toneMapping;
+  const d: Record<string, string> = {}, tm = renderer.toneMapping;
+  if (THREE.ColorManagement.getTransfer(renderer.outputColorSpace) === THREE.SRGBTransfer) d.SRGB_TRANSFER = '';
+  const names: [THREE.ToneMapping, string][] = [[THREE.LinearToneMapping, 'LINEAR'], [THREE.ReinhardToneMapping, 'REINHARD'], [THREE.CineonToneMapping, 'CINEON'],
+    [THREE.ACESFilmicToneMapping, 'ACES_FILMIC'], [THREE.AgXToneMapping, 'AGX'], [THREE.NeutralToneMapping, 'NEUTRAL'], [THREE.CustomToneMapping, 'CUSTOM']];
+  for (const [k, n] of names) if (tm === k) d[n + '_TONE_MAPPING'] = '';
+  pass.material.defines = d; pass.material.needsUpdate = true;
+}
+
 /**
  * strength: share of the light that spreads; radius: 0 keeps the glare tight round the source, 1 spreads it over
  * the frame; threshold: scene-linear luminance (1 = a white card under the floor's light) where glare starts;
@@ -52,6 +76,26 @@ export class PostChain {
   setSize(w: number, h: number) { this.composer.setSize(w, h); }
 
   /**
+   * Issue the programs of every pass's materials without waiting for them (View.holdFor waits): each on the
+   * composer's triangle, the last pass's for the canvas and the others' for a target, as each draws.
+   */
+  issuePrograms(renderer: THREE.WebGLRenderer) {
+    const prev = renderer.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), last = this.passes[this.passes.length - 1];
+    try {
+      for (const p of this.passes) {
+        if (p instanceof OutputPass) outputDefines(p, renderer);
+        const scene = new THREE.Scene();
+        for (const v of Object.values(p)) for (const m of Array.isArray(v) ? v : [v]) if (m instanceof THREE.Material) scene.add(new THREE.Mesh(fullTri(), m));
+        if (!scene.children.length) continue;
+        renderer.setRenderTarget(p === last ? null : rt);
+        renderer.compile(scene, cam);
+      }
+    } catch { /* compiled at first draw instead */ }
+    renderer.setRenderTarget(prev); rt.dispose();
+  }
+
+  /**
    * Frees the chain's buffers now and keeps its materials until dispose(). A chain built to replace this one (a
    * tier change) then shares every program both use (bloom, grade, output, AO composite) at its first frame,
    * instead of compiling each again once this one's materials have released them.
@@ -74,12 +118,8 @@ export class PostChain {
  */
 export function warmFxaa(renderer: THREE.WebGLRenderer): THREE.Material {
   const pass = new FXAAPass();
-  // the composer's own full-screen triangle (position and uv, no normals): the program key depends on it
-  const tri = new THREE.BufferGeometry();
-  tri.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
-  tri.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
   const scene = new THREE.Scene();
-  scene.add(new THREE.Mesh(tri, pass.material));
+  scene.add(new THREE.Mesh(fullTri(), pass.material));
   const prev = renderer.getRenderTarget();
   renderer.setRenderTarget(null); // it draws last in the chain, to the canvas
   try { renderer.compile(scene, new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)); } finally { renderer.setRenderTarget(prev); }

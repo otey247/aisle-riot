@@ -22,7 +22,7 @@ declare const DEV: boolean;
 const SKILL = [0.3, 0.62, 0.95];
 type State = 'title' | 'play' | 'ending' | 'results';
 
-function boot() {
+function boot(): Promise<void> {
   const app = document.getElementById('app')!;
   const stage = document.createElement('div'); stage.style.cssText = 'position:absolute;inset:0;';
   const uiRoot = document.createElement('div'); uiRoot.style.cssText = 'position:absolute;inset:0;';
@@ -37,7 +37,7 @@ function boot() {
   try { view = new View(stage, settings); }
   catch (e) {
     app.innerHTML = '<div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:600 20px \'Barlow Condensed\',sans-serif;letter-spacing:.04em"><div><div style="font:400 64px Anton,sans-serif">AISLE RIOT</div><p>This device could not start WebGL, which the game needs to draw the store.</p></div></div>';
-    return;
+    return Promise.resolve();
   }
   const input = new Input(view.renderer.domElement, settings);
   const audio: AudioCtl = createAudio(settings);
@@ -487,12 +487,15 @@ function boot() {
   // an embedded frame can deny controllers outright: say so once, up front, instead of leaving a dead pad unexplained
   if (input.padStatus() === 'blocked') padBlocked();
   requestAnimationFrame(frame);
+  // the title has filled the scene: compile what its first frames draw, bake the lamps' horizon, take the probe
+  const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
     __game: { get w() { return w; }, view, input, ui, audio, assets, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
+  return prepared;
 }
 
 // fonts first: every texture and sign is drawn with them
@@ -515,11 +518,16 @@ function boot() {
   // two frames so the splash paints before the store is built
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   try {
-    boot();
-    if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
-    // the title screen is up: what it shows comes first, then everything else trickles in unless data is scarce
+    const prepared = boot();
+    // the title screen is built: what it shows comes first, then everything else trickles in unless data is scarce
     const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
     void assets.load('title').then(() => { if (!saveData) void assets.load('lazy'); });
+    // the splash stays up while the title's programs compile side by side and the lamps' horizon bakes (View.prepare:
+    // the page stays free), then for two frames drawn behind it, which compile what no scene walk finds (the shadow
+    // pass's own programs); never more than 15 s
+    await Promise.race([prepared, new Promise<void>(r => setTimeout(r, 15000))]);
+    await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
   } catch (e) {
     // no WebGL, or the context was refused: say so instead of leaving a black page
     if (note) note.textContent = 'THIS STORE NEEDS WEBGL 2. TRY A CURRENT DESKTOP BROWSER WITH HARDWARE ACCELERATION ON.';

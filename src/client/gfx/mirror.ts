@@ -55,7 +55,8 @@ export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1.4, blur: 2 };
 const LENS_Y = FIX_LAMP.y - 0.03;
 
 /**
- * Bake the horizon (HORIZON) of a set of occluders, as the texture's bytes (4 n x 2 n texels, RGBA). Each direction is
+ * Bake the horizon (HORIZON) of a set of occluders, as the texture's bytes (4 n x 2 n texels, RGBA), at once (lookcheck;
+ * the game bakes it off the main thread: bakeAsync). Each direction is
  * swept along digital lines across the grid, from the far end back, keeping the upper convex hull of the profile
  * passed so far: the steepest line from a cell to that hull is its horizon, so a cell costs a few comparisons whatever
  * the distance to what hides it (45-60 ms for the store, 75-90 ms on the first call while the code is still cold). A
@@ -64,25 +65,63 @@ const LENS_Y = FIX_LAMP.y - 0.03;
  * at its foot.
  */
 export function bakeHorizon(occ: Occluder[]): Uint8Array {
-  const { x0: X0, cell: C, n: N, dirs: K } = HORIZON, NN = N * N;
-  const H = new Float32Array(NN);
-  const cellOf = (v: number) => Math.floor((v - X0) / C);
-  for (const o of occ) {
-    const top = Math.min(o.top, LENS_Y);
-    if (!(top > 0)) continue;
-    let i0 = Math.ceil((o.x0 - X0) / C - 0.5), i1 = Math.floor((o.x1 - X0) / C - 0.5);
-    let j0 = Math.ceil((o.z0 - X0) / C - 0.5), j1 = Math.floor((o.z1 - X0) / C - 0.5);
-    if (i1 < i0) i0 = i1 = cellOf((o.x0 + o.x1) / 2);
-    if (j1 < j0) j0 = j1 = cellOf((o.z0 + o.z1) / 2);
-    for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) {
-      const c = j * N + i;
-      if (H[c] < top) H[c] = top;
+  const job = horizonJob(occ, HORIZON.x0, HORIZON.cell, HORIZON.n, HORIZON.dirs, LENS_Y);
+  for (;;) { const r = job.step(); if (r) return r; }
+}
+
+// The bake as a job: step() sweeps one direction and returns null, then the texture's bytes. It refers to nothing
+// outside its own text: the horizon worker is made from that text (bakeAsync), and the main thread's fallback runs
+// it a few steps at a time. Its loops are plain functions, which the engine optimises as they run.
+function horizonJob(occ: Occluder[], X0: number, C: number, N: number, K: number, lensY: number): { step(): Uint8Array | null } {
+  const NN = N * N, HZ_Q = 255 / (Math.PI / 2);
+  // One digital line of the sweep, from its far end (k0) back: the cell of step k is b * bStride + a * aStride with
+  // b = q + rT[k], a = sg * (tLo + k). Each open cell's horizon goes to out[at + 4 c] (quarter turns in 255ths); a
+  // cell under an occluder is left for the fill. The hull is kept in stS (distance along the ray) and stH (height).
+  // Its own function: called a few thousand times, it is optimised early.
+  function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Float64Array, stH: Float64Array, rT: Int32Array, N: number,
+    q: number, k0: number, tLo: number, sg: number, ds: number, bStride: number, aStride: number) {
+    let top = 0;
+    for (let k = k0; k >= 0; k--) {
+      const b = q + rT[k];
+      if (b < 0 || b >= N) break; // b runs one way: once off the grid it stays off
+      const t = tLo + k, c = b * bStride + sg * t * aStride, s = t * ds, h = H[c];
+      // pop the hull points that the next one along hides from here
+      while (top >= 2 && (stH[top - 1] - h) * (stS[top - 2] - s) <= (stH[top - 2] - h) * (stS[top - 1] - s)) top--;
+      if (top && h === 0) {
+        // atan of the slope to the hull, for x >= 0 to 0.0015 rad (the texture keeps 0.006)
+        const x = (stH[top - 1] - h) / (stS[top - 1] - s);
+        let e = 0;
+        if (x > 0) {
+          const y = x <= 1 ? x : 1 / x, a = y * (0.7853982 - (y - 1) * (0.2447 + 0.0663 * y));
+          e = x <= 1 ? a : 1.5707963 - a;
+        }
+        out[at + 4 * c] = e * HZ_Q;
+      }
+      stS[top] = s; stH[top] = h; top++;
     }
   }
+  // the occluders' tops on the grid
+  function heights(): Float32Array {
+    const H = new Float32Array(NN);
+    const cellOf = (v: number) => Math.floor((v - X0) / C);
+    for (const o of occ) {
+      const top = Math.min(o.top, lensY);
+      if (!(top > 0)) continue;
+      let i0 = Math.ceil((o.x0 - X0) / C - 0.5), i1 = Math.floor((o.x1 - X0) / C - 0.5);
+      let j0 = Math.ceil((o.z0 - X0) / C - 0.5), j1 = Math.floor((o.z1 - X0) / C - 0.5);
+      if (i1 < i0) i0 = i1 = cellOf((o.x0 + o.x1) / 2);
+      if (j1 < j0) j0 = j1 = cellOf((o.z0 + o.z1) / 2);
+      for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) {
+        const c = j * N + i;
+        if (H[c] < top) H[c] = top;
+      }
+    }
+    return H;
+  }
   // the cells under an occluder that take their open neighbours' mean, three cells deep, in order (worked out once)
-  const fill = new Int32Array(NN), fillNb = new Int32Array(4 * NN);
+  const H = heights(), fill = new Int32Array(NN), fillNb = new Int32Array(4 * NN);
   let nf = 0;
-  {
+  (() => {
     const done = new Uint8Array(NN), add = new Int32Array(NN);
     for (let c = 0; c < NN; c++) done[c] = H[c] > 0 ? 0 : 1;
     for (let pass = 0; pass < 3; pass++) {
@@ -99,11 +138,11 @@ export function bakeHorizon(occ: Occluder[]): Uint8Array {
       }
       for (let k = 0; k < na; k++) done[add[k]] = 1;
     }
-  }
+  })();
   // quantised as it goes: the clamped array rounds and clamps on assignment
   const out = new Uint8ClampedArray(NN * K);
   const stS = new Float64Array(N + 1), stH = new Float64Array(N + 1), rT = new Int32Array(N);
-  for (let d = 0; d < K; d++) {
+  function direction(d: number) {
     const at = (d >> 2) * NN * 4 + (d & 3); // cell c of direction d is out[at + 4 c]
     const az = (d / K) * Math.PI * 2, ux = Math.cos(az), uz = Math.sin(az);
     // march along the major axis one cell a step; the minor axis follows at m cells a step (|m| <= 1)
@@ -128,41 +167,56 @@ export function bakeHorizon(occ: Occluder[]): Uint8Array {
     }
   }
   // the eight layers into the texture, four across and two down
-  const atlas = new Uint8Array(NN * K), row = 4 * N;
-  for (let L = 0; L < K / 4; L++) for (let j = 0; j < N; j++) {
-    const from = (L * NN + j * N) * 4;
-    atlas.set(out.subarray(from, from + row), (((L >> 2) * N + j) * 4 * N + (L & 3) * N) * 4);
+  function atlas(): Uint8Array {
+    const A = new Uint8Array(NN * K), row = 4 * N;
+    for (let L = 0; L < K / 4; L++) for (let j = 0; j < N; j++) {
+      const from = (L * NN + j * N) * 4;
+      A.set(out.subarray(from, from + row), (((L >> 2) * N + j) * 4 * N + (L & 3) * N) * 4);
+    }
+    return A;
   }
-  return atlas;
+  let d = 0;
+  return { step: () => (d < K ? (direction(d++), null) : atlas()) };
 }
 
-// One digital line of the sweep (bakeHorizon), from its far end (k0) back: the cell of step k is b * bStride +
-// a * aStride with b = q + rT[k], a = sg * (tLo + k). Each open cell's horizon goes to out[at + 4 c] (quarter turns
-// in 255ths); a cell under an occluder is left for bakeHorizon's fill. The hull is kept in stS (distance along the
-// ray) and stH (height). Its own function: called a few thousand times, it is optimised early instead of running in
-// the interpreter until the bake's one long call is replaced on the stack.
-const HZ_Q = 255 / (Math.PI / 2);
-function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Float64Array, stH: Float64Array, rT: Int32Array, N: number,
-  q: number, k0: number, tLo: number, sg: number, ds: number, bStride: number, aStride: number) {
-  let top = 0;
-  for (let k = k0; k >= 0; k--) {
-    const b = q + rT[k];
-    if (b < 0 || b >= N) break; // b runs one way: once off the grid it stays off
-    const t = tLo + k, c = b * bStride + sg * t * aStride, s = t * ds, h = H[c];
-    // pop the hull points that the next one along hides from here
-    while (top >= 2 && (stH[top - 1] - h) * (stS[top - 2] - s) <= (stH[top - 2] - h) * (stS[top - 1] - s)) top--;
-    if (top && h === 0) {
-      // atan of the slope to the hull, for x >= 0 to 0.0015 rad (the texture keeps 0.006)
-      const x = (stH[top - 1] - h) / (stS[top - 1] - s);
-      let e = 0;
-      if (x > 0) {
-        const y = x <= 1 ? x : 1 / x, a = y * (0.7853982 - (y - 1) * (0.2447 + 0.0663 * y));
-        e = x <= 1 ? a : 1.5707963 - a;
-      }
-      out[at + 4 * c] = e * HZ_Q;
-    }
-    stS[top] = s; stH[top] = h; top++;
+// The horizon worker: one a page, made at the first bake from horizonJob's own text through a blob URL (the build
+// is one file). Where none can be made or it fails (a policy without blob: workers), or it has not answered in 4 s,
+// the bake runs on the main thread instead, a few ms at a time between frames. done gets the texture's bytes.
+let hzWorker: Worker | null | undefined;
+function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
+  const P = { occ, x0: HORIZON.x0, cell: HORIZON.cell, n: HORIZON.n, dirs: HORIZON.dirs, lensY: LENS_Y };
+  const sliced = () => {
+    const job = horizonJob(occ, P.x0, P.cell, P.n, P.dirs, P.lensY);
+    const run = () => {
+      const t0 = performance.now();
+      for (;;) { const r = job.step(); if (r) { done(r); return; } if (performance.now() - t0 > 6) break; }
+      setTimeout(run, 0);
+    };
+    setTimeout(run, 0);
+  };
+  if (hzWorker === undefined) {
+    hzWorker = null;
+    try {
+      const src = `const job = ${horizonJob.toString()};\nonmessage = (e) => { const p = e.data, j = job(p.occ, p.x0, p.cell, p.n, p.dirs, p.lensY); let r = j.step(); while (!r) r = j.step(); postMessage(r, [r.buffer]); };`;
+      hzWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    } catch { hzWorker = null; }
   }
+  const w = hzWorker;
+  if (!w) { sliced(); return; }
+  let settled = false;
+  const finish = (data: Uint8Array | null) => {
+    if (settled) return;
+    settled = true; clearTimeout(timer);
+    w.removeEventListener('message', onMsg); w.removeEventListener('error', onErr);
+    if (data) { done(data); return; }
+    if (hzWorker === w) { hzWorker = null; w.terminate(); }
+    sliced();
+  };
+  const onMsg = (e: MessageEvent) => finish(e.data instanceof Uint8Array ? e.data : null);
+  const onErr = (e: Event) => { e.preventDefault(); finish(null); };
+  const timer = setTimeout(() => finish(null), 4000);
+  w.addEventListener('message', onMsg); w.addEventListener('error', onErr);
+  w.postMessage(P);
 }
 
 // The fixtures overhead, worked out: for a gaussian footprint on a fixture's plane, the share of it that falls on
@@ -430,7 +484,10 @@ export class FloorMirror {
   private patched = new Set<THREE.Material>();
   private occluders: Occluder[] = [];
   private horizonDue = false;
-  /** ms the last horizon bake took (look development) */
+  /** the bake in flight (bakeAsync), and its number: a later bake (bakeNow) makes its result stale */
+  private baking: Promise<void> | null = null;
+  private bakeId = 0;
+  /** ms the last horizon bake took, worker start and all (look development) */
   horizonMs = 0;
   /** what hides the worked-out lamps (bakeHorizon), read through tMirrorLogD while the mirror is off; until it is baked, nothing */
   private horizon = horizonTexture(new Uint8Array(4 * 2 * 4), 1);
@@ -478,17 +535,41 @@ export class FloorMirror {
   }
 
   /**
-   * Bake the occluders' horizon if it is wanted and stale (50-110 ms at boot, once). render() calls it; the view's
-   * boot calls it first, while the driver compiles the programs it has just issued, so the two overlap.
+   * Start baking the occluders' horizon if it is wanted and stale: in the horizon worker (bakeAsync), so its 50-110 ms
+   * never hold a frame. render() calls it; the view's boot and a tier change first (horizonReady), and hold the frame
+   * until it is in, so the lamps never show through what should hide them. Ultra bakes it too, though its mirror
+   * replaces it: the watchdog's step down to high then finds it ready.
    */
   bakeIfDue() {
-    if (!this.horizonDue || this.uniforms.uLampOn.value < 0.5) return;
+    if (!this.horizonDue || this.uniforms.uLampOn.value < 0.5 || this.baking) return;
     this.horizonDue = false;
-    const t0 = performance.now(), data = bakeHorizon(this.occluders);
+    const id = ++this.bakeId, t0 = performance.now();
+    this.baking = new Promise<void>((resolve) => bakeAsync(this.occluders, (data) => {
+      if (id === this.bakeId) { this.horizonMs = performance.now() - t0; this.install(data); this.baking = null; }
+      resolve();
+      this.bakeIfDue(); // the occluders changed while it baked
+    }));
+  }
+
+  /** Bake on this thread now if a bake is due or in flight (a view drawn without its boot hold: the dev harnesses). */
+  bakeNow() {
+    if (this.uniforms.uLampOn.value < 0.5 || (!this.horizonDue && !this.baking)) return;
+    this.horizonDue = false; this.bakeId++; this.baking = null;
+    const t0 = performance.now();
+    this.install(bakeHorizon(this.occluders));
     this.horizonMs = performance.now() - t0;
+  }
+
+  private install(data: Uint8Array) {
     this.horizon.dispose();
     this.horizon = horizonTexture(data, HORIZON.n);
     if (this.uniforms.uMirrorK.value < 0.5) this.uniforms.tMirrorLogD.value = this.horizon;
+  }
+
+  /** Resolves once the horizon the lamps need is in (at once with the lamps off, or baked already). */
+  horizonReady(): Promise<void> {
+    this.bakeIfDue();
+    return this.baking ?? Promise.resolve();
   }
 
   /**
