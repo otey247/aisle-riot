@@ -131,6 +131,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const shaft = new Batch(); // light shafts under the skylights
   const topB = new Batch(); // printed topper cards on the gondola ends and over the endcaps
   const slotB = new Batch(); // slot columns down the shelving uprights' faces
+  const steelB = new Batch(); // stainless steel (a metal, so not the painted fixtures' material): the checkouts' lip guards and scanner beds
   const signB = new Map<number, Batch>();
   const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
@@ -676,8 +677,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         // stainless lip guards along the belt, the scanner's bed before the bagging shelf (a red laser cross under its
         // glass) and a divider bar left lying on the belt, each lane's a little differently
         const cx = (s.x0 + s.x1) / 2, ys = s.y1 - 1.36, n = beltN++;
-        for (const [a0, a1] of [[s.x0 - 0.012, s.x0 + 0.07], [s.x1 - 0.07, s.x1 + 0.012]]) bx(fix, a0, s.y0 + 0.02, a1, ys, s.top - 0.03, s.top + 0.024, CHROME, { bottom: true });
-        bx(fix, s.x0 - 0.012, ys, s.x1 + 0.012, s.y1 - 0.9, s.top - 0.03, s.top + 0.012, CHROME, { bottom: true });
+        for (const [a0, a1] of [[s.x0 - 0.012, s.x0 + 0.07], [s.x1 - 0.07, s.x1 + 0.012]]) bx(steelB, a0, s.y0 + 0.02, a1, ys, s.top - 0.03, s.top + 0.024, CHROME, { bottom: true });
+        bx(steelB, s.x0 - 0.012, ys, s.x1 + 0.012, s.y1 - 0.9, s.top - 0.03, s.top + 0.012, CHROME, { bottom: true });
         bx(fix, cx - 0.17, ys + 0.08, cx + 0.17, ys + 0.38, s.top + 0.012, s.top + 0.0145, 0x18221f);
         bx(glow, cx - 0.12, ys + 0.224, cx + 0.12, ys + 0.236, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
         bx(glow, cx - 0.006, ys + 0.12, cx + 0.006, ys + 0.34, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
@@ -1043,6 +1044,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
+  if (!steelB.empty) {
+    // brushed stainless shows what it mirrors (the lamps and the ceiling in the probe), not a paint colour: as a
+    // dielectric in the fixtures' material it read as light grey paint. It is cut out with the checkout it sits on
+    const m = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 1 }));
+    const sm = steelB.mesh(m, false); sm.name = 'stainless'; group.add(sm); ownExtra.push(m);
+  }
   const cmuMesh = cmu.mesh(cmuMat, false); group.add(cmuMesh);
   const furMesh = fur.mesh(furMat); group.add(furMesh);
   const cladMesh = clad.mesh(cladMat, false); group.add(cladMesh);
