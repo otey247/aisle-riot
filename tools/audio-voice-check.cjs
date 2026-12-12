@@ -17,7 +17,10 @@
 //   - the chime ahead of a PA line dips only the music bed (0.8): stingers, crowd and effects stay at 1;
 //   - 'under' (a match-end call reading on under the results) puts the stingers back at 1 within 0.25 s, the bed at
 //     the host's depth;
-//   - release() lets every duck go, holds included: busy() 0.
+//   - release() lets every duck go, holds included: busy() 0;
+//   - the audio clock stepping between the mixer's reads of it (it steps inside a task in Chromium; a getter on the
+//     context adds 3 ms per read for the call): a line cut while it speaks still lets its duck go, a duck that starts
+//     now still comes in, stop() with a fade still lets go.
 // Then a 440 Hz tone (0.25 peak) as a host line, stopped 1 s in by stop(0.15) and by stopAll(), recorded off the voice
 // bus: a cut line must fade, not click. The largest sample-to-sample step from the stop call on must stay within
 // 1.5x the steady tone's own largest step (a hard cut of a 0.25 sine steps up to 0.25; the tone's own step is ~0.015).
@@ -121,6 +124,28 @@ registerProcessor('vc-rec', Rec);`;
         // release() 1 s into a host line: everything lets go, its hold included
         release: await run(t => { vo.duck('host', t, t + 3.0, 0.45); }, 3.4, { at: 1.0, fn: () => vo.release(ctx.currentTime) }),
       };
+    });
+    // the clock stepping between reads: every read of ctx.currentTime inside the call is 3 ms on from the last
+    const tick = await p.evaluate(async () => {
+      const a = window.__game.audio, vo = a.voice(), ctx = vo.ctx;
+      const wait = (ms) => new Promise(res => setTimeout(res, ms));
+      const get = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime').get;
+      let off = 0, armed = false;
+      Object.defineProperty(ctx, 'currentTime', { configurable: true, get() { if (armed) off += 0.003; return get.call(ctx) + off; } });
+      const d = () => { const s = a.stats().ducks; return [+s.voMusic.toFixed(3), +s.voSting.toFixed(3), +s.voCrowd.toFixed(3)]; };
+      const stepping = (fn) => { armed = true; try { fn(); } finally { armed = false; } };
+      const out = {};
+      try {
+        await wait(300);
+        let t = ctx.currentTime; vo.duck('host', t + 0.05, t + 4, 0.45); await wait(700);
+        out.cut = { under: d() }; stepping(() => vo.release(ctx.currentTime)); await wait(1300); out.cut.after = d();
+        out.now = { before: d() }; stepping(() => vo.duck('host', ctx.currentTime, ctx.currentTime + 2.5, 0)); await wait(800); out.now.under = d();
+        vo.release(ctx.currentTime); await wait(1300); out.now.after = d();
+        t = ctx.currentTime; vo.duck('pa', t + 0.05, t + 4, 0.45); await wait(700);
+        out.stop = { under: d() }; stepping(() => vo.stop(0.15)); await wait(1500); out.stop.after = d();
+      } finally { delete ctx.currentTime; vo.release(ctx.currentTime); }
+      await wait(600);
+      return out;
     });
     const clicks = [];
     for (const how of ['stop', 'stopAll', 'clip']) {
@@ -236,6 +261,9 @@ registerProcessor('vc-rec', Rec);`;
         return [`the ${who}'s words carve the effects' presence band ${db} dB, and let it go between and after (${Math.min(...inW)} .. ${Math.max(...inW)} dB under words; ${Math.min(...gap)} between; ${Math.min(...after)} after)`,
           inW.length > 0 && inW.every(v => v <= db + 0.5 && v >= db - 0.5) && gap.length > 0 && gap.every(v => v >= -1) && after.length > 0 && after.every(v => v >= -0.3)]; }),
       [`release() at ${k.release.at} s: busy() 0 from then on (${k.release.rows.filter(r => r[0] > k.release.at).map(r => r[5]).join(', ')})`, k.release.rows.some(r => r[0] > k.release.at) && k.release.rows.filter(r => r[0] > k.release.at).every(r => r[5] === 0)],
+      [`the clock stepping between the mixer's reads: a cut line lets go (${tick.cut.under} -> ${tick.cut.after}), a duck starting now comes in (${tick.now.before} -> ${tick.now.under} -> ${tick.now.after}), stop() lets go (${tick.stop.under} -> ${tick.stop.after})`,
+        is([0, tick.cut.under[0], tick.cut.under[1], tick.cut.under[2], 1], D.host) && tick.cut.after.every(v => v >= 0.97) && tick.now.before.every(v => v >= 0.97) && is([0, tick.now.under[0], tick.now.under[1], tick.now.under[2], 1], D.host) && tick.now.after.every(v => v >= 0.97)
+        && is([0, tick.stop.under[0], tick.stop.under[1], tick.stop.under[2], 1], D.pa) && tick.stop.after.every(v => v >= 0.97)],
       ...clicks.map(c => [`${c.how}() fades a line out (no click): largest step ${c.maxStepFromStop} vs ${c.maxStepSteady} steady, silent ${c.fadeS} s after the call`, clickFree(c)]),
       [`decoded-clip budget ${rv.budgetMB} MiB with the low-memory policy ${rv.lean ? 'on' : 'off'}`, rv.budgetMB === (rv.lean ? 8 : 24)],
       [`decoder delay: measured ${rv.prime.toFixed(5)} s vs index ${rv.primeIndex} s`, rv.primeMeasured && Math.abs(rv.prime - rv.primeIndex) < 0.001],
@@ -245,7 +273,7 @@ registerProcessor('vc-rec', Rec);`;
       [`release() ends a duck early (${rv.release.under} -> ${rv.release.after})`, near(rv.release.under, 0.45) && rv.release.after >= 0.97 && rv.release.busy === 0],
       ['no console errors', logs.length === 0],
     ];
-    console.log(JSON.stringify({ ...r, kinds: k, clicks, voices: rv }));
+    console.log(JSON.stringify({ ...r, kinds: k, tick, clicks, voices: rv }));
     for (const [name, ok] of checks) console.log((ok ? 'PASS ' : 'FAIL ') + name);
     if (logs.length) console.log(logs.join('\n'));
     code = checks.every(c => c[1]) ? 0 : 1;

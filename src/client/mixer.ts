@@ -266,10 +266,12 @@ export class Mixer {
   }
   /** Re-plan the duck gains from `from` on: one setTargetAtTime per change of depth (in faster than out; the chime's
    *  dip in between; the switch to 'under' fast both ways). What was planned before `from` stands: nothing before it
-   *  has changed. */
+   *  has changed. `from` is the caller's own reading of the clock, or later, and is used as it is: the clock steps
+   *  inside a task, so a second reading here can be a render quantum on, and the depth "just before" that later time
+   *  is already the new one: nothing would be scheduled, and the release that was cancelled would never come (the
+   *  beds stayed down after a cut line; a duck starting now never came in). */
   private plan(from: number) {
     const now = this.ctx.currentTime;
-    from = Math.max(from, now);
     this.segs = this.segs.filter(s => s.end + s.hold > now - 0.05);
     const ts = [from];
     for (const s of this.segs) for (const x of [s.start, s.end, s.end + s.hold]) if (x > from && x < Infinity) ts.push(x);
