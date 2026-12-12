@@ -13,6 +13,13 @@
 export const SKIP_ARM = 0.8;
 export const SKIP_GRACE = 1.5;
 export const SKIP_RUN = 3.5;
+/**
+ * While it runs the picture is a time-lapse of the centre court from one fixed wide shot: a new frame every
+ * SKIP_FRAME seconds (about two a second), dimmed under the pill. Followed and drawn every frame it was a different
+ * place sixty times a second: a full-screen strobe. With Reduce Motion on the wide shot holds as one still until
+ * the buzzer.
+ */
+export const SKIP_FRAME = 0.45;
 /** the slowest it runs, times real time (a knockout in the last minute still visibly runs ahead) */
 const SKIP_MIN_RATE = 24;
 

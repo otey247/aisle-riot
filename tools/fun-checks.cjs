@@ -25,6 +25,8 @@
 //   leadwindow  a lead change that goes unsaid does not restart the 25 s between rival lead calls
 //   buzzerstamp the practice aisle's STEP CLEAR stamp shows for a cleared step, but not across the BUZZER! banner
 //   finalcard the lesson card steps aside while FINAL MINUTE is up and comes back after it
+//   ffcalm    the fast-forward's picture as the screen shows it: a held time-lapse that changes a few times a
+//             second at most (not at all with Reduce Motion), against normal spectating
 //   endcut    the ending camera: a far winner is cut to, a near one moved to, and a skipped Last Shopper cuts
 //             straight to the winner
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
@@ -893,10 +895,114 @@ async function endcut() {
   await page.close();
 }
 
+// The Last Shopper fast-forward must not strobe. Followed and drawn every frame, each frame of it was a different
+// place in the store. Now the lens holds where it was and the picture is a time-lapse (ui/skip.ts SKIP_FRAME).
+// Measured from page screenshots, which show what the screen shows: a frame that is held is not drawn again, so the
+// canvas itself reads back empty on those frames.
+async function ffcalm() {
+  const seeds = (process.env.FUN_SEEDS || '4321,777').split(',').map(Number);
+  const dec = await browser.newPage();
+  await dec.setContent('<canvas id="c" width="32" height="18"></canvas>');
+  // relative luminance of a screenshot on a 32 x 18 grid
+  const grid = (buf) => dec.evaluate(async (b64) => {
+    const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode();
+    const c = document.getElementById('c').getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0, 32, 18);
+    const d = c.getImageData(0, 0, 32, 18).data, L = [], f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    for (let i = 0; i < d.length; i += 4) L.push(0.2126 * f(d[i]) + 0.7152 * f(d[i + 1]) + 0.0722 * f(d[i + 2]));
+    return L;
+  }, buf.toString('base64'));
+  // screenshots as fast as they come while `go()` holds, each with its time
+  // (a shot is kept only if `go()` still holds after it was taken)
+  async function film(page, go, max = 6000) { const F = [], t0 = Date.now(); while (Date.now() - t0 < max && await go()) { const f = { t: Date.now() - t0, b: await page.screenshot({ type: 'jpeg', quality: 70 }) }; if (await go()) F.push(f); } return F; }
+  // share of cells that change by 0.1 or more between two shots, the picture changes a second (shots where 5 %
+  // of the screen or more changed), and the most opposing pairs of such changes any one cell makes in a second
+  async function measure(F) {
+    const G = []; for (const f of F) G.push(await grid(f.b));
+    const secs = Math.max(0.001, (F[F.length - 1].t - F[0].t) / 1000);
+    let cuts = 0, worst = 0, sum = 0, moved = 0; const dir = G[0].map(() => 0), flips = G[0].map(() => 0);
+    for (let i = 1; i < G.length; i++) {
+      let n = 0, abs = 0;
+      for (let k = 0; k < G[i].length; k++) { const d = G[i][k] - G[i - 1][k]; abs += Math.abs(d); if (Math.abs(d) < 0.1) continue; n++; const s = Math.sign(d); if (dir[k] && s !== dir[k]) flips[k]++; dir[k] = s; }
+      if (abs / G[i].length > 0.0004) moved++;
+      const share = n / G[i].length; sum += share; if (share > worst) worst = share; if (share >= 0.05) cuts++;
+    }
+    return { shots: F.length, secs, fps: (F.length - 1) / secs, mean: sum / Math.max(1, G.length - 1), worst, cuts, cutsPerS: cuts / secs, moved: moved / Math.max(1, G.length - 1), flashPerS: Math.max(...flips) / secs };
+  }
+  const say = (m) => `${m.shots} shots in ${m.secs.toFixed(2)} s (${m.fps.toFixed(0)} a second): ${(m.mean * 100).toFixed(1)} % of the screen changes per shot on average, ${(m.worst * 100).toFixed(0)} % at worst; ${(m.moved * 100).toFixed(0)} % of shots differ from the one before; ${m.cuts} picture changes (${m.cutsPerS.toFixed(1)} a second); most flashes in one cell ${m.flashPerS.toFixed(1)} a second`;
+  const pill = (page) => page.evaluate(() => { const e = document.querySelector('.spec-h'); return e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; });
+  for (const calm of [false, true]) for (const seed of seeds) {
+    const tag = `${calm ? 'reduce motion, ' : ''}seed ${seed}`;
+    const page = await open(calm ? { settings: { version: 5, reduceMotion: true } } : {});
+    await start(page, 'lss', seed, { auto: true });
+    await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); });
+    await sleep(2100);
+    // normal spectating, for scale
+    let t0 = Date.now();
+    const base = await measure(await film(page, async () => Date.now() - t0 < 2500));
+    note(`${tag}, spectating: ${say(base)}`);
+    // the frames the view draws while the fast-forward is up (the cut to the wide shot is drawn before the veil is)
+    await page.evaluate(() => {
+      const g = window.__game, v = g.view, r = v.render.bind(v), R = window.__ffr = { n: 0, a: -1, b: -1, ta: 0, tb: 0 };
+      v.render = (...a) => { R.n++; return r(...a); };
+      const f = () => { if (document.querySelector('.hud').classList.contains('ffwd') && g.w.ms.phase === 'play') { if (R.a < 0) { R.a = R.n; R.ta = performance.now(); } R.b = R.n; R.tb = performance.now(); } requestAnimationFrame(f); };
+      requestAnimationFrame(f);
+    });
+    await page.keyboard.down('KeyE');
+    await page.waitForFunction(() => /FAST FORWARD/.test((document.querySelector('.spec-h') || {}).innerText || ''), null, { timeout: 5000 }).catch(() => {});
+    await page.keyboard.up('KeyE');
+    await sleep(320); // (the veil's fade is one dimming, not part of the picture's own changes)
+    const F = await film(page, () => page.evaluate(() => { const g = window.__game; return g.w.ms.phase === 'play' && document.querySelector('.hud').classList.contains('ffwd'); }));
+    if (F.length < 8) { ok(false, `${tag}: the fast-forward was filmed`, `${F.length} shots; pill "${await pill(page)}"`); await page.close(); continue; }
+    const m = await measure(F);
+    const mid = F[F.length >> 1].b; fs.writeFileSync(path.join(outDir, `ffcalm-${calm ? 'calm-' : ''}${seed}-mid.jpg`), mid); fs.writeFileSync(path.join(outDir, `ffcalm-${calm ? 'calm-' : ''}${seed}-first.jpg`), F[0].b); fs.writeFileSync(path.join(outDir, `ffcalm-${calm ? 'calm-' : ''}${seed}-last.jpg`), F[F.length - 1].b);
+    const lum = (await grid(mid)).reduce((a, b) => a + b, 0) / 576;
+    note(`${tag}, fast-forward: ${say(m)}; mean luminance of the held picture ${lum.toFixed(3)}`);
+    ok(lum > 0.004, `${tag}: the held picture is a picture, not a blank canvas`, `mean luminance ${lum.toFixed(3)}`);
+    await page.waitForFunction(() => window.__game.w.ms.phase !== 'play', null, { timeout: 20000 }).catch(() => {});
+    const dr = await page.evaluate(() => window.__ffr), drawn = dr.b - dr.a, ran = (dr.tb - dr.ta) / 1000;
+    if (calm) {
+      ok(m.cuts === 0 && m.worst < 0.05, `${tag}: the picture holds as one still to the buzzer`, say(m));
+      ok(drawn === 0, `${tag}: nothing is drawn after the cut to the wide shot`, `${drawn} frames drawn in ${ran.toFixed(2)} s`);
+    } else {
+      ok(m.cutsPerS <= 3, `${tag}: the picture changes three times a second at most`, say(m));
+      ok(drawn >= 2 && drawn <= Math.ceil(ran / 0.45) + 1, `${tag}: a time-lapse, about two frames a second`, `${drawn} frames drawn in ${ran.toFixed(2)} s`);
+    }
+    ok(m.flashPerS <= 3, `${tag}: no cell flashes more than three times a second`, `${m.flashPerS.toFixed(1)} a second (spectating ${base.flashPerS.toFixed(1)})`);
+    // the buzzer: the winner, drawn every frame again, the veil gone
+    await page.waitForFunction(() => window.__game.w.ms.phase !== 'play', null, { timeout: 20000 }).catch(() => {});
+    await sleep(900);
+    const end = await page.evaluate(() => ({ mode: window.__game.view.mode, veil: document.querySelector('.hud').classList.contains('ffwd') }));
+    await shot(page, `ffcalm-${calm ? 'calm-' : ''}${seed}-winner`);
+    ok(end.mode === 'orbit' && !end.veil, `${tag}: the buzzer cuts to the winner and the veil lifts`, `camera ${end.mode}, veil ${end.veil}`);
+    await page.close();
+  }
+  // stopped half way: back behind a shopper, drawn every frame
+  {
+    const page = await open();
+    await start(page, 'lss', seeds[0], { auto: true });
+    await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); });
+    await sleep(2100);
+    await page.keyboard.down('KeyE');
+    await page.waitForFunction(() => /FAST FORWARD/.test((document.querySelector('.spec-h') || {}).innerText || ''), null, { timeout: 5000 }).catch(() => {});
+    await page.keyboard.up('KeyE');
+    await sleep(900);
+    await page.keyboard.press('KeyE');
+    await sleep(700);
+    const st = await page.evaluate(() => { const g = window.__game; return { phase: g.w.ms.phase, mode: g.view.mode, veil: document.querySelector('.hud').classList.contains('ffwd') }; });
+    const t0 = Date.now();
+    const m = await measure(await film(page, async () => Date.now() - t0 < 1500));
+    await shot(page, 'ffcalm-stopped');
+    ok(st.phase === 'play' && st.mode === 'chase' && !st.veil, 'stopped half way: back behind the watched shopper, the veil gone', `phase ${st.phase}, camera ${st.mode}, veil ${st.veil}`);
+    ok(m.moved >= 0.5, 'and the picture runs again', say(m));
+    await page.close();
+  }
+  await dec.close();
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   browser = await chromium.launch({ headless: true, args: ARGS });
-  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut }[check];
+  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut, ffcalm }[check];
   if (!fn) { console.log('unknown check ' + check); process.exit(1); }
   try { await fn(); } catch (e) { ok(false, 'driver error', String(e && e.stack || e).slice(0, 400)); }
   const errs = out.console.filter((l) => /\[(error|pageerror)\]/.test(l));

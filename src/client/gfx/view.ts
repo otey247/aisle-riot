@@ -463,6 +463,13 @@ export class View implements ViewApi {
     return best;
   }
   snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.15; }
+  /** A cut to a fixed wide shot of the centre court from its south side, under the scoreboard: the Last Shopper
+   *  fast-forward is watched from here (main.ts), where the red carpet's last stand is played out. */
+  courtShot() {
+    const s = this.still;
+    s.px = 42; s.py = 53; s.pz = 4; s.lx = 42; s.ly = 42; s.lz = 1; s.fov = 62;
+    this.setMode('still', 0);
+  }
 
   private hardHit(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
     let best = 1;

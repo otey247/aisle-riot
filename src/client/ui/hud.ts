@@ -827,6 +827,8 @@ export class Hud {
       this.koWas = on;
     }
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
+    // the fast-forward's held picture sits dimmed under the pill (ui/skip.ts)
+    this.root.classList.toggle('ffwd', spectating && skipAhead.on && w.mode === 'lss' && ms.phase === 'play');
     if (spectating) {
       this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id));
       // out early: the rest of the episode can be run ahead to the buzzer (ui/skip.ts) instead of watched

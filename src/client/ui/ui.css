@@ -21,6 +21,9 @@
    pale floor or bright packaging. Small neutral chips carry anything that needs a surface. No slabs. */
 .hud { position: absolute; inset: 0; --ts: 0 0 0.07em #000, 0 0 0.13em rgba(0, 0, 0, 0.95), 0 0 0.3em rgba(0, 0, 0, 0.7), 0 0.08em 0.5em rgba(0, 0, 0, 0.6); --chip: rgba(11, 12, 15, 0.7); }
 .hud > * { position: absolute; }
+/* the Last Shopper fast-forward: its time-lapse picture is held dim under the count */
+.hud::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: #06070b; opacity: 0; transition: opacity 0.18s linear; }
+.hud.ffwd::before { opacity: 0.5; }
 .hud .ic { filter: drop-shadow(0 0 0.06em #000) drop-shadow(0 0.05em 0.2em rgba(0, 0, 0, 0.7)); }
 .hud .key .ic, .hud .hot-t .ic, .hud .alert .ic, .hud .marker-b .ic, .hud .tcell .ic, .hud .cmp-m .ic { filter: none; }
 .hud .key { box-shadow: 0 0.12em 0 rgba(0, 0, 0, 0.55); text-shadow: none; }
