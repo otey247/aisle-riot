@@ -189,9 +189,11 @@ export class VoBank {
     if (slot === 'n' || slot === 'score') { const n = +value; return Number.isInteger(n) && n >= 0 && n <= 99 ? this.clipOk(`num.${voice}.${n}`) : null; }
     if (slot === 'count') { const n = +value; return Number.isInteger(n) ? this.clipOk(`count.pa.${n}`) : null; }
     if (slot === 'p') return this.clipOk(`ord.host.${String(value).toLowerCase()}`);
-    const id = `name.${voice}.${String(value).toLowerCase()}.${infl ?? 'st'}`;
-    if (this.clipOk(id)) return id;
-    return voice === 'host' ? this.clipOk(`name.host.somebody.${infl ?? 'st'}`) : null;
+    // 'co' is the name mid-sentence ("Ren and... Bram share first place!"): a name without such a take is said in
+    // its full-stop take
+    const name = String(value).toLowerCase(), tries = infl === 'co' ? ['co', 'st'] : [infl ?? 'st'];
+    for (const i of tries) { const id = `name.${voice}.${name}.${i}`; if (this.clipOk(id)) return id; }
+    return voice === 'host' ? this.clipOk(`name.host.somebody.${tries[tries.length - 1]}`) : null;
   }
   private clipOk(id: string): string | null {
     return this.idx.clips[id] && !(this.idx.missing ?? []).includes(id) ? id : null;
