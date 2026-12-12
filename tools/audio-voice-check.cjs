@@ -3,7 +3,8 @@
 // Serves the build's folder with tools/serve.mjs (the recorder below needs an AudioWorklet, so http, not file://).
 // Plays silent clips through voice().play() so only the duck automation is measured:
 //   - stop() with nothing playing must not touch the music/crowd ducks;
-//   - a host line ducks music to 0.63 and crowd to 0.71 (VO_DEPTH in src/client/mixer.ts), a PA line to 0.45 / 0.63;
+//   - a host line ducks music to 0.63 and crowd to 0.71 (VO_DEPTH in src/client/mixer.ts), a PA line to 0.45 / 0.63
+//     and the gameplay effects and ambience to 0.63 (a host line leaves them);
 //   - stop() mid-line cuts the clip and releases the duck after the fade (busy() drops to the fade length);
 //   - a line that plays out releases on its own and busy() returns to 0.
 // Then a 440 Hz tone (0.25 peak) as a host line, stopped 1 s in by stop(0.15) and by stopAll(), recorded off the voice
@@ -52,7 +53,7 @@ registerProcessor('vc-rec', Rec);`;
     const r = await p.evaluate(async () => {
       const a = window.__game.audio, vo = a.voice(), ctx = vo.ctx;
       const wait = (ms) => new Promise(res => setTimeout(res, ms));
-      const d = () => { const s = a.stats().ducks; return { mus: +s.voMusic.toFixed(3), crowd: +s.voCrowd.toFixed(3) }; };
+      const d = () => { const s = a.stats().ducks; return { mus: +s.voMusic.toFixed(3), crowd: +s.voCrowd.toFixed(3), fx: s.voFx === undefined ? null : +s.voFx.toFixed(3) }; };
       const silent = (sec) => ctx.createBuffer(1, Math.round(ctx.sampleRate * sec), ctx.sampleRate);
       await wait(1500);
       const out = { before: d() };
@@ -104,7 +105,7 @@ registerProcessor('vc-rec', Rec);`;
       await sleep(1500);
     }
     // ---------- the recorded voices ----------
-    await p.waitForFunction(() => { const s = window.__vo && window.__vo.stats(); return s && Object.values(s.banks).length === 4 && Object.values(s.banks).every(x => x === 'ready'); }, null, { timeout: 60000 });
+    await p.waitForFunction(() => { const s = window.__vo && window.__vo.stats(); return s && window.__vo.bank && window.__vo.bank.bankNames().every(n => s.banks[n] === 'ready'); }, null, { timeout: 60000 });
     await sleep(800);
     const rv = await p.evaluate(async (code) => {
       const a = window.__game.audio, tap = a.__tap(), ctx = tap.ctx, v = window.__vo, b = v.bank, vo = a.voice();
@@ -162,11 +163,11 @@ registerProcessor('vc-rec', Rec);`;
     const clickFree = (c) => c.maxStepSteady > 0.005 && c.maxStepFromStop <= 1.5 * c.maxStepSteady && c.fadeS > 0.03;
     const checks = [
       ['stop() with nothing playing leaves the ducks alone', r.busyAfterIdleStop === 0 && r.idleStopMin >= 0.99],
-      ['host line ducks music 0.63 / crowd 0.71', near(r.underHost.mus, 0.63) && near(r.underHost.crowd, 0.71)],
+      ['host line ducks music 0.63 / crowd 0.71, not the effects', near(r.underHost.mus, 0.63) && near(r.underHost.crowd, 0.71) && near(r.underHost.fx, 1)],
       ['stop() mid-line: busy() drops to the fade', r.busyAfterStop <= 0.2],
       ['stop() mid-line: ducks back within 1.2 s', r.after1200ms.mus >= 0.97 && r.after1200ms.crowd >= 0.97 && r.busyAfter1200ms === 0],
-      ['PA line ducks music 0.45 / crowd 0.63', near(r.underPa.mus, 0.45) && near(r.underPa.crowd, 0.63)],
-      ['a finished line releases, busy() 0', r.afterPa.mus >= 0.99 && r.afterPa.crowd >= 0.99 && r.busyAfterPa === 0],
+      ['PA line ducks music 0.45 / crowd 0.63 / effects 0.63', near(r.underPa.mus, 0.45) && near(r.underPa.crowd, 0.63) && near(r.underPa.fx, 0.63)],
+      ['a finished line releases, busy() 0', r.afterPa.mus >= 0.99 && r.afterPa.crowd >= 0.99 && r.afterPa.fx >= 0.99 && r.busyAfterPa === 0],
       ...clicks.map(c => [`${c.how}() fades a line out (no click): largest step ${c.maxStepFromStop} vs ${c.maxStepSteady} steady, silent ${c.fadeS} s after the call`, clickFree(c)]),
       [`decoded-clip budget ${rv.budgetMB} MiB with the low-memory policy ${rv.lean ? 'on' : 'off'}`, rv.budgetMB === (rv.lean ? 8 : 24)],
       [`decoder delay: measured ${rv.prime.toFixed(5)} s vs index ${rv.primeIndex} s`, rv.primeMeasured && Math.abs(rv.prime - rv.primeIndex) < 0.001],
