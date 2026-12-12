@@ -1,6 +1,7 @@
-// Music passes check: a Toy Run on autopilot (10 minutes by default) in headless Chromium, recording the match beds
-// alone (Music.bedBus: every bed's output, before the ducks and without the stingers), logging the match bed's passes
-// (bed A / bed B and their layer plans) and checking them against the decoded buffers the game plays:
+// Music passes check: a match on autopilot (a 10-minute Toy Run by default, or Last Shopper Standing) in headless
+// Chromium, recording the match beds alone (Music.bedBus: every bed's output, before the ducks and without the
+// stingers), logging the match bed's passes (bed A / bed B and their layer plans) and checking them against the
+// decoded buffers the game plays:
 //   clock     every pass, 20 s in: the recording against the pass's first layer where the pass's start says it should
 //             be (normalised cross-correlation over +-125 ms): the lag must be 0 samples (sample-accurate passes)
 //   exact     every seam, against a reconstruction of what music.ts schedules there (the outgoing bed's layers at the
@@ -17,9 +18,21 @@
 //   step      level over the 400 ms before the crossfade and the 400 ms after the downbeat (dB)
 // plus the decoded-audio memory over the match (MB, peak, mid-match, final minute), and a picture: the beds'
 // short-term level with the passes marked, and the waveform around each seam (recorded and reconstructed).
+// Scenarios poke the edges: pause-switch (a 3 s pause across a scheduled switch), restart-hold and quit-hold (5 s into
+// the final-minute hold, restart the match from the pause menu, or quit to the title, wait 8 s and start another).
+// It exits 1 when a check fails:
+//   alternate every pass before the final minute switches bed (a bed may loop on only into the final minute, at most
+//             FINAL_LEAD before it); the longest run on one bed is reported
+//   final     never both beds and the final decoded at once; the final decoded before the final minute
+//   memory    full memory keeps both beds decoded for under 40 % of the match before the final is asked for
+//   seams     clock lag 0 samples, fit residual under -60 dB, no click (high band at the downbeat at most 2x the
+//             incoming bed's own); no console errors
+//   quit      after the quit no match bed or final is decoded alongside the menu, and only the menu 8 s later
+//   restart   the new match starts on bed A, pass 1, and holds no final until it asks for one
 //
 //   NODE_PATH=./node_modules node tools/music-passes.cjs [html=out/dev.html] [outDir=out/music-passes] [--minutes 10]
-//                                                        [--port 8862] [--label run] [--settings '{"quality":"low"}']
+//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold] [--port 8862] [--label run]
+//       [--settings '{"quality":"low"}']
 // Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs.
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -33,6 +46,10 @@ const pos = argv.filter((a, i) => !a.startsWith('--') && !(argv[i - 1] ?? '').st
 const html = path.resolve(pos[0] ?? 'out/dev.html');
 const outDir = path.resolve(pos[1] ?? 'out/music-passes');
 const minutes = +flag('minutes', 10), port = +flag('port', 8862), label = flag('label', 'run');
+const mode = flag('mode', 'toyrun'), scenario = flag('scenario', 'normal');
+if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
+const CARPET_AT = 540; // src/sim/modes.ts: Last Shopper Standing's final minute starts on the red carpet
+const FINAL_LEAD = 25; // music.ts: the most a bed loops on into the final minute
 const settings = { version: 5, announcer: false, ...JSON.parse(flag('settings', '{}')) };
 fs.mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -128,35 +145,67 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     };
     // the incoming pass's layer states when it becomes the playing one (the downbeat, to the engine's 25 ms tick)
     const promote = mus.promote.bind(mus);
-    mus.promote = () => { const n = mus.nxt, s = sw[sw.length - 1]; if (n && s && s.T === n.passT0) s.atDownbeat = n.voices.map(v => v.on); promote(); };
+    mus.promote = (...a) => { const n = mus.nxt, s = sw[sw.length - 1]; if (n && s && s.T === n.passT0) s.atDownbeat = n.voices.map(v => v.on); promote(...a); };
+    // a switch called off before its crossfade (dropNext) never sounds; a stop() right after one fades it out: neither
+    // is a seam to check
+    const dropNext = mus.dropNext.bind(mus), stopAll = mus.stop.bind(mus), stops = [];
+    mus.dropNext = (...a) => { const n = mus.nxt, s = sw[sw.length - 1]; if (n && s && s.T === n.passT0) s.calledOff = true; dropNext(...a); };
+    mus.stop = (...a) => { stops.push(ctx.currentTime); stopAll(...a); };
     // each bed's first layer, 19.5-22.5 s into its loop (the clock check), kept while the bed is decoded
     const grab = (p) => {
       if (!p || p.cue !== 'match' || mid[p.bed]) return;
       const b = p.voices[0].src.buffer, a = Math.floor((p.def.loopStart + 19.5) * b.sampleRate);
       mid[p.bed] = { rate: b.sampleRate, a, loopStart: p.def.loopStart, ch: [0, 1].map(c => b.getChannelData(Math.min(c, b.numberOfChannels - 1)).slice(a, a + Math.ceil(3 * b.sampleRate))) };
     };
-    window.__mp = { sw, mid, grab, nodes: [rec('bed', mus.bedBus), rec('master', tap.out)], mus, ctx };
+    window.__mp = { sw, mid, grab, stops, nodes: [rec('bed', mus.bedBus), rec('master', tap.out)], mus, ctx };
     return ctx.sampleRate;
   }, WORKLET);
-  console.log(`recording the beds and the master at ${sr} Hz from ${htmlRel}, Toy Run ${minutes} min, settings ${JSON.stringify(settings)}`);
+  console.log(`recording the beds and the master at ${sr} Hz from ${htmlRel}, ${mode === 'lss' ? 'Last Shopper Standing' : `Toy Run ${minutes} min`}, scenario ${scenario}, settings ${JSON.stringify(settings)}`);
 
-  // the match: Toy Run, the local shopper on autopilot
-  await page.evaluate((m) => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: m, difficulty: 1 }); g.autopilot(true); }, minutes);
-  const t0 = Date.now(), limit = (minutes * 60 + 90) * 1000, polls = [];
-  let lastPass = '';
+  // the match, the local shopper on autopilot; polled every 250 ms (a poll kept each second and on every change)
+  const startMatch = () => page.evaluate(({ mode, minutes }) => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode, minutes, difficulty: 1 }); g.autopilot(true); }, { mode, minutes });
+  const snap = () => page.evaluate((CARPET_AT) => {
+    const g = window.__game, st = g.audio.stats(), m = window.__mp.mus, w = g.w;
+    window.__mp.grab(m.cur); if (m.nxt) window.__mp.grab(m.nxt);
+    // left: what audio.ts counts the final minute's ask from (150 s); toFinal: seconds to the final minute
+    const left = w.mode === 'lss' ? CARPET_AT - w.time : w.ms.duration - w.time, toFinal = w.mode === 'lss' ? left : left - 60;
+    return { t: +window.__mp.ctx.currentTime.toFixed(2), state: g.state, phase: w.ms.phase, left: +left.toFixed(1), toFinal: +toFinal.toFixed(1), pass: st.pass, music: st.music, layers: st.layers, intensity: st.intensity, cues: st.cues, sfxMB: st.sfxMB, musicMB: st.musicMB, lean: st.lean, stinger: m.stingFile ? m.stingFile() : null,
+      nxt: !!m.nxt, hold: !!m.finalWait, paused: !!g.paused, pt: m.cur && m.cur.cue === 'match' ? [m.cur.pass, m.cur.bed, m.cur.passT0] : null };
+  }, CARPET_AT);
+  const matchSec = mode === 'lss' ? CARPET_AT + 60 : minutes * 60, nMatches = scenario === 'restart-hold' || scenario === 'quit-hold' ? 2 : 1;
+  await startMatch();
+  const t0 = Date.now(), limit = (nMatches * (matchSec + 75) + 60) * 1000, polls = [], events = [], segments = [];
+  const passLogNow = () => page.evaluate(() => window.__mp.mus.passLog.slice());
+  const event = async (name) => { const s = await snap(); events.push({ name, ...s }); polls.push(s); console.log(`  ${s.t.toFixed(1)} s: ${name} (pass ${s.pass}, cues ${s.cues}, hold ${s.hold}, decoded ${(s.sfxMB + s.musicMB).toFixed(1)} MB)`); return s; };
+  let lastPass = '', lastPoll = 0, stage = scenario === 'normal' ? 'run' : 'armed';
   while (Date.now() - t0 < limit) {
-    await sleep(1000);
-    const s = await page.evaluate(() => {
-      const g = window.__game, st = g.audio.stats(), m = window.__mp.mus;
-      window.__mp.grab(m.cur); if (m.nxt) window.__mp.grab(m.nxt);
-      return { t: +window.__mp.ctx.currentTime.toFixed(2), state: g.state, phase: g.w.ms.phase, left: +(g.w.ms.duration - g.w.time).toFixed(1), pass: st.pass, music: st.music, layers: st.layers, intensity: st.intensity, cues: st.cues, sfxMB: st.sfxMB, musicMB: st.musicMB, lean: st.lean, stinger: m.stingFile ? m.stingFile() : null, pt: m.cur && m.cur.cue === 'match' ? [m.cur.pass, m.cur.bed, m.cur.passT0] : null };
-    });
-    polls.push(s);
-    if (s.pass && s.pass !== lastPass) { lastPass = s.pass; console.log(`  ${s.t.toFixed(1)} s (${s.left} s left): pass ${s.pass}, layers ${s.layers}, cues ${s.cues}, decoded ${(s.sfxMB + s.musicMB).toFixed(1)} MB`); }
-    if (s.state === 'results') { await sleep(3000); break; }
+    await sleep(250);
+    const s = await snap();
+    if (Date.now() - lastPoll >= 1000 || s.pass !== lastPass) { polls.push(s); lastPoll = Date.now(); }
+    if (s.pass && s.pass !== lastPass) console.log(`  ${s.t.toFixed(1)} s (${s.toFinal} s to the final minute): pass ${s.pass}, layers ${s.layers}, cues ${s.cues}, decoded ${(s.sfxMB + s.musicMB).toFixed(1)} MB`);
+    lastPass = s.pass;
+    if (stage === 'armed' && scenario === 'pause-switch' && s.nxt && s.pt && s.pt[0] >= 0) {
+      await event('pause across a scheduled switch'); await page.evaluate(() => window.__game.pause());
+      await sleep(3000); await event('paused 3 s');
+      await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
+      stage = 'run';
+    } else if (stage === 'armed' && s.hold) {
+      await event('final-minute hold'); await sleep(5000); await event('hold + 5 s');
+      segments.push({ passLog: await passLogNow(), cutAt: (await snap()).t, finalAt: null });
+      if (scenario === 'restart-hold') {
+        await page.evaluate(() => { const g = window.__game; g.pause(); g.host.restart(); g.autopilot(true); }); await event('restart');
+      } else {
+        await page.evaluate(() => { const g = window.__game; g.pause(); g.host.quitToMenu(); }); await event('quit');
+        const qT = Date.now(); while (Date.now() - qT < 8000) { await sleep(250); polls.push(await snap()); }
+        await event('title + 8 s');
+        await startMatch(); await event('new match');
+      }
+      stage = 'run';
+    }
+    if (s.state === 'results' && stage === 'run') { await sleep(3000); break; }
   }
   const info = await page.evaluate(async () => {
-    const { sw, mid, nodes, mus } = window.__mp;
+    const { sw, mid, nodes, mus, stops } = window.__mp;
     nodes.forEach(n => n.port.postMessage('stop'));
     await new Promise(r => setTimeout(r, 500));
     const enc = (f) => { const u8 = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let t = ''; for (let i = 0; i < u8.length; i += 8192) t += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return btoa(t); };
@@ -167,10 +216,11 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
       return { rate, a, layers: voices.map(v => ({ thr: v.thr, on: v.on, gain: v.gain, ch: [0, 1].map(c => enc(v.buf.getChannelData(Math.min(c, v.buf.numberOfChannels - 1)).slice(a, a + n))) })) };
     };
     const strip = (vs) => vs.map(v => ({ thr: v.thr, on: v.on, gain: +v.gain.toFixed(4) }));
-    const seams = sw.map(s => ({ T: s.T, at: s.at, bed: s.bed, oldBed: s.oldBed, pass: s.pass, lvl: s.lvl, oldLvl: s.oldLvl, loopStart: s.loopStart, oldLoopEnd: s.oldLoopEnd, plan: s.plan, before: strip(s.before), after: strip(s.after), atDownbeat: s.atDownbeat ?? null,
+    const skipped = sw.filter(s => s.calledOff || stops.some(t => t > s.T - 1.1 && t < s.T + 1.6)).map(s => ({ T: s.T, pass: s.pass, bed: s.bed, why: s.calledOff ? 'called off' : 'stopped' }));
+    const seams = sw.filter(s => !s.calledOff && !stops.some(t => t > s.T - 1.1 && t < s.T + 1.6)).map(s => ({ T: s.T, at: s.at, bed: s.bed, oldBed: s.oldBed, pass: s.pass, lvl: s.lvl, oldLvl: s.oldLvl, loopStart: s.loopStart, oldLoopEnd: s.oldLoopEnd, plan: s.plan, before: strip(s.before), after: strip(s.after), atDownbeat: s.atDownbeat ?? null,
       inWin: win(s.after, s.loopStart - 0.1, 1.75), outWin: win(s.before, s.oldLoopEnd - 0.1, 0.15) }));
     const mids = {}; for (const [bed, m] of Object.entries(mid)) mids[bed] = { rate: m.rate, a: m.a, loopStart: m.loopStart, ch: m.ch.map(enc) };
-    return { seams, mids, passLog: mus.passLog };
+    return { seams, skipped, mids, passLog: mus.passLog };
   });
   await page.close();
   await browser.close();
@@ -297,16 +347,64 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   });
 
   const play = polls.filter(p => p.state === 'play' || p.phase === 'play');
+  const has = (p, c) => (p.cues || []).includes(c);
   const mem = (f) => +polls.filter(f).reduce((m, s) => Math.max(m, (s.sfxMB || 0) + (s.musicMB || 0)), 0).toFixed(1);
-  // the final minute: asked for (150 s left), decoded, playing; and whether both beds and the final were ever decoded at once
+  // the last match (after a restart or a new match): the final minute asked for (150 s left), decoded, playing; and
+  // whether both beds and the final were ever decoded at once
+  const ev = (name) => events.find(e => e.name === name);
+  const lastStart = (ev('restart') ?? ev('new match') ?? { t: -Infinity }).t, last = polls.filter(p => p.t >= lastStart);
   const rt = (p) => (p ? +(p.t - recT0).toFixed(1) : null);
-  const finalTimeline = { askedBy: rt(polls.find(p => p.phase === 'play' && p.left < 150)), decodedBy: rt(polls.find(p => (p.cues || []).includes('final'))), playingFrom: Number.isFinite(finalT) ? +(finalT - recT0).toFixed(1) : null,
-    pollsWithBothBedsAndFinal: polls.filter(p => ['match', 'matchb', 'final'].every(c => (p.cues || []).includes(c))).length };
+  const finalTimeline = { askedBy: rt(last.find(p => p.phase === 'play' && p.left < 150)), decodedBy: rt(last.find(p => has(p, 'final'))), playingFrom: Number.isFinite(finalT) ? +(finalT - recT0).toFixed(1) : null,
+    holdEngaged: last.some(p => p.hold), pollsWithBothBedsAndFinal: polls.filter(p => has(p, 'match') && has(p, 'matchb') && has(p, 'final')).length };
+  // the passes of each match (a scenario's first match was cut 5 s into its hold): every pass before the final minute
+  // on the other bed, but for a loop-on into the final minute (at most FINAL_LEAD before it)
+  const lastPlayT = (play.filter(p => p.t >= lastStart).pop() ?? { t: Infinity }).t;
+  const segs = [...segments, { passLog: info.passLog, cutAt: null, finalAt: Number.isFinite(finalT) ? finalT : null }];
+  const name = (p) => (p.bed === 'matchb' ? 'B' : 'A') + (p.pass + 1);
+  const alternation = segs.map((g, k) => {
+    const L = g.passLog, end = g.finalAt ?? g.cutAt ?? lastPlayT, loopOns = [], allowed = [], runs = [];
+    let runStart = L.length ? L[0].at : end;
+    for (let i = 1; i < L.length && L[i].at < end - 0.5; i++) {
+      if (L[i].bed !== L[i - 1].bed) { runs.push(L[i].at - runStart); runStart = L[i].at; continue; }
+      if (g.finalAt != null && g.finalAt - L[i].at <= FINAL_LEAD + 2) allowed.push(name(L[i])); else loopOns.push(`${name(L[i])} at ${(L[i].at - recT0).toFixed(1)} s`);
+    }
+    runs.push(end - runStart);
+    return { segment: k, passes: L.map(name).join(' '), endedBy: g.finalAt != null ? 'final minute' : g.cutAt != null ? 'scenario' : 'match end', loopOns, loopOnsIntoFinal: allowed, longestOneBedSec: +Math.max(0, ...runs).toFixed(1), firstPass: L.length ? name(L[0]) : null };
+  });
+  const pre = last.filter(p => p.phase === 'play' && p.left > 150), lean = polls.length ? polls[polls.length - 1].lean : null;
+  const bothBedsFrac = pre.length ? +(pre.filter(p => has(p, 'match') && has(p, 'matchb')).length / pre.length).toFixed(3) : null;
+
+  // ---------- checks ----------
+  const checks = [], check = (what, ok, detail) => checks.push({ what, ok: !!ok, detail: detail ?? null });
+  check('alternate: no bed loops on before the final minute', alternation.every(a => !a.loopOns.length), alternation.map(a => ({ passes: a.passes, loopOns: a.loopOns, longest: a.longestOneBedSec })));
+  check('final: never both beds and the final decoded', finalTimeline.pollsWithBothBedsAndFinal === 0, finalTimeline.pollsWithBothBedsAndFinal);
+  if (finalTimeline.playingFrom != null) check('final: decoded before the final minute', finalTimeline.decodedBy != null && finalTimeline.decodedBy < finalTimeline.playingFrom, finalTimeline);
+  if (mode === 'lss' && finalTimeline.playingFrom != null) check('final: the hold engaged (the last switch before the final minute happened)', finalTimeline.holdEngaged);
+  if (!lean && scenario === 'normal') check('memory: full keeps both beds decoded under 40 % of the match before the final ask', bothBedsFrac != null && bothBedsFrac < 0.4, bothBedsFrac);
+  const lagBad = clockChecks.filter(c => c.checked && c.lagSamples !== 0);
+  check('seams: every pass sample-accurate (clock lag 0)', clockChecks.some(c => c.checked) && !lagBad.length, lagBad);
+  const seamBad = seams.map(x => x.r).filter(r => !(r.fitAfterDb <= -60 && r.fitCrossfadeDb <= -60 && (r.clickVsNoSeam == null || r.clickVsNoSeam <= 2)));
+  check('seams: fit residual under -60 dB and no click', seams.length > 0 && !seamBad.length, seamBad.map(r => ({ pass: r.pass, t: r.t, fitCrossfadeDb: r.fitCrossfadeDb, fitAfterDb: r.fitAfterDb, click: r.clickVsNoSeam })));
+  const errs = consoleLog.filter(l => /^(error|pageerror)/.test(l));
+  check('console: no errors', !errs.length, errs.slice(0, 5));
+  if (scenario !== 'normal') check(`scenario ${scenario}: triggered`, scenario === 'pause-switch' ? !!ev('resumed') : !!ev(scenario === 'restart-hold' ? 'restart' : 'new match'), events.map(e => e.name));
+  if (scenario === 'quit-hold' && ev('quit') && ev('new match')) {
+    const q = ev('quit').t, n = ev('new match').t, win = polls.filter(p => p.t > q && p.t < n);
+    const together = win.filter(p => has(p, 'menu') && (has(p, 'match') || has(p, 'matchb') || has(p, 'final'))).length;
+    check('quit: no match bed or final decoded alongside the menu', together === 0, { polls: win.length, together, peakMB: +Math.max(0, ...win.map(p => (p.sfxMB || 0) + (p.musicMB || 0))).toFixed(1) });
+    check('quit: only the menu decoded 8 s later', (ev('title + 8 s').cues || []).join(',') === 'menu', ev('title + 8 s').cues);
+  }
+  if (scenario === 'restart-hold' && ev('restart')) {
+    const r = ev('restart').t, after = last.filter(p => p.t > r), ask = after.find(p => p.phase === 'play' && p.left < 150);
+    const early = after.filter(p => (!ask || p.t < ask.t) && (has(p, 'final') || p.hold)).length;
+    check('restart: the new match starts on bed A, pass 1', info.passLog.length > 0 && info.passLog[0].bed === 'match' && info.passLog[0].pass === 0, info.passLog.slice(0, 2));
+    check('restart: no final held or decoded before the new match asks for it', early === 0, early);
+  }
   const report = {
-    html: htmlRel, settings, sampleRate: sr, minutes, recordSeconds: +(N / sr).toFixed(1), lean: polls.length ? polls[polls.length - 1].lean : null, clock,
-    passes: passes.map(({ end, exact, ...p }) => p), passNames: [...new Set(play.map(p => p.pass).filter(Boolean))], clockChecks, seams: seams.map(x => x.r),
-    finalTimeline, memory: { peakMB: mem(() => true), matchPeakMB: mem(p => p.state === 'play'), beforeFinalAskMB: mem(p => p.state === 'play' && p.left > 150), finalMinuteMB: mem(p => p.state === 'play' && p.left <= 60) },
-    polls: polls.map(({ pt, ...p }) => p), console: consoleLog,
+    html: htmlRel, settings, mode, scenario, sampleRate: sr, minutes, recordSeconds: +(N / sr).toFixed(1), lean, clock,
+    passes: passes.map(({ end, exact, ...p }) => p), passNames: [...new Set(play.map(p => p.pass).filter(Boolean))], alternation, clockChecks, seams: seams.map(x => x.r), seamsSkipped: info.skipped,
+    finalTimeline, memory: { peakMB: mem(() => true), matchPeakMB: mem(p => p.state === 'play'), beforeFinalAskMB: mem(p => p.state === 'play' && p.left > 150), finalMinuteMB: mem(p => p.state === 'play' && p.toFinal <= 0), bothBedsDecodedFracBeforeAsk: bothBedsFrac },
+    checks, events: events.map(({ pt, ...e }) => e), polls: polls.map(({ pt, ...p }) => p), console: consoleLog,
   };
   fs.writeFileSync(path.join(outDir, label + '.json'), JSON.stringify(report, null, 1) + '\n');
 
@@ -347,11 +445,16 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   await browser2.close();
 
   console.log(`clock: recording starts at frame ${clock.bed.startFrame} (${clock.bed.chunksOffClock} of ${clock.bed.chunks} chunks off the clock, first chunk stamp ${clock.bed.firstChunkStampOff} frames off)`);
+  for (const a of alternation) console.log(`passes, match ${a.segment + 1} (to the ${a.endedBy}): ${a.passes}; loop-ons before the final minute ${a.loopOns.length ? a.loopOns.join(', ') : 'none'}${a.loopOnsIntoFinal.length ? ` (into it: ${a.loopOnsIntoFinal.join(' ')})` : ''}; longest on one bed ${a.longestOneBedSec} s`);
   console.log(`passes (${passes.length}): ` + passes.map(p => `${p.bed === 'matchb' ? 'B' : 'A'}${p.pass + 1}@${p.t.toFixed(1)}`).join(' '));
   console.log('  clock check 20 s into each pass (lag in samples, correlation): ' + clockChecks.map(c => `${c.bed === 'matchb' ? 'B' : 'A'}${c.pass + 1} ${c.checked ? `${c.lagSamples} (${c.corr})` : 'n/a'}`).join(', '));
   for (const x of seams) { const s = x.r; console.log(`  seam ${s.from === 'matchb' ? 'B' : 'A'}->${s.bed === 'matchb' ? 'B' : 'A'}${s.pass + 1} at ${s.t.toFixed(2)} s: layers ${s.layersBefore} (gains ${s.layerGainsBefore}) -> ${s.layersAfter} (at the downbeat ${s.layersAtDownbeat}), exact residual crossfade ${s.exactCrossfadeDb} dB, after ${s.exactAfterDb} dB (start rounded ${s.exactAfterRoundedStartDb}), fit residual crossfade ${s.fitCrossfadeDb} dB, after ${s.fitAfterDb} dB, click vs no seam ${s.clickVsNoSeam} (scheduled ${s.clickScheduledVsNoSeam}, vs loudest beat ${s.clickVsLoudestBeat}), step ${s.stepDb} dB, plan ${JSON.stringify(s.plan)}`); }
   console.log('  final minute (recording s)', JSON.stringify(finalTimeline));
   console.log('  memory (decoded MB)', JSON.stringify(report.memory), 'lean', report.lean);
+  if (info.skipped.length) console.log('  seams not checked (the switch was called off, or the bed stopped across it):', JSON.stringify(info.skipped));
   console.log('  console', consoleLog.length ? consoleLog.slice(0, 20) : 'clean');
+  for (const c of checks) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.what}${c.ok ? '' : ' ' + JSON.stringify(c.detail)}`);
+  console.log(`  checks: ${checks.filter(c => c.ok).length} of ${checks.length} passed`);
   console.log('  wrote', path.join(outDir, label + '.json'), path.join(outDir, `${label}-passes.png`));
+  process.exitCode = checks.every(c => c.ok) ? 0 : 1;
 })().catch(e => { console.error(e); process.exit(1); });
