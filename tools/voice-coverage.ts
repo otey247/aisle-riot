@@ -3,7 +3,7 @@
 //   node out/voice-coverage.cjs [index=assets/voice/vo-index.json] [--seeds 4] [--json out/voice-coverage.json]
 // 1. Index: every one of its lines composes with every value of each slot (names of all 16 contestants and the
 //    fallback, box counts 0-99, places, shopper counts 2-16), and the composed caption is word for word what the clips
-//    say (the caption shown is the text spoken).
+//    say (the caption shown is the text spoken), and mark for mark the words the HUD reveals (plan.words).
 // 2. Host: every commentary line (commentary.ts, all lists and indices), contestant card, sponsor read, disclaimer and
 //    aside has a voiced line, and its composed caption matches the commentary's own text for the same slot values.
 // 3. PA: every PA string the sim emits in whole matches (Toy Run at three lengths, Last Shopper Standing; all-bot
@@ -40,7 +40,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replac
 const OTHERS = CONTESTANTS.slice(1).map(c => c.name);
 const ORD = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
 const fails: string[] = [];
-let composed = 0, capMismatch = 0, reworded = 0;
+let composed = 0, capMismatch = 0, shownMismatch = 0, reworded = 0;
 const rewordedEx: string[] = [];
 
 // ---------- 1. every index line with every slot value ----------
@@ -57,6 +57,9 @@ function check(lineId: string, slots: Slots, want?: string, short = false): bool
   composed++;
   const spoken = norm(plan.words.map(w => w[0]).join(' '));
   if (spoken !== norm(plan.caption)) { capMismatch++; if (capMismatch < 12) fails.push(`caption != words: ${lineId}: "${plan.caption}" vs "${spoken}"`); }
+  // what the HUD shows word by word (ui/hud.ts voLay: the plan's word tokens) against the caption, mark for mark
+  const shown = plan.words.map(w => w[0]).join(' ');
+  if (shown !== plan.caption.replace(/\s+/g, ' ').trim()) { shownMismatch++; if (shownMismatch < 12) fails.push(`caption != words shown: ${lineId}: "${plan.caption}" vs "${shown}"`); }
   // the voice script rewrote some lines so names sit at phrase edges: the caption follows the recording (information)
   if (want !== undefined && norm(want) !== norm(plan.caption)) { reworded++; if (rewordedEx.length < 3) rewordedEx.push(`${lineId}: game "${want}" / spoken "${plan.caption}"`); }
   return true;
@@ -197,7 +200,7 @@ const cardFit = open.map(o => cast.filter(c => c <= left(o)).length);
 const endsLong = ends.filter(e => !e.fits);
 const stat = (v: number[]) => { const r = [...v].sort((a, b) => a - b); return { min: +r[0].toFixed(2), median: +r[r.length >> 1].toFixed(2), max: +r[r.length - 1].toFixed(2) }; };
 const r = {
-  index: { lines: lineIds.length, linesOk: idxOk, composed, captionMismatches: capMismatch },
+  index: { lines: lineIds.length, linesOk: idxOk, composed, captionMismatches: capMismatch, shownMismatches: shownMismatch },
   host: { lines: hostN, voiced: hostOk, rate: +(hostOk / hostN).toFixed(4), missing: hostMiss.slice(0, 20), rewordedInRecording: reworded, rewordedExamples: rewordedEx },
   pa: { distinct: pas.size, matched: paOk, rate: +(paOk / pas.size).toFixed(4), unmatched: paMiss, matches, simSeconds: +(simMs / 1000).toFixed(1), rewordedInRecording: paReworded, rewordedExamples: paRewordedEx },
   endCalls: {
@@ -214,4 +217,4 @@ const r = {
 };
 console.log(JSON.stringify(r, null, 1));
 if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ ...r, paStrings: [...pas.entries()] }, null, 1));
-process.exit(fails.length || capMismatch ? 1 : 0);
+process.exit(fails.length || capMismatch || shownMismatch ? 1 : 0);

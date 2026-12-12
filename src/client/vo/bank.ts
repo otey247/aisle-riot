@@ -40,6 +40,8 @@ export interface PlanPart { id: string; k: number; bank: string; off: number; le
 export interface Plan { line: string; voice: VoVoice; caption: string; parts: PlanPart[]; dur: number; words: Word[] }
 
 const MARK: Record<string, string> = { ex: '!', st: '.', q: '?' };
+/** the closing mark of a name / number clip's text ("Gus." -> "Gus" where the caption holds the slot bare) */
+const CLOSING = /[.!?,…]+$/;
 const LRU_FLOOR = 4 * 1048576; // room for the lines on their way, however many names are pinned
 const st = (a: number, b: number) => 12 * Math.log2(b / a);
 // take choice (VoBank.pick): a join's cost is its pitch step in semitones plus LV_W per dB of level step past
@@ -218,9 +220,11 @@ export class VoBank {
     line.parts.forEach((p, i) => {
       const c = this.idx.clips[ids[i]], t = takeOf(c, ks[i]);
       parts.push({ id: ids[i], k: ks[i], bank: c.bank, off: t.off, len: t.len, dur: t.dur, at, text: c.text, words: t.words });
-      for (const [w, a, b] of t.words) words.push([w, +(at + a).toFixed(3), +(at + b).toFixed(3)]);
-      // {a!} takes the clip's text as it is ("Gus!"), {a} without its closing mark ("Gus and Dex share...")
-      if (p.slot) cap = cap.replace('{' + p.slot + (MARK[p.infl ?? 'st'] ?? '.') + '}', () => c.text).replace('{' + p.slot + '}', () => c.text.replace(/[.!?,\u2026]+$/, ''));
+      // {a!} takes the clip's text as it is ("Gus!"), {a} without its closing mark ("Gus and Dex share..."): in the
+      // caption and in the word shown as it is spoken (the take's own last word is "Gus.")
+      const bare = !!p.slot && cap.includes('{' + p.slot + '}');
+      t.words.forEach(([w, a, b], n) => words.push([bare && n === t.words.length - 1 ? w.replace(CLOSING, '') : w, +(at + a).toFixed(3), +(at + b).toFixed(3)]));
+      if (p.slot) cap = cap.replace('{' + p.slot + (MARK[p.infl ?? 'st'] ?? '.') + '}', () => c.text).replace('{' + p.slot + '}', () => c.text.replace(CLOSING, ''));
       at += t.dur + (i < line.parts.length - 1 ? (p.gap ?? 0) : 0);
     });
     return { line: lid, voice: line.voice, caption: cap, parts, dur: at, words };
