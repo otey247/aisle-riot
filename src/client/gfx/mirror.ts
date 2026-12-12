@@ -344,7 +344,9 @@ const LAMP_FN = /* glsl */`
     vec2 inv = dir / max( abs( dh ), 1e-4 );
     float run = length( dh ), sw = clamp( ${f1(G.y)} * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 1.5 );
     float y0 = ${f3(G.y - G.h / 2 - G.rail)} - p.y, y1 = ${f3(G.y + G.h / 2 + G.rail)} - p.y, clear = 1.0;
-    for ( int i = 0; i < 9; i++ ) {
+    // (the bound is a uniform, 1 here, so the D3D compiler keeps a loop instead of unrolling it: unrolled, this loop
+    // and the headers' cost the floor's program 0.3 s and 0.5 s of compile, and it is the last one the boot waits for)
+    for ( int i = 0; i < 9 * int( uLampOn ); i++ ) {
       if ( i == ${G.skip} ) continue;
       vec2 c = ( vec2( mod( float( i ), 3.0 ), floor( float( i ) / 3.0 ) ) + 0.5 ) * ${f1(G.d)} - p.xz;
       vec2 t0 = ( c - ${f3(G.w / 2)} ) * inv, t1 = ( c + ${f3(G.w / 2)} ) * inv;
@@ -367,7 +369,7 @@ const LAMP_FN = /* glsl */`
     vec2 inv = dir / max( abs( dh ), 1e-4 );
     float run = length( dh ), y0 = uHeadY.x - p.y, y1 = uHeadY.y - p.y, clear = 1.0;
     float sw = clamp( 0.5 * ( uHeadY.x + uHeadY.y ) * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 0.6 );
-    for ( int i = 0; i < ${HEADS}; i++ ) {
+    for ( int i = 0; i < ${HEADS} * int( uLampOn ); i++ ) { // a uniform bound: kept a loop, as in signsClear
       vec2 t0 = ( uHeads[ i ].xy - p.xz ) * inv, t1 = ( uHeads[ i ].zw - p.xz ) * inv;
       vec2 lo = min( t0, t1 ), hi = max( t0, t1 );
       float yin = max( lo.x, lo.y ), yout = min( hi.x, hi.y ), ym = 0.5 * ( yin + yout );
