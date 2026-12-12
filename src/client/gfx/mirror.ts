@@ -38,18 +38,23 @@ export const HORIZON = { x0: -1, cell: 0.25, n: 344, dirs: 32 };
 // parallel to its own, from the point where that ray meets the reflected one at the distance out to which an occluder
 // `height` tall can still hide the lobe (no further than `cap`), and three times across it (1/4, 1/2, 1/4: on it and
 // `soft` times the lobe's spread across either side), so a streak fades out at a gondola's end instead of stopping
-// on a cell's edge; each read is a smoothstep `blur` times the lobe's spread in elevation. Read at the floor point
+// on a cell's edge; each read is a smoothstep from `below` times the lobe's spread in elevation under the horizon to
+// `above` times it over. Read at the floor point
 // itself, a ray 11 degrees round from one running down an aisle meets the end of the gondola that the reflected ray
 // clears: in the lab's aisle view on high, 56% of what the planar mirror adds was at pixels where the lamps added
 // nothing (2% on head), and the streaks down the aisle broke into stubs. Read this way, 21%, and the lamps' light
 // where the mirror adds none went from 16.5% of theirs to 10%; the lab's nine other views move by under a point.
 // The map's 32 directions and 25 cm cells still left the streaks' sides in steps (the two directions' edges sit apart
-// and each is a digital line), which crawled as the camera moved; read three times across and twice as soft in
-// elevation the steps melt into the fade the planar mirror shows, for 1-2 points more light where it adds none (lab,
-// high: aisle 9.8% to 11.9%, endcaps 12.1 to 13.3, grime 3.7 to 5.2, block 0 to 0.3), while the share of the mirror's
-// lamp light the lamps miss fell from 40% to 22% (aisle) and a hidden streak no longer leaves the floor darker than
-// with the lamps off (1.3% of the aisle frame's light to 0.5%).
-export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1.4, blur: 2 };
+// and each is a digital line), which crawled as the camera moved; read three times across and softer in elevation
+// the steps melt into the fade the planar mirror shows. Softer both ways (twice the lobe's spread under the horizon
+// as well as over it) let a lamp up to 16 degrees behind a low occluder through: faint streak light on open floor
+// where the mirror has none (lab, high, the lamps' light where the mirror's lamps add none, frame / away from the
+// frame's edge: season 14.6 / 0.5% at one tap to 26.4 / 20.4%, gondola 16.6 / 5.1 to 21.6 / 16.9). So the fade is
+// one-sided: the lobe's own spread under the horizon, twice it over. Season 14.0 / 3.5%, gondola 15.0 / 7.7,
+// checkout 15.4 / 6.5 (was 15.5 / 6.3 at one tap), gallery 10.5 / 2.7 (10.8 / 2.5); the mirror's lamp light the
+// lamps miss stays under the one-tap read's in all sixteen views (aisle 40% at one tap, 23% softened both ways,
+// 28% so), and a hidden streak still does not leave the floor darker than with the lamps off.
+export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1.4, below: 1, above: 2 };
 // the lenses' plane: nothing above it stands between the floor and a lamp, so taller things count as this tall and
 // the horizon is exact for the high bays (the skylights and the oculus sit higher still, over the same floor)
 const LENS_Y = FIX_LAMP.y - 0.03;
@@ -303,10 +308,11 @@ const LAMP_FN = /* glsl */`
   vec2 horizonUv( vec2 xz ) {
     return clamp( ( xz - ${f1(HORIZON.x0)} ) / ${f1(HORIZON.n * HORIZON.cell)}, ${(0.5 / HORIZON.n).toFixed(6)}, ${(1 - 0.5 / HORIZON.n).toFixed(6)} );
   }
-  // the share of a lobe at elevation e, its spread in elevation hw, that clears the horizon in direction k at xz
+  // the share of a lobe at elevation e, its spread in elevation hw, that clears the horizon in direction k at xz:
+  // no light from further under the horizon than the lobe reaches, a softer rise over it (HORIZON_LOOKUP)
   float clearOf( vec2 xz, float k, float e, float hw ) {
     float h = horizonAt( horizonUv( xz ), k );
-    return smoothstep( h - hw, h + hw, e );
+    return smoothstep( h - ${f1(HORIZON_LOOKUP.below)} * hw, h + ${f1(HORIZON_LOOKUP.above)} * hw, e );
   }
   // the share of a lobe toward d (its spread in elevation hw, across it the angle across) that clears what stands on
   // the floor at p: taken in the two directions either side of d's azimuth, bilinear over the floor, and blended. The
@@ -422,10 +428,10 @@ ${LAMP_FN}
         }
         wide *= step( 0.02, dp.y ) * uBoxOn;
         // what stands on the floor hides the fixtures behind it: the share of the lobe's spread in elevation (0.6
-        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide, blur times that) that clears the horizon.
+        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon.
         // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
         // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
-        float clr = lampClear( vFloorWorld, rf, ${f1(HORIZON_LOOKUP.blur * 1.14)} * a + ${f3(HORIZON_LOOKUP.blur * 0.03)}, 2.0 * a * rf.y )
+        float clr = lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y )
           * signsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
