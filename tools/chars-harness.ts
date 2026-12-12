@@ -9,6 +9,7 @@ import { kidLib } from '../src/client/gfx/kids/pack';
 import { REST_PLAIN, FACE_PRESETS } from '../src/client/gfx/kids/kid';
 import { setSss, RECIPE } from '../src/client/gfx/kids/look';
 import { KidDyn } from '../src/client/gfx/kids/dyn';
+import { CONTESTANTS } from '../src/sim/defs';
 
 (async () => {
   await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('40px "Inter Tight"')]);
@@ -331,6 +332,8 @@ import { KidDyn } from '../src/client/gfx/kids/dyn';
   };
   // ---------- second pass: secondary motion, rigid props, gunk, memory ----------
   W.KidDyn = KidDyn;
+  // the locker's jersey colour on contestant 0 (what main.ts's applyOutfit sets from the chosen outfit)
+  W.outfitHue = (hue: number) => { CONTESTANTS[0].hue = hue; };
   W.dynInfo = () => V.actors.rigs.map((r: any) => (r.kid ? { id: r.id, pack: r.kid.pack.name, live: r.kid.live, ...r.kid.dyn.info } : null)).filter(Boolean);
   // CPU cost of secondary motion: n frames of a bot match, ms per frame for all kids together (update calls a frame)
   W.dynBench = (n = 600, watch = 0, dt = 1 / 60) => {
@@ -346,6 +349,19 @@ import { KidDyn } from '../src/client/gfx/kids/dyn';
       view.render(w, watch, watch, dt, false);
       peak = Math.max(peak, KidDyn.ms - m0);
     }
+    KidDyn.profile = false;
+    return { frames: n, msPerFrame: +(KidDyn.ms / n).toFixed(4), peakMs: +peak.toFixed(3), callsPerFrame: +(KidDyn.calls / n).toFixed(1) };
+  };
+  // Worst case for secondary motion: all 16 in view within 10 m, running on the spot and turning, so every kid is
+  // simulated every frame. ms per frame for all kids together.
+  W.dynWorst = (n = 600, dt = 1 / 60) => {
+    const ids = [...Array(16).keys()];
+    W.stage(ids, 0.8); const s0 = w.shoppers[8]; W.cam(s0.x - 0.4, s0.y + 7.5, 2.2, s0.x - 0.4, s0.y, 0.8, 80);
+    for (const sh of w.shoppers) { sh.speed = 5; sh.moveYaw = sh.yaw; }
+    W.frames(60);
+    KidDyn.profile = true; KidDyn.ms = 0; KidDyn.calls = 0;
+    let peak = 0;
+    for (let i = 0; i < n; i++) { const m0 = KidDyn.ms; for (const sh of w.shoppers) { sh.yaw += 0.02; sh.aimYaw = sh.moveYaw = sh.yaw; } W.frames(1, dt); peak = Math.max(peak, KidDyn.ms - m0); }
     KidDyn.profile = false;
     return { frames: n, msPerFrame: +(KidDyn.ms / n).toFixed(4), peakMs: +peak.toFixed(3), callsPerFrame: +(KidDyn.calls / n).toFixed(1) };
   };
@@ -372,26 +388,30 @@ import { KidDyn } from '../src/client/gfx/kids/dyn';
     }
     return { tracked: track.length, worstDeg: worst };
   };
-  // Spring chains over a bot match: the largest angle off the rest direction (must stay inside the cone), the
-  // largest tip offset (m), any NaN. dt is the frame step (1/60, or 1/10 for the low-frame-rate test).
+  // Spring chains over a bot match, as solved: the largest angle off the rest direction per chain kind (must stay
+  // inside the cone), the largest tip offset (m), how far a tail's tip stays behind the pelvis (m, least), any NaN.
+  // dt is the frame step (1/60, or 1/10 for the low-frame-rate test).
   W.springCheck = (secs = 20, watch = 0, dt = 1 / 60) => {
     for (const sh of w.shoppers) sh.bot = true;
     view.setMode('chase');
     const kids = V.actors.rigs.map((r: any) => r.kid).filter((k: any) => k?.live && k.dyn.info.chains.length);
-    let maxAng = 0, maxTip = 0, nan = 0, samples = 0;
-    const stepN = Math.max(1, Math.round(dt * 60));
+    const maxAng: Record<string, number> = {};
+    let maxTip = 0, nan = 0, samples = 0, tailBehindMin = 9;
+    const stepN = Math.max(1, Math.round(dt * 60)), hold = Math.max(1, Math.round(1 / (60 * dt))); // slow motion: a tick every few frames
     for (let i = 0; i < secs / dt; i++) {
-      for (let j = 0; j < stepN; j++) { view.interp.pre(w); w.step(); for (const e of w.events) view.event(e, w, watch); }
+      if (i % hold === 0) for (let j = 0; j < stepN; j++) { view.interp.pre(w); w.step(); for (const e of w.events) view.event(e, w, watch); }
       view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
       view.render(w, watch, watch, dt, false);
       for (const k of kids) for (const d of k.dyn.debug()) {
         samples++;
         if (!isFinite(d.ang) || !isFinite(d.tip)) { nan++; continue; }
-        maxAng = Math.max(maxAng, d.ang); maxTip = Math.max(maxTip, d.tip);
+        const kind = d.name.replace(/(_[lr])?_\d+$/, '');
+        maxAng[kind] = Math.max(maxAng[kind] ?? 0, +d.ang.toFixed(1)); maxTip = Math.max(maxTip, d.tip);
+        if (d.name.startsWith('tail')) tailBehindMin = Math.min(tailBehindMin, d.behind);
       }
       for (const k of kids) for (const b of k.bones.values()) if (!isFinite(b.quaternion.x + b.quaternion.w)) nan++;
     }
-    return { kids: kids.length, samples, maxAngDeg: +maxAng.toFixed(1), maxTipM: +maxTip.toFixed(3), nan };
+    return { kids: kids.length, samples, maxAngDeg: maxAng, maxTipM: +maxTip.toFixed(3), tailBehindMinM: +tailBehindMin.toFixed(3), nan };
   };
   // Frame time and program count round an event: draws `before` frames, runs fn, draws `after` frames one by one
   W.spike = (fn: () => void, before = 30, after = 30) => {
