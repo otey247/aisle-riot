@@ -58,7 +58,10 @@ export interface KidRuntime {
   tail?: ChainSpec & { parent?: string; floor?: number; max_angle?: number[] };
   spin?: { bone: string; axis?: string; rpm_idle?: number; rpm_run?: number; rpm_max?: number; spin_up_s?: number }[];
   cloth_fx?: Record<string, ClothFx>;
-  props?: Record<string, { inline?: string; bone?: string; file?: string }>;
+  /** props the kid carries. `inline`: built into the kid, rigid on that bone (every shipped bag). `bind` and `box`
+   *  (min xyz, max xyz) place the prop in the pack's bind pose. `file` (a separate prop glTF) is a test path of the
+   *  art tools and is not loaded by the game. */
+  props?: Record<string, { inline?: string; bone?: string; file?: string; bind?: { position?: number[]; quaternion?: number[] }; box?: number[] }>;
   hats?: Record<string, { inline?: string }>;
   hat?: { bone?: string; parent?: string };
   /** generic spring chains a later pack may list for its spring_* bones (same fields as hair.chains) */

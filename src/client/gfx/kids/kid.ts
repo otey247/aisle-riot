@@ -133,6 +133,8 @@ export class SkinnedKid {
   readonly handR = new THREE.Group();
   /** the procedural torso frame on the upper back: backpack, haul, spare balloons */
   readonly back = new THREE.Group();
+  /** the pack brings the show's bag itself (props.backpack): the game's basket is left off, the haul rides on it */
+  ownBag = false;
   /** centre of the head (fx: dizzy stars, gunk drips) */
   readonly headC = new THREE.Object3D();
   /** how far the top of the head (hat included) stands over headC, bind pose (m) */
@@ -310,6 +312,18 @@ export class SkinnedKid {
       const S = 0.56;
       const R = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0));
       const o = new THREE.Vector3(0, s1.y + 0.005, backZ - 0.008 + 0.158 * S);
+      // A kid that wears the show's bag from its own pack (props.backpack, built into the kid) has no use for the
+      // moulded basket: the frame moves so that the haul stacks on top of that bag, seated 3 cm into its domed top
+      // and set back over its rear edge, clear of the neck, the hair and a hat (the bag's number stays in view).
+      // (The haul's own origin in the frame is charkit's tote point, 0.19 behind and 0.11 above.)
+      const bag = this.pack.rt.props?.backpack, bx = bag?.box, bp = bag?.bind?.position, bq = bag?.bind?.quaternion;
+      if (bag?.inline && this.bones.has(bag.inline) && bx?.length === 6 && bp?.length === 3) {
+        const top = new THREE.Vector3((bx[0] + bx[3]) / 2, bx[4] - 0.03, bx[2] + (bx[5] - bx[2]) * 0.25);
+        if (bq?.length === 4) top.applyQuaternion(new THREE.Quaternion(bq[0], bq[1], bq[2], bq[3]));
+        top.add(new THREE.Vector3(bp[0], bp[1], bp[2]));
+        o.set(top.x, top.y - 0.11 * S, top.z + 0.19 * S);
+        this.ownBag = true;
+      }
       local(sp, new THREE.Matrix4().compose(o, new THREE.Quaternion().setFromRotationMatrix(R), new THREE.Vector3(S, S, S)), this.back);
       this.backScale.copy(this.back.scale);
     }

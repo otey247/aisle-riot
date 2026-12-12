@@ -518,7 +518,8 @@ export class ActorsGfx {
     const nb = new Batch(), bx = K.toteX - 0.29, y0 = K.toteY + 0.05, y1 = K.toteY + 0.27, h = 0.11;
     nb.plane([bx, y0, -h], [bx, y0, h], [bx, y1, h], [bx, y1, -h]);
     const ng = nb.geometry(), nm = new THREE.Mesh(ng, r.numberM);
-    k.back.add(pm, nm);
+    // (a pack that brings the show's bag itself wears that, number and all: the moulded basket and its plate stay off)
+    if (k.ownBag) pm.visible = nm.visible = false; else k.back.add(pm, nm);
     r.kidMeshes = [pm, nm]; r.mats.push(pg, ng);
     if (!k.compiled) this.warm(k);
   }
