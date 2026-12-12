@@ -588,7 +588,7 @@ export class Hud {
   /**
    * A new sole leader is called on the alert line (the one-minute call has the last minute): always when it is us or
    * we lose it, otherwise only while we are in the race (top three, or within five boxes; the standings panel already
-   * shows the top three to everyone else). Our place pops when it climbs.
+   * shows the top three to everyone else), and at most one rival call in 25 s. Our place pops when it climbs.
    */
   private leadCheck(w: World, ord: Shopper[], meId: number, place: number) {
     const top = ord[0], second = ord[1];
@@ -597,10 +597,13 @@ export class Hud {
       const prev = this.leadId; this.leadId = sole;
       if (w.time > 15 && w.ms.duration - w.time > 62) {
         const inRace = place <= 3 || top.score - w.shoppers[meId].score <= 5;
+        let called = true;
         if (sole === meId) this.pushAlert('lead', `YOU TAKE THE LEAD · ${top.score} BOXES`, 1, 'crown', 4, 2);
         else if (prev === meId) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD FROM YOU`, 2, 'crown', 4, 2);
         else if (inRace && this.now - this.leadAt > 25) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD · ${top.score} BOXES`, 0, 'crown', 3.5, 6);
-        this.leadAt = this.now;
+        else called = false;
+        // (a change that went unsaid, out of the race or inside the window, leaves the window where it was)
+        if (called) this.leadAt = this.now;
       }
     }
     if (this.placeWas && place < this.placeWas && !this.host.settings.reduceMotion) {
