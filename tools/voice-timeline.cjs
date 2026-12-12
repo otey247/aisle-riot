@@ -169,8 +169,12 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     // wait until the director has nothing to say, then a beat
     const idle = async (max = 20, beat = 0.6) => { const t0 = Date.now(); while (Date.now() - t0 < max * 1000) { if (!(await page.evaluate(() => window.__vo.busy()))) break; await sleep(100); } await sleep(beat * 1000); };
     const waitLog = async (pred, max = 10) => { const t0 = Date.now(); while (Date.now() - t0 < max * 1000) { const l = await log(); const hit = l.find(pred); if (hit) return hit; await sleep(80); } return null; };
+    // a slow run must not reach the match's final minute or its buzzer before the scenes that call them (the
+    // categories alone take 8-10 minutes): until then the clock keeps at least 150 s left (those scenes set it)
+    const keepClock = () => page.evaluate(() => { const w = window.__game.w; if (w && w.ms.phase !== 'ended' && w.ms.duration - w.time < 150) w.ms.duration = w.time + 240; });
     const scene = async (name, fn) => {
       if (only && !only.has(name)) return;
+      if (!['coldopen', 'finalminute', 'winner', 'restart'].includes(name)) await keepClock();
       const t0 = await T(); const n0 = (await log()).length;
       process.stdout.write(`scene ${name} ... `);
       const note = await fn(t0);
@@ -217,6 +221,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
         let got = null, tries = 0;
         while (!got && tries < 3) {
           tries++;
+          await keepClock();
           await idle(20, 0.5);
           const gap = PRI3.has(key) ? 1.3 : key.startsWith('me_') || key.startsWith('you_') || ['breakBat', 'breakNoodle', 'eliminated'].includes(key) ? 4.3 : 5.6;
           // the host keeps that gap after any line, the match's own included, and a reaction that cannot start within
@@ -332,6 +337,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     });
     await scene('winner', async () => {
       await idle(20, 1.0);
+      if (await page.evaluate(() => window.__game.w.ms.phase === 'ended')) { out.errors.push('winner scene: the match had already ended'); return 'the match had already ended'; }
       const n0 = (await log()).length;
       await page.evaluate(() => { const w = window.__game.w; w.ms.duration = w.time + 0.6; });
       const e = await waitLog((x, i) => i >= n0 && x.ev === 'scheduled' && /^pa\.end\./.test(x.line || ''), 10);
@@ -430,7 +436,8 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     const res = out.states.find(s => s.state === 'results');
     // the buzzer: the end call's chime or buzzer cue (vo/director.ts), and what starts after the results are up
     const cue = win ? L.find(e => (e.ev === 'cue-buzzer' || e.ev === 'chime' || e.ev === 'chime-shared') && e.line === win.line) : null;
-    const afterResults = res ? sched.filter(s => s.start > res.t + 0.05).map(s => s.line) : [];
+    const nextScene = res ? L.find(e => e.ev === 'scene' && e.t > res.t) : null;
+    const afterResults = res ? sched.filter(s => s.start > res.t + 0.05 && (!nextScene || s.start < nextScene.t)).map(s => s.line) : [];
     // joins inside spliced lines, on the voice bus: the silence between the parts and the level step
     const joins = [];
     for (const s of sched) {
