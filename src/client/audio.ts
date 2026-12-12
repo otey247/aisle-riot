@@ -11,7 +11,7 @@ import type { SimEvent } from '../sim/state';
 import { CARPET_AT } from '../sim/modes';
 import type { Settings } from './settings';
 import type { AudioCtl, UiSound } from './api';
-import { Mixer, SYNTH_LIFT, type VoiceKind } from './mixer';
+import { Mixer, SYNTH_LIFT, type DuckKind, type VoiceKind } from './mixer';
 import { SoundBank, EAGER, LAZY, type Cat } from './audiobank';
 import { Music, STINGS_EARLY, type Cue, type Sting } from './music';
 import { voHooks } from './vo/hooks';
@@ -118,8 +118,10 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times
  *   and a stop(fade, at) for that clip alone. Options: offset / dur play part of the buffer (a decoder delay to skip),
  *   duck: false leaves the ducking to the caller (one duck over a whole spliced line).
- * - duck(kind, start, end): the same duck for a line you start yourself; busy() is how long the current duck lasts;
- *   release(at) ends it early (a line cut short).
+ * - duck(kind, start, end, hold): the same duck for a line you start yourself, held `hold` seconds after its end
+ *   (back-to-back lines share one duck, each at its own depth); 'chime' dips only the music bed (the store chime
+ *   ahead of a PA line), 'under' is a call reading on under the results (stingers at full level). busy() is how long
+ *   the current duck lasts; release(at) ends it early (a line cut short).
  * - stop(fade): cuts every clip started through play(), e.g. on pause or skip, and releases the duck after the fade
  *   (with nothing playing it does nothing). stopAll() (scene changes) does too.
  * - chime(kind, when): the store chime (a recorded one, or the synth bells) on the voice bus; returns the time the PA
@@ -133,7 +135,7 @@ export interface VoiceOut {
   readonly host: AudioNode;
   readonly pa: AudioNode;
   play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean }): VoicePlay | null;
-  duck(kind: VoiceKind, start: number, end: number): void;
+  duck(kind: DuckKind, start: number, end: number, hold?: number): void;
   release(at: number): void;
   busy(): number;
   stop(fade?: number): void;
@@ -143,7 +145,7 @@ export interface VoiceOut {
 }
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
-  voices: number; chains: number; music: string; produced: string | null; layers: string; sting: string | null; intensity: number; reduction: { glue: number; limiter: number }; ducks: { game: number; sting: number; voMusic: number; voCrowd: number }; anticipation: { started: number; paid: number };
+  voices: number; chains: number; music: string; produced: string | null; layers: string; sting: string | null; intensity: number; reduction: { glue: number; limiter: number }; ducks: { game: number; sting: number; voMusic: number; voSting: number; voCrowd: number; voFx: number }; anticipation: { started: number; paid: number };
   /** the low-memory decode policy is on (leanAudio) */
   lean: boolean;
   /** synth stand-in lifts for banks that failed to decode (1 = none) */
@@ -1780,7 +1782,7 @@ class Engine {
           return { start: t, end, stop };
         } catch { return null; }
       },
-      duck: (kind, start, end) => this.mx.voDuck(kind, start, end),
+      duck: (kind, start, end, hold) => this.mx.voDuck(kind, start, end, hold),
       release: at => this.mx.voCut(at),
       busy: () => this.mx.voBusy(),
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
