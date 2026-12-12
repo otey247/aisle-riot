@@ -25,8 +25,9 @@ export const stepDown = (q: Quality): Quality => QUALITIES[Math.max(0, tierRank(
  *           What high gives up against ultra (and against base's high, which had a half-resolution planar mirror):
  *           the floor reflects nothing but the probe and the lamps. Shelves, kids, carts, signs and the Demo Court
  *           set have no reflection, only the probe's soft sheen of the store; the lamps' streaks are cut off by what
- *           stands on the floor (a horizon map baked from the store's boxes at boot, 50-110 ms once, mirror.ts
- *           bakeHorizon), but not by the hanging signs. That mirror cost +1.4-2.4 ms render CPU, +1.2-2.2 ms GPU,
+ *           stands on the floor (a horizon map baked from the store's boxes at boot, in a worker while the splash
+ *           holds: 0.25-0.35 s off the main thread, mirror.ts bakeAsync) and by the hanging signs (the floor's ray
+ *           tested against their eight open squares, mirror.ts signsClear). That mirror cost +1.4-2.4 ms render CPU, +1.2-2.2 ms GPU,
  *           +130-220 draw calls and +4.5 MB at 1600x900 on the 3090 (review A/B, 3 interleaved runs), and high's
  *           chase view without it runs 3.7-4.0 ms CPU against the 4 ms budget, so it is out pending the lead's call
  *           (see the look report). The worked-out lamps (about 110 tanh terms per floor pixel) showed no cost on the
