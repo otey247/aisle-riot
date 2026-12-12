@@ -22,7 +22,9 @@
 // anchor bone, fixed segment lengths, sphere colliders, and each segment clamped to a cone round its rest
 // direction. The cone makes it unconditionally stable: whatever the frame time, the worst a chain can do is sit on
 // the edge of its cone. Time comes in as the pose's own dt (hit-stop: no call, the chain holds; slow motion: a
-// smaller dt), in fixed 1/60 s substeps with a cap, and a jump of the anchor (respawn, teleport) resets it.
+// smaller dt), in fixed 1/60 s substeps with a cap, and a jump of the anchor (respawn, teleport) resets it. What
+// is shown is a blend of the last two solved shapes in the anchor's frame, so a chain moves smoothly at any frame
+// rate and in slow motion, and a frame with no whole step costs next to nothing.
 import * as THREE from 'three';
 import type { ChainSpec, KidRuntime } from './pack';
 
@@ -30,7 +32,7 @@ export const SKIRT = { step: 1 / 60, maxSubsteps: 4, gravity: 9.81, damping: 0.8
   thighFront: 0.04, thighRadius: 0.062, clearance: 0.008, row: [-0.04, -0.02, 0, 0.02, 0.04, 0.06, 0.08],
   backAngle: 10, maxAngle: 165, maxBend: 90, angleStep: 3, floor: 0.012, teleport: 0.6 };
 export const SPRING = { step: 1 / 60, maxSubsteps: 4, stiffness: 0.22, stiffnessTip: 0.06, damping: 0.12, gravity: 0.35,
-  radius: 0.012, maxAngle: 40, iterations: 2, teleport: 0.6 };
+  radius: 0.012, maxAngle: 40, iterations: 2, teleport: 0.6, maxSpeed: 16 };
 export const SPIN = { rpmIdle: 20, rpmRun: 180, rpmMax: 240, spinUp: 0.6, runSpeed: 3.6 };
 
 const DEG = Math.PI / 180;
@@ -38,6 +40,11 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _a = new THREE.Vector3
 const _e = new THREE.Vector3(), _dW = new THREE.Vector3(), _fW = new THREE.Vector3(), _lW = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
 const _tg = Array.from({ length: 10 }, () => new THREE.Vector3());
+const _dp = new THREE.Vector3(), _ds = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _qI = new THREE.Quaternion();
+// world rotation from a world matrix that is already current (getWorldQuaternion would walk and rebuild every
+// ancestor's matrix first: most of the cost of a chain)
+const worldQ = (o: THREE.Object3D, out: THREE.Quaternion) => { o.matrixWorld.decompose(_dp, out, _ds); return out; };
 type Side = 'l' | 'r';
 type Bones = Map<string, THREE.Object3D>;
 
@@ -48,8 +55,8 @@ function closestOnSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, 
 }
 // swing rotations for a chain of bones whose joints should lie on the points x[0..n]: each bone keeps its rest
 // local twist and turns the shortest way so that its rest direction points at the next point
-function writeChain(bones: THREE.Object3D[], restQ: THREE.Quaternion[], dirL: THREE.Vector3[], x: THREE.Vector3[], anchor: THREE.Object3D) {
-  const pw = anchor.getWorldQuaternion(_q3); // world rotation of the current bone's parent
+function writeChain(bones: THREE.Object3D[], restQ: THREE.Quaternion[], dirL: THREE.Vector3[], x: THREE.Vector3[], anchorQ: THREE.Quaternion) {
+  const pw = _q3.copy(anchorQ); // world rotation of the current bone's parent
   for (let k = 0; k < bones.length; k++) {
     _q.copy(pw).multiply(restQ[k]);                                  // the bone's world rotation at rest in its parent
     _v.copy(dirL[k]).applyQuaternion(_q);
@@ -83,7 +90,7 @@ class Skirt {
   private frontL: Record<Side, THREE.Vector3>; private thighRest: Record<Side, number> = { l: 0, r: 0 };
   private ta: Record<Side, THREE.Vector3> = { l: new THREE.Vector3(), r: new THREE.Vector3() };
   private tb: Record<Side, THREE.Vector3> = { l: new THREE.Vector3(), r: new THREE.Vector3() };
-  private acc = 0; live = false;
+  private acc = 0; live = false; private pq = new THREE.Quaternion();
 
   /** root: the kid's scene in its bind pose, world matrices up to date. */
   constructor(root: THREE.Object3D, B: Bones, cfg: NonNullable<KidRuntime['skirt']>) {
@@ -145,7 +152,7 @@ class Skirt {
   private capsule(t: Side, a: THREE.Vector3, b: THREE.Vector3) {
     const th = this.thigh[t];
     a.setFromMatrixPosition(th.matrixWorld); b.setFromMatrixPosition(this.calf[t].matrixWorld);
-    const off = _c.copy(this.frontL[t]).applyQuaternion(th.getWorldQuaternion(_q2)).normalize().multiplyScalar(SKIRT.thighFront);
+    const off = _c.copy(this.frontL[t]).applyQuaternion(worldQ(th, _q2)).normalize().multiplyScalar(SKIRT.thighFront);
     a.add(off); b.add(off);
   }
   private targets(ch: SkirtChain, out: THREE.Vector3[]) {
@@ -224,12 +231,12 @@ class Skirt {
   update(dt: number, floorY: number) {
     this.floorY = floorY;
     if (!this.live) this.reset();
-    const pq = this.pelvis.getWorldQuaternion(_q);
+    const pq = worldQ(this.pelvis, this.pq);
     _dW.copy(this.dwn).applyQuaternion(pq); _fW.copy(this.fwd).applyQuaternion(pq); _lW.copy(this.lat).applyQuaternion(pq);
     for (const t of ['l', 'r'] as const) this.capsule(t, this.ta[t], this.tb[t]);
     this.acc = Math.min(this.acc + dt, SKIRT.step * SKIRT.maxSubsteps);
     while (this.acc >= SKIRT.step) { for (const ch of this.chains) this.step(ch, SKIRT.step, true); this.acc -= SKIRT.step; }
-    for (const ch of this.chains) { this.solve(ch); writeChain(ch.bones, ch.restQ, ch.dirL, ch.x, this.pelvis); }
+    for (const ch of this.chains) { this.solve(ch); writeChain(ch.bones, ch.restQ, ch.dirL, ch.x, pq); }
   }
 }
 
@@ -241,10 +248,15 @@ interface Chain {
   cosMax: number[]; sinMax: number[];
   restQ: THREE.Quaternion[]; dirL: THREE.Vector3[]; len: number[];
   p: THREE.Vector3[]; q: THREE.Vector3[]; t: THREE.Vector3[];
+  l0: THREE.Vector3[]; l1: THREE.Vector3[]; // the last two solved shapes, anchor frame: the pose shows a blend of them
   stiff: number[];             // per particle (1..n-1): share of the way back to the rest shape per 1/60 s
   keep: number;                // velocity kept per step
   grav: number;                // x 9.81 m/s2
   radius: number; collide: boolean;
+  aq: THREE.Quaternion;        // the anchor's world rotation at the last solve
+  back: THREE.Vector3;         // the kid's backward direction (-Z of the pack) in the anchor's frame at bind
+  behind: boolean;             // a tail: no segment may point forward of the anchor's own side-to-side plane
+  hangs: boolean;              // its anchor is a bone of another chain
 }
 interface Collider { bone: THREE.Object3D; local: THREE.Vector3; r: number; w: THREE.Vector3 }
 interface Spin { node: THREE.Object3D; q0: THREE.Quaternion; axis: THREE.Vector3; idle: number; run: number; max: number; up: number; rpm: number; angle: number }
@@ -257,8 +269,9 @@ export class KidDyn {
   private chains: Chain[] = [];
   private colliders: Collider[] = [];
   private spins: Spin[] = [];
-  private need: THREE.Object3D[] = [];    // bones whose world matrices the solvers read
-  private acc = 0; private live = false;
+  private path: THREE.Object3D[] = [];    // the bones whose world matrices the solvers read and their ancestors up to the root, parents first
+  private root: THREE.Object3D;
+  private acc = 0; private live = false; private since = 0;
   private last = new THREE.Vector3(); private anchor0: THREE.Object3D | null = null;
   /** anything to do at all */
   readonly active: boolean;
@@ -270,11 +283,12 @@ export class KidDyn {
   /** root: the kid's own scene clone in its bind pose (world matrices are refreshed here). */
   constructor(root: THREE.Object3D, bones: Bones, rt: KidRuntime) {
     root.updateMatrixWorld(true);
+    this.root = root;
     const need = new Set<THREE.Object3D>();
     // skirt
     if (bones.get('pelvis') && bones.get('thigh_l') && bones.get('thigh_r') && bones.get('calf_l') && bones.get('calf_r') && (bones.get('skirt_l') || bones.get('skirt_r'))) {
       const s = new Skirt(root, bones, rt.skirt ?? {});
-      if (s.chains.length) { this.skirt = s; for (const n of ['calf_l', 'calf_r']) need.add(bones.get(n)!); }
+      if (s.chains.length) { this.skirt = s; for (const n of ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r']) need.add(bones.get(n)!); }
     }
     // spring chains: the pack's own lists first, then every spring_ bone not in one of them
     const used = new Set<THREE.Object3D>();
@@ -318,7 +332,9 @@ export class KidDyn {
         bones: bs, anchor, depth, restA: J.map(v => v.clone().applyMatrix4(inv)), dirA, cosMax, sinMax,
         restQ: bs.map(b => b.quaternion.clone()), dirL, len,
         p: J.map(v => v.clone()), q: J.map(v => v.clone()), t: J.map(v => v.clone()),
-        stiff, keep, grav, radius: arr(spec.radius, 0, SPRING.radius), collide: kind !== 'tail',
+        l0: J.map(v => v.clone().applyMatrix4(inv)), l1: J.map(v => v.clone().applyMatrix4(inv)),
+        stiff, keep, grav, radius: arr(spec.radius, 0, SPRING.radius), collide: kind !== 'tail', aq: new THREE.Quaternion(),
+        back: new THREE.Vector3(0, 0, -1).transformDirection(root.matrixWorld).applyQuaternion(aq), behind: kind === 'tail', hangs: false,
       });
       need.add(anchor);
     };
@@ -336,6 +352,7 @@ export class KidDyn {
       add({ bones: list.map(o => o.name) }, 'spring');
     }
     this.chains.sort((a, b) => a.depth - b.depth); // a chain hanging from another chain's bone is solved after it
+    for (const ch of this.chains) ch.hangs = used.has(ch.anchor);
     for (const k of rt.hair?.colliders ?? []) {
       const b = bones.get(k.bone);
       if (!b || !Array.isArray(k.c) || !(k.r > 0)) continue;
@@ -354,7 +371,10 @@ export class KidDyn {
     };
     for (const s of rt.spin ?? []) if (s?.bone) root.traverse(o => { if (o.name === s.bone) spin(o, s); });
     root.traverse(o => { if (o.name === 'prop_spin') spin(o, null); });
-    this.need = [...need];
+    const depthOf = (o: THREE.Object3D) => { let d = 0; for (let x: THREE.Object3D | null = o; x && x !== root; x = x.parent) d++; return d; };
+    const path = new Set<THREE.Object3D>();
+    for (const b of need) for (let o: THREE.Object3D | null = b; o && o !== root; o = o.parent) path.add(o);
+    this.path = [...path].sort((a, b) => depthOf(a) - depthOf(b));
     this.anchor0 = this.skirt ? bones.get('pelvis')! : this.chains[0]?.anchor ?? null;
     this.active = !!this.skirt || this.chains.length > 0 || this.spins.length > 0;
     this.info = { skirt: this.skirt ? this.skirt.chains.length : 0, chains: this.chains.map(c => c.bones.map(b => b.name)), spins: this.spins.map(s => s.node.name), colliders: this.colliders.length };
@@ -362,7 +382,7 @@ export class KidDyn {
 
   /** Forget all motion: the next update starts from the rest shape (respawn, teleport, a kid taken from the pool). */
   reset() {
-    this.live = false; this.acc = 0;
+    this.live = false; this.acc = 0; this.since = 0;
     if (this.skirt) this.skirt.live = false;
     for (const s of this.spins) { s.rpm = s.idle; }
   }
@@ -372,21 +392,25 @@ export class KidDyn {
     for (let i = 0; i < ch.t.length; i++) ch.t[i].copy(ch.restA[i]).applyMatrix4(M);
   }
   private stepChain(ch: Chain, h: number, aq: THREE.Quaternion) {
-    const n = ch.p.length, g = -9.81 * ch.grav * h * h, hs = h * 60;
+    const n = ch.p.length, g = -9.81 * ch.grav * h * h; // (h is always SPRING.step: stiff is per step as it stands)
+    if (ch.behind) _b.copy(ch.back).applyQuaternion(aq);
     ch.p[0].copy(ch.t[0]); ch.q[0].copy(ch.t[0]);
     for (let i = 1; i < n; i++) {
       const p = ch.p[i], q = ch.q[i];
       _v.subVectors(p, q).multiplyScalar(ch.keep);
       q.copy(p);
       p.add(_v); p.y += g;
-      p.lerp(ch.t[i], 1 - Math.pow(1 - ch.stiff[i], hs));
+      p.lerp(ch.t[i], ch.stiff[i]);
     }
-    for (let it = 0; it < SPRING.iterations; it++) {
+    // (a second pass only when a collider pushed something: without one the first pass is already exact, each
+    // particle laid out from the one before it)
+    let hit = false;
+    for (let it = 0; it < SPRING.iterations && (it === 0 || hit); it++) {
       for (let i = 1; i < n; i++) {
         const p = ch.p[i], p0 = ch.p[i - 1];
         if (ch.collide) for (const c of this.colliders) {
-          const R = c.r + ch.radius, d = _v.subVectors(p, c.w).length();
-          if (d < R && d > 1e-6) p.copy(c.w).addScaledVector(_v, R / d);
+          const R = c.r + ch.radius, d2 = _v.subVectors(p, c.w).lengthSq();
+          if (d2 < R * R && d2 > 1e-12) { p.copy(c.w).addScaledVector(_v, R / Math.sqrt(d2)); hit = true; }
         }
         // fixed length, inside the cone round the rest direction (carried by the anchor)
         _v.subVectors(p, p0);
@@ -398,6 +422,12 @@ export class KidDyn {
           _w.copy(_v).addScaledVector(_a, -c);
           const l = _w.length();
           if (l < 1e-6) _v.copy(_a); else _v.copy(_a).multiplyScalar(ch.cosMax[i - 1]).addScaledVector(_w, ch.sinMax[i - 1] / l);
+        }
+        if (ch.behind) {
+          // a tail stays behind its kid in every pose: each segment points backward of (or along) the pelvis's
+          // own side-to-side plane, so no joint of it can come forward of where it leaves the body
+          const b = _v.dot(_b);
+          if (b < 0) { _v.addScaledVector(_b, -b); const l = _v.length(); if (l < 1e-6) _v.copy(_b); else _v.multiplyScalar(1 / l); }
         }
         p.copy(p0).addScaledVector(_v, ch.len[i - 1]);
       }
@@ -424,27 +454,51 @@ export class KidDyn {
         // out of sight or too far to see it move: the rest shape (the bones are already there, the pose put them back)
         this.live = false; if (this.skirt) this.skirt.live = false;
       } else {
-        for (const b of this.need) b.updateWorldMatrix(true, false);
-        if (this.anchor0) {
-          _c.setFromMatrixPosition(this.anchor0.matrixWorld);
-          if (this.live && _c.distanceToSquared(this.last) > SPRING.teleport * SPRING.teleport) this.reset();
-          this.last.copy(_c);
-        }
-        if (this.skirt) this.skirt.update(dt, floorY);
+        // chains: whole fixed steps of the time that has come in; a frame that brings no whole step (a fast display,
+        // slow motion) simulates nothing and only shows the blend
+        let steps = 0;
         if (this.chains.length) {
-          for (const c of this.colliders) c.w.copy(c.local).applyMatrix4(c.bone.matrixWorld);
-          const fresh = !this.live;
           this.acc = Math.min(this.acc + dt, SPRING.step * SPRING.maxSubsteps);
-          let steps = 0;
           while (this.acc >= SPRING.step) { steps++; this.acc -= SPRING.step; }
+        }
+        this.since += dt;
+        const sim = !!this.skirt || steps > 0 || !this.live;
+        if (sim) {
+          // world matrices of what the solvers read, each once, parents first
+          this.root.updateWorldMatrix(true, false);
+          for (const o of this.path) { o.updateMatrix(); o.matrixWorld.multiplyMatrices(o.parent!.matrixWorld, o.matrix); }
+          if (this.anchor0) {
+            // a jump no kid makes on foot or in a cart (a respawn, a restage): start again from the rest shape
+            _c.setFromMatrixPosition(this.anchor0.matrixWorld);
+            const far = SPRING.teleport + SPRING.maxSpeed * this.since;
+            if (this.live && _c.distanceToSquared(this.last) > far * far) this.reset();
+            this.last.copy(_c); this.since = 0;
+          }
+          if (this.skirt) this.skirt.update(dt, floorY);
+        }
+        if (this.chains.length) {
+          const fresh = !this.live;
+          if (sim) for (const c of this.colliders) c.w.copy(c.local).applyMatrix4(c.bone.matrixWorld);
+          const alpha = this.acc / SPRING.step;
           for (const ch of this.chains) {
-            if (ch.depth > this.chains[0].depth) ch.anchor.updateWorldMatrix(true, false); // may hang from a chain just written
-            this.targets(ch);
-            const aq = ch.anchor.getWorldQuaternion(_q3);
-            if (fresh) for (let i = 0; i < ch.p.length; i++) { ch.p[i].copy(ch.t[i]); ch.q[i].copy(ch.t[i]); }
-            for (let s = 0; s < steps; s++) this.stepChain(ch, SPRING.step, aq);
-            ch.p[0].copy(ch.t[0]);
-            writeChain(ch.bones, ch.restQ, ch.dirL, ch.p, ch.anchor);
+            const n = ch.p.length;
+            if (steps > 0 || fresh) {
+              if (ch.hangs) ch.anchor.updateWorldMatrix(true, false); // it hangs from a chain just written
+              this.targets(ch);
+              const aq = worldQ(ch.anchor, ch.aq);
+              if (fresh) for (let i = 0; i < n; i++) { ch.p[i].copy(ch.t[i]); ch.q[i].copy(ch.t[i]); ch.l0[i].copy(ch.restA[i]); ch.l1[i].copy(ch.restA[i]); }
+              if (steps > 0) {
+                _m.copy(ch.anchor.matrixWorld).invert();
+                for (let s = 0; s < steps; s++) {
+                  this.stepChain(ch, SPRING.step, aq);
+                  for (let i = 0; i < n; i++) { ch.l0[i].copy(ch.l1[i]); ch.l1[i].copy(ch.p[i]).applyMatrix4(_m); }
+                }
+              }
+            }
+            // the pose: between the last two solved shapes, in the anchor's own frame (it rides the anchor exactly,
+            // whatever the frame rate; the pose put the bones back to rest, so they are written every frame)
+            for (let i = 0; i < n; i++) _tg[i].lerpVectors(ch.l0[i], ch.l1[i], alpha);
+            writeChain(ch.bones, ch.restQ, ch.dirL, _tg, _qI);
           }
         }
         this.live = true;
@@ -453,17 +507,21 @@ export class KidDyn {
     if (KidDyn.profile) { KidDyn.ms += performance.now() - t0; KidDyn.calls++; }
   }
 
-  /** dev: how far each chain's tip is from its rest position (m), and its angle off the rest direction (deg). */
-  debug(): { tip: number; ang: number }[] {
+  /** dev: per chain as last solved: how far its tip is from its rest position (m), its largest angle off the rest
+   *  direction (deg), and how far its tip is behind (+) the anchor along the anchor's bind-pose back axis (m).
+   *  Empty while the chains are not being simulated. */
+  debug(): { name: string; tip: number; ang: number; behind: number }[] {
+    if (!this.live) return [];
     return this.chains.map(ch => {
       const n = ch.p.length;
-      const aq = ch.anchor.getWorldQuaternion(new THREE.Quaternion());
       let ang = 0;
       for (let i = 1; i < n; i++) {
         const d = ch.p[i].clone().sub(ch.p[i - 1]).normalize();
-        ang = Math.max(ang, Math.acos(Math.min(1, d.dot(ch.dirA[i - 1].clone().applyQuaternion(aq)))) / DEG);
+        ang = Math.max(ang, Math.acos(Math.min(1, d.dot(ch.dirA[i - 1].clone().applyQuaternion(ch.aq)))) / DEG);
       }
-      return { tip: ch.p[n - 1].distanceTo(ch.t[n - 1]), ang };
+      // the anchor's frame at bind is the pack's (+Z forward): its back axis now, in the world
+      const back = ch.back.clone().applyQuaternion(ch.aq);
+      return { name: ch.bones[0].name, tip: ch.p[n - 1].distanceTo(ch.t[n - 1]), ang, behind: ch.p[n - 1].clone().sub(ch.p[0]).dot(back) };
     });
   }
 }
