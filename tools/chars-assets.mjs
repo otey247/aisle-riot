@@ -5,8 +5,10 @@
 //
 // - kids/<name>/ (one folder per contestant, lower-case name; "you" is contestant 0), anims/, shared/ and
 //   props/ are copied with their relative layout, so a glTF that points at ../../shared/x.webp keeps working.
-//   Only shipped formats are copied (gltf, json, webp, png, jpg); scripts, review files, the unused close-up
-//   atlases (*_1k.webp) and the pipeline's texture-memory report (kids/cast_gpu.json) stay behind.
+//   Only shipped formats are copied (gltf, json, webp, png, jpg); scripts, review files, close-up atlases
+//   (*_1k.webp) that no pack's glTF points at and the pipeline's texture-memory report (kids/cast_gpu.json) stay
+//   behind. A pack whose glTF uses the 1k atlas ships it together with the 512 one its meta.json names under
+//   lowTextures (the game's low tier swaps to that).
 // - assets/_meta/groups.chars.json puts every character file in the 'title' group: the kids stream in while
 //   the title screen shows and are ready before the first match.
 // - assets/_meta/credits.chars.json comes from the art track's credits.json: its comma-separated file lists
@@ -38,6 +40,18 @@ function* walk(dir) {
   }
 }
 
+// every image a pack's glTF points at (relative to the ship folder): a *_1k file in this set ships
+const referenced = new Set();
+for (const area of AREAS) {
+  const src = resolve(ship, area);
+  if (!existsSync(src)) continue;
+  for (const abs of walk(src)) {
+    if (extname(abs).toLowerCase() !== '.gltf') continue;
+    let j; try { j = JSON.parse(readFileSync(abs, 'utf8')); } catch { continue; }
+    for (const im of j.images ?? []) if (im.uri && !im.uri.startsWith('data:')) referenced.add(posix(relative(ship, resolve(dirname(abs), decodeURIComponent(im.uri)))));
+  }
+}
+
 rmSync(dest, { recursive: true, force: true });
 const copied = [];
 for (const area of AREAS) {
@@ -47,9 +61,9 @@ for (const area of AREAS) {
     const rel = posix(relative(ship, abs));
     if (!SHIP_EXT.has(extname(rel).toLowerCase())) continue;
     if (/(^|\/)(review|_review|preview|src|work)\//i.test(rel)) continue;
-    // close-up variants (x_1k.webp) are not referenced by any pack and the game never loads them: they would only
-    // add bytes and requests to the title group
-    if (/_1k\.(webp|png|jpe?g)$/i.test(rel)) continue;
+    // a close-up variant (x_1k.webp) that no pack points at is never loaded: it would only add bytes and requests
+    // to the title group
+    if (/_1k\.(webp|png|jpe?g)$/i.test(rel) && !referenced.has(rel)) continue;
     // the pipeline's texture-memory summary is a report, not something the game reads
     if (rel === 'kids/cast_gpu.json') continue;
     const out = resolve(dest, rel);
@@ -62,12 +76,15 @@ const kids = [...new Set(copied.map(p => /^kids\/([a-z0-9_-]+)\/\1\.gltf$/.exec(
 const blanked = blankHiddenSkin();
 
 // ---- credits ----
-const shipCredits = JSON.parse(readFileSync(resolve(ship, 'credits.json'), 'utf8'));
+// credits.json plus the item groups' fragments beside it (credits.items.<group>.json), same shape
+const shipCredits = readdirSync(ship).filter(f => /^credits(\.[a-z0-9_.-]+)?\.json$/i.test(f)).sort()
+  .flatMap(f => { const j = JSON.parse(readFileSync(resolve(ship, f), 'utf8')); return Array.isArray(j) ? j : []; });
 const have = new Set(copied);
 const out = [];
 const credited = new Set();
 for (const c of shipCredits) {
-  const files = String(c.file ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  // "a.gltf (note, with commas), b.webp": notes in brackets are not file names
+  const files = String(c.file ?? '').replace(/\([^)]*\)/g, '').split(',').map(s => s.trim()).filter(Boolean);
   for (const f of files) {
     // a folder credit ("shared/") covers everything copied under it
     const hits = f.endsWith('/') ? copied.filter(p => p.startsWith(f)) : have.has(f) ? [f] : [];
@@ -123,7 +140,7 @@ for (const f of copied.filter(p => !credited.has(p) && /_1k\.(webp|png)$/.test(p
   credited.add(f);
 }
 // maps the pipeline bakes from scratch (flat ORM masks and the like) that the art track's list leaves out
-const baked = copied.filter(p => !credited.has(p) && /^kids\/[a-z0-9_-]+\/[a-z0-9_-]+_(bc|n|orm)\.(webp|png)$/.test(p));
+const baked = copied.filter(p => !credited.has(p) && /^kids\/[a-z0-9_-]+\/[a-z0-9_-]+_(bc|n|orm)(_1k)?\.(webp|png)$/.test(p));
 for (const f of baked) {
   out.push({ file: 'characters/' + f, title: 'Texture map baked by the character pipeline (gen_kid.py)', author: 'Aisle Riot team', license: 'ORIGINAL' });
   credited.add(f);
@@ -148,11 +165,14 @@ function blankHiddenSkin() {
     const buf = Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64');
     const read = (ai) => {
       const a = j.accessors[ai], v = j.bufferViews[a.bufferView];
-      const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], ct = a.componentType, sz = { 5126: 4, 5125: 4, 5123: 2, 5121: 1 }[ct];
+      const n = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type], ct = a.componentType, sz = { 5126: 4, 5125: 4, 5123: 2, 5122: 2, 5121: 1, 5120: 1 }[ct];
       const stride = v.byteStride || n * sz, off = (v.byteOffset || 0) + (a.byteOffset || 0), out = new Float64Array(a.count * n);
       for (let k = 0; k < a.count; k++) for (let c = 0; c < n; c++) {
         const p = off + k * stride + c * sz;
-        out[k * n + c] = ct === 5126 ? buf.readFloatLE(p) : ct === 5125 ? buf.readUInt32LE(p) : ct === 5123 ? buf.readUInt16LE(p) : buf.readUInt8(p);
+        // normalised integers (the packs store UVs as uint16 / 65535) come back as the floats they stand for
+        out[k * n + c] = ct === 5126 ? buf.readFloatLE(p) : ct === 5125 ? buf.readUInt32LE(p)
+          : ct === 5123 ? buf.readUInt16LE(p) / (a.normalized ? 65535 : 1) : ct === 5122 ? Math.max(-1, buf.readInt16LE(p) / (a.normalized ? 32767 : 1))
+          : ct === 5120 ? Math.max(-1, buf.readInt8(p) / (a.normalized ? 127 : 1)) : buf.readUInt8(p) / (a.normalized ? 255 : 1);
       }
       return out;
     };
@@ -206,7 +226,10 @@ function blankHiddenSkin() {
     for (let i = 0; i < W * H; i++) { if (rgba[i * 4 + 3] < 255) alpha = true; if (!cov[i]) continue; n++; for (let c = 0; c < 4; c++) sum[c] += rgba[i * 4 + c]; }
     const fill = isNormal ? [128, 128, 255, 255] : sum.map(v => Math.round(v / Math.max(1, n)));
     let cleared = 0;
-    for (let i = 0; i < W * H; i++) if (!keep[i]) { cleared++; for (let c = 0; c < 4; c++) rgba[i * 4 + c] = fill[c]; }
+    for (let i = 0; i < W * H; i++) if (!keep[i]) cleared++;
+    // no skin triangle on the map at all: the UVs were misread (a new accessor format?), not a kid without skin
+    if (n === 0 || cleared > 0.97 * W * H) { console.error(`chars-assets: ${im}: no skin triangles found on it; not filled`); process.exitCode = 3; continue; }
+    for (let i = 0; i < W * H; i++) if (!keep[i]) for (let c = 0; c < 4; c++) rgba[i * 4 + c] = fill[c];
     const tmp = abs + '.tmp.' + (im.endsWith('.png') ? 'png' : 'webp');
     // encode the way the art track did: a lossless source (VP8L) stays lossless, a lossy one stays lossy
     const head = readFileSync(abs).subarray(0, 64).toString('latin1');
