@@ -58,6 +58,7 @@ const DECODE_WAIT = { pbp: 0.35, set: 0.9, paAfterChime: 0.4 };
 const BANK_WAIT = 3.5; // a set piece whose bank is still downloading waits this long for it, then is shown, not spoken
 const LEAD = 0.06; // scheduling lead on the audio clock
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
+const RESULTS_UNDER = 6.0; // a match-end call still reading this long after the buzzer (its chime) reads on under the results
 const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
 const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
 const readTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055));
@@ -220,11 +221,13 @@ class Director {
     const now = this.eng.out.ctx.currentTime;
     return (!!this.cur && this.cur.end > now - 0.05) || this.queue.length > 0 || !!this.paused;
   }
-  /** The store PA is still calling (or about to): the match-end winner call holds the results screen (main.ts). */
+  /** The store PA is still calling (or about to): the match-end winner call holds the results screen (main.ts), for
+   *  RESULTS_UNDER seconds from the buzzer at most: a longer call (a tie, with its tag) reads on under the results. */
   paBusy(): boolean {
     if (!this.eng || this.closed) return false;
-    const now = this.eng.out.ctx.currentTime;
-    return (!!this.cur && this.cur.src === 'pa' && this.cur.end + 0.3 > now) || this.queue.some(j => j.src === 'pa');
+    const now = this.eng.out.ctx.currentTime, c = this.cur;
+    if (c && c.src === 'pa' && c.plan.line.startsWith('pa.end.') && c.chimeAt !== undefined && now > c.chimeAt + RESULTS_UNDER) return false;
+    return (!!c && c.src === 'pa' && c.end + 0.3 > now) || this.queue.some(j => j.src === 'pa');
   }
   /** Planned length of a line if it can be voiced now (cast-card fitting), else null. */
   lineDur(id: string, slots: Slots = {}): number | null {
@@ -441,12 +444,14 @@ class Director {
     const e = this.eng;
     if (!e) return;
     const want = e.want();
-    // the results show: the voice makes way for the results sting
+    // the results show: the voice makes way for the results sting, except the match-end call the results came up under
+    // (paBusy: RESULTS_UNDER), which reads on to its end with the sting under it until its duck lets go
     if (want !== this.lastWant) {
       this.lastWant = want;
       if (want === 'results' || want === 'menu' || want === 'off') {
-        const now = e.out.ctx.currentTime;
-        if (this.cur && this.cur.end > now) this.cut(now, 0.3, 'cut-results');
+        const now = e.out.ctx.currentTime, c = this.cur;
+        if (want === 'results' && c && c.src === 'pa' && c.plan.line.startsWith('pa.end.') && !c.capOnly && c.end > now) this.note('under-results', c.plan.line, undefined, c);
+        else if (c && c.end > now) this.cut(now, 0.3, 'cut-results');
         else e.out.release(now); // the duck's hold after the last line ends here: the results sting comes in at full level
         this.cur = null; this.queue.length = 0; this.paused = null; this.closed = true;
       }
