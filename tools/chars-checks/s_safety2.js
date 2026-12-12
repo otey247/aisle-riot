@@ -2,6 +2,8 @@
 // behind and in front, 2.6 m away. One sheet per pose and group: top strip from behind, bottom strip from the front.
 module.exports = async (h) => {
   h.log('warm', JSON.stringify(await h.ev(() => warm(120000))));
+  // every staged kid on the full mesh (in play only the six nearest are; CHECK_LOD=1 looks at the far mesh)
+  await h.ev((l) => { view.actors.forceLod = l; }, +(process.env.CHECK_LOD || 0));
   await h.ev(() => {
     const gl = view.renderer.domElement;
     const cv = document.createElement('canvas'); cv.width = 1600; cv.height = 900;
