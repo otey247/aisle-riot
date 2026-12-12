@@ -91,6 +91,9 @@ const CARVE = { hz: 2200, q: 0.9 };
 // which voiced duck wins where two overlap: a PA line over a host line, and the results over everything
 const VO_RANK: Record<DuckKind, number> = { chime: 1, host: 2, hwords: 3, pa: 4, words: 5, under: 6 };
 const VO_ATTACK = 0.02, VO_RELEASE = 0.12; // setTargetAtTime constants: ~60 ms in, ~350 ms out
+// the presence carve comes in slower than the level ducks: ~100 ms to nine tenths of its depth (the director starts
+// it that long ahead of the words), so the brawl's tone is eased over, not switched, some 20 times a minute
+const CARVE_ATTACK = 0.045;
 const VO_DIP = 0.08; // the chime's dip on the bed: ~0.25 s, a fader ridden down, not a cut
 const VO_SWITCH = 0.05; // into 'under': the results come up, the stingers are back at full level in ~0.15 s
 const NO_DUCK = { music: 1, sting: 1, crowd: 1, fx: 1, carve: 0 };
@@ -282,7 +285,7 @@ export class Mixer {
         if (d[key] === prev[key]) continue;
         n.gain.setTargetAtTime(d[key], t, k === 'under' ? VO_SWITCH : d[key] > prev[key] ? VO_RELEASE : k === 'chime' ? VO_DIP : VO_ATTACK);
       }
-      if (d.carve !== prev.carve) this.voCarve.gain.setTargetAtTime(d.carve, t, d.carve > prev.carve ? VO_RELEASE : VO_ATTACK);
+      if (d.carve !== prev.carve) this.voCarve.gain.setTargetAtTime(d.carve, t, d.carve > prev.carve ? VO_RELEASE : CARVE_ATTACK);
       prev = d;
     }
   }

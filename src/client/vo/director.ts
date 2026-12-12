@@ -66,9 +66,10 @@ const LEAD = 0.06; // scheduling lead on the audio clock
 const PART_FADE = 0.008;
 // pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start
 const PIN_PER_FRAME = 2;
-// the word ducks (mixer 'words' for the PA, 'hwords' for the host): words closer than PHRASE_GAP share one dip, which
-// holds WORDS_TAIL past the last; the host's comes in HOST_PRE ahead of its first word (the PA's with its duck, PA_PRE)
-const PHRASE_GAP = 0.35, WORDS_TAIL = 0.08, HOST_PRE = 0.05;
+// the word ducks (mixer 'words' for the PA, 'hwords' for the host): words closer than PHRASE_GAP share one dip (the
+// pauses inside a line, at its joins and commas, do not let the effects back up for a third of a second), which holds
+// WORDS_TAIL past the last and comes in WORDS_PRE ahead of the first word (the carve's slew, mixer CARVE_ATTACK)
+const PHRASE_GAP = 0.6, WORDS_TAIL = 0.08, WORDS_PRE = 0.1;
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
 // a match-end call is over this long after the buzzer (main.ts brings the results up at 5.2 s): the chime before an
 // end call is one of the short ones (its voice comes in by CHIME_END, audio.ts paChime 'end')
@@ -483,8 +484,7 @@ class Director {
     // presence band is carved (mixer 'hwords')
     for (const [a, b] of phrases(j.plan.words)) {
       if (base + b <= t0) continue;
-      if (j.plan.voice === 'pa') e.out.duck('words', Math.max(t0, base + a) - PA_PRE, base + b + WORDS_TAIL, 0);
-      else e.out.duck('hwords', Math.max(t0, base + a - HOST_PRE), base + b + WORDS_TAIL, 0);
+      e.out.duck(j.plan.voice === 'pa' ? 'words' : 'hwords', Math.max(t0 - LEAD, base + a - WORDS_PRE), base + b + WORDS_TAIL, 0);
     }
     this.cur = j;
     if (j.src === 'pa') this.lastPa = j;
