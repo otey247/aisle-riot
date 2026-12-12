@@ -4,12 +4,15 @@
 // Plays silent clips through voice().play() so only the duck automation is measured:
 //   - stop() with nothing playing must not touch the music/crowd ducks;
 //   - a host line ducks music to 0.63 and crowd to 0.71 (VO_DEPTH in src/client/mixer.ts), a PA line to 0.45 / 0.63
-//     and the gameplay effects and ambience to 0.63 (a host line leaves them);
+//     and leaves the gameplay effects and ambience, as a host line does (they dip under the PA's words only, below);
 //   - stop() mid-line cuts the clip and releases the duck after the fade (busy() drops to the fade length);
 //   - a line that plays out releases on its own and busy() returns to 0.
 // The duck's kinds and how they meet (duck(kind, start, end, hold), sampled on the duck gains):
 //   - a host line that starts inside a PA line's hold has the host's depth from its first word (music 0.63, stingers
-//     0.63, crowd 0.71, effects 1), not the PA's (0.45 / 0.45 / 0.63 / 0.63);
+//     0.63, crowd 0.71, effects 1), not the PA's (0.45 / 0.45 / 0.63 / 1);
+//   - under a PA line's words ('words', one duck per phrase, vo/director.ts) the effects and ambience dip to 0.79 with
+//     their presence band carved -5 dB (the voCarve peak filter), and come back between the phrases and after them;
+//     under a host line's words ('hwords') their level stays and the band is carved -4 dB;
 //   - a PA line that comes in during a host line has the PA's depth while it talks, then the host's again;
 //   - the chime ahead of a PA line dips only the music bed (0.8): stingers, crowd and effects stay at 1;
 //   - 'under' (a match-end call reading on under the results) puts the stingers back at 1 within 0.25 s, the bed at
@@ -46,7 +49,10 @@ registerProcessor('vc-rec', Rec);`;
   const srv = spawn(process.execPath, [path.join(__dirname, 'serve.mjs'), path.dirname(html), String(port)], { stdio: 'ignore' });
   const url = `http://127.0.0.1:${port}/${path.basename(html)}`;
   for (let i = 0; i < 50; i++) { const ok = await new Promise(r => http.get(url, res => { res.resume(); r(res.statusCode === 200); }).on('error', () => r(false))); if (ok) break; await sleep(100); }
-  const b = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+  // the GPU on Windows: in software GL the title scene holds the page's event loop for ~0.5 s a frame, too slow to read
+  // the ducks' phrases
+  const gpu = process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : [];
+  const b = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required', ...gpu] });
   let code = 1;
   try {
     const p = await b.newPage();
@@ -92,7 +98,7 @@ registerProcessor('vc-rec', Rec);`;
         setup(t);
         while (ctx.currentTime < t + dur) {
           const now = ctx.currentTime, s = a.stats().ducks;
-          rows.push([+(now - t).toFixed(3), +s.voMusic.toFixed(3), +s.voSting.toFixed(3), +s.voCrowd.toFixed(3), +s.voFx.toFixed(3), +vo.busy().toFixed(2)]);
+          rows.push([+(now - t).toFixed(3), +s.voMusic.toFixed(3), +s.voSting.toFixed(3), +s.voCrowd.toFixed(3), +s.voFx.toFixed(3), +vo.busy().toFixed(2), +(s.voCarve ?? 0).toFixed(2)]);
           if (mid && now >= t + mid.at && !mid.done) { mid.done = true; mid.fn(); mid.t = +(ctx.currentTime - t).toFixed(3); rows.release = mid.t; }
           await wait(5);
         }
@@ -106,6 +112,10 @@ registerProcessor('vc-rec', Rec);`;
         paInHost: await run(t => { vo.duck('host', t, t + 5.0, 0.45); vo.duck('pa', t + 1.5, t + 3.5, 0.45); }, 5.2),
         // the chime, then the PA voice
         chime: await run(t => { vo.duck('chime', t, t + 2.0); vo.duck('pa', t + 2.0, t + 4.0, 0.45); }, 4.2),
+        // a PA line with two phrases: the words' dips inside its duck (phrases and gaps long enough for a slow loop)
+        words: await run(t => { vo.duck('pa', t, t + 6.0, 0.45); vo.duck('words', t + 0.3, t + 2.3, 0); vo.duck('words', t + 3.5, t + 4.7, 0); }, 6.8),
+        // a host line with two phrases
+        hwords: await run(t => { vo.duck('host', t, t + 6.0, 0.45); vo.duck('hwords', t + 0.3, t + 2.3, 0); vo.duck('hwords', t + 3.5, t + 4.7, 0); }, 6.8),
         // a PA line that goes under the results 1.5 s in
         under: await run(t => { vo.duck('pa', t, t + 4.0, 0.45); vo.duck('under', t + 1.5, t + 4.0, 0.45); }, 4.2),
         // release() 1 s into a host line: everything lets go, its hold included
@@ -199,7 +209,7 @@ registerProcessor('vc-rec', Rec);`;
     const fwMed = fw.map(Math.abs).sort((a, b) => a - b)[Math.floor(fw.length / 2)];
     const near = (x, v) => Math.abs(x - v) <= 0.02;
     // VO_DEPTH in src/client/mixer.ts
-    const D = { host: [0.63, 0.63, 0.71, 1], pa: [0.45, 0.45, 0.63, 0.63], chime: [0.8, 1, 1, 1], under: [0.63, 1, 0.71, 1], none: [1, 1, 1, 1] };
+    const D = { host: [0.63, 0.63, 0.71, 1], pa: [0.45, 0.45, 0.63, 1], words: [0.45, 0.45, 0.63, 0.79], hwords: [0.63, 0.63, 0.71, 1], chime: [0.8, 1, 1, 1], under: [0.63, 1, 0.71, 1], none: [1, 1, 1, 1] };
     const is = (r, d) => d.every((v, i) => Math.abs(r[1 + i] - v) <= 0.025); // r: [t, music, stingers, crowd, effects, busy]
     const clickFree = (c) => c.maxStepSteady > 0.005 && c.maxStepFromStop <= 1.5 * c.maxStepSteady && c.fadeS > 0.03;
     const checks = [
@@ -207,18 +217,24 @@ registerProcessor('vc-rec', Rec);`;
       ['host line ducks music 0.63 / crowd 0.71, not the effects', near(r.underHost.mus, 0.63) && near(r.underHost.crowd, 0.71) && near(r.underHost.fx, 1)],
       ['stop() mid-line: busy() drops to the fade', r.busyAfterStop <= 0.2],
       ['stop() mid-line: ducks back within 1.2 s', r.after1200ms.mus >= 0.97 && r.after1200ms.crowd >= 0.97 && r.busyAfter1200ms === 0],
-      ['PA line ducks music 0.45 / crowd 0.63 / effects 0.63', near(r.underPa.mus, 0.45) && near(r.underPa.crowd, 0.63) && near(r.underPa.fx, 0.63)],
+      ['PA line ducks music 0.45 / crowd 0.63, not the effects', near(r.underPa.mus, 0.45) && near(r.underPa.crowd, 0.63) && near(r.underPa.fx, 1)],
       ['a finished line releases, busy() 0', r.afterPa.mus >= 0.99 && r.afterPa.crowd >= 0.99 && r.afterPa.fx >= 0.99 && r.busyAfterPa === 0],
       ...[
         ['a host line inside a PA line\'s hold has the host\'s depth from its first word', k.paThenHost, [[0.5, 2.0, D.pa], [2.65, 4.9, D.host], [5.5, 6.5, D.none]]],
         ['a PA line during a host line: the PA\'s depth, then the host\'s again', k.paInHost, [[0.5, 1.5, D.host], [2.0, 3.5, D.pa], [4.0, 5.0, D.host]]],
         ['the chime dips only the music bed (0.8); the PA voice ducks it all', k.chime, [[0.5, 2.0, D.chime], [2.3, 4.0, D.pa]]],
+        ['under the PA\'s words the effects dip to 0.79, between and after the phrases they are back', k.words, [[0.6, 2.3, D.words], [2.8, 3.5, D.pa], [3.8, 4.7, D.words], [5.2, 6.4, D.pa]]],
+        ['under the host\'s words the host\'s depth, the effects\' level left alone', k.hwords, [[0.6, 2.3, D.hwords], [2.8, 3.5, D.host], [3.8, 4.7, D.hwords], [5.2, 6.4, D.host]]],
         ['under the results: stingers back at 1 within 0.25 s, the bed at the host\'s depth', k.under, [[0.5, 1.5, D.pa], [1.75, 4.0, D.under]]],
         ['release() lets every duck go, its hold included', k.release.rows, [[0.5, k.release.at, D.host], [k.release.at + 0.6, 3.4, D.none]]],
       ].map(([name, rows, wins]) => {
         const got = wins.map(([a, b, d]) => { const w = rows.filter(r => r[0] >= a && r[0] <= b); return { a, b, n: w.length, ok: w.length > 0 && w.every(r => is(r, d)), worst: w.find(r => !is(r, d)) || null }; });
         return [`${name} (${got.map(g => `${g.a}-${g.b} s: ${g.n} reads${g.ok ? '' : ' FAIL ' + JSON.stringify(g.worst)}`).join('; ')})`, got.every(g => g.ok)];
       }),
+      ...[['PA', k.words, -5], ['host', k.hwords, -4]].map(([who, rows, db]) => {
+        const w = (x, y) => rows.filter(r => r[0] >= x && r[0] <= y).map(r => r[6]); const inW = [...w(0.6, 2.3), ...w(3.8, 4.7)], gap = w(2.8, 3.5), after = w(5.2, 6.4);
+        return [`the ${who}'s words carve the effects' presence band ${db} dB, and let it go between and after (${Math.min(...inW)} .. ${Math.max(...inW)} dB under words; ${Math.min(...gap)} between; ${Math.min(...after)} after)`,
+          inW.length > 0 && inW.every(v => v <= db + 0.5 && v >= db - 0.5) && gap.length > 0 && gap.every(v => v >= -1) && after.length > 0 && after.every(v => v >= -0.3)]; }),
       [`release() at ${k.release.at} s: busy() 0 from then on (${k.release.rows.filter(r => r[0] > k.release.at).map(r => r[5]).join(', ')})`, k.release.rows.some(r => r[0] > k.release.at) && k.release.rows.filter(r => r[0] > k.release.at).every(r => r[5] === 0)],
       ...clicks.map(c => [`${c.how}() fades a line out (no click): largest step ${c.maxStepFromStop} vs ${c.maxStepSteady} steady, silent ${c.fadeS} s after the call`, clickFree(c)]),
       [`decoded-clip budget ${rv.budgetMB} MiB with the low-memory policy ${rv.lean ? 'on' : 'off'}`, rv.budgetMB === (rv.lean ? 8 : 24)],
