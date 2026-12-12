@@ -118,10 +118,14 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const prop = new Batch(); // big toys and landmarks (smooth shaded)
   const lane = new Batch(); // numbered checkout lights
   const shaft = new Batch(); // light shafts under the skylights
+  const topB = new Batch(); // printed topper cards on the gondola ends and over the endcaps
+  const slotB = new Batch(); // slot columns down the shelving uprights' faces
   const signB = new Map<number, Batch>();
   const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
   const posterSpots: { x: number; y: number; nx: number; ny: number; w: number; top: number }[] = [];
+  const topperSpots: { x: number; y: number; nx: number; ny: number; w: number; z: number }[] = [];
+  const slotSeen = new Set<string>();
   const rackSpots: RackSpot[] = [];
   const ownExtra: { dispose(): void }[] = []; // upgrades made here (posters, printed decor), freed with the store
   const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
@@ -404,6 +408,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, STEEL_LT, { bottom: true });
       if (o.header !== undefined) { const hh = o.headerH ?? 0.2; bx(fix, s.x0 - 0.025, s.y0 - 0.025, s.x1 + 0.025, s.y1 + 0.025, capTop - hh, capTop + 0.02, o.header, { bottom: true }); }
     } else if (openTop && o.header !== undefined) bx(fix, cx0 - 0.02, cy0 - 0.02, cx1 + 0.02, cy1 + 0.02, capTop - 0.16, capTop + 0.02, o.header);
+    // a printed topper card stands on the header band over each end of a gondola, and over an endcap's shelves
+    if ((s.kind === 'gondola' || s.kind === 'endcap') && !openTop && head > 0.1 && o.header !== undefined) {
+      for (let d = 0; d < 4; d++) {
+        if (s.kind === 'endcap' ? !depth[d] : s.axis === 0 ? d % 2 : !(d % 2)) continue;
+        const nx = d === 0 ? 1 : d === 2 ? -1 : 0, ny = d === 1 ? 1 : d === 3 ? -1 : 0, fw = nx ? s.y1 - s.y0 : s.x1 - s.x0;
+        if (fw < 0.9) continue;
+        topperSpots.push({ x: nx > 0 ? s.x1 : nx < 0 ? s.x0 : (s.x0 + s.x1) / 2, y: ny > 0 ? s.y1 : ny < 0 ? s.y0 : (s.y0 + s.y1) / 2, nx, ny, w: Math.min(1.12, fw - 0.12), z: capTop + 0.02 });
+      }
+    }
     // end panels on faces without shelves (gondola and endcap ends also take sponsor posters). Each stands EP proud
     // of the fixture's end and ES past its sides: the core, the shelf boards and the end uprights all stop at the
     // fixture's end, and a panel flush with them z-fought them in bands that crawled as the camera moved.
@@ -472,6 +485,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const ux0 = Math.min(ex, ex + ix) - Math.abs(tx) * 0.02, ux1 = Math.max(ex, ex + ix) + Math.abs(tx) * 0.02;
         const uy0 = Math.min(ey, ey + iy) - Math.abs(ty) * 0.02, uy1 = Math.max(ey, ey + iy) + Math.abs(ty) * 0.02;
         bx(fix, Math.max(ux0, s.x0), Math.max(uy0, s.y0), Math.min(ux1, s.x1), Math.min(uy1, s.y1), e.z - 0.03, upTop, STEEL);
+        // the column of slots the shelf brackets hook into, once where two segments share an upright
+        const key = `${Math.round(ex * 100)},${Math.round(ey * 100)},${e.nx},${e.ny}`;
+        if (slotSeen.has(key)) continue;
+        slotSeen.add(key);
+        const sx = ex + e.nx * 0.0015, sy = ey + e.ny * 0.0015, rx = e.ny * 0.013, rz = -e.nx * 0.013, z0 = e.z + 0.02, z1 = upTop - 0.03;
+        if (z1 - z0 > 0.2) slotB.plane([sx - rx, z0, sy - rz], [sx + rx, z0, sy + rz], [sx + rx, z1, sy + rz], [sx - rx, z1, sy - rz], 0xffffff, [0, z0 / 0.05, 1, z1 / 0.05]);
       }
     }
     if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.6, s.id);
@@ -978,6 +997,27 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   carpetOut.rotation.x = -Math.PI / 2; carpetOut.position.set(42, 0.03, 42); carpetOut.visible = false; carpetOut.renderOrder = 2;
   group.add(carpet, carpetOut);
 
+  // ---------- topper cards: printed both sides, in a steel frame on two legs ----------
+  const topT = topperSpots.length ? TX.topperAtlas() : null;
+  if (topT) {
+    topT.tex.anisotropy = maxAniso;
+    topperSpots.forEach((sp, i) => {
+      const w = sp.w, h = w / 4, zb = sp.z + 0.07, zt = zb + h, x = sp.x - sp.nx * 0.03, y = sp.y - sp.ny * 0.03;
+      const rx = sp.ny * w / 2, rz = -sp.nx * w / 2, fx = sp.nx * 0.008, fy = sp.ny * 0.008; // render right = (ny, 0, -nx)
+      const uv = topT.uv(i * 5 + 3);
+      topB.plane([x + fx - rx, zb, y + fy - rz], [x + fx + rx, zb, y + fy + rz], [x + fx + rx, zt, y + fy + rz], [x + fx - rx, zt, y + fy - rz], 0xffffff, uv);
+      topB.plane([x - fx + rx, zb, y - fy + rz], [x - fx - rx, zb, y - fy - rz], [x - fx - rx, zt, y - fy - rz], [x - fx + rx, zt, y - fy + rz], 0xffffff, uv);
+      // a box across the card's plane: a0..a1 along the card from its centre, t either side of it, z0..z1
+      const rail = (a0: number, a1: number, t: number, z0: number, z1: number) => (sp.nx
+        ? bx(fix, x - t, y + a0, x + t, y + a1, z0, z1, STEEL_DK, { bottom: true })
+        : bx(fix, x + a0, y - t, x + a1, y + t, z0, z1, STEEL_DK, { bottom: true }));
+      const e = 0.014;
+      rail(-w / 2 - e, w / 2 + e, 0.012, zb - e, zb); rail(-w / 2 - e, w / 2 + e, 0.012, zt, zt + e);
+      rail(-w / 2 - e, -w / 2, 0.012, zb, zt); rail(w / 2, w / 2 + e, 0.012, zb, zt);
+      for (const a of [-w / 2 + 0.12, w / 2 - 0.12]) rail(a - 0.01, a + 0.01, 0.01, sp.z, zb - e);
+    });
+  }
+
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
@@ -990,6 +1030,16 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const decorMesh = decor.mesh(decorMat, false); group.add(decorMesh);
   const propMesh = prop.mesh(propMat); group.add(propMesh);
   const glowMesh = glow.mesh(glowMat, false); glowMesh.receiveShadow = false; group.add(glowMesh);
+  if (topT) {
+    const m = applyCutout(new THREE.MeshStandardMaterial({ map: topT.tex, roughness: 0.42, metalness: 0 }));
+    group.add(topB.mesh(m, false)); ownExtra.push(m, topT.tex);
+  }
+  if (!slotB.empty) {
+    // drawn over the uprights' faces: clear but for the slots, so every tier's steel shows round them
+    const st = TX.slotTex();
+    const m = applyCutout(new THREE.MeshStandardMaterial({ map: st, transparent: true, depthWrite: false, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+    const sm = slotB.mesh(m, false); sm.name = 'slots'; group.add(sm); ownExtra.push(m, st);
+  }
   if (!lane.empty) {
     const lt = TX.laneTex(); lt.anisotropy = Math.min(8, maxAniso);
     const lm = lane.mesh(new THREE.MeshStandardMaterial({ map: lt, emissiveMap: lt, emissive: 0xffffff, emissiveIntensity: 0.75, roughness: 0.4 }), false);
