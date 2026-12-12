@@ -37,7 +37,10 @@ const HOST_GAIN = 1.12, PA_GAIN = 0.73;
 // (-6.5 dB at 12.5 kHz to -23 dB at 20 kHz for full-band content; measured on Chromium with white noise). On the host
 // chain two low-passes (Web Audio Q in dB: a 4th-order response at 11 kHz) and a peak put it back flat to 10.5 kHz
 // (within 0.4 dB) and the images down by 13 dB at 13 kHz to 50 dB at 20 kHz. The PA chain's horn low-passes them
-// already (4.2 and 6 kHz).
+// already (4.2 and 6 kHz). Against the clips' own content (white noise at 24 kHz through this chain, measured on
+// Chromium) the make-up reads +0.2 / -0.5 dB to 10.5 kHz, -1.8 dB at 11 kHz and -3.8 dB at 11.5 kHz: it does not lift
+// the top over the recording. It is brighter there than the decode at the context's rate that it replaced, whose
+// resampler rolled off from 10 kHz (-1.2 dB at 10 kHz, -3.6 dB at 10.5 kHz, -8 dB at 11 kHz).
 const HOST_RESAMPLE = { lp: 11000, q1: -5.33, q2: 3.5, peak: 11000, pq: 1.4, pg: 5 };
 const HOST_PRES = { f: 3000, q: 0.9, db: 2 };
 // When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
