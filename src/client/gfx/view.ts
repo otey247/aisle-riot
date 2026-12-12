@@ -109,11 +109,23 @@ function crit(x: number, v: number, goal: number, omega: number, dt: number) {
   return _cs;
 }
 
-/**
- * Resolves once every program the renderer holds can be used without waiting on the driver (KHR_parallel_shader_compile;
- * without it three counts each ready at once, and the first draw compiles it as before), or after maxMs.
- */
 const _size = new THREE.Vector2();
+type Drawable = THREE.Mesh & THREE.Points & THREE.Line & THREE.Sprite;
+const isDrawable = (o: THREE.Object3D) => { const d = o as Drawable; return !!(d.isMesh || d.isPoints || d.isLine || d.isSprite); };
+/** three's program objects, as the hold uses them */
+interface Prog { isReady(): boolean; getUniforms(): unknown }
+const programsOf = (r: THREE.WebGLRenderer) => (r.info.programs ?? []) as unknown as Prog[];
+/** a turn for the page's other tasks (timers, a worker's answer, a repaint) */
+const turn = () => new Promise<void>(res => setTimeout(res, 0));
+// A hold waits for the driver while programs keep finishing: it gives up when none has for STALL_MS (a driver that
+// never reports one done: draw, and let that program's first use wait as it did before the hold existed), or after
+// HOLD_MAX_MS whatever happens.
+const STALL_MS = 3000, HOLD_MAX_MS = 20000;
+// Without parallel compile a hold asks the driver for its programs this many at a time (View.compileInTurns). In
+// Firefox on a busy machine the title's 70 took 5.8-7.2 s asked for all at once, the page stopped for 3.9-4.6 s of
+// it; four at a time took 6.1-7.0 s with a longest stop of 0.9-1.4 s (the one big program sets it); one at a time
+// 8.3-8.6 s. Issuing some early, during the rest of the boot, gained nothing: the boot's own calls wait for them.
+const TURN_PROGRAMS = 4;
 
 /** Call f on the largest subtrees under root with nothing hidden in them (a shown mesh with hidden children counts whole). */
 function visibleParts(root: THREE.Object3D, f: (o: THREE.Object3D) => void) {
@@ -121,18 +133,34 @@ function visibleParts(root: THREE.Object3D, f: (o: THREE.Object3D) => void) {
   root.traverse(x => { if (!x.visible) for (let p = x.parent; p && !mixed.has(p); p = p.parent) mixed.add(p); });
   const visit = (o: THREE.Object3D) => {
     if (!o.visible) return;
-    const d = o as THREE.Mesh & THREE.Points & THREE.Line & THREE.Sprite;
-    if (!mixed.has(o) || d.isMesh || d.isPoints || d.isLine || d.isSprite) f(o);
+    if (!mixed.has(o) || isDrawable(o)) f(o);
     else for (const c of o.children) visit(c);
   };
   visit(root);
 }
-function programsReady(r: THREE.WebGLRenderer, maxMs: number): Promise<void> {
-  let tries = Math.ceil(maxMs / 16);
+/** Every mesh, point set, line and sprite under root; shown: only those with nothing hidden above them. */
+function drawables(root: THREE.Object3D, shown: boolean, out: THREE.Object3D[] = []): THREE.Object3D[] {
+  if (shown && !root.visible) return out;
+  if (isDrawable(root)) out.push(root);
+  for (const c of root.children) drawables(c, shown, out);
+  return out;
+}
+/**
+ * Resolves once every program the renderer holds can be used without waiting on the driver
+ * (KHR_parallel_shader_compile), or the wait has stalled or run out (STALL_MS, HOLD_MAX_MS). progress gets the share
+ * of them that is ready.
+ */
+function programsReady(r: THREE.WebGLRenderer, progress: (k: number) => void): Promise<void> {
+  const t0 = performance.now();
+  let lastN = -1, lastT = t0;
   return new Promise((resolve) => {
     const check = () => {
-      const all = (r.info.programs ?? []) as unknown as { isReady(): boolean }[];
-      if (all.every(p => p.isReady()) || --tries <= 0) resolve(); else setTimeout(check, 16);
+      const all = programsOf(r), now = performance.now();
+      let n = 0;
+      for (const p of all) if (p.isReady()) n++;
+      if (n !== lastN) { lastN = n; lastT = now; }
+      progress(all.length ? n / all.length : 1);
+      if (n >= all.length || now - lastT > STALL_MS || now - t0 > HOLD_MAX_MS) resolve(); else setTimeout(check, 16);
     };
     check();
   });
@@ -156,6 +184,20 @@ export class View implements ViewApi {
    * stalling on the driver at the first draw.
    */
   private holding = false;
+  /**
+   * True while the picture is held (holdFor). The shell stops the match's clock with it (main.ts), so a tier change
+   * in play costs the player a pause, not the seconds they could not see.
+   */
+  get busy() { return this.holding; }
+  /** how far the current hold's programs have got, 0..1 (the boot splash shows it) */
+  holdK = 1;
+  /**
+   * The driver compiles programs in the background and says when each is done (KHR_parallel_shader_compile). Without
+   * it (Firefox) a program is finished only when something asks about it, and that waits: see compileInTurns.
+   */
+  private parallel: boolean;
+  /** resize() found the canvas due a new size during a hold: it takes it in the frame that draws again (render) */
+  private canvasDue = false;
   /** the store probe has been taken (prepare(), or the first frame of a view drawn without it: the dev harnesses) */
   private probed = false;
   private holdId = 0;
@@ -163,10 +205,11 @@ export class View implements ViewApi {
   private seeded = false;
   private prepared: Promise<void> | null = null;
   /**
-   * Hold timings, for the look tools: when prepare() ran and the ms from it to the programs issued, to the hold's end
-   * and to the probe taken (boot), and the ms the latest hold (boot or tier change) took to compile and to bake.
+   * Hold timings, for the look tools: when prepare() ran and the ms from it to the hold's end and to the probe taken
+   * (boot); the ms the latest hold (boot or tier change) took to issue its programs, to compile them and to bake;
+   * and where it compiled in turns (no parallel compile), how many turns the page got and its longest wait for one.
    */
-  bootInfo = { at: 0, issued: 0, ready: 0, probe: 0, programs: 0, compiled: 0, horizon: 0 };
+  bootInfo = { at: 0, issued: 0, ready: 0, probe: 0, programs: 0, compiled: 0, horizon: 0, parallel: true, turns: 0, longest: 0 };
   private fxPass: ShaderPass | null = null;
   /** key light, the Demo Court's show lights and the store probe (gfx/lighting.ts) */
   rig: LightRig;
@@ -252,6 +295,7 @@ export class View implements ViewApi {
     // finish compiling, a stall in the middle of a frame. Dev builds keep them, so shader errors are reported.
     r.debug.checkShaderErrors = typeof DEV !== 'undefined' && DEV;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
+    this.parallel = this.bootInfo.parallel = r.extensions.has('KHR_parallel_shader_compile');
     this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
     // an 84 m hall holds a little air: a faint neutral veil over distance, not an outdoor haze
@@ -290,9 +334,30 @@ export class View implements ViewApi {
    */
   private bootProbe() {
     this.seeded = this.rig.seedEnvironment(this.renderer);
-    if (this.seeded) this.issuePrograms(!tierRender(this.quality).post);
-    this.post?.issuePrograms(this.renderer);
+    // (only where the driver compiles on its own: elsewhere the next call that needs an answer from the driver, in
+    // the rest of the boot, waits for all of them; prepare() takes them in turns instead)
+    if (this.parallel) {
+      if (this.seeded) this.issuePrograms(!tierRender(this.quality).post);
+      this.post?.issuePrograms(this.renderer);
+    }
     this.mirror.bakeIfDue(); // in its worker
+  }
+
+  /**
+   * issuePrograms' set a mesh at a time: one call each, for a caller that asks the driver for the programs between
+   * them. rt: a half-float target standing for the ones the scene is drawn into; each call leaves the renderer's
+   * target set.
+   */
+  private issueJobs(canvas: boolean, drawn: boolean, rt: THREE.WebGLRenderTarget): (() => void)[] {
+    const r = this.renderer, jobs: (() => void)[] = [];
+    const one = (o: THREE.Object3D, target: boolean) => jobs.push(() => { r.setRenderTarget(target ? rt : null); r.compile(o, this.camera, this.scene); });
+    const all = drawables(this.scene, drawn);
+    if (!canvas) for (const o of all) one(o, true);
+    else {
+      for (const g of [this.store.group, this.studio.group]) for (const o of drawables(g, drawn)) one(o, true);
+      for (const o of all) one(o, false);
+    }
+    return jobs;
   }
 
   /**
@@ -306,7 +371,6 @@ export class View implements ViewApi {
     if (this.prepared) return this.prepared;
     const post = tierRender(this.quality).post, B = this.bootInfo, t0 = B.at = performance.now();
     const held = this.holdFor(!post, this.seeded);
-    B.issued = performance.now() - t0; B.programs = this.renderer.info.programs?.length ?? 0;
     this.prepared = held.then(() => {
       B.ready = performance.now() - t0;
       this.probed = true;
@@ -323,19 +387,74 @@ export class View implements ViewApi {
    * Stop drawing until the scene's programs (for the post chain's target and, with canvas, the canvas) and the post
    * chain's are compiled and the lamps' horizon is in. issue: issue the scene's programs first (they need the probe's
    * seed in place; drawn: only what is drawn now, see issuePrograms). A later hold supersedes an earlier one; neither
-   * waits past 10 s.
+   * waits on the driver past STALL_MS without a program finishing, or HOLD_MAX_MS in all.
    */
   private holdFor(canvas: boolean, issue = true, drawn = false): Promise<void> {
-    const id = ++this.holdId;
-    this.holding = true;
-    if (issue) this.issuePrograms(canvas, [this.scene], drawn);
-    this.post?.issuePrograms(this.renderer);
-    this.uploadTextures();
+    const id = ++this.holdId, live = () => this.holdId === id;
+    this.holding = true; this.holdK = 0;
     const B = this.bootInfo, t0 = performance.now();
+    let compiled: Promise<void>;
+    if (this.parallel) {
+      if (issue) this.issuePrograms(canvas, [this.scene], drawn);
+      this.post?.issuePrograms(this.renderer);
+      for (const t of this.newTextures()) { try { this.renderer.initTexture(t); } catch { /* at its first draw instead */ } }
+      B.issued = performance.now() - t0; B.programs = programsOf(this.renderer).length;
+      compiled = programsReady(this.renderer, (k) => { if (live()) this.holdK = k; });
+    } else compiled = this.compileInTurns(canvas, issue, drawn, live);
     return this.holdP = Promise.all([
-      programsReady(this.renderer, 10000).then(() => { B.compiled = performance.now() - t0; }),
+      compiled.then(() => { B.compiled = performance.now() - t0; }),
       this.mirror.horizonReady().then(() => { B.horizon = performance.now() - t0; }),
-    ]).then(() => { if (this.holdId === id) this.holding = false; });
+    ]).then(() => { if (live()) { this.holding = false; this.holdK = 1; } });
+  }
+
+  /**
+   * The hold's compile where the driver does not say when a program is done (no KHR_parallel_shader_compile:
+   * Firefox). There a program is finished when something first asks about it, and the question waits for it and for
+   * every program issued before the question: asked once, as a first draw does, the page stops for the whole compile
+   * (7 s and more behind the splash, with the horizon worker's answer and every timer queued behind it). So the same
+   * programs are issued a few at a time (TURN_PROGRAMS) and asked for at once (getUniforms: what a first draw would
+   * ask), with a turn for the page in between: its longest wait is those few programs' compile. Then the textures go
+   * up a few ms at a time. live: false once a later hold has taken over.
+   */
+  private async compileInTurns(canvas: boolean, issue: boolean, drawn: boolean, live: () => boolean) {
+    const r = this.renderer, B = this.bootInfo, t0 = performance.now();
+    let slice = t0;
+    B.turns = 0; B.longest = 0;
+    const rest = async () => {
+      const now = performance.now();
+      if (now - slice < 8) return true;
+      B.longest = Math.max(B.longest, now - slice); B.turns++;
+      await turn();
+      slice = performance.now();
+      return live();
+    };
+    const done = new WeakSet<Prog>();
+    let asked = 0;
+    const finish = () => {
+      const all = programsOf(r);
+      for (const p of all) if (!done.has(p)) { done.add(p); try { p.getUniforms(); } catch { /* at its first draw */ } }
+      asked = all.length;
+    };
+    const prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    try {
+      const jobs = issue ? this.issueJobs(canvas, drawn, rt) : [];
+      if (this.post) jobs.push(...this.post.issueSteps(r, rt));
+      for (let i = 0; i < jobs.length; i++) {
+        try { jobs[i](); } catch { /* compiled at first draw instead */ }
+        r.setRenderTarget(prev);
+        if (programsOf(r).length - asked >= TURN_PROGRAMS) finish();
+        this.holdK = 0.9 * (i + 1) / jobs.length;
+        if (!await rest()) return;
+      }
+      finish();
+      B.issued = performance.now() - t0; B.programs = programsOf(r).length;
+      const tex = this.newTextures();
+      for (let i = 0; i < tex.length; i++) {
+        try { r.initTexture(tex[i]); } catch { /* at its first draw instead */ }
+        this.holdK = 0.9 + 0.1 * (i + 1) / tex.length;
+        if (!await rest()) return;
+      }
+    } finally { r.setRenderTarget(prev); rt.dispose(); }
   }
 
   /** Resolves when the view draws again after its latest hold (the capture tools wait on it after a tier change). */
@@ -366,17 +485,18 @@ export class View implements ViewApi {
   }
 
   /**
-   * Hand the GPU every texture the scene's materials use that it does not have yet, so it takes them in (and makes
-   * their mips) while the programs compile, instead of at the first frame that draws them.
+   * Every texture the scene's materials use that has pixels to give: a hold hands them to the GPU (initTexture; one
+   * it already has costs nothing), so it takes them in and makes their mips while the programs compile, instead of at
+   * the first frame that draws them.
    */
-  private uploadTextures() {
-    const r = this.renderer, seen = new Set<THREE.Texture>();
+  private newTextures(): THREE.Texture[] {
+    const seen = new Set<THREE.Texture>(), out: THREE.Texture[] = [];
     const take = (v: unknown) => {
       const t = v as THREE.Texture & { isRenderTargetTexture?: boolean };
       if (!t || !t.isTexture || seen.has(t)) return;
       seen.add(t);
       if (t.isRenderTargetTexture || !t.image || t.version === 0) return;
-      try { r.initTexture(t); } catch { /* at its first draw instead */ }
+      out.push(t);
     };
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material;
@@ -386,6 +506,7 @@ export class View implements ViewApi {
         if (u) for (const k in u) take(u[k]?.value);
       }
     });
+    return out;
   }
 
   /** Capture the store probe without the shoppers, carts and effects in it. */
@@ -435,12 +556,14 @@ export class View implements ViewApi {
     // programs both chains use are then shared, and only what the tier really changes compiles
     if (this.post) { this.post.releaseTargets(); this.retired?.dispose(); this.retired = this.post; }
     this.post = null; this.composer = null; this.fxPass = null;
-    const cv = this.renderer.domElement, size = cv.width * 65536 + cv.height;
+    // the new tier's programs compile, and the horizon bakes on the first step up from low, while the last frame
+    // stays up: on the canvas at the size it has, whatever size the tier wants (a canvas given a new size goes blank,
+    // so resize() leaves that to the frame that draws again; the new chain's buffers are their new size at once)
+    const hold = !!this.prepared;
+    if (hold) this.holding = true;
     this.resize();
     if (t.post && t.aa !== 'fxaa' && !this.warmAA) this.warmAA = warmFxaa(this.renderer);
-    // the new tier's programs compile, and the horizon bakes on the first step up from low, while the last frame
-    // stays up (a canvas that changed size is blank: draw at once there, as before)
-    if (this.prepared && cv.width * 65536 + cv.height === size) void this.holdFor(!t.post, true, true);
+    if (hold) void this.holdFor(!t.post, true, true);
   }
 
   private buildComposer() {
@@ -456,13 +579,12 @@ export class View implements ViewApi {
     const t = tierRender(this.quality);
     let dpr = Math.min(window.devicePixelRatio || 1, t.dprCap);
     if (w * h * dpr * dpr > t.maxPixels) dpr = Math.sqrt(t.maxPixels / (w * h));
-    // (setting a canvas to the size it already has still clears it: a tier change keeps its last frame up)
+    // (setting a canvas to the size it already has still clears it, and so does any new size: while the picture is
+    // held the canvas keeps the size and the frame it has, and takes the new size in the frame that draws again)
     const was = this.renderer.getSize(_size);
-    if (dpr !== this.renderer.getPixelRatio() || was.x !== w || was.y !== h) {
-      this.renderer.setPixelRatio(dpr);
-      this.renderer.setSize(w, h, false);
-    }
+    this.canvasDue = dpr !== this.renderer.getPixelRatio() || was.x !== w || was.y !== h;
     this.dpr = dpr;
+    if (!this.holding) this.sizeCanvas();
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     const ms = t.mirror || 0.5;
     this.mirror.setSize(Math.round(w * dpr * ms), Math.round(h * dpr * ms));
@@ -470,6 +592,14 @@ export class View implements ViewApi {
       if (!this.post) this.buildComposer();
       else this.post.setSize(Math.round(w * dpr), Math.round(h * dpr));
     }
+  }
+
+  /** Give the canvas the size resize() worked out, if it is due one (this clears it: draw in the same frame). */
+  private sizeCanvas() {
+    if (!this.canvasDue) return;
+    this.canvasDue = false;
+    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setSize(this.width, this.height, false);
   }
 
   // ---------- match lifecycle ----------
@@ -836,6 +966,7 @@ export class View implements ViewApi {
     this.fade += (this.fadeTarget - this.fade) * Math.min(1, dt * 5);
     // nothing is drawn while holding (holdFor): the canvas keeps its last frame
     if (!this.holding) {
+      this.sizeCanvas(); // a size it was due during the hold, taken with the frame that replaces the held one
       // a view drawn without prepare() (the dev harnesses) bakes and takes the probe at its first frame, as it draws
       if (!this.prepared && !this.probed) {
         this.probed = true; this.mirror.bakeNow();

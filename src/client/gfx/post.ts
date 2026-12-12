@@ -81,18 +81,25 @@ export class PostChain {
    */
   issuePrograms(renderer: THREE.WebGLRenderer) {
     const prev = renderer.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
-    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), last = this.passes[this.passes.length - 1];
-    try {
-      for (const p of this.passes) {
-        if (p instanceof OutputPass) outputDefines(p, renderer);
-        const scene = new THREE.Scene();
-        for (const v of Object.values(p)) for (const m of Array.isArray(v) ? v : [v]) if (m instanceof THREE.Material) scene.add(new THREE.Mesh(fullTri(), m));
-        if (!scene.children.length) continue;
-        renderer.setRenderTarget(p === last ? null : rt);
-        renderer.compile(scene, cam);
-      }
-    } catch { /* compiled at first draw instead */ }
+    try { for (const step of this.issueSteps(renderer, rt)) step(); } catch { /* compiled at first draw instead */ }
     renderer.setRenderTarget(prev); rt.dispose();
+  }
+
+  /**
+   * issuePrograms a pass at a time: one call each, for a caller that finishes the programs between them (View's hold
+   * without parallel compile). rt: a half-float target standing for the chain's own; each call leaves the renderer's
+   * target set to what its pass draws into (rt, or the canvas for the last).
+   */
+  issueSteps(renderer: THREE.WebGLRenderer, rt: THREE.WebGLRenderTarget): (() => void)[] {
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), last = this.passes[this.passes.length - 1];
+    return this.passes.map((p) => () => {
+      if (p instanceof OutputPass) outputDefines(p, renderer);
+      const scene = new THREE.Scene();
+      for (const v of Object.values(p)) for (const m of Array.isArray(v) ? v : [v]) if (m instanceof THREE.Material) scene.add(new THREE.Mesh(fullTri(), m));
+      if (!scene.children.length) return;
+      renderer.setRenderTarget(p === last ? null : rt);
+      renderer.compile(scene, cam);
+    });
   }
 
   /**
