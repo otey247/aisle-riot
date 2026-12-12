@@ -19,7 +19,7 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight } from './lighting';
+import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight, markActor } from './lighting';
 import { tierRender } from './quality';
 import { StudioGfx, studioOccluders } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
@@ -129,6 +129,9 @@ export class View implements ViewApi {
   studio!: StudioGfx;
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
+  /** the cast whose materials liftActors has marked, and how many children its group had then */
+  private litActors: ActorsGfx | null = null;
+  private litCount = 0;
   fx: FxGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
@@ -269,6 +272,24 @@ export class View implements ViewApi {
     if (this.rig.captureProbe(this.renderer, hide, passes)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
   }
 
+  /**
+   * The contestants, their carts and rides are lit no darker than LOOK.fixture.actorFloor of the store's mean
+   * (gfx/lighting.ts markActor): their rigid meshes' materials are marked before anything draws them - the cast's as
+   * it is built (setWorld), a cart's trim and flag as the cart joins (each frame, after the cast's update, if its
+   * group has grown). Skinned meshes need no mark (the shader knows them by USE_SKINNING), so a skinned kid's
+   * material is left alone.
+   */
+  private liftActors() {
+    const a = this.actors;
+    if (a === this.litActors && (!a || a.group.children.length === this.litCount)) return;
+    this.litActors = a; this.litCount = a ? a.group.children.length : 0;
+    a?.group.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) markActor(m, this.renderer);
+    });
+  }
+
   /** The store's look changed in a way the probe watch cannot see (it watches the store and studio groups): retake it. */
   invalidateProbe() { this.rig.invalidateProbe(this.time); }
 
@@ -334,6 +355,7 @@ export class View implements ViewApi {
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
     this.flash = 0; this.danger = 0; this.sat = 1.08;
     this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
+    this.liftActors();
   }
 
   event(ev: SimEvent, w: World, me: number) {
@@ -668,6 +690,7 @@ export class View implements ViewApi {
       this.items?.update(w, this.interp, this.actors!, at);
       if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
     }
+    this.liftActors(); // a cart that joined this frame
 
     // screen feedback
     const calm = this.settings.reduceMotion;

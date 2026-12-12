@@ -64,6 +64,8 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
   check(C.tonemapping_pars_fragment.includes('vec3 lookGrade(') && C.tonemapping_pars_fragment.includes('NeutralToneMapping( lookGrade('), 'tonemapping_pars_fragment: CustomToneMapping = grade + Neutral');
   const U = L.THREE.ShaderLib.physical.uniforms, cl = L.THREE.UniformsUtils.clone(U);
   check(['tFix', 'uFix', 'uFixC', 'uFixS', 'uFixO'].every(k => U[k] && cl[k].value === U[k].value), 'fixture uniforms shared, not copied, by every program\'s uniforms');
+  // the contestants' floor (markActor): a per-material copy, so a marked material shares the store's programs
+  check(U.uFixA && cl.uFixA && cl.uFixA !== U.uFixA && cl.uFixA.value === 0 && begin.includes('float fixA = uFixC.w * uFixA;') && begin.includes('fixK = max( fixK, fixA );'), 'actors\' floor: each material its own uFixA (0 unless marked), skinned meshes always');
 
   // ---- the field against an independent sum ----
   const st = L.fixtureStats;

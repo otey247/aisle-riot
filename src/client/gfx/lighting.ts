@@ -10,7 +10,7 @@
 // exposed for the floor and lets the fixtures clip and bloom.
 import * as THREE from 'three';
 import { Quality, tierRender } from './quality';
-import { inject } from './patch';
+import { inject, addPatch } from './patch';
 
 declare const DEV: boolean;
 
@@ -107,9 +107,10 @@ export const LOOK = {
    * are cos^2 downlights, skylights, the oculus and the alcoves' light bars Lambertian diffusers; the oculus also
    * loses light down its drum; bar 1 is the bars' real luminance x area against a lens's), how much of the probe's
    * diffuse light follows the field (the rest is bounce, which is smoother), and the clamps: the key's diffuse
-   * never goes above keyCap times the floor's mean, the probe's stays in probeMin..probeMax.
+   * never goes above keyCap times the floor's mean, the probe's stays in probeMin..probeMax. The contestants, their
+   * carts and rides are never lit below actorFloor times the mean (see markActor).
    */
-  fixture: { lamp: 1, sky: 0.8, oculus: 7.5, bar: 1, probe: 0.9, keyCap: 2.0, probeMin: 0.2, probeMax: 1.4, shadowUp: 0.2, shadowSide: 0.4 },
+  fixture: { lamp: 1, sky: 0.8, oculus: 7.5, bar: 1, probe: 0.9, keyCap: 2.0, probeMin: 0.2, probeMax: 1.4, shadowUp: 0.2, shadowSide: 0.4, actorFloor: 0.85 },
 };
 
 // ---------- fixture light ----------
@@ -134,6 +135,10 @@ export const LOOK = {
 //     light with its own subsurface term) keep the key's shading, scaled by the field on the floor they stand on.
 //   - the probe's diffuse light (captured at one spot) follows the field by LOOK.fixture.probe, relative to the
 //     mean for that orientation; faces turned down (ceilings, undersides) are bounce-lit and keep the probe.
+//   - the contestants (skinned, or rigid and marked by markActor: view.ts marks the cast's materials) take the
+//     field no darker than LOOK.fixture.actorFloor times the mean for their orientation, in the key and the probe
+//     alike: a kid in a dim corner (the alcoves the matches start in are about half the floor's mean) still reads in
+//     its own colours, the way a show lights its players, while the walls around it keep the field's dark.
 //   - where the key's shadow map says the lamps overhead are blocked (stock under a shelf deck, the sides of a
 //     cubby), the probe's diffuse light is partly blocked too, by shadowSide on sides and less (shadowUp) on faces
 //     turned up: one key's shadow falls one way, and the floor's light comes from every lamp around, so a floor
@@ -297,7 +302,8 @@ export function fixtureE(x: number, y: number, z: number, nx: number, ny: number
 const FIX_FN = /* glsl */`
 uniform highp sampler3D tFix; // the fixture field: faces turned +x, -x, +z, -z in its lower layers, faces turned up in its upper
 uniform vec4 uFix; // x: key diffuse per unit of the field (the floor's mean is 1), y: probe share, z: floor mean, w: sides' mean
-uniform vec4 uFixC; // x, y: probe factor range; z: cap on the key's diffuse factor
+uniform vec4 uFixC; // x, y: probe factor range; z: cap on the key's diffuse factor; w: the actors' floor (markActor)
+uniform float uFixA; // 1 on the contestants' rigid materials (markActor), else 0: each material's own copy
 uniform vec4 uFixS; // x, y: world x and z of the key's shadow map centre; z: its half size (0: no shadows); w: unused
 uniform vec2 uFixO; // the probe blocked under the key's shadow: faces turned up, sides
 float fixtureE( vec3 P, vec3 N ) {
@@ -345,6 +351,15 @@ float fixE = fixtureE( fixP, fixN ), fixSh = 1.0;
 #if defined( USE_SKINNING ) || defined( FIXTURE_SCALE )
 float fixK = min( fixtureE( vec3( fixP.x, 0.0, fixP.z ), vec3( 0.0, 1.0, 0.0 ) ) / uFix.z, uFixC.z );
 #endif
+#ifdef USE_SKINNING
+float fixA = uFixC.w;
+#else
+float fixA = uFixC.w * uFixA;
+#endif
+fixE = max( fixE, fixA * mix( uFix.w, uFix.z, max( fixN.y, 0.0 ) ) );
+#if defined( USE_SKINNING ) || defined( FIXTURE_SCALE )
+fixK = max( fixK, fixA );
+#endif
 ` + src.slice(0, a) + mid.replace(FIX_DIR_CALL, FIX_KEY_CALL) + src.slice(b);
 })();
 // after the probe's diffuse is read: follow the field, relative to the mean for this orientation
@@ -368,6 +383,28 @@ const FIX_U = {
   uFixS: shared(new THREE.Vector4(42, 42, 0, 0)), uFixO: shared(new THREE.Vector2()),
 };
 const KEY_DIR = new THREE.Vector3(9, -30, 6.5).normalize();
+
+const ACTORS = new WeakSet<THREE.Material>();
+const NO_HOOK_KEY = (() => { const t = THREE.Material.prototype.onBeforeCompile.toString(); return () => t; })();
+const setActor = (sh: { uniforms: Record<string, THREE.IUniform> }) => { if (sh.uniforms.uFixA) sh.uniforms.uFixA.value = 1; };
+/**
+ * Mark a lit material as one of the contestants' (their rigid parts, carts and rides; a skinned mesh needs no mark):
+ * the field never lights it below LOOK.fixture.actorFloor times the mean for its orientation. A uniform, not a
+ * define, so the material keeps sharing its program with the store's like-for-like materials and the cast's first
+ * draw compiles nothing new (a define cost a cold boot 0.5-0.7 s of extra frozen title): the hook only sets the
+ * material's own copy of uFixA, and the program's cache key stays three's own for a material without a hook. A
+ * material that has a hook already (patch.ts) takes it as a patch instead, which gives it a program of its own.
+ * `renderer` sets the copy of a material that has been drawn already.
+ */
+export function markActor(mat: THREE.Material, renderer?: THREE.WebGLRenderer) {
+  const m = mat as THREE.MeshStandardMaterial;
+  if (!m.isMeshStandardMaterial || ACTORS.has(m)) return;
+  ACTORS.add(m);
+  if (Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile')) addPatch(m, 'actor', setActor);
+  else { m.onBeforeCompile = setActor; m.customProgramCacheKey = NO_HOOK_KEY; }
+  const drawn = renderer?.properties.get(m) as { uniforms?: Record<string, THREE.IUniform> } | undefined;
+  if (drawn?.uniforms) setActor(drawn as { uniforms: Record<string, THREE.IUniform> });
+}
 /** the last bake: the unnormalised means and how long it took (ms) */
 export const fixtureStats = { eh: 0, ev: 0, ms: 0 };
 /**
@@ -378,7 +415,7 @@ export function updateFixtureLight(keyDir = KEY_DIR) {
   const W = LOOK.fixture, b = bakeField();
   Object.assign(fixtureStats, b);
   FIX_U.uFix.value.set(-keyDir.y, W.probe, 1, b.ev / b.eh);
-  FIX_U.uFixC.value.set(W.probeMin, W.probeMax, W.keyCap, 0);
+  FIX_U.uFixC.value.set(W.probeMin, W.probeMax, W.keyCap, W.actorFloor);
   FIX_U.uFixO.value.set(W.shadowUp, W.shadowSide);
 }
 
@@ -398,7 +435,8 @@ const FIX_GUARD = '#if defined( STANDARD ) && ! defined( TONE_MAPPING ) && ! def
   C.transmission_pars_fragment = `${FIX_GUARD}\n${FIX_FN}\n#endif\n${C.transmission_pars_fragment}`;
   C.lights_fragment_begin = `${FIX_GUARD}\n${FIX_BEGIN}\n#else\n${C.lights_fragment_begin}\n#endif`;
   C.lights_fragment_end = `${FIX_GUARD}\n${FIX_PROBE}\n#endif\n${C.lights_fragment_end}`;
-  Object.assign(THREE.ShaderLib.physical.uniforms, FIX_U);
+  // uFixA is a number, so each material gets a copy of its own (markActor)
+  Object.assign(THREE.ShaderLib.physical.uniforms, FIX_U, { uFixA: { value: 0 } });
   CHUNKS.fixture = true;
 })();
 
