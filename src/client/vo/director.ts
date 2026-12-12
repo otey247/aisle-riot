@@ -119,34 +119,32 @@ class Director {
   private budget() {
     if (this.bank && this.eng) this.bank.budget = (leanAudio(this.eng.settings()) ? 8 : 24) * 1048576;
   }
-  /** Fetch the index and the banks (the open bank is in the title group; the rest are lazy, pulled forward when a
-   *  match starts). Each bank's bytes are copied out of the loader and released there, so they are held once. */
-  load(all = false) {
-    if (typeof document === 'undefined') return;
-    if (this.idxState === 'idle') {
-      this.idxState = 'loading';
-      void assets.init().then(() => {
-        if (!assets.has(INDEX)) { this.idxState = 'missing'; this.note('index-missing'); return; }
-        const idxP = assets.json<VoIndex>(INDEX);
-        // the first bank downloads alongside the index (on a slow link it would otherwise only start after it)
-        const first = FIRST_BANKS.find(b => assets.has(VOICE_PATH + b));
-        if (first) this.fetchBank(first);
-        return idxP.then(idx => {
-          if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.early.clear(); this.note('index-missing'); return; }
-          this.bank = new VoBank(idx);
-          this.budget();
-          this.idxState = 'ready';
-          this.note('index-ready');
-          const names = this.bank.bankNames();
-          this.fetchBank(FIRST_BANKS.find(b => names.includes(b)) ?? names[0]);
-          this.addEarly();
-          if (all) for (const b of this.bank.bankNames()) this.fetchBank(b);
-          else void assets.when('title').then(() => { if (this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b, true); });
-        });
-      }).catch(() => { this.idxState = 'missing'; });
-      return;
-    }
-    if (all && this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b);
+  /** Fetch the index and the banks: the index and the open bank (title group) first, the rest at the lazy group's
+   *  priority once the title group is in. A match starting does not pull them forward: on a slow link the match's own
+   *  downloads (the scene, the sound banks, the music bed and its stingers) would wait behind 12 MB of voice, and the
+   *  captions stand in for a line whose bank is not in yet. Each bank's bytes are copied out of the loader and
+   *  released there, so they are held once. */
+  load() {
+    if (typeof document === 'undefined' || this.idxState !== 'idle') return;
+    this.idxState = 'loading';
+    void assets.init().then(() => {
+      if (!assets.has(INDEX)) { this.idxState = 'missing'; this.note('index-missing'); return; }
+      const idxP = assets.json<VoIndex>(INDEX);
+      // the first bank downloads alongside the index (on a slow link it would otherwise only start after it)
+      const first = FIRST_BANKS.find(b => assets.has(VOICE_PATH + b));
+      if (first) this.fetchBank(first);
+      return idxP.then(idx => {
+        if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.early.clear(); this.note('index-missing'); return; }
+        this.bank = new VoBank(idx);
+        this.budget();
+        this.idxState = 'ready';
+        this.note('index-ready');
+        const names = this.bank.bankNames();
+        this.fetchBank(FIRST_BANKS.find(b => names.includes(b)) ?? names[0]);
+        this.addEarly();
+        void assets.when('title').then(() => { if (this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b, true); });
+      });
+    }).catch(() => { this.idxState = 'missing'; });
   }
   private fetchBank(name: string, background = false) {
     if (this.bankState.has(name)) return;
@@ -159,7 +157,7 @@ class Director {
       this.early.set(name, buf);
       this.addEarly();
     });
-    // background: let the lazy group bring it (no demand-priority jump), unless a match asks for it first
+    // background: the lazy group brings it (no demand-priority jump); the decode then takes the bytes it fetched
     if (background) void assets.prefetch(path, 'lazy').then(go); else void go();
   }
   /** Hand the banks that have arrived to the bank (once the index is in). */
@@ -198,10 +196,11 @@ class Director {
   }
 
   // ---------- match ----------
-  /** A match is starting (commentary.reset): pull every bank forward and keep the contestants' names decoded. */
+  /** A match is starting (commentary.reset): keep the contestants' names decoded. The banks keep their place in the
+   *  download queue (load). */
   matchStart(w: World, me: number) {
     this.roster = w.shoppers.filter(s => s.id !== me).map(s => s.name.toLowerCase());
-    this.load(true);
+    this.load();
     this.pinRoster();
   }
   private pinRoster() {
