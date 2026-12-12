@@ -46,6 +46,7 @@ function boot() {
   let w: World;
   let me = 0;
   let watch = 0;
+  let skipHold = 0, skipping = false; // out of a Last Shopper Standing: hold interact to run ahead to the buzzer
   let paused = false;
   let acc = 0;
   let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
@@ -126,7 +127,7 @@ function boot() {
       mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
       shoppers: mode === 'practice' ? 2 : 16, humans: [0], skill: SKILL[req.difficulty] ?? 0.62,
     });
-    me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false;
+    me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false; skipHold = 0; skipping = false;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me);
@@ -278,6 +279,7 @@ function boot() {
       if (watch === me || w.shoppers[watch].state === 'out') nextAlive(1);
       if (input.pressed('attack') || input.pressed('right')) nextAlive(1);
       if (input.pressed('brace') || input.pressed('left')) nextAlive(-1);
+      if (input.down('interact')) { skipHold += dt; if (skipHold > 0.8) skipping = true; } else skipHold = 0;
     } else watch = me;
 
     input.move(mv);
@@ -392,6 +394,12 @@ function boot() {
         else {
           // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
+          if (skipping && w.ms.phase === 'play') {
+            // the same sim run ahead in 25 ms slices; only the step that ends the match is voiced and shown
+            const t0 = performance.now();
+            while (w.ms.phase === 'play' && performance.now() - t0 < 25) { view.interp.pre(w); w.step(); if (w.ms.phase !== 'play') for (const ev of w.events) dispatch(ev); }
+            acc = 0; warm = 0; slow = 0; // (long frames by design: not a reason to drop the quality)
+          }
           const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;

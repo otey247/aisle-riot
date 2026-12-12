@@ -192,6 +192,9 @@
 .hud.spectating .br, .hud.spectating .cds, .hud.spectating .cmp { display: none; }
 .spec .ic { font-size: 1.2em; }
 .spec-n { font: 400 1.5em/1 Anton, sans-serif; letter-spacing: 0.03em; }
+.spec-h { display: flex; align-items: center; gap: 0.4em; margin-left: 0.6em; padding-left: 0.8em; border-left: 0.08em solid rgba(255, 255, 255, 0.3); font: 700 0.95em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; color: #dfe3ea; }
+.spec-h:empty { display: none; }
+.spec-h .ff { color: var(--yel); letter-spacing: 0.16em; }
 
 /* bottom-left: composure */
 .bl { left: 1.7em; bottom: 1.4em; width: 17em; display: flex; flex-direction: column; gap: 0.5em; text-shadow: var(--ts); }

@@ -93,7 +93,7 @@ export class Hud {
   // big numerals / banners
   private big: HTMLElement; private bigTxt: Txt; private bigSub: Txt;
   private ko: Vis; private koTitle: Txt; private koSub: Txt;
-  private spec: Vis; private specName: Txt; private specChip: Sty;
+  private spec: Vis; private specName: Txt; private specChip: Sty; private specHint!: HTMLElement; private specKey = ''; private specT = 0;
   // bottom-left
   private compNum: Txt; private compFill: Sty; private compLow: Flag; private compState: Txt; private compStateVis: Vis;
   private cdDodge: Sty; private cdShove: Sty; private cdDodgeReady: Flag; private cdShoveReady: Flag; private cdDodgeKey: Txt; private cdShoveKey: Txt; private cdShoveLab: Txt;
@@ -275,6 +275,7 @@ export class Hud {
     const en = span('elim-n', el2); this.elimChip = new Sty(span('chip', en), 'background'); this.elimN = new Txt(span('elim-nn', en));
     const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
+    this.specHint = span('spec-h', sp2);
 
     // ---- bottom-left: composure ----
     const bl = div('bl', r);
@@ -788,7 +789,17 @@ export class Hud {
       this.koWas = on;
     }
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
-    if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
+    if (spectating) {
+      this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id));
+      // out early: the rest of the episode can be run ahead to the buzzer (main.ts) instead of watched
+      const ff = w.time - this.specT > Math.max(0.4, f.dt * 4);
+      const key = w.mode !== 'lss' || ms.phase !== 'play' ? '' : ff ? 'ff' : 'k' + f.glyph('interact');
+      if (key !== this.specKey) {
+        this.specKey = key;
+        this.specHint.innerHTML = !key ? '' : ff ? '<span class="ff">▶▶ FAST FORWARD</span>' : `<span class="key sm">${f.glyph('interact').replace(/[&<>]/g, '')}</span> HOLD · SKIP TO THE BUZZER`;
+      }
+    }
+    this.specT = w.time;
 
     // ---- composure ----
     const comp = Math.max(0, sub.comp);
