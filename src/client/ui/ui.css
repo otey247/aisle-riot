@@ -197,6 +197,9 @@
 .spec-h { display: flex; align-items: center; gap: 0.4em; margin-left: 0.6em; padding-left: 0.8em; border-left: 0.08em solid rgba(255, 255, 255, 0.3); font: 700 0.95em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; color: #dfe3ea; }
 .spec-h:empty { display: none; }
 .spec-h .ff { color: var(--yel); letter-spacing: 0.16em; }
+/* the skip's arming hold (or the latched countdown) fills a bar along the pill's lower edge: ui/skip.ts */
+.spec-h { position: relative; }
+.spec-h.arming::after { content: ''; position: absolute; left: 0.8em; right: 0; bottom: -0.36em; height: 0.16em; background: linear-gradient(90deg, var(--yel) var(--p, 0%), rgba(255, 255, 255, 0.22) var(--p, 0%)); }
 
 /* bottom-left: composure */
 .bl { left: 1.7em; bottom: 1.4em; width: 17em; display: flex; flex-direction: column; gap: 0.5em; text-shadow: var(--ts); }

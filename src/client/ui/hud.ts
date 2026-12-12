@@ -15,6 +15,7 @@ import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
 import { capBus, type VoCaption } from '../vo/captions';
 import { Coach } from './coach';
+import { skipAhead, SKIP_ARM } from './skip';
 
 export const chipCss = (id: number) => { const c = CONTESTANTS[id % CONTESTANTS.length]; return `hsl(${c.hue} ${c.sat}% ${c.lit}%)`; };
 const up = (s: string) => s.toUpperCase();
@@ -93,7 +94,7 @@ export class Hud {
   // big numerals / banners
   private big: HTMLElement; private bigTxt: Txt; private bigSub: Txt;
   private ko: Vis; private koTitle: Txt; private koSub: Txt;
-  private spec: Vis; private specName: Txt; private specChip: Sty; private specHint!: HTMLElement; private specKey = ''; private specT = 0;
+  private spec: Vis; private specName: Txt; private specChip: Sty; private specHint!: HTMLElement; private specKey = ''; private specFill!: Sty;
   // bottom-left
   private compNum: Txt; private compFill: Sty; private compLow: Flag; private compState: Txt; private compStateVis: Vis;
   private cdDodge: Sty; private cdShove: Sty; private cdDodgeReady: Flag; private cdShoveReady: Flag; private cdDodgeKey: Txt; private cdShoveKey: Txt; private cdShoveLab: Txt;
@@ -275,7 +276,7 @@ export class Hud {
     const en = span('elim-n', el2); this.elimChip = new Sty(span('chip', en), 'background'); this.elimN = new Txt(span('elim-nn', en));
     const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
-    this.specHint = span('spec-h', sp2);
+    this.specHint = span('spec-h', sp2); this.specFill = new Sty(this.specHint, '--p');
 
     // ---- bottom-left: composure ----
     const bl = div('bl', r);
@@ -809,15 +810,21 @@ export class Hud {
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
     if (spectating) {
       this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id));
-      // out early: the rest of the episode can be run ahead to the buzzer (main.ts) instead of watched
-      const ff = w.time - this.specT > Math.max(0.4, f.dt * 4);
-      const key = w.mode !== 'lss' || ms.phase !== 'play' ? '' : ff ? 'ff' : 'k' + f.glyph('interact');
+      // out early: the rest of the episode can be run ahead to the buzzer (ui/skip.ts) instead of watched
+      const sk = skipAhead, g = f.glyph('interact');
+      const st = w.mode !== 'lss' || ms.phase !== 'play' ? '' : sk.on ? 'ff' : sk.t >= 0 ? (sk.latch ? 'arm-l' : 'arm-h') : sk.latch ? 'l' : 'h';
+      const key = st && st + g;
       if (key !== this.specKey) {
         this.specKey = key;
-        this.specHint.innerHTML = !key ? '' : ff ? '<span class="ff">▶▶ FAST FORWARD</span>' : `<span class="key sm">${f.glyph('interact').replace(/[&<>]/g, '')}</span> HOLD · SKIP TO THE BUZZER`;
+        const k = `<span class="key sm">${esc(g)}</span>`, to = '<span class="ff">SKIPPING TO THE BUZZER</span>';
+        this.specHint.innerHTML = st === 'ff' ? `<span class="ff">▶▶ FAST FORWARD</span>${k}STOP`
+          : st === 'arm-h' ? `${k}${to}` : st === 'arm-l' ? `${to}${k}CANCEL`
+          : st === 'l' ? `${k}SKIP TO THE BUZZER` : st === 'h' ? `${k}HOLD · SKIP TO THE BUZZER` : '';
+        this.specHint.classList.toggle('arming', st === 'arm-h' || st === 'arm-l');
       }
+      // the arming hold (or the latched countdown) fills the pill
+      if (sk.t >= 0) this.specFill.set((Math.min(1, sk.t / SKIP_ARM) * 100).toFixed(1) + '%');
     }
-    this.specT = w.time;
 
     // ---- composure ----
     const comp = Math.max(0, sub.comp);
