@@ -101,6 +101,8 @@ class Director {
   /** timeline for tests: caption shown / clip scheduled / ended / dropped (ring, newest last) */
   log: VoLog[] = [];
   frameMs = 0; frames = 0; frameMsMax = 0;
+  /** frames over 2 ms, and the main-thread time the pinned-name decodes took to start (pumpPins) */
+  frameSlow = 0; pinMs = 0; pinMsMax = 0;
   /** the end fade of every part (s), for the tools that render lines offline as they are played */
   readonly partFade = PART_FADE;
 
@@ -547,10 +549,14 @@ class Director {
       if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
       this.cur = null; this.queue.length = 0; this.paused = null;
     }
-    if (this.bank && this.bank.pinsWaiting()) this.bank.pumpPins(e.out.ctx, PIN_PER_FRAME);
+    if (this.bank && this.bank.pinsWaiting()) {
+      const p0 = performance.now();
+      this.bank.pumpPins(e.out.ctx, PIN_PER_FRAME);
+      const pm = performance.now() - p0; this.pinMs += pm; if (pm > this.pinMsMax) this.pinMsMax = pm;
+    }
     this.pump();
     const ms = performance.now() - t0;
-    this.frameMs += ms; this.frames++; if (ms > this.frameMsMax) this.frameMsMax = ms;
+    this.frameMs += ms; this.frames++; if (ms > this.frameMsMax) this.frameMsMax = ms; if (ms > 2) this.frameSlow++;
   }
   private hold() {
     const c = this.cur, e = this.eng!;
@@ -612,7 +618,7 @@ class Director {
       index: this.idxState, banks: Object.fromEntries(this.bankState), pa: this.paState(), prime: b?.prime ?? null, primeMeasured: b?.primeMeasured ?? false,
       heldMB: b ? +(b.heldBytes() / 1048576).toFixed(2) : 0, decodedMB: b ? +(b.decodedBytes() / 1048576).toFixed(2) : 0, cached: b?.cached() ?? 0,
       decodes: b?.decodes ?? 0, decodeMsAvg: b && b.decodes ? +(b.decodeMs / b.decodes).toFixed(2) : 0, failures: b?.failures ?? 0,
-      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
+      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), frameSlow: this.frameSlow, pinMs: +this.pinMs.toFixed(2), pinMsMax: +this.pinMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
 }

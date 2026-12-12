@@ -110,7 +110,11 @@ async function start() {
       const q = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
       const row = { tag, rep: r, frames: iv.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: sorted[sorted.length - 1], over33: iv.filter(v => v > 33.4).length, over50: iv.filter(v => v > 50).length,
         decodesIn8s: x.stats.decodes - x.decodes0, decodedMB: x.stats.decodedMB, cached: x.stats.cached, dirFrameMsAvg: x.stats.frameMsAvg, dirFrameMsMax: x.stats.frameMsMax ?? null,
-        decodeMsAvg: x.stats.decodeMsAvg, decodeRate: x.stats.decodeRate ?? null, pinsDoneAt: (x.samples.find(s => s[2] === 0) || [null])[0], samples: x.samples, errors };
+        dirFramesOver2ms: x.stats.frameSlow ?? null, pinMsTotal: x.stats.pinMs ?? null, pinMsMax: x.stats.pinMsMax ?? null,
+        decodeMsAvg: x.stats.decodeMsAvg, decodeRate: x.stats.decodeRate ?? null, pinsDoneAt: (x.samples.find(s => s[2] === 0) || [null])[0], samples: x.samples, errors,
+        // where the long frames fall: the first 2.5 s (the scene build and the pinning) or after; every one with its time
+        over33early: x.frames.slice(1).filter(f => f[1] > 33.4 && f[0] < 2500).length, over33late: x.frames.slice(1).filter(f => f[1] > 33.4 && f[0] >= 2500).length,
+        long: x.frames.slice(1).filter(f => f[1] > 33.4) };
       res.push(row);
       console.log(JSON.stringify({ ...row, samples: undefined }));
     } finally { await browser.close(); srv.kill(); await sleep(500); }
