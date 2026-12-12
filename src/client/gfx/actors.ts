@@ -589,6 +589,31 @@ export class ActorsGfx {
     if (r.kid?.live) { out.setFromMatrixPosition(r.kid.headC.matrixWorld); out.y += r.kid.crown - 0.27; return out; }
     return out.setFromMatrixPosition(r.head.matrixWorld);
   }
+  /** How big a head-circling effect is drawn on this kid, against the cartoon head it was tuned on (1): the dizzy
+   *  ring's radius and its stars, the spread of the gunk drips. A real kid's head is about 0.62 of the toy's. */
+  headFx(id: number) { return this.rigs[id]?.kid?.live ? 0.62 : 1; }
+
+  private camLift = 0;
+  private camH = new THREE.Vector3();
+  private camAt = new THREE.Vector3(1e9, 0, 0);
+  /** Broadcast cameras keep their distance: the height a camera at `pos` needs so that no kid's head is nearer than
+   *  about 2.5 m. Boxed in with a kid (a wall behind it, a kid running past) the camera rises over the head, quickly,
+   *  and settles back slowly; a cut to somewhere else takes the new height at once. Returns the height to use. */
+  camClear(pos: THREE.Vector3, dt: number) {
+    const R = 3.0; // a little more than the rule: the rise is eased, and kids run
+    let y = pos.y;
+    for (let pass = 0; pass < 2; pass++) for (const r of this.rigs) {
+      if (!r.root.visible) continue;
+      const h = this.headPos(r.id, this.camH), dx = h.x - pos.x, dz = h.z - pos.z, q = R * R - dx * dx - dz * dz;
+      if (q <= 0) continue;
+      const s = Math.sqrt(q);
+      if (y > h.y - s && y < h.y + s) y = h.y + s;
+    }
+    const want = y - pos.y, cut = this.camAt.distanceToSquared(pos) > 9;
+    this.camAt.copy(pos);
+    this.camLift = cut ? want : this.camLift + (want - this.camLift) * Math.min(1, dt * (want > this.camLift ? 14 : 1.2));
+    return pos.y + this.camLift;
+  }
 
   event(ev: SimEvent, w: World, me: number) {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
