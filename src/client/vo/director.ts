@@ -17,7 +17,7 @@
 //   (announce() in audio.ts), and only when the setting is on.
 import { assets } from '../assets';
 import type { World } from '../../sim/world';
-import { VoBank, type Plan, type Slots, type VoIndex, type Word } from './bank';
+import { VoBank, envAt, type Plan, type Slots, type VoIndex, type Word } from './bank';
 import { voHooks, type VoEngine } from './hooks';
 import { capBus } from './captions';
 import { leanAudio, type VoicePlay } from '../audio';
@@ -465,7 +465,9 @@ class Director {
     const h: VoicePlay[] = [];
     for (let i = p0; i < j.plan.parts.length; i++) {
       const p = j.plan.parts[i], off = i === p0 ? off0 : 0;
-      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false, endFade: PART_FADE });
+      // a part levelled at its joins (VoBank levelJoins) plays with its envelope, from where it is picked up
+      const env = p.env ? (off > 0 ? ([[0, envAt(p.env, off)], ...p.env.filter(x => x[0] > off).map(x => [x[0] - off, x[1]])] as [number, number][]) : p.env) : undefined;
+      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false, endFade: PART_FADE, env });
       if (!r) break;
       h.push(r);
     }

@@ -125,7 +125,8 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  * - play(buf, kind): the simple path. Plays a decoded clip on the right chain now (or at `when`) and ducks music
  *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times
  *   and a stop(fade, at) for that clip alone. Options: offset / dur play part of the buffer (a decoder delay to skip),
- *   endFade fades the clip out over its last seconds,
+ *   endFade fades the clip out over its last seconds, env shapes its level (gain breakpoints [seconds from the
+ *   clip's start, gain], linear between them: a spliced part levelled to its neighbours at a join),
  *   duck: false leaves the ducking to the caller (one duck over a whole spliced line).
  * - duck(kind, start, end, hold): the same duck for a line you start yourself, held `hold` seconds after its end
  *   (back-to-back lines share one duck, each at its own depth); 'chime' dips only the music bed (the store chime
@@ -144,7 +145,7 @@ export interface VoiceOut {
   readonly ctx: AudioContext;
   readonly host: AudioNode;
   readonly pa: AudioNode;
-  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean; endFade?: number }): VoicePlay | null;
+  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean; endFade?: number; env?: [number, number][] }): VoicePlay | null;
   duck(kind: DuckKind, start: number, end: number, hold?: number): void;
   release(at: number): void;
   busy(): number;
@@ -1821,7 +1822,22 @@ class Engine {
           const end = t + dur;
           // a short fade over the clip's last moments (a part cut close to its last sound ends without a click)
           const ef = Math.min(o.endFade ?? 0, dur * 0.25);
-          if (ef > 0) { g.gain.setValueAtTime(gain, end - ef); g.gain.linearRampToValueAtTime(0, end); }
+          // the clip's level envelope (a spliced part levelled at its joins), up to where the end fade takes over
+          const env = o.env && o.env.length ? o.env : null;
+          const lvl = (x: number) => { // gain at x seconds into the clip
+            if (!env) return gain;
+            let i = 1;
+            while (i < env.length && env[i][0] < x) i++;
+            if (i >= env.length) return gain * env[env.length - 1][1];
+            const [t0, g0] = env[i - 1], [t1, g1] = env[i];
+            return gain * (x <= t0 || t1 <= t0 ? g0 : g0 + (g1 - g0) * (x - t0) / (t1 - t0));
+          };
+          if (env) {
+            g.gain.setValueAtTime(lvl(0), t);
+            for (const [x] of env) if (x > 0 && x < dur - ef) g.gain.linearRampToValueAtTime(lvl(x), t + x);
+            if (ef <= 0) g.gain.linearRampToValueAtTime(lvl(dur), end);
+          }
+          if (ef > 0) { if (env) g.gain.linearRampToValueAtTime(lvl(dur - ef), end - ef); else g.gain.setValueAtTime(gain, end - ef); g.gain.linearRampToValueAtTime(0, end); }
           if (o.duck !== false) this.mx.voDuck(kind, t, end);
           const v = { src, g };
           this.voSrc.push(v);
@@ -1831,7 +1847,7 @@ class Engine {
               const s = Math.max(c.currentTime, at ?? c.currentTime), f = Math.max(0.005, fade);
               if (s >= end) return;
               if (s <= t) { src.stop(Math.max(c.currentTime, Math.min(s, t))); return; } // not started by then: never plays
-              g.gain.cancelScheduledValues(s); g.gain.setValueAtTime(gain, s); g.gain.linearRampToValueAtTime(0, s + f);
+              g.gain.cancelScheduledValues(s); g.gain.setValueAtTime(lvl(s - t), s); g.gain.linearRampToValueAtTime(0, s + f);
               src.stop(s + f + 0.02);
             } catch { /* stopped */ }
           };

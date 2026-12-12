@@ -6,7 +6,7 @@
 // Writes <out>/joins-<tag>.json (per line: the parts with their clip, take, time, length and slot) and one WAV per
 // line (<out>/<tag>/<line>-<rep>.wav, 48 kHz mono float). The measuring is tools/voice-joins.py.
 //   node tools/voice-joins.cjs [out/dev.html] --out <dir> --tag before [--port 8880] [--voice host|pa|all]
-//        [--reps 2] [--seed 271828] [--from <dir>/joins-before.json] [--lines id,id]
+//        [--reps 2] [--seed 271828] [--from <dir>/joins-before.json] [--lines id,id] [--no-level]
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -15,7 +15,7 @@ const http = require('http');
 
 const argv = process.argv.slice(2);
 const flag = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? argv[i + 1] : d; };
-const pos = argv.filter((a, i) => !a.startsWith('--') && !(argv[i - 1] ?? '').startsWith('--'));
+const pos = argv.filter((a, i) => !a.startsWith('--') && !((argv[i - 1] ?? '').startsWith('--') && argv[i - 1] !== '--no-level'));
 const html = path.resolve(pos[0] ?? 'out/dev.html');
 const port = +flag('port', 8880);
 const outDir = path.resolve(flag('out', 'J:/aisle-riot-work/voice-v5/joins'));
@@ -25,6 +25,7 @@ const reps = +flag('reps', 2);
 const seed = +flag('seed', 271828);
 const from = flag('from', '') ? JSON.parse(fs.readFileSync(flag('from'), 'utf8')).lines.map(l => ({ id: l.id, rep: l.rep, slots: l.slots })) : null;
 const onlyLines = flag('lines', '') ? flag('lines').split(',') : null;
+const noLevel = argv.includes('--no-level'); // render without the join levelling (the takes as they are)
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 fs.mkdirSync(path.join(outDir, tag), { recursive: true });
 
@@ -55,7 +56,7 @@ function writeWav(file, data, sr) {
     await page.waitForFunction(() => { const t = window.__game.audio.__tap && window.__game.audio.__tap(); return !!t && t.ctx.state === 'running'; }, null, { timeout: 20000 });
     await page.waitForFunction(() => window.__vo && window.__vo.bank && window.__vo.bank.bankNames().every(b => window.__vo.stats().banks[b] === 'ready'), null, { timeout: 120000 });
     await page.waitForFunction(() => window.__vo.bank.primeMeasured, null, { timeout: 20000 }).catch(() => null);
-    const res = await page.evaluate(async ({ voiceSel, reps, seed, from, onlyLines }) => {
+    const res = await page.evaluate(async ({ voiceSel, reps, seed, from, onlyLines, noLevel }) => {
       let s = seed;
       const rnd = () => { s |= 0; s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
       const realRandom = Math.random;
@@ -96,16 +97,30 @@ function writeWav(file, data, sr) {
           const src = oc.createBufferSource(); src.buffer = bufs[i];
           const g = oc.createGain(); src.connect(g); g.connect(oc.destination);
           const t0 = pad + p.at, t1 = t0 + p.dur;
-          if (fade > 0) { g.gain.setValueAtTime(1, Math.max(t0, t1 - fade)); g.gain.linearRampToValueAtTime(0, t1); }
+          // the part's level envelope at its joins (VoBank levelJoins), as audio.ts play() schedules it
+          const env = noLevel ? null : p.env, lvl = (x) => {
+            if (!env) return 1;
+            let i = 1;
+            while (i < env.length && env[i][0] < x) i++;
+            if (i >= env.length) return env[env.length - 1][1];
+            const [a0, g0] = env[i - 1], [a1, g1] = env[i];
+            return x <= a0 || a1 <= a0 ? g0 : g0 + (g1 - g0) * (x - a0) / (a1 - a0);
+          };
+          if (env) {
+            g.gain.setValueAtTime(lvl(0), t0);
+            for (const [x] of env) if (x > 0 && x < p.dur - fade) g.gain.linearRampToValueAtTime(lvl(x), t0 + x);
+            if (fade <= 0) g.gain.linearRampToValueAtTime(lvl(p.dur), t1);
+          }
+          if (fade > 0) { if (env) g.gain.linearRampToValueAtTime(lvl(p.dur - fade), t1 - fade); else g.gain.setValueAtTime(1, Math.max(t0, t1 - fade)); g.gain.linearRampToValueAtTime(0, t1); }
           src.start(t0, prime, p.dur);
         });
         const y = (await oc.startRendering()).getChannelData(0);
         out.push({ id: t.id, rep: t.rep, voice: plan.voice, slots, caption: plan.caption, pad, dur: plan.dur,
-          parts: plan.parts.map((p, i) => ({ id: p.id, k: p.k, at: p.at, dur: p.dur, slot: l.parts[i].slot || null, infl: l.parts[i].infl || null })), wav: enc(y) });
+          parts: plan.parts.map((p, i) => ({ id: p.id, k: p.k, at: p.at, dur: p.dur, slot: l.parts[i].slot || null, infl: l.parts[i].infl || null, env: (!noLevel && p.env) || undefined })), wav: enc(y) });
       }
       Math.random = realRandom;
       return { prime, fade, decodeSr: bank.decodeRate ?? null, version: idx.pack ?? null, lines: out };
-    }, { voiceSel, reps, seed, from, onlyLines });
+    }, { voiceSel, reps, seed, from, onlyLines, noLevel });
     let n = 0;
     for (const r of res.lines) {
       if (!r.wav) continue;

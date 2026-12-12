@@ -34,8 +34,9 @@ export interface VoIndex {
 }
 export type Slots = Record<string, string | number | undefined>;
 
-/** One clip of a planned line: which take, where it sits in the line (seconds from the line start). */
-export interface PlanPart { id: string; k: number; bank: string; off: number; len: number; dur: number; at: number; text: string; words: Word[] }
+/** One clip of a planned line: which take, where it sits in the line (seconds from the line start). env: its level
+ *  at the joins (levelJoins), as gain breakpoints [seconds into the part, gain]; none: unity throughout. */
+export interface PlanPart { id: string; k: number; bank: string; off: number; len: number; dur: number; at: number; text: string; words: Word[]; env?: [number, number][] }
 /** A composed line: the caption (exactly what is spoken), the parts, word times relative to the line start. */
 export interface Plan { line: string; voice: VoVoice; caption: string; parts: PlanPart[]; dur: number; words: Word[] }
 
@@ -49,12 +50,50 @@ const st = (a: number, b: number) => 12 * Math.log2(b / a);
 const JOIN_UNKNOWN = 3, LV_W = 0.3, JOIN_LV_FREE = 2, REPEAT = 1.0, JITTER = 0.6;
 /** pickFit: the most take paths it walks */
 const FIT_PATHS = 20000;
+// join levelling (levelJoins): a join whose level step (the takes' edge levels, `lv`) is wider than LV_STEP dB is
+// closed to it, half from each side and at most LV_TRIM dB a side: the last LV_EDGE seconds of the part before and
+// the first LV_EDGE of the part after are trimmed towards each other, each easing back to unity over LV_EASE. Inside
+// its own unspliced takes the voice steps 3 dB (host) to 6 dB (PA) up at a sentence boundary, 6 to 10 dB at most
+// (tools/voice-natural.py); a spliced join wider than that is the splice, not the voice
+const LV_STEP = 6, LV_TRIM = 3, LV_EDGE = 0.4, LV_EASE = 0.3;
 function joinCost(a: Take, b: Take): number {
   const fa = a.f0?.[1], fb = b.f0?.[0];
   let c = fa && fb ? Math.abs(st(fa, fb)) : JOIN_UNKNOWN;
   const la = a.lv?.[1], lb = b.lv?.[0];
   if (la != null && lb != null) c += LV_W * Math.max(0, Math.abs(lb - la) - JOIN_LV_FREE);
   return c;
+}
+
+const dbGain = (db: number) => Math.pow(10, db / 20);
+/** The level of each part at the joins of a line: the gain breakpoints of every part that has a join to close
+ *  (PlanPart.env), from the takes' edge levels. */
+function levelJoins(takes: Take[], parts: PlanPart[]) {
+  const n = takes.length, head = new Array<number>(n).fill(0), tail = new Array<number>(n).fill(0);
+  for (let i = 0; i + 1 < n; i++) {
+    const la = takes[i].lv?.[1], lb = takes[i + 1].lv?.[0];
+    if (la == null || lb == null) continue;
+    const step = lb - la, over = Math.abs(step) - LV_STEP;
+    if (over <= 0) continue;
+    const h = Math.sign(step) * Math.min(LV_TRIM, over / 2);
+    tail[i] = h; head[i + 1] = -h;
+  }
+  for (let i = 0; i < n; i++) {
+    if (!head[i] && !tail[i]) continue;
+    const d = parts[i].dur, e = Math.min(LV_EDGE, d * 0.4), mid = d / 2, env: [number, number][] = [[0, dbGain(head[i])]];
+    if (head[i]) env.push([e, dbGain(head[i])], [Math.min(e + LV_EASE, mid), 1]);
+    if (tail[i]) env.push([Math.max(d - e - LV_EASE, mid), 1], [d - e, dbGain(tail[i])], [d, dbGain(tail[i])]);
+    parts[i].env = env.map(([t, g]) => [+t.toFixed(3), +g.toFixed(4)]);
+  }
+}
+/** The gain of a part's level envelope `t` seconds into the part (1 without one). */
+export function envAt(env: [number, number][] | undefined, t: number): number {
+  if (!env || !env.length) return 1;
+  if (t <= env[0][0]) return env[0][1];
+  for (let i = 1; i < env.length; i++) {
+    const [t1, g1] = env[i], [t0, g0] = env[i - 1];
+    if (t <= t1) return t1 > t0 ? g0 + (g1 - g0) * (t - t0) / (t1 - t0) : g1;
+  }
+  return env[env.length - 1][1];
 }
 
 export class VoBank {
@@ -193,7 +232,8 @@ export class VoBank {
 
   /**
    * Compose a line: pick the takes (pick: every part's take together, by the pitch and level at the joins), lay the
-   * parts out with the index's gaps and build the caption and word times. null: the line can't be voiced (unknown
+   * parts out with the index's gaps, close the level steps the takes still leave at the joins (levelJoins) and build
+   * the caption and word times. null: the line can't be voiced (unknown
    * line, unresolvable slot, bank not loaded; the banks in `loading` count as loaded: their clips decode once their
    * bytes are in). fit (s): the call must be over within it (a match-end call): when the takes pick chose run longer,
    * the line's takes are chosen again among the ones that fit (pickFit).
@@ -216,9 +256,10 @@ export class VoBank {
       if (gaps + ks.reduce((a, k, i) => a + takeOf(this.idx.clips[ids[i]], k).dur, 0) > fit) ks = this.pickFit(ids, fit - gaps);
     }
     let at = 0, cap = line.caption;
-    const parts: PlanPart[] = [], words: Word[] = [];
+    const parts: PlanPart[] = [], words: Word[] = [], takes: Take[] = [];
     line.parts.forEach((p, i) => {
       const c = this.idx.clips[ids[i]], t = takeOf(c, ks[i]);
+      takes.push(t);
       parts.push({ id: ids[i], k: ks[i], bank: c.bank, off: t.off, len: t.len, dur: t.dur, at, text: c.text, words: t.words });
       // {a!} takes the clip's text as it is ("Gus!"), {a} without its closing mark ("Gus and Dex share..."): in the
       // caption and in the word shown as it is spoken (the take's own last word is "Gus.")
@@ -227,6 +268,7 @@ export class VoBank {
       if (p.slot) cap = cap.replace('{' + p.slot + (MARK[p.infl ?? 'st'] ?? '.') + '}', () => c.text).replace('{' + p.slot + '}', () => c.text.replace(CLOSING, ''));
       at += t.dur + (i < line.parts.length - 1 ? (p.gap ?? 0) : 0);
     });
+    levelJoins(takes, parts);
     return { line: lid, voice: line.voice, caption: cap, parts, dur: at, words };
   }
 
