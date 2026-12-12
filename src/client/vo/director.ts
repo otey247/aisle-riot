@@ -66,8 +66,6 @@ const LEAD = 0.06; // scheduling lead on the audio clock
 const PART_FADE = 0.008;
 // pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start
 const PIN_PER_FRAME = 2;
-// the voice's early download waits for the box fronts this long at the most (afterFronts)
-const FRONTS_WAIT = 8;
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
 // a match-end call is over this long after the buzzer (main.ts brings the results up at 5.2 s): the chime before an
 // end call is one of the short ones (its voice comes in by CHIME_END, audio.ts paChime 'end')
@@ -111,10 +109,9 @@ class Director {
     voHooks.pa = (text, kind) => this.pa(text, kind);
     voHooks.frame = (w, me, dt, paused) => this.frame(w, me, dt, paused);
     voHooks.scene = () => this.scene();
-    // the index and the open bank download ahead of the rest of the title group once the printed box fronts (the
-    // title screen's shelves) are in: on a slow link a quick click from the title into a match still has the cold
-    // open's voice, and the fronts do not share the link with it (they are what the title screen shows)
-    if (typeof document !== 'undefined') void assets.when('boot').then(afterFronts).then(() => {
+    // the index and the open bank download from page load (once the boot group is in), ahead of the rest of the title
+    // group: on a slow link a quick click from the title into a match still has the cold open's voice
+    if (typeof document !== 'undefined') void assets.when('boot').then(() => {
       const first = [INDEX, VOICE_PATH + FIRST_BANKS[0]].filter(f => assets.has(f));
       if (first.length) void assets.prefetch(first, 'title');
     });
@@ -613,25 +610,6 @@ class Director {
       frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
-}
-
-/** Resolves once every printed box front has arrived or failed (the loader's file events), or FRONTS_WAIT seconds
- *  after the boot group at the most (a slow or stalled link: the voice does not wait on it for ever). */
-function afterFronts(): Promise<void> {
-  const left = new Set(assets.list('packaging/fronts/'));
-  if (!left.size) return Promise.resolve();
-  return new Promise<void>(res => {
-    const offs: (() => void)[] = [];
-    let tm = 0;
-    const done = (p?: string) => {
-      if (p !== undefined) { left.delete(p); if (left.size) return; }
-      for (const o of offs) o();
-      offs.length = 0; clearTimeout(tm); res();
-    };
-    offs.push(assets.on('file', (f: { path: string }) => { if (left.has(f.path)) done(f.path); }));
-    for (const p of [...left]) offs.push(assets.on(`file:${p}`, () => { if (left.has(p)) done(p); }));
-    tm = window.setTimeout(() => done(), FRONTS_WAIT * 1000);
-  });
 }
 
 /** The end (audio clock) of the first word of a playing line that is still being spoken at `t`, plus a breath. */
