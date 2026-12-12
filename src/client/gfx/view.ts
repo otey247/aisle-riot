@@ -186,6 +186,9 @@ export class View implements ViewApi {
   private orbitSight = false;
   private tall: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
   private near: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
+  // whoever goes down is gunked from the ceiling (fx.ts): for a second and a half a column of it stands where they
+  // fell. The winner's orbit starts clear of the last few (t: seconds of pour left)
+  private pours = [{ x: 0, y: 0, t: 0 }, { x: 0, y: 0, t: 0 }, { x: 0, y: 0, t: 0 }];
   still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
   idleLook = 0;
   // aim solution for the local player (sim space)
@@ -387,6 +390,12 @@ export class View implements ViewApi {
         }
       }
     }
+    if ((ev.type === 'ko' || ev.type === 'eliminated') && ev.b !== undefined && w.shoppers[ev.b]) {
+      const s = w.shoppers[ev.b];
+      let slot = this.pours[0];
+      for (const p of this.pours) { if (p.t > 0 && Math.hypot(p.x - s.x, p.y - s.y) < 1.5) { slot = p; break; } if (p.t < slot.t) slot = p; }
+      slot.x = s.x; slot.y = s.y; slot.t = 1.9;
+    }
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
     this.studio.event(ev, w, me);
@@ -423,11 +432,17 @@ export class View implements ViewApi {
       for (let dir = -1; dir <= 1; dir += 2) {
         let clear = 0, n = 0;
         for (let t = 0; t <= 6; t += 0.5, n++) if (this.sightT(null, a0 + dir * sp * t) >= 0.999) clear++;
+        for (const p of this.pours) for (let t = 0; t < p.t; t += 0.25) if (this.pourBlocks(p, a0 + dir * sp * t)) clear--;
         const sc = clear / n - Math.abs(wrapAngle(a0 - o.a)) / Math.PI * 0.3;
         if (sc > bestS) { bestS = sc; bestA = a0; bestDir = dir; }
       }
     }
     o.a = bestA; o.speed = sp * bestDir;
+  }
+  /** Whether a gunk pour stands between the orbit's lens at angle a and its subject (wider the nearer the lens). */
+  private pourBlocks(p: { x: number; y: number }, a: number): boolean {
+    const o = this.orbit, c = Math.cos(a), s = Math.sin(a), dx = p.x - o.x, dy = p.y - o.y, along = dx * c + dy * s;
+    return along > 0.3 && along < o.r + 0.5 && Math.abs(dy * c - dx * s) < 0.75 + 0.5 * along / o.r;
   }
   /** How far out along the orbit's line of sight at angle a the first tall fixture or standing piece sits (0..1). */
   private sightT(w: World | null, a: number): number {
@@ -676,6 +691,7 @@ export class View implements ViewApi {
     this.renderer.info.reset();
     this.time += dt;
     const time = this.time;
+    for (const p of this.pours) if (p.t > 0) p.t -= dt;
     this.idleLook += dt;
     const pos = _p, look = _q;
     let fov = this.settings.fov;
