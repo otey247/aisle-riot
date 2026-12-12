@@ -1,0 +1,606 @@
+{
+ "kid": "bram",
+ "name": "Bram",
+ "number": 6,
+ "cast_index": 5,
+ "contestant_hex": "f56e14",
+ "colors": {
+  "hair": "8f4526",
+  "brows": "6e3a1c",
+  "legs": "8b9099",
+  "shoe": "2a2c33",
+  "alt": "f4f2ec",
+  "pack": "2b2f38",
+  "contestant": "f56e14",
+  "skin": "f7d4b5",
+  "white": "f4f2ec",
+  "cream": "f1ede2",
+  "accent": "f56e14"
+ },
+ "skin_tone_index": 0,
+ "skin_template": "light",
+ "iris": "green",
+ "height_m": 1.5678,
+ "head_top_m": 1.3924,
+ "eye_z_m": 1.2877,
+ "lod0_tris": 14935,
+ "lod1_tris": 4993,
+ "resting_expression": {
+  "mouthSmileLeft": 0.74,
+  "mouthSmileRight": 0.74,
+  "cheekSquintLeft": 0.35,
+  "cheekSquintRight": 0.35,
+  "eyeSquintLeft": 0.12,
+  "eyeSquintRight": 0.12,
+  "eyeBlinkLeft": 0.02,
+  "eyeBlinkRight": 0.02,
+  "browInnerUp": 0.3,
+  "jawOpen": 0.06,
+  "mouthUpperUpLeft": 0.06,
+  "mouthUpperUpRight": 0.06,
+  "mouthLowerDownLeft": 0.04,
+  "mouthLowerDownRight": 0.04,
+  "browOuterUpLeft": 0.08,
+  "browOuterUpRight": 0.08
+ },
+ "rest_off_morph": "restOff",
+ "personality": "bright",
+ "items": [
+  {
+   "slot": "shoes",
+   "name": "sneaker",
+   "params": {
+    "asset": "shoes06",
+    "mode": "recolor_sat",
+    "hue_range": [
+     180,
+     270
+    ]
+   }
+  },
+  {
+   "slot": "legs",
+   "name": "joggers",
+   "params": {}
+  },
+  {
+   "slot": "top",
+   "name": "hoodie",
+   "params": {}
+  },
+  {
+   "slot": "hair",
+   "name": "spiky",
+   "params": {}
+  },
+  {
+   "slot": "hat",
+   "name": "cone",
+   "params": {}
+  }
+ ],
+ "poke_garments": [
+  "clothes.shoes06",
+  "legs.trousers",
+  "clothes.toigo_fisherman_sweater",
+  "top.hood"
+ ],
+ "runtime": {
+  "hair": {
+   "look": {
+    "nominal": "8f4526",
+    "base": "8f4526",
+    "floor": 1,
+    "lift": 0,
+    "gain": 1
+   }
+  }
+ },
+ "safety": {
+  "inside_uv": [
+   [
+    0.5069,
+    0.0168,
+    0.9931,
+    0.4832
+   ],
+   [
+    0.0101,
+    0.009,
+    0.3541,
+    0.4789
+   ]
+  ],
+  "bone": "pelvis",
+  "legs": "trousers",
+  "navel_y": 0.8354,
+  "crotch_y": 0.5643,
+  "hem_y": 0.1065,
+  "min": [
+   -0.1009,
+   0.4443,
+   -0.117
+  ],
+  "max": [
+   0.1009,
+   0.8354,
+   0.1455
+  ],
+  "bare_below": 0.4443,
+  "body_crotch_y": 0.6443,
+  "skin_top_y": null
+ },
+ "linings": [
+  "lining.clothes.shoes06",
+  "lining.legs.trousers",
+  "lining.clothes.toigo_fisherman_sweater"
+ ],
+ "materials": {
+  "bram_skin": {
+   "kind": "skin",
+   "baseColorTexture": "shared:skin/skin_light_bc.webp",
+   "baseColorFactor": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vertexColors": true,
+   "normalScale": 0.55,
+   "roughness": 1,
+   "metalness": 0,
+   "aoStrength": 1,
+   "ior": 1.4,
+   "specularIntensity": 1,
+   "sheen": 1,
+   "sheenColor": [
+    0.07,
+    0.06,
+    0.055
+   ],
+   "sheenRoughness": 0.45,
+   "envMapIntensity": 1,
+   "sss": {
+    "wrap": 0.5,
+    "scatterColor": [
+     0.55,
+     0.22,
+     0.13
+    ],
+    "scatterStrength": 1,
+    "normalBlend": 0.55
+   },
+   "normalTexture": "shared:skin/skin_n.webp",
+   "ormTexture": "shared:skin/skin_orm.webp"
+  },
+  "bram_eyes": {
+   "kind": "eyes",
+   "baseColorTexture": "shared:eyes/eyes_green_bc.webp",
+   "ormTexture": "shared:eyes/eyes_orm.webp",
+   "roughness": 1,
+   "metalness": 0,
+   "clearcoat": 1,
+   "clearcoatRoughness": 0.03,
+   "ior": 1.4,
+   "specularIntensity": 0.6,
+   "envMapIntensity": 1,
+   "catchlight": {
+    "dir": [
+     -0.35,
+     0.42,
+     1
+    ],
+    "intensity": 3.8,
+    "power": 700
+   },
+   "vertexColors": true
+  },
+  "bram_mouth": {
+   "kind": "mouth",
+   "baseColorTexture": "shared:eyes/eyes_green_bc.webp",
+   "ormTexture": "shared:eyes/eyes_orm.webp",
+   "vertexColors": true,
+   "roughness": 1,
+   "metalness": 0,
+   "ior": 1.45,
+   "specularIntensity": 0.35,
+   "envMapIntensity": 0.5
+  },
+  "bram_lashes": {
+   "kind": "lashes",
+   "baseColorTexture": "shared:lashes/lashes_bc.webp",
+   "baseColorFactor": [
+    0.1559,
+    0.0423,
+    0.0116,
+    1
+   ],
+   "roughness": 1,
+   "metalness": 0,
+   "alphaMode": "BLEND",
+   "doubleSided": true,
+   "specularIntensity": 0,
+   "envMapIntensity": 0.15
+  },
+  "bram_hair": {
+   "kind": "hair",
+   "baseColorTexture": "shared:hair/hair_bc.webp",
+   "baseColorFactor": [
+    0.2747,
+    0.0595,
+    0.0194,
+    1
+   ],
+   "normalTexture": "shared:hair/hair_n.webp",
+   "ormTexture": "shared:hair/hair_orm.webp",
+   "roughness": 1,
+   "metalness": 0,
+   "alphaMode": "MASK",
+   "alphaCutoff": 0.4,
+   "doubleSided": true,
+   "alphaToCoverage": true,
+   "normalScale": 0.8,
+   "ior": 1.55,
+   "specularIntensity": 0.35,
+   "envMapIntensity": 0.6,
+   "vertexColors": true
+  },
+  "bram_cloth": {
+   "kind": "cloth",
+   "baseColorTexture": "kid:cloth_bc",
+   "normalTexture": "shared:cloth/fabric_n.webp",
+   "normalTexCoord": 1,
+   "ormTexture": "shared:cloth/fabric_orm.webp",
+   "ormTexCoord": 1,
+   "roughness": 1,
+   "metalness": 1,
+   "normalScale": 1,
+   "doubleSided": true,
+   "sheen": 1,
+   "sheenColor": [
+    0.2,
+    0.2,
+    0.2
+   ],
+   "sheenRoughness": 0.9,
+   "ior": 1.5,
+   "specularIntensity": 0.3
+  }
+ },
+ "textures": [
+  {
+   "uri": "../../shared/skin/skin_light_bc.webp",
+   "shared": true,
+   "w": 1024,
+   "h": 1024,
+   "alpha": false,
+   "bytes": 24362,
+   "gpuMiB": 5.333
+  },
+  {
+   "uri": "../../shared/skin/skin_orm.webp",
+   "shared": true,
+   "w": 512,
+   "h": 512,
+   "alpha": false,
+   "bytes": 20702,
+   "gpuMiB": 1.333
+  },
+  {
+   "uri": "../../shared/skin/skin_n.webp",
+   "shared": true,
+   "w": 1024,
+   "h": 1024,
+   "alpha": false,
+   "bytes": 202670,
+   "gpuMiB": 5.333
+  },
+  {
+   "uri": "../../shared/eyes/eyes_green_bc.webp",
+   "shared": true,
+   "w": 512,
+   "h": 512,
+   "alpha": false,
+   "bytes": 37600,
+   "gpuMiB": 1.333
+  },
+  {
+   "uri": "../../shared/eyes/eyes_orm.webp",
+   "shared": true,
+   "w": 256,
+   "h": 256,
+   "alpha": false,
+   "bytes": 4820,
+   "gpuMiB": 0.333
+  },
+  {
+   "uri": "../../shared/lashes/lashes_bc.webp",
+   "shared": true,
+   "w": 512,
+   "h": 512,
+   "alpha": true,
+   "bytes": 60380,
+   "gpuMiB": 1.333
+  },
+  {
+   "uri": "bram_cloth_bc_1k.webp",
+   "shared": false,
+   "w": 1024,
+   "h": 1024,
+   "alpha": false,
+   "bytes": 56472,
+   "gpuMiB": 5.333
+  },
+  {
+   "uri": "../../shared/cloth/fabric_orm.webp",
+   "shared": true,
+   "w": 512,
+   "h": 512,
+   "alpha": false,
+   "bytes": 5512,
+   "gpuMiB": 1.333
+  },
+  {
+   "uri": "../../shared/cloth/fabric_n.webp",
+   "shared": true,
+   "w": 1024,
+   "h": 1024,
+   "alpha": false,
+   "bytes": 83918,
+   "gpuMiB": 5.333
+  },
+  {
+   "uri": "../../shared/hair/hair_bc.webp",
+   "shared": true,
+   "w": 1024,
+   "h": 1024,
+   "alpha": true,
+   "bytes": 337574,
+   "gpuMiB": 5.333
+  },
+  {
+   "uri": "../../shared/hair/hair_orm.webp",
+   "shared": true,
+   "w": 256,
+   "h": 256,
+   "alpha": false,
+   "bytes": 5818,
+   "gpuMiB": 0.333
+  },
+  {
+   "uri": "../../shared/hair/hair_n.webp",
+   "shared": true,
+   "w": 512,
+   "h": 512,
+   "alpha": false,
+   "bytes": 29234,
+   "gpuMiB": 1.333
+  }
+ ],
+ "file": "bram.gltf",
+ "bones": 53,
+ "skeleton": "MPFB game_engine",
+ "lods": {
+  "bram_LOD0": {
+   "tris": 14935,
+   "verts": 10006,
+   "drawCalls": 6,
+   "morphTargets": 28,
+   "primitives": [
+    {
+     "material": "bram_skin",
+     "tris": 6176,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_eyes",
+     "tris": 530,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_lashes",
+     "tris": 560,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_mouth",
+     "tris": 580,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_cloth",
+     "tris": 4131,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "TEXCOORD_1",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_hair",
+     "tris": 2958,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    }
+   ],
+   "morphNames": [
+    "eyeBlinkLeft",
+    "eyeBlinkRight",
+    "eyeWideLeft",
+    "eyeWideRight",
+    "eyeSquintLeft",
+    "eyeSquintRight",
+    "browDownLeft",
+    "browDownRight",
+    "browInnerUp",
+    "browOuterUpLeft",
+    "browOuterUpRight",
+    "jawOpen",
+    "mouthSmileLeft",
+    "mouthSmileRight",
+    "mouthFrownLeft",
+    "mouthFrownRight",
+    "mouthFunnel",
+    "mouthPucker",
+    "mouthStretchLeft",
+    "mouthStretchRight",
+    "cheekPuff",
+    "mouthUpperUpLeft",
+    "mouthUpperUpRight",
+    "mouthLowerDownLeft",
+    "mouthLowerDownRight",
+    "cheekSquintLeft",
+    "cheekSquintRight",
+    "restOff"
+   ]
+  },
+  "bram_LOD1": {
+   "tris": 4993,
+   "verts": 3876,
+   "drawCalls": 4,
+   "morphTargets": 0,
+   "primitives": [
+    {
+     "material": "bram_skin",
+     "tris": 2023,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_eyes",
+     "tris": 208,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_cloth",
+     "tris": 2033,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "TEXCOORD_1",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    },
+    {
+     "material": "bram_hair",
+     "tris": 729,
+     "attributes": [
+      "POSITION",
+      "NORMAL",
+      "TEXCOORD_0",
+      "COLOR_0",
+      "JOINTS_0",
+      "WEIGHTS_0"
+     ]
+    }
+   ],
+   "morphNames": []
+  }
+ },
+ "lowTextures": {
+  "bram_cloth_bc_1k.webp": "bram_cloth_bc.webp"
+ },
+ "gpuTextureMiB": {
+  "own": 5.33,
+  "sharedReferenced": 28.66
+ },
+ "geometryBytes": 1100660,
+ "bytes": {
+  "bram.gltf": 1532619,
+  "bram_cloth_bc.webp": 20442,
+  "bram_cloth_bc_1k.webp": 56472
+ },
+ "compactAttributes": {
+  "weights": 10,
+  "texcoord": 11,
+  "color": 0,
+  "savedBytes": 229308
+ },
+ "download": {
+  "ownBytes": 1589091,
+  "ownMiB": 1.52,
+  "sharedReferencedBytes": 812590,
+  "firstKidMiB": 2.29
+ },
+ "faceKeys": [
+  "eyeBlinkLeft",
+  "eyeBlinkRight",
+  "eyeWideLeft",
+  "eyeWideRight",
+  "eyeSquintLeft",
+  "eyeSquintRight",
+  "browDownLeft",
+  "browDownRight",
+  "browInnerUp",
+  "browOuterUpLeft",
+  "browOuterUpRight",
+  "jawOpen",
+  "mouthSmileLeft",
+  "mouthSmileRight",
+  "mouthFrownLeft",
+  "mouthFrownRight",
+  "mouthFunnel",
+  "mouthPucker",
+  "mouthStretchLeft",
+  "mouthStretchRight",
+  "cheekPuff",
+  "mouthUpperUpLeft",
+  "mouthUpperUpRight",
+  "mouthLowerDownLeft",
+  "mouthLowerDownRight",
+  "cheekSquintLeft",
+  "cheekSquintRight",
+  "restOff"
+ ]
+}
