@@ -11,7 +11,8 @@
 //   medium   1      sets decoded at 512 px (the floor at 1K), no albedo for the flat
 //                   paints (block, insulation), wear (grime and scuffs) on the floor,
 //                   the kick plates and the wall bases; posters at half size         +47 MB (budget +60)
-//   high     2      the same at 1K, MeshStandardMaterial throughout; props          +172 MB
+//   high     2      albedo and normal at 1K, ARM at 512 px (it was 1K: 28 MB more,
+//                   measured), MeshStandardMaterial throughout; props               +144 MB
 //   ultra    3      high plus the 2K floor (albedo and normal), the floor zones
 //                   (carpet, VCT, rubber), clear-coat packaging and plush sheen      +210 MB
 //
@@ -110,18 +111,24 @@ const BITMAPS = (() => {
   return sv >= 17 && ff >= 98;
 })();
 
-/** Which files a set uses at a level (b: albedo and normal, ab: ARM), and the size it is decoded at (0: as shipped). */
-function variantOf(n: SetName, lvl: Level): { b: string; ab: string; px: number } {
+/**
+ * Which files a set uses at a level (b: albedo and normal, ab: ARM), and the sizes they are decoded at (px: albedo
+ * and normal, apx: ARM; 0: as shipped).
+ */
+function variantOf(n: SetName, lvl: Level): { b: string; ab: string; px: number; apx: number } {
   const s = SETS[n] as SetSpec, root = `env/tex/${s.dir}/${s.dir}`;
-  if (s.file) return { b: s.file, ab: s.file, px: 0 };
+  if (s.file) return { b: s.file, ab: s.file, px: 0, apx: 0 };
   // the floor: 1K on medium and high, the 2K albedo and normal on ultra (its ARM stays 1K: AO and roughness hold
   // up at half the resolution, and that saves a 16 MB upload and 21 MB of video memory)
-  if (s.has1k) return lvl >= 3 ? { b: root, ab: root + '_1k', px: 0 } : { b: root + '_1k', ab: root + '_1k', px: 0 };
-  // medium decodes the 1K files at 512 px: a quarter of the memory and upload time, no extra download
-  return { b: root, ab: root, px: lvl === 1 && s.px > 512 ? 512 : 0 };
+  if (s.has1k) return lvl >= 3 ? { b: root, ab: root + '_1k', px: 0, apx: 0 } : { b: root + '_1k', ab: root + '_1k', px: 0, apx: 0 };
+  // medium decodes the 1K files at 512 px: a quarter of the memory and upload time, no extra download. High keeps
+  // the albedo and normal at 1K and decodes the ARM at 512 (AO and roughness are soft signals: the difference does
+  // not show at play distance, and it frees ~4 MB a set for the contestants' textures)
+  const half = s.px > 512 ? 512 : 0;
+  return { b: root, ab: root, px: lvl === 1 ? half : 0, apx: lvl <= 2 ? half : 0 };
 }
 /** What a set resolves to at a level: equal keys mean the same textures, so a slot does not rebuild. */
-export const setKey = (n: SetName, lvl: Level) => { const v = variantOf(n, lvl); return `${n}:${v.b}:${v.px}`; };
+export const setKey = (n: SetName, lvl: Level) => { const v = variantOf(n, lvl); return `${n}:${v.b}:${v.px}:${v.apx}`; };
 /** The files a set reads at a level. */
 function filesOf(n: SetName, lvl: Level): (string | null)[] {
   const s = SETS[n] as SetSpec, v = variantOf(n, lvl);
@@ -146,7 +153,7 @@ export function loadSet(n: SetName, lvl: Level): Promise<SetMaps | null> {
         const t = await assets.texture(s.file, { srgb: !s.linear, repeat: !!s.repeat, anisotropy: s.repeat ? Math.min(8, maxAniso) : maxAniso });
         return t ? { albedo: t, normal: null, arm: null, spec: s } : null;
       }
-      const [albedo, normal, arm] = await Promise.all(files.map((f, i) => (f ? mapTexture(f, i === 0, i === 2 ? Math.min(a, 4) : a, v.px) : Promise.resolve(null))));
+      const [albedo, normal, arm] = await Promise.all(files.map((f, i) => (f ? mapTexture(f, i === 0, i === 2 ? Math.min(a, 4) : a, i === 2 ? v.apx : v.px) : Promise.resolve(null))));
       return (albedo || s.flat) && normal && arm ? { albedo, normal, arm, spec: s } : null;
     }).catch(() => null);
     setCache.set(key, p);

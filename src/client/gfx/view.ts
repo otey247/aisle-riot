@@ -8,7 +8,7 @@ import { buildMap, StoreMap } from '../../sim/map';
 import { clamp, wrapAngle, segAabb } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import type { ViewApi } from '../api';
-import { buildStore, StoreGfx, CEIL } from './store';
+import { buildStore, storeOccluders, StoreGfx, CEIL } from './store';
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
@@ -19,24 +19,27 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK } from './lighting';
+import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight, markActor } from './lighting';
 import { tierRender } from './quality';
-import { StudioGfx } from './studio';
+import { StudioGfx, studioOccluders } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
+
+declare const DEV: boolean;
 export type CamMode = 'chase' | 'orbit' | 'still';
 
 const FxShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 },
+    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 }, uCon: { value: 1.0 },
     uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uTube: { value: 0 }, uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
     varying vec2 vUv;
+    ${GRADE_GLSL}
     void main(){
       vec2 uv = vUv;
       vec2 c = uv - 0.5; float r2 = dot(c, c);
@@ -66,9 +69,9 @@ const FxShader = {
         col = max(vec3(0.0), vec3(y0) + chroma * 1.06);
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, uSat);
-      // grade: cool shadows, warm highlights, a gentle shoulder
-      col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.05, 1.0, 0.94), smoothstep(0.05, 0.9, l));
+      // the grade (gfx/lighting.ts GRADE_GLSL): saturation, contrast about a mid grey eased off in the deep shadows,
+      // cool shadows and warm highlights; low runs the same in its tone curve
+      col = lookGrade(col, uSat, uCon);
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -90,6 +93,9 @@ const FxShader = {
       gl_FragColor = vec4(col, 1.0);
     }`,
 };
+
+// Low has no post chain and so no grade: its tone curve runs the grade (gfx/lighting.ts installLowToneCurve).
+installLowToneCurve(FxShader.uniforms.uSat.value);
 
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
 // chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
@@ -123,6 +129,9 @@ export class View implements ViewApi {
   studio!: StudioGfx;
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
+  /** the cast whose materials liftActors has marked, and how many children its group had then */
+  private litActors: ActorsGfx | null = null;
+  private litCount = 0;
   fx: FxGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
@@ -193,6 +202,9 @@ export class View implements ViewApi {
     r.toneMappingExposure = LOOK.exposure;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+    // release builds skip three's per-program status and log reads at first use: each one waits for the driver to
+    // finish compiling, a stall in the middle of a frame. Dev builds keep them, so shader errors are reported.
+    r.debug.checkShaderErrors = typeof DEV !== 'undefined' && DEV;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
@@ -209,11 +221,16 @@ export class View implements ViewApi {
     MT.attach(r, this.scene, this.camera, () => !!(this.composer && this.fxPass)); // env: texture upgrades compile for the main pass
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
+    // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
+    this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
 
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
     this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
+    // every lit surface takes the light of the fixtures over it: buildStore baked the field (gfx/lighting.ts)
+    // look development (tools/looktune.cjs): the tunables, live
+    if (typeof DEV !== 'undefined' && DEV) (window as unknown as { __look: unknown }).__look = { LOOK, fixture: updateFixtureLight, view: this };
 
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
     // the store lights itself (gfx/lighting.ts), with the tier's lights in place, so no material compiles twice
@@ -229,6 +246,7 @@ export class View implements ViewApi {
   private bootProbe() {
     const post = tierRender(this.quality).post;
     if (this.rig.seedEnvironment(this.renderer)) this.issuePrograms(!post);
+    this.mirror.bakeIfDue(); // the floor's horizon (medium and up), while the driver compiles
     this.captureProbe(post ? 2 : 1);
     this.rig.watch(this.store.group, this.studio.group);
   }
@@ -254,6 +272,24 @@ export class View implements ViewApi {
     if (this.rig.captureProbe(this.renderer, hide, passes)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
   }
 
+  /**
+   * The contestants, their carts and rides are lit no darker than LOOK.fixture.actorFloor of the store's mean
+   * (gfx/lighting.ts markActor): their rigid meshes' materials are marked before anything draws them - the cast's as
+   * it is built (setWorld), a cart's trim and flag as the cart joins (each frame, after the cast's update, if its
+   * group has grown). Skinned meshes need no mark (the shader knows them by USE_SKINNING), so a skinned kid's
+   * material is left alone.
+   */
+  private liftActors() {
+    const a = this.actors;
+    if (a === this.litActors && (!a || a.group.children.length === this.litCount)) return;
+    this.litActors = a; this.litCount = a ? a.group.children.length : 0;
+    a?.group.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) markActor(m, this.renderer);
+    });
+  }
+
   /** The store's look changed in a way the probe watch cannot see (it watches the store and studio groups): retake it. */
   invalidateProbe() { this.rig.invalidateProbe(this.time); }
 
@@ -267,6 +303,9 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
+    this.mirror.setLamps(t.floorLamps);
+    // post tiers tone-map in OutputPass (scene programs render to a target, untone-mapped); low's own curve, above
+    this.renderer.toneMapping = t.post ? LOOK.toneMapping : THREE.CustomToneMapping;
     // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot.
     // Its programs for the new light set are issued after this tier's first frame, so they are ready by then.
     if (was.shadows !== t.shadows || was.showLights !== t.showLights) { this.rig.invalidateProbe(this.time); this.issueProbe = true; }
@@ -281,7 +320,7 @@ export class View implements ViewApi {
   private buildComposer() {
     const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
     const post = this.post = new PostChain(this.renderer, this.scene, this.camera, this.quality, w, h, FxShader);
-    post.fx.uniforms.uVig.value = LOOK.vignette;
+    post.fx.uniforms.uVig.value = LOOK.vignette; post.fx.uniforms.uCon.value = LOOK.contrast;
     this.composer = post.composer; this.fxPass = post.fx;
   }
 
@@ -316,6 +355,7 @@ export class View implements ViewApi {
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
     this.flash = 0; this.danger = 0; this.sat = 1.08;
     this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
+    this.liftActors();
   }
 
   event(ev: SimEvent, w: World, me: number) {
@@ -650,6 +690,7 @@ export class View implements ViewApi {
       this.items?.update(w, this.interp, this.actors!, at);
       if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
     }
+    this.liftActors(); // a cart that joined this frame
 
     // screen feedback
     const calm = this.settings.reduceMotion;

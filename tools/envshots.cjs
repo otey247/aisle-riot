@@ -33,6 +33,9 @@ const VIEWS = {
 function parityInit() {
   let s = 1234567;
   Math.random = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // re-seeded right before startMatch: two builds that draw a different number of randoms while they boot (a
+  // texture, a prop) then still start the same match, so the chase view compares like with like
+  window.__reseed = (v) => { s = v; };
   let vt = 1000, id = 0;
   const q = new Map();
   performance.now = () => vt;
@@ -105,7 +108,7 @@ async function shots(url, outDir, tiers, w, h) {
       await p.evaluate((v) => { const view = window.__game.view; view.setMode('still'); Object.assign(view.still, v); }, v);
       await step(3); await grab(name);
     }
-    await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
+    await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
     await step(30);
     await p.evaluate(() => { const g = window.__game; let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); });
     await step(70); await grab('chase');
@@ -181,7 +184,7 @@ async function perf(url, outDir, tiers, w, h) {
     rep.title = await measure('title', () => {});
     rep.aisle = await measure('aisle', () => { const v = window.__game.view; v.setMode('still'); Object.assign(v.still, { px: 13.9, py: 56.2, pz: 1.55, lx: 13.9, ly: 44, lz: 0.95, fov: 64 }); });
     rep.dept = await measure('dept', () => { const v = window.__game.view; v.setMode('still'); Object.assign(v.still, { px: 26.5, py: 26.2, pz: 5.4, lx: 12, ly: 10, lz: 0.6, fov: 60 }); });
-    rep.chase = await measure('chase', () => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); g.autopilot(true); });
+    rep.chase = await measure('chase', () => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); g.autopilot(true); });
     if (errs.length) console.log('--- errors ---\n' + [...new Set(errs)].slice(0, 20).join('\n'));
     await p.close();
   }

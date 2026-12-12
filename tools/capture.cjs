@@ -24,6 +24,9 @@ const sha1 = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
 function parityInit() {
   let s = 1234567;
   Math.random = () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // the match draws from a stream that boot, asset timing and title frames have not moved: re-seeded right before
+  // startMatch, so two runs (or two builds) compare the same match even when loading took a different path
+  window.__reseed = (v) => { s = v; };
   let vt = 1000, id = 0;
   const q = new Map();
   performance.now = () => vt;
@@ -44,6 +47,11 @@ async function compare(dirA, dirB) {
   const b = await chromium.launch({ headless: true });
   const p = await b.newPage();
   let same = 0, diff = 0, noise = 0;
+  // a run that hit a settle limit may have grabbed a half-loaded store: its differences may be that, not the build
+  for (const d of [dirA, dirB]) {
+    const pj = path.join(d, 'parity.json'), t = fs.existsSync(pj) ? JSON.parse(fs.readFileSync(pj, 'utf8')).settleTimedOut : null;
+    for (const w of t || []) console.warn(`WARNING: ${d} hit a settle limit: ${w}`);
+  }
   for (const f of fs.readdirSync(dirA).filter(f => /^p.*\.png$/.test(f)).sort()) {
     const fb = path.join(dirB, f);
     if (!fs.existsSync(fb)) { console.log(f.padEnd(18), 'MISSING in B'); diff++; continue; }
@@ -106,8 +114,30 @@ async function parity(p, outDir, errs) {
     if (++k > 4000) throw new Error('the title screen never came up');
   }
   console.log('title after', k, 'boot frames');
+  // Let every asset land before the first grab, without stepping the clock: the title and lazy groups load in real
+  // time, so a grab taken while they arrive shows whichever packaging happened to be decoded (two runs of one build
+  // differed there). Then frames only if the store still needs them to apply what landed.
+  // A run that gives up waiting still captures, but says so and exits 3: a stalled group grabbed mid-load would
+  // otherwise read as a parity difference between builds.
+  const t0 = Date.now(), timedOut = [];
+  for (;;) {
+    const s = await p.evaluate(() => { const st = window.__game.assets.stats(), g = st.groups; return { pending: st.active + st.queued, done: ['title', 'lazy'].every(k => !g[k] || g[k].done + g[k].failed >= g[k].files), groups: JSON.stringify(g) }; });
+    if (s.done && s.pending === 0) break;
+    if (Date.now() - t0 > 60000) { timedOut.push(`assets: ${s.pending} pending after 60 s, groups ${s.groups}`); break; }
+    await p.waitForTimeout(100);
+  }
+  await p.evaluate(() => { const st = window.__game.view.store; window.__envReady = false; const r = st && typeof st.ready === 'function' ? st.ready() : null; if (r) r.then(() => { window.__envReady = true; }); else window.__envReady = true; });
+  let settleFrames = 0;
+  for (const t1 = Date.now(); !(await p.evaluate(() => window.__envReady));) {
+    if (Date.now() - t1 >= 30000) { timedOut.push(`store.ready() unresolved after 30 s (${settleFrames} frames stepped)`); break; }
+    await p.waitForTimeout(250);
+    if (!(await p.evaluate(() => window.__envReady))) { await step(1); settleFrames++; }
+  }
+  console.log('assets settled in', Date.now() - t0, 'ms,', settleFrames, 'frames stepped');
+  for (const w of timedOut) console.warn('WARNING: settle limit reached, the grabs may show a half-loaded store: ' + w);
+  if (timedOut.length) process.exitCode = 3;
   console.log('view', JSON.stringify(await p.evaluate(() => { const v = window.__game.view; return { quality: v.quality, setting: window.__game.settings.quality, gpu: v.gpu }; })));
-  const out = { grabs: {} };
+  const out = { grabs: {}, settleTimedOut: timedOut };
   const grab = async (name) => {
     const r = await p.evaluate(() => {
       window.__step(1);
@@ -123,7 +153,7 @@ async function parity(p, outDir, errs) {
   // the studio audience (instanced crowd vertex shader) from inside the Demo Court; the title shell leaves a still camera alone
   await p.evaluate(() => { const v = window.__game.view; v.setMode('still'); Object.assign(v.still, { px: 40, py: 40, pz: 3.4, lx: 33.3, ly: 28, lz: 5.6, fov: 60 }); });
   await step(12); await grab('p2-crowd');
-  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
+  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
   await step(60); await grab('p3-intro');
   await p.evaluate(() => { const g = window.__game; let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); });
   await step(70); await grab('p4-chase');
@@ -184,7 +214,7 @@ async function parity(p, outDir, errs) {
   const assetInfo = await p.evaluate(() => { const a = window.__game.assets; return a && a.stats ? a.stats() : null; });
   if (assetInfo) console.log('assets', JSON.stringify(assetInfo));
   if (scenario === 'title') { if (errs.length) console.log('--- errors ---\n' + [...new Set(errs)].slice(0, 15).join('\n')); await b.close(); return; }
-  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
+  await p.evaluate(() => { const g = window.__game; g.input.requestLock = () => {}; if (window.__reseed) window.__reseed(7654321); g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); });
   await p.waitForTimeout(1500); await shot('02-intro');
   await p.waitForTimeout(3000); await shot('03-intro2');
   await p.evaluate(() => { const g = window.__game; let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); });
