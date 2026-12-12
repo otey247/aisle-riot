@@ -404,19 +404,21 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, STEEL_LT, { bottom: true });
       if (o.header !== undefined) { const hh = o.headerH ?? 0.2; bx(fix, s.x0 - 0.025, s.y0 - 0.025, s.x1 + 0.025, s.y1 + 0.025, capTop - hh, capTop + 0.02, o.header, { bottom: true }); }
     } else if (openTop && o.header !== undefined) bx(fix, cx0 - 0.02, cy0 - 0.02, cx1 + 0.02, cy1 + 0.02, capTop - 0.16, capTop + 0.02, o.header);
-    // end panels on faces without shelves (gondola and endcap ends also take sponsor posters)
-    const upTop = openTop ? zTop + 0.42 : capTop - 0.06;
+    // end panels on faces without shelves (gondola and endcap ends also take sponsor posters). Each stands EP proud
+    // of the fixture's end and ES past its sides: the core, the shelf boards and the end uprights all stop at the
+    // fixture's end, and a panel flush with them z-fought them in bands that crawled as the camera moved.
+    const upTop = openTop ? zTop + 0.42 : capTop - 0.06, EP = 0.005, ES = 0.003, PO = EP + 0.006;
     if (s.kind === 'gondola' || s.kind === 'endcap') {
       const cxm = (s.x0 + s.x1) / 2, cym = (s.y0 + s.y1) / 2;
-      if (!depth[0] && (depth[1] || depth[3])) posterSpots.push({ x: s.x1 + 0.006, y: cym, nx: 1, ny: 0, w: s.y1 - s.y0, top: upTop });
-      if (!depth[2] && (depth[1] || depth[3])) posterSpots.push({ x: s.x0 - 0.006, y: cym, nx: -1, ny: 0, w: s.y1 - s.y0, top: upTop });
-      if (!depth[1] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y1 + 0.006, nx: 0, ny: 1, w: s.x1 - s.x0, top: upTop });
-      if (!depth[3] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y0 - 0.006, nx: 0, ny: -1, w: s.x1 - s.x0, top: upTop });
+      if (!depth[0] && (depth[1] || depth[3])) posterSpots.push({ x: s.x1 + PO, y: cym, nx: 1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[2] && (depth[1] || depth[3])) posterSpots.push({ x: s.x0 - PO, y: cym, nx: -1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[1] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y1 + PO, nx: 0, ny: 1, w: s.x1 - s.x0, top: upTop });
+      if (!depth[3] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y0 - PO, nx: 0, ny: -1, w: s.x1 - s.x0, top: upTop });
     }
-    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0, s.x1, s.y1, 0, upTop, STEEL);
-    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0, s.y0, s.x0 + 0.04, s.y1, 0, upTop, STEEL);
-    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0, s.y1 - 0.04, s.x1, s.y1, 0, upTop, STEEL);
-    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0, s.y0, s.x1, s.y0 + 0.04, 0, upTop, STEEL);
+    if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0 - ES, s.x1 + EP, s.y1 + ES, 0, upTop, STEEL);
+    if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0 - EP, s.y0 - ES, s.x0 + 0.04, s.y1 + ES, 0, upTop, STEEL);
+    if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0 - ES, s.y1 - 0.04, s.x1 + ES, s.y1 + EP, 0, upTop, STEEL);
+    if (!depth[3] && (depth[0] || depth[2])) bx(fix, s.x0 - ES, s.y0 - EP, s.x1 + ES, s.y0 + 0.04, 0, upTop, STEEL);
     for (const e of list) {
       const tx = -e.ny, ty = e.nx, h = e.len / 2;
       const ax = e.x - tx * h, ay = e.y - ty * h, bxx = e.x + tx * h, byy = e.y + ty * h; // face segment ends
