@@ -16,7 +16,7 @@
 //   tie       the one-minute call (FINAL MINUTE line and alert) on a tie, a sole lead, a small and a large gap
 //   spectate  no interact prompt for the shopper being watched
 //   lineup    the practice receipt's FIRST EPISODE, by keyboard and by a scripted pad: tonight's contestants with
-//             ROLL TAPE focused, then the episode
+//             ROLL TAPE focused, then the episode; BACK from the sheet leaves the title on START TOY RUN
 //   leadcalls (5+ minutes) a Toy Run on autopilot: every lead call on the alert line with the player's place and gap
 //             (FUN_MINUTES=10 for a ten-minute episode, FUN_SEED for another seed; default 8080)
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
@@ -470,6 +470,26 @@ async function lineup() {
     ok(s2.state === 'play' && s2.mode === 'toyrun' && presses === 2, `${dev}: the next press rolls the first Toy Run`, `${presses} presses`);
     await page.close();
   }
+  // BACK from the line-up leaves the title with Toy Run picked and START focused (the clock and rivals settings are
+  // right above it); START opens the sheet again and ROLL TAPE rolls the episode
+  const page = await open({ profile: fresh });
+  const st = () => page.evaluate(() => { const g = window.__game, sh = document.querySelector('.ar-ui .sheet'), f = document.querySelector('.ar-ui .is-focus'); return { state: g.state, screen: g.ui.screen, mode: g.w && g.w.mode, sheet: sh && !sh.classList.contains('off') ? sh.dataset.sheet : '', focus: f ? f.textContent.replace(/\s+/g, ' ').trim().slice(0, 40) : '' }; });
+  await page.evaluate(() => { const g = window.__game; g.startMatch({ mode: 'practice', minutes: 10, difficulty: 1 }); g.input.requestLock = () => {}; });
+  await page.evaluate(() => { const g = window.__game; let i = 0; while (g.w.ms.phase !== 'play' && i++ < 3000) g.w.step(); const tut = g.w.ms.tut, me = g.w.shoppers[g.me]; tut.step = 6; tut.t = 0; me.x = 42; me.y = 35; i = 0; while (g.w.ms.phase !== 'ended' && i < 60 * 60) { g.w.step(); i++; } g.view.interp.reset(g.w); });
+  await page.waitForFunction(() => window.__game.ui.screen === 'results', null, { timeout: 60000 }).catch(() => {});
+  await sleep(1800);
+  await page.keyboard.press('Enter'); await sleep(1800);
+  const b0 = await st();
+  await page.keyboard.press('Escape'); await sleep(900);
+  const b1 = await st(); await shot(page, 'lineup-back-1-title');
+  await page.keyboard.press('Enter'); await sleep(900);
+  const b2 = await st();
+  await page.keyboard.press('Enter'); await sleep(1500);
+  const b3 = await st();
+  note(`back: ${JSON.stringify(b0)} -> Esc ${JSON.stringify(b1)} -> Enter ${JSON.stringify(b2)} -> Enter ${JSON.stringify(b3)}`);
+  ok(b0.sheet === 'lineup' && b1.screen === 'title' && b1.sheet === '' && /START TOY RUN/.test(b1.focus), 'BACK from the line-up: the title with START TOY RUN focused', JSON.stringify(b1));
+  ok(b2.sheet === 'lineup' && /ROLL TAPE/.test(b2.focus) && b3.state === 'play' && b3.mode === 'toyrun', 'START opens the line-up again and ROLL TAPE rolls the Toy Run', `${b2.sheet} / ${b2.focus} -> ${b3.state} ${b3.mode}`);
+  await page.close();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
