@@ -520,6 +520,8 @@ export class Hud {
           const line = gap > 4 ? 'EVERY BOX COUNTS' : gap > 0 ? `${gap} ${gap === 1 ? 'BOX' : 'BOXES'} OFF THE LEAD`
             : tied > 1 ? 'TIED FOR THE LEAD · ONE BOX BREAKS IT' : 'YOU LEAD · HOLD ON TO IT';
           this.bigShow('FINAL MINUTE', line, 'go sm final', 2200);
+          // (the call has the screen: the lesson card steps aside for it and no new move tip lands on top of it)
+          this.coach.hush(2.2); this.tipAt = this.now;
         }
         break;
       }

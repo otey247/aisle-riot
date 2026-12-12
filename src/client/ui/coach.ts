@@ -81,6 +81,8 @@ export class Coach {
   /** stood in a department under a closing warning (cleared by stepping out before it shuts) */
   private inWarned = false;
   private clearUntil = -1; private now = 0; private acc = 1;
+  /** the card is off screen until then (see hush) */
+  private hushUntil = -1;
   private spot: { x: number; y: number } | null = null; private spotAt = -9;
   private lastStep = -1;
 
@@ -99,7 +101,7 @@ export class Coach {
 
   reset(w: World, me: number) {
     this.w = w; this.me = me; this.cur = null; this.curKey = ''; this.html = ''; this.goal = null; this.cartCue = false;
-    this.clearUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
+    this.clearUntil = -1; this.hushUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
     this.shownT.clear(); this.inWarned = false;
     this.vis.set(false); this.rcptVis.set(false); this.stamp.classList.add('off');
     const p = this.host.profile, seen = p.seenHints;
@@ -113,6 +115,9 @@ export class Coach {
     const knows = veteran && (w.mode === 'toyrun' ? p.bestToyRun > T.toteCap : p.stamps.includes('last-standing'));
     this.lessons = knows ? [] : this.list.filter(l => !seen.includes(l.id) && !(veteran && seen.includes(l.id + '~1')));
   }
+
+  /** The card steps aside for `secs`: a centre banner (FINAL MINUTE) has the screen. Its time on screen waits too. */
+  hush(secs: number) { this.hushUntil = this.now + secs; }
 
   private learn(id: string) {
     // a lesson is learned in the mode that teaches it: a Toy Run scrap is not the Last Shopper rules card
@@ -188,7 +193,7 @@ export class Coach {
       }
       // the card on screen counts its time; one nobody acts on steps away (see retire)
       const cur0 = this.cur;
-      if (live && cur0 && this.now >= this.clearUntil && this.lessons.includes(cur0)) {
+      if (live && cur0 && this.now >= this.clearUntil && this.now >= this.hushUntil && this.lessons.includes(cur0)) {
         const t = (this.shownT.get(cur0.id) ?? 0) + el;
         this.shownT.set(cur0.id, t);
         if (t >= SHOW_MAX) this.retire(cur0);
@@ -210,7 +215,7 @@ export class Coach {
     this.cartCue = !!this.cur && this.cur.id === 'ob-load' && me.state !== 'cart';
     this.goal = null;
     const cur = this.cur;
-    this.vis.set(!!cur);
+    this.vis.set(!!cur && this.now >= this.hushUntil);
     this.clear.set(this.now < this.clearUntil);
     if (!cur) return;
     const key = cur.id + this.html + (this.now < this.clearUntil ? 'c' : '');
