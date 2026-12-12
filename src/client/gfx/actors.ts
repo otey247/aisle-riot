@@ -241,7 +241,7 @@ class Rig {
     this.root.add(this.ring);
     if (!isMe) {
       const tm = new THREE.SpriteMaterial({ map: nameTagTex(CONTESTANTS[id % 16].name, contestantCss(id)), transparent: true, depthWrite: false });
-      this.mats.push(tm);
+      this.mats.push(tm, tm.map!); // the tag's canvas goes with its rig (a material does not dispose its map)
       this.tag = new THREE.Sprite(tm); this.tag.scale.set(1.28, 0.32, 1); this.tag.position.y = this.tagY; this.tag.renderOrder = 6;
       this.root.add(this.tag);
       // composure bar under the tag, shown once they have taken a hit
@@ -1193,6 +1193,7 @@ export class ActorsGfx {
     for (const m of [...this.trims, ...this.flags]) (m.material as THREE.Material).dispose();
     // an InstancedMesh's dispose() leaves its geometry alone
     for (const im of [this.cartChrome, this.cartPlastic, this.blob]) { im.geometry.dispose(); im.dispose(); }
+    { const bm = this.blob.material as THREE.MeshBasicMaterial; bm.map?.dispose(); bm.dispose(); }
     for (const d of Object.values(this.sh)) (d as { dispose(): void }).dispose();
   }
 }
