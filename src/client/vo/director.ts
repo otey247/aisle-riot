@@ -436,8 +436,11 @@ class Director {
     if (h.length < j.plan.parts.length - p0) { for (const x of h) x.stop(0.03); this.captionOnly(j, e.out.ctx.currentTime); return; }
     j.h = h;
     j.start = t0; j.end = base + j.plan.dur; j.from = undefined;
-    // each line ducks at its own depth while it speaks, then holds (a PA line from just before its first word)
-    e.out.duck(j.plan.voice, j.plan.voice === 'pa' ? t0 - PA_PRE : t0, j.end, DUCK_HOLD);
+    // each line ducks at its own depth while it speaks, then holds (a PA line from just before its first word). A
+    // contestant card holds nothing: it is the cold open's last line and ends 0.4 s before the horn at the earliest
+    // (commentary.ts), so the horn and the round-start stinger's hit come in with the duck let go
+    const hold = j.plan.line.startsWith('host.cast.') ? 0 : DUCK_HOLD;
+    e.out.duck(j.plan.voice, j.plan.voice === 'pa' ? t0 - PA_PRE : t0, j.end, hold);
     this.cur = j;
     if (j.src === 'pa') this.lastPa = j;
     const words = this.post(j, base, t0);
