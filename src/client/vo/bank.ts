@@ -45,6 +45,8 @@ const st = (a: number, b: number) => 12 * Math.log2(b / a);
 // take choice (VoBank.pick): a join's cost is its pitch step in semitones plus LV_W per dB of level step past
 // JOIN_LV_FREE; JOIN_UNKNOWN for a join without pitch data; REPEAT for last time's take; JITTER of noise per take
 const JOIN_UNKNOWN = 3, LV_W = 0.3, JOIN_LV_FREE = 2, REPEAT = 1.0, JITTER = 0.6;
+/** pickFit: the most take paths it walks */
+const FIT_PATHS = 20000;
 function joinCost(a: Take, b: Take): number {
   const fa = a.f0?.[1], fb = b.f0?.[0];
   let c = fa && fb ? Math.abs(st(fa, fb)) : JOIN_UNKNOWN;
@@ -191,9 +193,10 @@ export class VoBank {
    * Compose a line: pick the takes (pick: every part's take together, by the pitch and level at the joins), lay the
    * parts out with the index's gaps and build the caption and word times. null: the line can't be voiced (unknown
    * line, unresolvable slot, bank not loaded; the banks in `loading` count as loaded: their clips decode once their
-   * bytes are in).
+   * bytes are in). fit (s): the call must be over within it (a match-end call): when the takes pick chose run longer,
+   * the line's takes are chosen again among the ones that fit (pickFit).
    */
-  compose(lineId: string, slots: Slots = {}, loading?: ReadonlySet<string>, short = false): Plan | null {
+  compose(lineId: string, slots: Slots = {}, loading?: ReadonlySet<string>, short = false, fit = 0): Plan | null {
     const lid = this.lineFor(lineId, slots);
     const whole = lid ? this.idx.lines[lid] : null;
     if (!lid || !whole || (short && !whole.short)) return null;
@@ -205,7 +208,11 @@ export class VoBank {
       if (!id || !c || !(this.bytes.has(c.bank) || loading?.has(c.bank))) return null;
       ids.push(id);
     }
-    const ks = this.pick(ids);
+    let ks = this.pick(ids);
+    if (fit > 0) {
+      const gaps = line.parts.slice(0, -1).reduce((a, p) => a + (p.gap ?? 0), 0);
+      if (gaps + ks.reduce((a, k, i) => a + takeOf(this.idx.clips[ids[i]], k).dur, 0) > fit) ks = this.pickFit(ids, fit - gaps);
+    }
     let at = 0, cap = line.caption;
     const parts: PlanPart[] = [], words: Word[] = [];
     line.parts.forEach((p, i) => {
@@ -253,6 +260,29 @@ export class VoBank {
     for (let i = n - 1; i > 0; i--) { k = back[i - 1][k]; ks[i - 1] = k; }
     ids.forEach((id, i) => { if (T[i].length > 1) this.last.set(id, ks[i]); });
     return ks;
+  }
+
+  /**
+   * The takes of a line that has to be over within a time (a match-end call): the least join cost (as pick, without
+   * the repeat and jitter terms) among the paths through the takes whose speech fits in `room` seconds; when none
+   * fits, the shortest. Exhaustive: an end call has at most five parts of a few takes each (a few hundred paths); a
+   * line with more paths than FIT_PATHS keeps pick's choice.
+   */
+  private pickFit(ids: string[], room: number): number[] {
+    const T = ids.map(id => { const c = this.idx.clips[id]; return [c as Take, ...(c.alt ?? [])]; });
+    const n = ids.length, ks = new Array<number>(n).fill(0);
+    if (T.reduce((a, t) => a * t.length, 1) > FIT_PATHS) return this.pick(ids);
+    const best = { ks: ks.slice(), c: Infinity, d: Infinity };
+    const walk = (i: number, c: number, d: number) => {
+      if (i === n) {
+        const fits = d <= room, had = best.d <= room;
+        if (fits ? !had || c < best.c : !had && d < best.d) { best.ks = ks.slice(); best.c = c; best.d = d; }
+        return;
+      }
+      for (let k = 0; k < T[i].length; k++) { ks[i] = k; walk(i + 1, c + (i ? joinCost(T[i - 1][ks[i - 1]], T[i][k]) : 0), d + T[i][k].dur); }
+    };
+    walk(0, 0, 0);
+    return best.ks;
   }
 
   // ---------- PA ----------

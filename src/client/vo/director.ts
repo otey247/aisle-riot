@@ -309,13 +309,18 @@ class Director {
     for (const a of m?.alt ?? []) if (!plan) plan = this.bank!.compose(a, m!.slots);
     if (plan && m && plan.line.startsWith('pa.end.')) {
       // a match-end call is over by END_BY after the end, before the results come up: its short form (without the
-      // score or the tag) when the whole one would run on. The voice comes in after the buzzer cue (the Toy Run) or the
-      // chime, later when it has to wait for an older call to stop at the end of its word, or (not the Toy Run: its
-      // buzzer stops a chime still ringing) for a chime still ringing to ring down
+      // score or the tag) when the whole one would run on, or, for a call without one, the same words in the takes
+      // that fit (VoBank.pickFit; either way in takes that fit when any do). The voice comes in after the buzzer cue
+      // (the Toy Run) or the chime, later when it has to wait for an older call to stop at the end of its word, or (not
+      // the Toy Run: its buzzer stops a chime still ringing) for a chime still ringing to ring down
       const c = this.cur, older = !!c && c.src === 'pa' && c.end > now && !c.plan.line.startsWith('pa.end.') && c.start <= now;
       const t0 = older ? Math.min(wordEnd(c!, now + 0.12), now + 0.8) + 0.1 : now;
       const lead = t0 - now + (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : Math.max(CHIME_END, this.chimeEnd - t0));
-      if (lead + plan.dur > END_BY) { const s = this.bank!.compose(plan.line, m.slots, undefined, true); if (s) { this.note('end-short', plan.line, s.caption); plan = s; } }
+      if (lead + plan.dur > END_BY) {
+        const room = END_BY - lead;
+        const s = this.bank!.compose(plan.line, m.slots, undefined, true, room) ?? this.bank!.compose(plan.line, m.slots, undefined, false, room);
+        if (s) { this.note(s.caption !== plan.caption ? 'end-short' : 'end-fit', plan.line, s.caption); plan = s; }
+      }
     }
     if (!plan) { this.note(st === 'loading' ? 'pa-loading' : 'pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
     capBus.claim(text);
