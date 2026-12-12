@@ -193,7 +193,11 @@ class Director {
   private afterBank() {
     const ctx = this.eng?.out.ctx;
     if (!ctx || !this.bank) return;
-    if (!this.calibrated) { this.calibrated = true; void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`)); }
+    if (!this.calibrated) {
+      this.calibrated = true;
+      this.eng!.out.decodedAt?.(this.bank.decodeRateFor(ctx));
+      void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`));
+    }
     this.pinRoster();
     // lines that waited for these bytes decode now, and their decode wait starts now
     for (const j of this.queue) if (j.waitBank && j.plan.parts.every(p => this.bank!.hasBank(p.bank))) { j.waitBank = false; this.warm(j); j.wait = this.live; }

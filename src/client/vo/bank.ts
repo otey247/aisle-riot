@@ -108,6 +108,8 @@ export class VoBank {
     this.decodeRate = d.sampleRate;
     return d;
   }
+  /** The sample rate the clips decode at for this context (the banks' own where an OfflineAudioContext can be made). */
+  decodeRateFor(ctx: BaseAudioContext): number { return this.decoder(ctx).sampleRate; }
   /** Measure the decoder delay on the calibration slice (any bank), decoded as the clips are. Keeps idx.prime if that
    *  fails or looks wrong. */
   async calibrate(ctx: BaseAudioContext): Promise<void> {

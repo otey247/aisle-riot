@@ -32,6 +32,13 @@ const HOST_MAKEUP = 1.594; // the compressor's automatic make-up gain, measured 
 // the PA's drive and 1.6 kHz honk add about 6 dB; the PA then sits 3.5 dB over that (0.49 before fix round 1): a store
 // PA carries over the floor, and in busy brawls it has to (with the effects dip in mixer.ts and the 2.8 kHz lift)
 const HOST_GAIN = 1.12, PA_GAIN = 0.73;
+// The voice clips decode at the banks' 24 kHz (vo/bank.ts) and the source node interpolates them up to the context's
+// rate: about -1.3 dB at 6 kHz, -2.5 dB at 8 kHz and -4.1 dB at 10 kHz, and images of the speech mirrored above 12 kHz
+// (-6.5 dB at 12.5 kHz to -23 dB at 20 kHz for full-band content; measured on Chromium with white noise). On the host
+// chain two low-passes (Web Audio Q in dB: a 4th-order response at 11 kHz) and a peak put it back flat to 10.5 kHz
+// (within 0.4 dB) and the images down by 13 dB at 13 kHz to 50 dB at 20 kHz. The PA chain's horn low-passes them
+// already (4.2 and 6 kHz).
+const HOST_RESAMPLE = { lp: 11000, q1: -5.33, q2: 3.5, peak: 11000, pq: 1.4, pg: 5 };
 // When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
 // pa2's second note is 12 dB down by 1.05 s, pa3 rings its third note at 1.97 s. Measured from the recordings.
 const CHIME_VOICE: Record<string, number> = { 'show/chime.pa1': 1.14, 'show/chime.pa2': 1.0, 'show/chime.pa3': 2.3 };
@@ -146,6 +153,9 @@ export interface VoiceOut {
   chime(kind: string, when?: number): number;
   /** fade the last store chime out from `at` if it still rings */
   chimeStop(at: number, fade?: number): void;
+  /** the clips are decoded at `rate` Hz: below the context's rate the host chain makes up for the source node's
+   *  interpolation (HOST_RESAMPLE) */
+  decodedAt?(rate: number): void;
 }
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
@@ -220,6 +230,8 @@ class Engine {
   /** the last store chime's gain, and when its sound ends (paChimeStop) */
   chimeOut: { g: GainNode; end: number } | null = null;
   hostIn!: AudioNode; paIn!: AudioNode; voSrc: { src: AudioBufferSourceNode; g: GainNode }[] = [];
+  /** the host chain's make-up for clips decoded below the context's rate (HOST_RESAMPLE; flat until decodedAt) */
+  private hostRs: BiquadFilterNode[] = [];
 
   constructor(ctx: AudioContext, s: Settings) {
     this.ctx = ctx; this.s = s;
@@ -1756,11 +1768,17 @@ class Engine {
   buildVoice() {
     const c = this.ctx;
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90; hp.Q.value = 0.7;
+    const rs = [c.createBiquadFilter(), c.createBiquadFilter(), c.createBiquadFilter()];
+    rs[0].type = 'lowpass'; rs[1].type = 'lowpass'; rs[2].type = 'peaking';
+    rs[0].Q.value = HOST_RESAMPLE.q1; rs[1].Q.value = HOST_RESAMPLE.q2; rs[2].Q.value = HOST_RESAMPLE.pq;
+    rs[0].frequency.value = rs[1].frequency.value = c.sampleRate / 2; rs[2].frequency.value = HOST_RESAMPLE.peak; rs[2].gain.value = 0;
+    this.hostRs = rs;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = HOST_COMP.threshold; comp.knee.value = HOST_COMP.knee; comp.ratio.value = HOST_COMP.ratio; comp.attack.value = HOST_COMP.attack; comp.release.value = HOST_COMP.release;
     const trim = c.createGain(); trim.gain.value = HOST_GAIN / HOST_MAKEUP;
     const air = c.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 5000; air.gain.value = 2;
-    hp.connect(comp); comp.connect(trim); trim.connect(air); air.connect(this.voice);
+    hp.connect(rs[0]); rs[0].connect(rs[1]); rs[1].connect(rs[2]); rs[2].connect(comp);
+    comp.connect(trim); trim.connect(air); air.connect(this.voice);
     this.hostIn = hp;
     // the store PA: two high-passes, a low-pass, the horn's honk, a little drive (oversampled, then the horn's own
     // roll-off), a presence lift for the consonants (the direct sound only), two slap echoes off the ceiling
@@ -1823,6 +1841,12 @@ class Engine {
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
       chime: (kind, when) => { try { return this.paChime(kind, when ?? this.ctx.currentTime); } catch { return (when ?? this.ctx.currentTime) + 0.6; } },
       chimeStop: (at, fade = 0.08) => this.paChimeStop(at, fade),
+      decodedAt: rate => {
+        const [a, b, p] = this.hostRs, on = rate > 0 && rate < this.ctx.sampleRate;
+        if (!p) return;
+        a.frequency.value = b.frequency.value = on ? HOST_RESAMPLE.lp : this.ctx.sampleRate / 2;
+        p.gain.value = on ? HOST_RESAMPLE.pg : 0;
+      },
     };
   }
   /** Fade the voice clips out, a linear ramp from wherever each one is, then stop it: a line cut mid-word
