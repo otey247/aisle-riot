@@ -12,7 +12,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { assets } from '../../assets';
 import { CONTESTANTS } from '../../../sim/defs';
-import { applyRecipe, partOf } from './look';
+import { applyRecipe, clothFx, hairTangents, hueOfHex, partOf, type ClothFx, type HairShade } from './look';
 
 declare const DEV: boolean;
 
@@ -41,6 +41,36 @@ export interface KidPack {
   restBaked: boolean;
   /** That baked resting face (ARKit unit -> weight): face morphs move away from it, not from a neutral face. */
   rest: Record<string, number>;
+  /** The morph that takes the baked resting face off again (meta rest_off_morph), '' if the pack has none. */
+  restOff: string;
+  /** The body the pack was built on (meta `kid`): 'jules' for a contestant made on Jules' proportions. */
+  body: string;
+  /** What the pack asks of the runtime: the glTF scene extras (aisleRiot) over the meta file's `runtime` copy. */
+  rt: KidRuntime;
+  /** Hue of the contestant colour painted into the cloth atlas (meta contestant_hex), degrees; null = not stated. */
+  hue: number | null;
+}
+
+/** Runtime requests a pack may carry (art track: ITEMS.md; scripts kidmat.js, hair_rt.js, hat_rt.js, costume_rt.js). */
+export interface KidRuntime {
+  skirt?: { split?: boolean; row?: number[]; follow?: number[] };
+  hair?: { shade?: Partial<HairShade>; chains?: ChainSpec[]; colliders?: { bone: string; c: number[]; r: number }[] };
+  tail?: ChainSpec & { parent?: string; floor?: number; max_angle?: number[] };
+  spin?: { bone: string; axis?: string; rpm_idle?: number; rpm_run?: number; rpm_max?: number; spin_up_s?: number }[];
+  cloth_fx?: Record<string, ClothFx>;
+  props?: Record<string, { inline?: string; bone?: string; file?: string }>;
+  hats?: Record<string, { inline?: string }>;
+  hat?: { bone?: string; parent?: string };
+  /** generic spring chains a later pack may list for its spring_* bones (same fields as hair.chains) */
+  springs?: ChainSpec[];
+}
+export interface ChainSpec {
+  bones: string[]; tip?: number[]; radius?: number | number[];
+  stiffness?: number | number[]; stiffness_tip?: number; damping?: number; gravity?: number; max_angle?: number | number[];
+}
+interface KidMeta {
+  kid?: string; contestant_hex?: string; resting_expression?: Record<string, number>; rest_off_morph?: string;
+  runtime?: KidRuntime; lowTextures?: Record<string, string>;
 }
 
 export function kidName(id: number): string { return CONTESTANTS[((id % 16) + 16) % 16].name.toLowerCase(); }
@@ -62,6 +92,8 @@ class KidLibrary {
   override: ((id: number) => string | null) | null = null;
   /** dev: force procedural kids */
   off = false;
+  /** low tier: packs built from now on use the small textures their meta lists (lowTextures) */
+  lowTex = false;
   /** the shared clip files failed to load (assets/ missing or unreachable): every kid stays procedural from then on */
   private clipsFailed = false;
 
@@ -94,6 +126,9 @@ class KidLibrary {
     try { q = new URLSearchParams(globalThis.location?.search ?? '').get('kids'); } catch { /* no location */ }
     if (q === 'off') this.off = true;
     else if (q === 'stress') this.override = id => { const av = this.available(); return av.length ? av[id % av.length] : null; };
+    // ?kids=a,b,c: contestant 0 wears pack a, 1 wears b, ... round the list (look and load tests with packs that
+    // are not named after a contestant)
+    else if (q && /^[a-z0-9_,-]+$/.test(q)) { const list = q.split(',').filter(Boolean); this.override = id => list[id % list.length] ?? null; }
   }
 
   load(name: string): Promise<KidPack | null> {
@@ -133,9 +168,10 @@ class KidLibrary {
     const src = await this.clips();
     if (!src) return null;
     const [gltf, info] = await Promise.all([assets.gltf(path),
-      assets.has(metaPath) ? assets.json<{ resting_expression?: Record<string, number> }>(metaPath) : Promise.resolve(null)]);
+      assets.has(metaPath) ? assets.json<KidMeta>(metaPath) : Promise.resolve(null)]);
     if (!gltf) return null;
     const scene = gltf.scene;
+    const rt: KidRuntime = { ...(info?.runtime ?? {}), ...((scene.userData as { aisleRiot?: KidRuntime }).aisleRiot ?? {}) };
     // the bytes of every image are no longer needed once decoded (the loader keeps raw files it was not asked to decode)
     // (only this kid's own files: a shared texture may still be on its way to the next kid's loader)
     const dir = path.slice(0, path.lastIndexOf('/') + 1);
@@ -144,18 +180,24 @@ class KidLibrary {
       const f = joinPath(dir, img.uri);
       if (f.startsWith(dir)) assets.release(f);
     }
+    if (this.lowTex && info?.lowTextures) await this.smallTextures(gltf, dir, info.lowTextures);
     this.shareTextures(gltf, dir);
     let headTop = 0;
     const morphs: string[] = [];
     scene.traverse(o => {
       const m = o as THREE.SkinnedMesh;
       if (!m.isMesh) return;
-      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) if (!mat.userData.kidRecipe) { applyRecipe(mat, partOf(mat)); mat.userData.kidRecipe = true; }
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        const part = partOf(mat);
+        if (!mat.userData.kidRecipe) { applyRecipe(mat, part, rt.hair?.shade); mat.userData.kidRecipe = true; }
+        // strand highlights follow smooth per-vertex tangents where the hair has a normal map (else UV derivatives)
+        if (part === 'hair' && (mat as THREE.MeshStandardMaterial).normalMap && mat.userData.kidHair) hairTangents(m.geometry);
+      }
       const bb = m.geometry.boundingBox ?? (m.geometry.computeBoundingBox(), m.geometry.boundingBox!);
       headTop = Math.max(headTop, bb.max.y);
       if (m.morphTargetDictionary && !morphs.length) morphs.push(...Object.keys(m.morphTargetDictionary));
     });
-    const clips = this.retarget(name, src);
+    const clips = this.retarget(src.rt.kids?.[name] ? name : (info?.kid ?? name), src);
     const additive = new Map<string, THREE.AnimationClip>();
     for (const n of ['hit-chest', 'hit-head']) {
       const c = clips.get(n);
@@ -164,10 +206,53 @@ class KidLibrary {
     const rest: Record<string, number> = {};
     for (const [k, v] of Object.entries(info?.resting_expression ?? {})) if (typeof v === 'number' && isFinite(v)) rest[k] = v;
     const restBaked = Object.keys(rest).length > 0;
-    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked, rest };
+    clothFx(scene, rt.cloth_fx);
+    const restOff = info?.rest_off_morph && morphs.includes(info.rest_off_morph) ? info.rest_off_morph : '';
+    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked, rest, restOff,
+      body: info?.kid ?? name, rt, hue: hueOfHex(info?.contestant_hex) };
     if (!this.analysing) this.analysing = analyse(pack, src.list, this.meta);
     await this.analysing;
     return pack;
+  }
+
+  /** Low tier: a pack's meta may name a smaller file for a texture (lowTextures: { big: small }, beside the glTF).
+   *  The small one is loaded and takes the big one's place before anything is drawn, so the big image is never
+   *  uploaded; its decoded bitmap is closed here. */
+  private async smallTextures(gltf: GLTF, dir: string, low: Record<string, string>) {
+    const json = gltf.parser.json, jobs: Promise<void>[] = [];
+    const done = new Map<TexSource, TexSource | null>();
+    for (const [obj, assoc] of gltf.parser.associations as Map<any, { textures?: number }>) {
+      const tex = obj as THREE.Texture;
+      if (!tex.isTexture || assoc.textures === undefined) continue;
+      const td = json.textures?.[assoc.textures];
+      const si = td?.extensions?.EXT_texture_webp?.source ?? td?.source;
+      const uri = si !== undefined ? json.images?.[si]?.uri : undefined;
+      const small = typeof uri === 'string' ? low[decodeURIComponent(uri)] : undefined;
+      if (!small || !assets.has(joinPath(dir, small))) continue;
+      const old = tex.source;
+      jobs.push((async () => {
+        if (!done.has(old)) {
+          done.set(old, null);
+          const img = await assets.image(joinPath(dir, small));
+          if (img) { done.set(old, new THREE.Source(img)); (old.data as ImageBitmap | undefined)?.close?.(); }
+          assets.release(joinPath(dir, small));
+        }
+      })());
+    }
+    await Promise.all(jobs);
+    for (const [obj] of gltf.parser.associations as Map<any, unknown>) {
+      const tex = obj as THREE.Texture, to = tex.isTexture ? done.get(tex.source) : null;
+      if (to) { tex.source = to; tex.needsUpdate = true; }
+    }
+    // the materials hold clones of the parser's textures: swap those too
+    gltf.scene.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) for (const v of Object.values(mat)) {
+        const t = v as THREE.Texture, to = t && t.isTexture ? done.get(t.source) : null;
+        if (to) { t.source = to; t.needsUpdate = true; }
+      }
+    });
   }
 
   /** Same file, same GPU texture: point every texture at one Source per resolved image path. */
@@ -204,6 +289,7 @@ class KidLibrary {
   /** Per-kid clips: q = lp * q_ref * lb per bone, pelvis = rest + (p - refRest) * scale. Untouched tracks are shared. */
   private retarget(name: string, src: ClipSource): Map<string, THREE.AnimationClip> {
     const out = new Map<string, THREE.AnimationClip>();
+    // (name: the pack's own entry in the table, or the body it was built on)
     const K = src.rt.kids?.[name];
     const ref: number[] = src.rt.refPelvisRest ?? [0, 0, 0];
     const same = name === src.rt.reference || !K;
