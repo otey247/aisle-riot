@@ -32,6 +32,17 @@ const HOST_MAKEUP = 1.594; // the compressor's automatic make-up gain, measured 
 // the PA's drive and 1.6 kHz honk add about 6 dB; the PA then sits 3.5 dB over that (0.49 before fix round 1): a store
 // PA carries over the floor, and in busy brawls it has to (with the effects dip in mixer.ts and the 2.8 kHz lift)
 const HOST_GAIN = 1.12, PA_GAIN = 0.73;
+// The voice clips decode at the banks' 24 kHz (vo/bank.ts) and the source node interpolates them up to the context's
+// rate: about -1.3 dB at 6 kHz, -2.5 dB at 8 kHz and -4.1 dB at 10 kHz, and images of the speech mirrored above 12 kHz
+// (-6.5 dB at 12.5 kHz to -23 dB at 20 kHz for full-band content; measured on Chromium with white noise). On the host
+// chain two low-passes (Web Audio Q in dB: a 4th-order response at 11 kHz) and a peak put it back flat to 10.5 kHz
+// (within 0.4 dB) and the images down by 13 dB at 13 kHz to 50 dB at 20 kHz. The PA chain's horn low-passes them
+// already (4.2 and 6 kHz). Against the clips' own content (white noise at 24 kHz through this chain, measured on
+// Chromium) the make-up reads +0.2 / -0.5 dB to 10.5 kHz, -1.8 dB at 11 kHz and -3.8 dB at 11.5 kHz: it does not lift
+// the top over the recording. It is brighter there than the decode at the context's rate that it replaced, whose
+// resampler rolled off from 10 kHz (-1.2 dB at 10 kHz, -3.6 dB at 10.5 kHz, -8 dB at 11 kHz).
+const HOST_RESAMPLE = { lp: 11000, q1: -5.33, q2: 3.5, peak: 11000, pq: 1.4, pg: 5 };
+const HOST_PRES = { f: 3000, q: 0.9, db: 2 };
 // When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
 // pa2's second note is 12 dB down by 1.05 s, pa3 rings its third note at 1.97 s. Measured from the recordings.
 const CHIME_VOICE: Record<string, number> = { 'show/chime.pa1': 1.14, 'show/chime.pa2': 1.0, 'show/chime.pa3': 2.3 };
@@ -117,6 +128,8 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  * - play(buf, kind): the simple path. Plays a decoded clip on the right chain now (or at `when`) and ducks music
  *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times
  *   and a stop(fade, at) for that clip alone. Options: offset / dur play part of the buffer (a decoder delay to skip),
+ *   endFade fades the clip out over its last seconds, env shapes its level (gain breakpoints [seconds from the
+ *   clip's start, gain], linear between them: a spliced part levelled to its neighbours at a join),
  *   duck: false leaves the ducking to the caller (one duck over a whole spliced line).
  * - duck(kind, start, end, hold): the same duck for a line you start yourself, held `hold` seconds after its end
  *   (back-to-back lines share one duck, each at its own depth); 'chime' dips only the music bed (the store chime
@@ -135,7 +148,7 @@ export interface VoiceOut {
   readonly ctx: AudioContext;
   readonly host: AudioNode;
   readonly pa: AudioNode;
-  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean }): VoicePlay | null;
+  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean; endFade?: number; env?: [number, number][] }): VoicePlay | null;
   duck(kind: DuckKind, start: number, end: number, hold?: number): void;
   release(at: number): void;
   busy(): number;
@@ -145,6 +158,9 @@ export interface VoiceOut {
   chime(kind: string, when?: number): number;
   /** fade the last store chime out from `at` if it still rings */
   chimeStop(at: number, fade?: number): void;
+  /** the clips are decoded at `rate` Hz: below the context's rate the host chain makes up for the source node's
+   *  interpolation (HOST_RESAMPLE) */
+  decodedAt?(rate: number): void;
 }
 export interface AudioStats {
   state: string; sampleRate: number; sfxMB: number; musicMB: number; banks: string[]; cues: string[]; stingers: number;
@@ -219,6 +235,8 @@ class Engine {
   /** the last store chime's gain, and when its sound ends (paChimeStop) */
   chimeOut: { g: GainNode; end: number } | null = null;
   hostIn!: AudioNode; paIn!: AudioNode; voSrc: { src: AudioBufferSourceNode; g: GainNode }[] = [];
+  /** the host chain's make-up for clips decoded below the context's rate (HOST_RESAMPLE; flat until decodedAt) */
+  private hostRs: BiquadFilterNode[] = [];
 
   constructor(ctx: AudioContext, s: Settings) {
     this.ctx = ctx; this.s = s;
@@ -973,6 +991,7 @@ class Engine {
    *  sets it up again from where the sim stands when play resumes. */
   hold(now: number) {
     this.held = true;
+    this.mus.holdDue(); // the final minute's due time moves with the clock from now (a hidden tab sends no frames)
     const m = this.mus.cur;
     if (m && m.start > now + 0.005 && (m.cue === 'match' || m.cue === 'final')) { this.mus.stop(0.02); this.prod = null; this.armed = true; this.armedAt = now; }
     if (this.mus.cutAhead(['round_start', 'final_buzzer'])) { this.seq.buzz = false; this.seq.buzzTail = 0; }
@@ -1689,7 +1708,10 @@ class Engine {
    *  voice comes in, once its last note has rung down (CHIME_VOICE per recording; the bells 0.6 s). */
   paChime(kind: string, when: number): number {
     const now = this.ctx.currentTime, t = Math.max(now, when);
-    const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
+    const rate = kind === 'closure' ? 0.94 : 1;
+    let p = this.sb.pick('pa');
+    // a match-end call has one of the short chimes: the call is over before the results come up (vo/director.ts)
+    for (let i = 0; i < 3 && p && kind === 'end' && (CHIME_VOICE[p.ref] ?? 1) > 1.2; i++) p = this.sb.pick('pa');
     if (p) {
       const d = this.flat(t - now + p.clip.dur / rate, 0.9, this.voice, true);
       if (d) { this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel }); this.chimeOut = { g: d as GainNode, end: t + p.clip.dur / rate }; }
@@ -1752,11 +1774,19 @@ class Engine {
   buildVoice() {
     const c = this.ctx;
     const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 90; hp.Q.value = 0.7;
+    const rs = [c.createBiquadFilter(), c.createBiquadFilter(), c.createBiquadFilter()];
+    rs[0].type = 'lowpass'; rs[1].type = 'lowpass'; rs[2].type = 'peaking';
+    rs[0].Q.value = HOST_RESAMPLE.q1; rs[1].Q.value = HOST_RESAMPLE.q2; rs[2].Q.value = HOST_RESAMPLE.pq;
+    rs[0].frequency.value = rs[1].frequency.value = c.sampleRate / 2; rs[2].frequency.value = HOST_RESAMPLE.peak; rs[2].gain.value = 0;
+    this.hostRs = rs;
     const comp = c.createDynamicsCompressor();
     comp.threshold.value = HOST_COMP.threshold; comp.knee.value = HOST_COMP.knee; comp.ratio.value = HOST_COMP.ratio; comp.attack.value = HOST_COMP.attack; comp.release.value = HOST_COMP.release;
     const trim = c.createGain(); trim.gain.value = HOST_GAIN / HOST_MAKEUP;
     const air = c.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 5000; air.gain.value = 2;
-    hp.connect(comp); comp.connect(trim); trim.connect(air); air.connect(this.voice);
+    // a presence lift for the consonants: the host over a brawl's effects (which the host's duck leaves alone)
+    const hpres = c.createBiquadFilter(); hpres.type = 'peaking'; hpres.frequency.value = HOST_PRES.f; hpres.Q.value = HOST_PRES.q; hpres.gain.value = HOST_PRES.db;
+    hp.connect(rs[0]); rs[0].connect(rs[1]); rs[1].connect(rs[2]); rs[2].connect(comp);
+    comp.connect(trim); trim.connect(hpres); hpres.connect(air); air.connect(this.voice);
     this.hostIn = hp;
     // the store PA: two high-passes, a low-pass, the horn's honk, a little drive (oversampled, then the horn's own
     // roll-off), a presence lift for the consonants (the direct sound only), two slap echoes off the ceiling
@@ -1794,6 +1824,24 @@ class Engine {
           src.buffer = buf; src.connect(g); g.connect(kind === 'pa' ? this.paIn : this.hostIn);
           src.start(t, off, dur);
           const end = t + dur;
+          // a short fade over the clip's last moments (a part cut close to its last sound ends without a click)
+          const ef = Math.min(o.endFade ?? 0, dur * 0.25);
+          // the clip's level envelope (a spliced part levelled at its joins), up to where the end fade takes over
+          const env = o.env && o.env.length ? o.env : null;
+          const lvl = (x: number) => { // gain at x seconds into the clip
+            if (!env) return gain;
+            let i = 1;
+            while (i < env.length && env[i][0] < x) i++;
+            if (i >= env.length) return gain * env[env.length - 1][1];
+            const [t0, g0] = env[i - 1], [t1, g1] = env[i];
+            return gain * (x <= t0 || t1 <= t0 ? g0 : g0 + (g1 - g0) * (x - t0) / (t1 - t0));
+          };
+          if (env) {
+            g.gain.setValueAtTime(lvl(0), t);
+            for (const [x] of env) if (x > 0 && x < dur - ef) g.gain.linearRampToValueAtTime(lvl(x), t + x);
+            if (ef <= 0) g.gain.linearRampToValueAtTime(lvl(dur), end);
+          }
+          if (ef > 0) { if (env) g.gain.linearRampToValueAtTime(lvl(dur - ef), end - ef); else g.gain.setValueAtTime(gain, end - ef); g.gain.linearRampToValueAtTime(0, end); }
           if (o.duck !== false) this.mx.voDuck(kind, t, end);
           const v = { src, g };
           this.voSrc.push(v);
@@ -1803,7 +1851,7 @@ class Engine {
               const s = Math.max(c.currentTime, at ?? c.currentTime), f = Math.max(0.005, fade);
               if (s >= end) return;
               if (s <= t) { src.stop(Math.max(c.currentTime, Math.min(s, t))); return; } // not started by then: never plays
-              g.gain.cancelScheduledValues(s); g.gain.setValueAtTime(gain, s); g.gain.linearRampToValueAtTime(0, s + f);
+              g.gain.cancelScheduledValues(s); g.gain.setValueAtTime(lvl(s - t), s); g.gain.linearRampToValueAtTime(0, s + f);
               src.stop(s + f + 0.02);
             } catch { /* stopped */ }
           };
@@ -1816,6 +1864,12 @@ class Engine {
       stop: (fade = 0.15) => { this.voFade(fade); this.mx.voCut(this.ctx.currentTime + fade); },
       chime: (kind, when) => { try { return this.paChime(kind, when ?? this.ctx.currentTime); } catch { return (when ?? this.ctx.currentTime) + 0.6; } },
       chimeStop: (at, fade = 0.08) => this.paChimeStop(at, fade),
+      decodedAt: rate => {
+        const [a, b, p] = this.hostRs, on = rate > 0 && rate < this.ctx.sampleRate;
+        if (!p) return;
+        a.frequency.value = b.frequency.value = on ? HOST_RESAMPLE.lp : this.ctx.sampleRate / 2;
+        p.gain.value = on ? HOST_RESAMPLE.pg : 0;
+      },
     };
   }
   /** Fade the voice clips out, a linear ramp from wherever each one is, then stop it: a line cut mid-word

@@ -172,6 +172,8 @@ async function parity(p, outDir, errs) {
   await step(40); await grab('p5-cutout');
   for (const q of ['medium', 'low']) {
     await p.evaluate((q) => { const g = window.__game; g.settings.quality = q; g.host.applySettings(); }, q);
+    // a tier change holds the last frame while its programs compile (View.settled): the frames after it are the new tier's
+    await p.evaluate(() => { const v = window.__game.view; return v.settled ? v.settled() : null; });
     await step(20); await grab('p6-' + q);
   }
   const progs = await p.evaluate(() => {

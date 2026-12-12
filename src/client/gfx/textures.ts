@@ -902,6 +902,73 @@ export function deckTex(): THREE.Texture {
   g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, 128, 2);
   return withMean(tile(c, 4), g, 128, 128);
 }
+// a column of slots down a shelving upright's face: one slot per tile (0.05 m), the strip 0.026 m wide. Only the
+// slots are drawn: the rest is clear, so the upright's own face (and its tier's steel) shows round them.
+export function slotTex(): THREE.Texture {
+  const [c, g] = canvas(16, 32);
+  g.fillStyle = 'rgba(10,14,22,0.9)'; rr(g, 5, 8, 6, 16, 2.2); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.32)'; g.fillRect(5.5, 24, 5, 1.2); // the lit lower lip
+  const t = tex(c, true, 4);
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+// Endcap toppers: printed promo cards standing on the gondola ends and over the endcaps, 4:1, two across and four
+// down. Each is a burst with a word on the left and a headline on the card's colour, in a white border.
+export const TOPPER_N = 8;
+export function topperAtlas(): { tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } {
+  const CW = 512, CH = 128, W = CW * 2, H = CH * 4;
+  const [c, g] = canvas(W, H);
+  const INKC = '#16213a', YEL = '#f5c400', RED = '#d9262e', WHT = '#ffffff';
+  // burst word, headline, card, burst, headline ink, burst ink
+  const cards: [string, string, string, string, string, string][] = [
+    ['NEW!', 'COLLECT THEM ALL', RED, YEL, WHT, INKC],
+    ['HOT!', 'TOY OF THE YEAR', ROYAL, YEL, WHT, RED],
+    ['WOW!', 'AS SEEN ON AISLE RIOT', YEL, RED, INKC, WHT],
+    ['SALE', 'PRICES SLASHED', INKC, YEL, WHT, RED],
+    ['TOP 10', 'BEST SELLERS', '#17924c', YEL, WHT, INKC],
+    ['2 FOR 1', 'TWICE THE FUN', '#7a2bc2', YEL, WHT, INKC],
+    ['LIMIT', '2 PER KID!', '#f07a00', ROYAL, WHT, WHT],
+    ['GO!', 'GRAB IT FAST', '#e02a8a', YEL, WHT, ROYAL_DEEP],
+  ];
+  const fit = (text: string, maxW: number, size: number, weight = '') => {
+    let fs = size; g.font = `${weight}${fs}px ${DISPLAY_FONT}`;
+    while (g.measureText(text).width > maxW && fs > 10) { fs -= 2; g.font = `${weight}${fs}px ${DISPLAY_FONT}`; }
+  };
+  cards.forEach(([word, head, card, burst, ink, bink], i) => {
+    const x0 = (i % 2) * CW, y0 = Math.floor(i / 2) * CH;
+    g.save(); g.beginPath(); g.rect(x0, y0, CW, CH); g.clip();
+    g.fillStyle = WHT; g.fillRect(x0, y0, CW, CH);
+    g.fillStyle = card; g.fillRect(x0 + 7, y0 + 7, CW - 14, CH - 14);
+    // speed stripes behind the headline
+    g.fillStyle = 'rgba(255,255,255,0.13)';
+    for (let k = 0; k < 5; k++) { const sx = x0 + 300 + k * 44; g.beginPath(); g.moveTo(sx, y0 + 7); g.lineTo(sx + 22, y0 + 7); g.lineTo(sx - 18, y0 + CH - 7); g.lineTo(sx - 40, y0 + CH - 7); g.closePath(); g.fill(); }
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(x0 + 7, y0 + CH - 18, CW - 14, 11);
+    // the burst, tipped back, with its word
+    const bx = x0 + 70, by = y0 + CH / 2;
+    g.save(); g.translate(bx, by); g.rotate(-0.16);
+    g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath();
+    for (let k = 0; k < 28; k++) { const a = (k / 28) * Math.PI * 2, r = k & 1 ? 46 : 60; g.lineTo(Math.cos(a) * r + 3, Math.sin(a) * r + 4); }
+    g.closePath(); g.fill();
+    g.fillStyle = burst; g.beginPath();
+    for (let k = 0; k < 28; k++) { const a = (k / 28) * Math.PI * 2, r = k & 1 ? 46 : 60; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    g.closePath(); g.fill();
+    g.fillStyle = bink; g.textAlign = 'center'; g.textBaseline = 'middle';
+    fit(word, 78, 40); g.fillText(word, 0, 2);
+    g.restore();
+    // headline with a hard drop shadow, and the store's line under it
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    fit(head, CW - 168, 62);
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillText(head, x0 + 146 + 3, y0 + 56 + 3);
+    g.fillStyle = ink; g.fillText(head, x0 + 146, y0 + 56);
+    g.font = `600 17px ${UI_FONT}`; g.globalAlpha = 0.85;
+    g.fillText('THE BIG BOX  ·  WHILE SUPPLIES LAST', x0 + 148, y0 + 102);
+    g.globalAlpha = 1;
+    g.restore();
+  });
+  const t = tex(c);
+  const e = 1.5;
+  return { tex: t, uv: (i: number) => { const k = ((i % TOPPER_N) + TOPPER_N) % TOPPER_N, cx = k % 2, cy = Math.floor(k / 2); return [(cx * CW + e) / W, 1 - ((cy + 1) * CH - e) / H, ((cx + 1) * CW - e) / W, 1 - (cy * CH + e) / H]; } };
+}
 // pegboard, 0.32 m per tile
 export function pegTex(): THREE.Texture {
   const [c, g] = canvas(128, 128, true);

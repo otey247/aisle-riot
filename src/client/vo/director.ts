@@ -17,7 +17,7 @@
 //   (announce() in audio.ts), and only when the setting is on.
 import { assets } from '../assets';
 import type { World } from '../../sim/world';
-import { VoBank, type Plan, type Slots, type VoIndex, type Word } from './bank';
+import { VoBank, envAt, type Plan, type Slots, type VoIndex, type Word } from './bank';
 import { voHooks, type VoEngine } from './hooks';
 import { capBus } from './captions';
 import { leanAudio, type VoicePlay } from '../audio';
@@ -61,8 +61,23 @@ const STALE = { pbp: 1.5, set: 5, pa: 8 };
 const DECODE_WAIT = { pbp: 0.35, set: 0.9, paAfterChime: 0.4 };
 const BANK_WAIT = 3.5; // a set piece whose bank is still downloading waits this long for it, then is shown, not spoken
 const LEAD = 0.06; // scheduling lead on the audio clock
+// every part of a line fades out over its last PART_FADE seconds: a part trimmed close to its last sound (a fragment
+// cut on a hiss) ends without a click
+const PART_FADE = 0.008;
+// pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start.
+// They start PIN_AFTER ms after the roster is set: the scene build's garbage is collected in the half second after a
+// match starts, and a collection that lands on one of the pins' byte copies cost that frame 5-10 ms (the pins'
+// whole work is 12-25 ms over 73 frames). A line that needs a name sooner decodes it itself.
+const PIN_PER_FRAME = 2, PIN_AFTER = 1200;
+// the word ducks (mixer 'words' for the PA, 'hwords' for the host): words closer than PHRASE_GAP share one dip (the
+// pauses inside a line, at its joins and commas, do not let the effects back up for a third of a second), which holds
+// WORDS_TAIL past the last and comes in WORDS_PRE ahead of the first word (the carve's slew, mixer CARVE_ATTACK)
+const PHRASE_GAP = 0.6, WORDS_TAIL = 0.08, WORDS_PRE = 0.1;
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
-const RESULTS_UNDER = 6.0; // a match-end call still reading this long after the buzzer (its chime) reads on under the results
+// a match-end call is over this long after the buzzer (main.ts brings the results up at 5.2 s): the chime before an
+// end call is one of the short ones (its voice comes in by CHIME_END, audio.ts paChime 'end')
+const END_BY = 5.0, CHIME_END = 1.14;
+const RESULTS_UNDER = 5.5; // a match-end call still reading this long after the buzzer (its chime) reads on under the results
 const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
 const PA_PRE = 0.05; // the PA duck comes in this long ahead of the voice (the clips' first word starts ~0.04 s in)
 const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
@@ -92,7 +107,13 @@ class Director {
   private lastPa: Job | null = null;
   /** timeline for tests: caption shown / clip scheduled / ended / dropped (ring, newest last) */
   log: VoLog[] = [];
-  frameMs = 0; frames = 0;
+  frameMs = 0; frames = 0; frameMsMax = 0;
+  /** frames over 2 ms, and the main-thread time the pinned-name decodes took to start (pumpPins) */
+  frameSlow = 0; pinMs = 0; pinMsMax = 0;
+  /** the pinned names decode from here on (performance.now(); PIN_AFTER) */
+  private pinFrom = 0;
+  /** the end fade of every part (s), for the tools that render lines offline as they are played */
+  readonly partFade = PART_FADE;
 
   constructor() {
     voHooks.attach = e => this.attach(e);
@@ -180,7 +201,11 @@ class Director {
   private afterBank() {
     const ctx = this.eng?.out.ctx;
     if (!ctx || !this.bank) return;
-    if (!this.calibrated) { this.calibrated = true; void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`)); }
+    if (!this.calibrated) {
+      this.calibrated = true;
+      this.eng!.out.decodedAt?.(this.bank.decodeRateFor(ctx));
+      void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`));
+    }
     this.pinRoster();
     // lines that waited for these bytes decode now, and their decode wait starts now
     for (const j of this.queue) if (j.waitBank && j.plan.parts.every(p => this.bank!.hasBank(p.bank))) { j.waitBank = false; this.warm(j); j.wait = this.live; }
@@ -214,6 +239,7 @@ class Director {
       for (const i of ['ex', 'st']) ids.push(`name.pa.${n}.${i}`);
     }
     this.bank.pin(ctx, ids.filter(id => this.bank!.idx.clips[id]));
+    if (!this.pinFrom || performance.now() > this.pinFrom) this.pinFrom = performance.now() + PIN_AFTER;
   }
 
   private active(): boolean {
@@ -291,16 +317,33 @@ class Director {
     if (st === 'missing') return false; // speech synthesis may stand in
     const now = this.eng.out.ctx.currentTime;
     const m = this.idxState === 'ready' && this.bank ? this.bank.matchPa(text) : null;
-    const plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
+    let plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
+    for (const a of m?.alt ?? []) if (!plan) plan = this.bank!.compose(a, m!.slots);
+    if (plan && m && plan.line.startsWith('pa.end.')) {
+      // a match-end call is over by END_BY after the end, before the results come up: when the takes picked would
+      // run on, the same words in the takes that fit (VoBank.pickFit: the score is part of the call), else its short
+      // form (without the score or the tag, in takes that fit when any do). The voice comes in after the buzzer cue
+      // (the Toy Run) or the chime, later when it has to wait for an older call to stop at the end of its word, or (not
+      // the Toy Run: its buzzer stops a chime still ringing) for a chime still ringing to ring down
+      const c = this.cur, older = !!c && c.src === 'pa' && c.end > now && !c.plan.line.startsWith('pa.end.') && c.start <= now;
+      const t0 = older ? Math.min(wordEnd(c!, now + 0.12), now + 0.8) + 0.1 : now;
+      const lead = t0 - now + (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : Math.max(CHIME_END, this.chimeEnd - t0));
+      if (lead + plan.dur > END_BY) {
+        const room = END_BY - lead;
+        const whole = this.bank!.compose(plan.line, m.slots, undefined, false, room);
+        const s = whole && whole.dur <= room ? whole : this.bank!.compose(plan.line, m.slots, undefined, true, room) ?? whole;
+        if (s) { this.note(s.caption !== plan.caption ? 'end-short' : 'end-fit', plan.line, s.caption); plan = s; }
+      }
+    }
     if (!plan) { this.note(st === 'loading' ? 'pa-loading' : 'pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
     capBus.claim(text);
     const job = this.job('pa', kind, plan, 4, STALE.pa, 0);
     // the buzzer call goes first: the PA lines still waiting are old news (a chime already ringing for one rings for
     // it instead), and one still talking gives way below
-    const end = plan.line.startsWith('pa.end.');
+    const end = plan.line.startsWith('pa.end.'), toyEnd = plan.line.startsWith('pa.end.toyrun');
     if (end) for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].src === 'pa') {
       const [j] = this.queue.splice(i, 1);
-      if (j.chimed && !job.chimed) {
+      if (j.chimed && !job.chimed && !toyEnd) {
         job.chimed = true; job.chimeAt = j.chimeAt; job.at = j.at;
         // the buzzer and its stinger ring at full level: the chime's duck is the buzzer call's own from here (no bridge)
         if (!this.cur || this.cur.end <= now) { this.eng.out.release(now); this.chimeDuck(job, now); }
@@ -350,14 +393,16 @@ class Director {
   private chime(j: Job, t: number) {
     const e = this.eng!;
     if (j.plan.line.startsWith('pa.end.toyrun')) {
-      j.chimed = true; j.chimeAt = t; j.at = Math.max(t + BUZZER_CUE, this.chimeEnd); // nor over a chime still ringing
+      // a chime still ringing (for a call that is no longer coming) stops under the buzzer: the call keeps its cue
+      if (this.chimeEnd > t) { e.out.chimeStop(t, 0.12); this.chimeEnd = Math.min(this.chimeEnd, t + 0.12); if (!this.cur || this.cur.end <= t) e.out.release(t); }
+      j.chimed = true; j.chimeAt = t; j.at = t + BUZZER_CUE;
       // no duck before the voice: the buzzer and the final-buzzer stinger's hit ring at full level
       j.wait = this.live;
       this.note('cue-buzzer', j.plan.line, undefined, j, { start: +t.toFixed(3), end: +j.at.toFixed(3) });
       return;
     }
     const shared = t >= this.chimeAt && t < this.chimeEnd - 0.1;
-    if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.kind, t); }
+    if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.plan.line.startsWith('pa.end.') ? 'end' : j.kind, t); }
     j.chimed = true; j.chimeAt = this.chimeAt; j.at = this.chimeEnd;
     this.chimeDuck(j, t);
     j.wait = this.live;
@@ -428,7 +473,9 @@ class Director {
     const h: VoicePlay[] = [];
     for (let i = p0; i < j.plan.parts.length; i++) {
       const p = j.plan.parts[i], off = i === p0 ? off0 : 0;
-      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false });
+      // a part levelled at its joins (VoBank levelJoins) plays with its envelope, from where it is picked up
+      const env = p.env ? (off > 0 ? ([[0, envAt(p.env, off)], ...p.env.filter(x => x[0] > off).map(x => [x[0] - off, x[1]])] as [number, number][]) : p.env) : undefined;
+      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false, endFade: PART_FADE, env });
       if (!r) break;
       h.push(r);
     }
@@ -440,6 +487,12 @@ class Director {
     // (commentary.ts), so the horn and the round-start stinger's hit come in with the duck let go
     const hold = j.plan.line.startsWith('host.cast.') ? 0 : DUCK_HOLD;
     e.out.duck(j.plan.voice, j.plan.voice === 'pa' ? t0 - PA_PRE : t0, j.end, hold);
+    // the phrases: under the PA's words the effects and the store ambience dip (mixer 'words'), under the host's their
+    // presence band is carved (mixer 'hwords')
+    for (const [a, b] of phrases(j.plan.words)) {
+      if (base + b <= t0) continue;
+      e.out.duck(j.plan.voice === 'pa' ? 'words' : 'hwords', Math.max(t0 - LEAD, base + a - WORDS_PRE), base + b + WORDS_TAIL, 0);
+    }
     this.cur = j;
     if (j.src === 'pa') this.lastPa = j;
     const words = this.post(j, base, t0);
@@ -515,8 +568,14 @@ class Director {
       if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
       this.cur = null; this.queue.length = 0; this.paused = null;
     }
+    if (this.bank && this.bank.pinsWaiting() && performance.now() >= this.pinFrom) {
+      const p0 = performance.now();
+      this.bank.pumpPins(e.out.ctx, PIN_PER_FRAME);
+      const pm = performance.now() - p0; this.pinMs += pm; if (pm > this.pinMsMax) this.pinMsMax = pm;
+    }
     this.pump();
-    this.frameMs += performance.now() - t0; this.frames++;
+    const ms = performance.now() - t0;
+    this.frameMs += ms; this.frames++; if (ms > this.frameMsMax) this.frameMsMax = ms; if (ms > 2) this.frameSlow++;
   }
   private hold() {
     const c = this.cur, e = this.eng!;
@@ -578,9 +637,19 @@ class Director {
       index: this.idxState, banks: Object.fromEntries(this.bankState), pa: this.paState(), prime: b?.prime ?? null, primeMeasured: b?.primeMeasured ?? false,
       heldMB: b ? +(b.heldBytes() / 1048576).toFixed(2) : 0, decodedMB: b ? +(b.decodedBytes() / 1048576).toFixed(2) : 0, cached: b?.cached() ?? 0,
       decodes: b?.decodes ?? 0, decodeMsAvg: b && b.decodes ? +(b.decodeMs / b.decodes).toFixed(2) : 0, failures: b?.failures ?? 0,
-      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
+      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), frameSlow: this.frameSlow, pinMs: +this.pinMs.toFixed(2), pinMsMax: +this.pinMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
+}
+
+/** A line's phrases (line time): its words, run together where they are less than PHRASE_GAP apart. */
+function phrases(words: Word[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [, a, b] of words) {
+    const l = out[out.length - 1];
+    if (l && a - l[1] < PHRASE_GAP) l[1] = Math.max(l[1], b); else out.push([a, b]);
+  }
+  return out;
 }
 
 /** The end (audio clock) of the first word of a playing line that is still being spoken at `t`, plus a breath. */

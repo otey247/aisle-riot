@@ -115,6 +115,9 @@ export class FxGfx {
   // props
   private darts: THREE.InstancedMesh; private balls: THREE.InstancedMesh;
   private drops = new Map<number, THREE.Group>();
+  // the ring under a dropped gadget: one geometry and one material for all of them, freed with the match
+  private haloGeo = new THREE.RingGeometry(0.34, 0.4, 28).rotateX(-Math.PI / 2);
+  private haloMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.1), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
   private pieces = new Map<number, { g: THREE.Group; hitT: number }>();
   private pieceMat: THREE.Material;
   private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostArrow: THREE.Mesh;
@@ -901,7 +904,7 @@ export class FxGfx {
         else if (kd === 'marbles') { mesh.position.y = 0.08; mesh.scale.setScalar(1.6); }
         else if (kd === 'gunk') mesh.scale.setScalar(1.3);
         mesh.castShadow = true; if (kd === 'bat' || kd === 'blaster' || kd === 'balls') mesh.scale.setScalar(1.25);
-        const halo = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.4, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.1), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+        const halo = new THREE.Mesh(this.haloGeo, this.haloMat);
         halo.position.y = -0.52; halo.name = 'halo';
         g.add(mesh, halo); this.group.add(g); this.drops.set(d.id, g);
       }
@@ -1184,6 +1187,10 @@ export class FxGfx {
     for (const im of [this.puddles, this.marbles, this.streaks, this.skids]) { im.geometry.dispose(); if (im !== this.puddles) (im.material as THREE.Material).dispose(); im.dispose(); }
     this.debris.geometry.dispose(); (this.debris.material as THREE.Material).dispose(); this.debris.dispose();
     this.gunkProj.dispose(); // its geometry and material belong to the actors
+    // the build ghost, the focus ring and frame, the steering chevron and the retag dials are this match's own
+    for (const m of [this.ghost, this.ghostEdge, this.ghostArrow, this.ring, this.steer, this.frame, ...this.dials]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
+    (this.frame.material as THREE.MeshBasicMaterial).map?.dispose(); // a material does not dispose its map
+    this.haloGeo.dispose(); this.haloMat.dispose();
     this.glow.dispose(); this.ringP.dispose(); this.board.dispose();
     this.pieceMat.dispose();
   }

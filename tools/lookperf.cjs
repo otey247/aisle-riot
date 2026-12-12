@@ -1,6 +1,7 @@
 // Look-dev perf A/B: interleaved runs of two or more builds on each tier, in real time.
 //   node tools/lookperf.cjs <out.json> <tiers> <runs> <label>=<url>[|<js after settle>] ... [--size=1600x900]
-// Per run, tier and build (the builds' order alternates run to run): boot to title (ms, from navigation), GPU texture
+// Per run, tier and build (the builds' order alternates run to run): boot to title (ms, from navigation; shownMs: to the
+// splash going, shownStall: the longest frame in the 2 s after it), GPU texture
 // memory once the assets have settled and after a match (WebGL allocation hooks, MB), then at the title, three fixed
 // views and a chase match: median CPU ms of the frame callback, median GPU ms (EXT_disjoint_timer_query_webgl2),
 // draw calls, triangles and programs; last, the worst frames after a quality switch one tier down and back up.
@@ -64,6 +65,13 @@ function hooks() {
     return oI2.apply(this, arguments);
   };
   window.__texMB = () => { let s = 0; for (const b of live.values()) s += b; return +(s / 1048576).toFixed(1); };
+  // when the boot splash starts to go (main.ts adds 'gone'), in page time
+  window.__goneAt = 0;
+  const watchSplash = () => {
+    const s = document.getElementById('boot');
+    if (s) new MutationObserver(() => { if (!window.__goneAt && s.classList.contains('gone')) window.__goneAt = performance.now(); }).observe(s, { attributes: true, attributeFilter: ['class'] });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchSplash); else watchSplash();
 }
 
 async function settle(p) {
@@ -102,6 +110,15 @@ async function one(b, url, js, tier, w, h) {
   await p.goto(url);
   await p.waitForFunction(() => window.__game && window.__game.state === 'title', null, { timeout: 120000, polling: 20 });
   const r = { bootMs: Date.now() - t0, errors: errs };
+  // the title as shown: page ms to the splash going, and the longest frame in the 2 s after (a build that compiles at
+  // its first draw stalls there; one that holds the splash until its programs are compiled does not)
+  await p.waitForFunction(() => window.__goneAt > 0, null, { timeout: 120000, polling: 20 });
+  await p.waitForTimeout(2000);
+  Object.assign(r, await p.evaluate(() => {
+    const g = window.__goneAt, f = [g, ...window.__perf.frames.map(x => x.t).filter(t => t > g && t < g + 2000)];
+    let w = 0; for (let i = 1; i < f.length; i++) w = Math.max(w, f[i] - f[i - 1]);
+    return { shownMs: Math.round(g), shownStall: Math.round(w) };
+  }));
   r.settleMs = await settle(p);
   // CPU time of View.render alone (the frame callback also steps the sim, audio and HUD)
   await p.evaluate(() => { const v = window.__game.view, o = v.render.bind(v), P = window.__perf; v.render = (...a) => { const t = performance.now(); try { return o(...a); } finally { P.render.push(performance.now() - t); } }; });
@@ -111,12 +128,24 @@ async function one(b, url, js, tier, w, h) {
   for (const [name, v] of Object.entries(VIEWS)) r[name] = await measure(p, (v) => { const view = window.__game.view; view.setMode('still'); Object.assign(view.still, v); }, 2500, v);
   r.chase = await measure(p, () => { const g = window.__game; g.input.requestLock = () => {}; g.startMatch({ mode: 'toyrun', minutes: 10, difficulty: 1 }); let n = 0; while (g.w.ms.phase !== 'play' && n++ < 4000) g.w.step(); g.view.interp.reset(g.w); g.autopilot(true); }, 3000);
   r.texMBMatch = await p.evaluate(() => window.__texMB());
-  // a quality switch mid-match (what the watchdog does): worst frame intervals in the 3 s after it
+  // a quality switch mid-match (what the watchdog does): worst frame intervals in the 3 s after it, counted from the
+  // switch itself, and how long the picture stayed on the old tier's last frame while the new one compiled (heldMs;
+  // builds that do not hold draw at once and stall instead)
   const sw = async (q) => {
     await p.evaluate(() => { window.__perf.frames.length = 0; });
-    await p.evaluate((q) => { const g = window.__game; g.settings.quality = q; g.host.applySettings(); }, q);
+    await p.evaluate((q) => {
+      const g = window.__game, v = g.view, t0 = window.__sw0 = performance.now();
+      window.__heldMs = 0;
+      g.settings.quality = q; g.host.applySettings();
+      if (v.settled) v.settled().then(() => { window.__heldMs = performance.now() - t0; });
+    }, q);
     await p.waitForTimeout(3000);
-    return p.evaluate(() => { const f = window.__perf.frames, d = []; for (let i = 1; i < f.length; i++) d.push(f[i].t - f[i - 1].t); d.sort((a, b) => b - a); return d.slice(0, 3).map(x => +x.toFixed(1)); });
+    return p.evaluate(() => {
+      const f = [window.__sw0, ...window.__perf.frames.map(x => x.t)], d = [];
+      for (let i = 1; i < f.length; i++) d.push(f[i] - f[i - 1]);
+      d.sort((a, b) => b - a);
+      return { worst: d.slice(0, 3).map(x => +x.toFixed(1)), heldMs: Math.round(window.__heldMs) };
+    });
   };
   r.switchDown = await sw(DOWN[tier]);
   r.switchUp = await sw(tier);
@@ -135,7 +164,7 @@ async function one(b, url, js, tier, w, h) {
     for (const bd of order) {
       const r = await one(b, bd.url, bd.js, tier, size[0], size[1]);
       res.push({ run, tier, build: bd.label, ...r });
-      console.log(JSON.stringify({ run, tier, build: bd.label, bootMs: r.bootMs, texMB: r.texMB, texMBMatch: r.texMBMatch, title: r.title, aisle: r.aisle, dept: r.dept, court: r.court, chase: r.chase, switchDown: r.switchDown, switchUp: r.switchUp, errors: r.errors.length }));
+      console.log(JSON.stringify({ run, tier, build: bd.label, bootMs: r.bootMs, shownMs: r.shownMs, shownStall: r.shownStall, texMB: r.texMB, texMBMatch: r.texMBMatch, title: r.title, aisle: r.aisle, dept: r.dept, court: r.court, chase: r.chase, switchDown: r.switchDown, switchUp: r.switchUp, errors: r.errors.length }));
       fs.writeFileSync(out, JSON.stringify(res, null, 1));
     }
   }

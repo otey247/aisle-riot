@@ -14,6 +14,8 @@ import { div, span, el, Txt, Flag, Sty, Vis, clamp, mmss, mmssFloor } from './do
 import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
 import { capBus, type VoCaption } from '../vo/captions';
+import { Coach } from './coach';
+import { skipAhead, SKIP_ARM } from './skip';
 
 export const chipCss = (id: number) => { const c = CONTESTANTS[id % CONTESTANTS.length]; return `hsl(${c.hue} ${c.sat}% ${c.lit}%)`; };
 const up = (s: string) => s.toUpperCase();
@@ -52,7 +54,7 @@ interface Alert { key: string; text: string; tone: number; icon: string; val: st
 interface AlertEl { root: HTMLElement; vis: Vis; ic: HTMLElement; icName: string; text: Txt; val: Txt; valVis: Vis; meter: Vis; segs: Flag[]; }
 interface Row { root: HTMLElement; vis: Vis; rank: Txt; chip: Sty; name: Txt; total: Txt; me: Flag; out: Flag; }
 interface FeedItem { html: string; until: number; }
-interface Marker { root: HTMLElement; vis: Vis; pos: Sty; arrow: HTMLElement; arrowVis: Vis; arrowRot: Sty; label: Txt; }
+interface Marker { root: HTMLElement; vis: Vis; pos: Sty; arrow: HTMLElement; arrowVis: Vis; arrowRot: Sty; label: Txt; ic: HTMLElement; icName: string; }
 interface CmpMark { root: HTMLElement; vis: Vis; pos: Sty; edge: Flag; ic: HTMLElement; icName: string; dist: Txt; tone: Flag; }
 interface HotSlot {
   root: HTMLElement; ic: HTMLElement; icName: string; sel: Flag; empty: Flag; stow: Flag; key: Txt;
@@ -92,7 +94,7 @@ export class Hud {
   // big numerals / banners
   private big: HTMLElement; private bigTxt: Txt; private bigSub: Txt;
   private ko: Vis; private koTitle: Txt; private koSub: Txt;
-  private spec: Vis; private specName: Txt; private specChip: Sty;
+  private spec: Vis; private specName: Txt; private specChip: Sty; private specHint!: HTMLElement; private specKey = ''; private specFill!: Sty;
   // bottom-left
   private compNum: Txt; private compFill: Sty; private compLow: Flag; private compState: Txt; private compStateVis: Vis;
   private cdDodge: Sty; private cdShove: Sty; private cdDodgeReady: Flag; private cdShoveReady: Flag; private cdDodgeKey: Txt; private cdShoveKey: Txt; private cdShoveLab: Txt;
@@ -114,7 +116,12 @@ export class Hud {
   /** until when our latest knockout is being called out; the feed line a showing plate holds back; a tip held for later */
   private koCallUntil = -99; private elimLine = ''; private tipLater = '';
   // markers
-  private mCart: Marker; private mBin: Marker; private mThief: Marker;
+  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mGoal: Marker; private cartCue: Flag;
+  // score feedback: where the last boxes went (TOTE / CART / BIN), who leads, our place
+  private split = [0, 0, 0]; private tookAt = -99; private flyN!: HTMLElement; private flyL!: HTMLElement;
+  private leadId = -1; private leadAt = -99; private placeWas = 0;
+  // the floor coach: what a new contestant should do next (coach.ts)
+  private coach: Coach;
   private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
   // practice
   private tut: Vis; private tutStep: Txt; private tutTitle: Txt; private tutBody: HTMLElement; private tutKey = '';
@@ -155,7 +162,7 @@ export class Hud {
     this.totNumEl = span('tl-total', tt, '0'); this.totNum = new Txt(this.totNumEl);
     this.totUnit = new Txt(span('tl-unit', tt, 'BOXES'));
     this.gap = new Txt(span('tl-gap', rk, ''));
-    this.fly = span('tl-fly', rk);
+    this.fly = span('tl-fly', rk); this.flyN = span('tl-fly-n', this.fly); this.flyL = span('tl-fly-l', this.fly);
     const sp = div('tl-split', tl); this.splitRow = new Vis(sp);
     const mk = (icon: string, lab: string) => { const c = span('tl-sp', sp); ico(icon, '', c); span('tl-sp-l', c, lab); return new Txt(span('tl-sp-n', c, '0')); };
     this.sTote = mk('tote', 'TOTE'); this.sCart = mk('cart', 'CART'); this.sBin = mk('bin', 'BIN');
@@ -163,6 +170,7 @@ export class Hud {
     const tu = div('tut off', tl); this.tut = new Vis(tu);
     const tuh = div('tut-h', tu); span('lab', tuh, 'PRACTICE AISLE'); this.tutStep = new Txt(span('tut-step', tuh));
     this.tutTitle = new Txt(div('tut-t', tu)); this.tutBody = div('tut-b', tu);
+    this.coach = new Coach(tl, tu, host);
 
     // ---- compass ----
     const cmp = div('cmp', r); this.cmpVis = new Vis(cmp);
@@ -268,6 +276,7 @@ export class Hud {
     const en = span('elim-n', el2); this.elimChip = new Sty(span('chip', en), 'background'); this.elimN = new Txt(span('elim-nn', en));
     const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
+    this.specHint = span('spec-h', sp2); this.specFill = new Sty(this.specHint, '--p');
 
     // ---- bottom-left: composure ----
     const bl = div('bl', r);
@@ -324,10 +333,11 @@ export class Hud {
     // ---- world markers ----
     const mkr = (cls: string, icon: string): Marker => {
       const m = div('marker off ' + cls, r); const arrow = ico('arrow', 'marker-a off', m);
-      const body = div('marker-b', m); ico(icon, '', body); const lab = span('marker-l', body);
-      return { root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), arrow, arrowVis: new Vis(arrow), arrowRot: new Sty(arrow, 'transform'), label: new Txt(lab) };
+      const body = div('marker-b', m); const ic = ico(icon, '', body); const lab = span('marker-l', body);
+      return { root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), arrow, arrowVis: new Vis(arrow), arrowRot: new Sty(arrow, 'transform'), label: new Txt(lab), ic, icName: icon };
     };
     this.mCart = mkr('m-cart', 'cart'); this.mBin = mkr('m-bin', 'bin'); this.mThief = mkr('m-thief', 'hands');
+    this.mGoal = mkr('m-goal', 'star'); this.cartCue = new Flag(this.mCart.root, 'cue');
 
     // ---- overlays ----
     const so = div('scores off', r); this.scores = new Vis(so);
@@ -356,6 +366,9 @@ export class Hud {
     this.setScores(false); this.setMap(false);
     this.tlMode.set(up(MODE_INFO[w.mode].name));
     this.root.dataset.mode = w.mode;
+    this.coach.reset(w, me);
+    const s0 = w.shoppers[me]; this.split[0] = s0 ? s0.sTote : 0; this.split[1] = s0 ? s0.sCart : 0; this.split[2] = s0 ? s0.sBin : 0;
+    this.tookAt = -99; this.leadId = -1; this.leadAt = -99; this.placeWas = 0;
   }
   show(on: boolean) { this.rootVis.set(on); }
   // an open panel owns the middle of the screen, so the alert stack steps aside
@@ -390,27 +403,45 @@ export class Hud {
     if (this.feed.length > 4) this.feed.length = 4;
     this.feedDirty = true;
   }
-  private bigShow(n: string, sub = '', cls = '') {
+  /**
+   * A centre banner: a 170 ms pop, held at full strength until `hold` ms, then a fade to `ms`.
+   * The pop's ease sits on its own keyframe and the hold runs on the clock: an easing on the whole effect would
+   * squeeze the hold into the first third (a 2.2 s banner was gone in 0.6 s).
+   */
+  private bigShow(n: string, sub = '', cls = '', ms = 950, hold = ms - Math.min(0.3 * ms, 450)) {
     this.bigTxt.set(n); this.bigSub.set(sub);
     this.big.className = 'big ' + cls;
-    if (!this.host.settings.reduceMotion) this.big.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.18 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.7 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: 950, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' });
-    else this.big.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 950, fill: 'forwards' });
+    const pop = Math.min(170, hold * 0.5) / ms, keep = hold / ms;
+    if (!this.host.settings.reduceMotion) this.big.animate([
+      { opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)', easing: 'cubic-bezier(.2,.9,.2,1)' },
+      { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: pop },
+      { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: keep, easing: 'ease-in' },
+      { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: ms, fill: 'forwards' });
+    else this.big.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: ms, fill: 'forwards' });
   }
 
   // ---------- events ----------
   event(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = f.me;
     if (w !== this.w) return;
+    this.coach.event(ev, f);
     switch (ev.type) {
       case 'count':
         if (ev.k === 'start') this.bigShow(String(ev.n), 'GET READY', 'count');
-        else this.bigShow(String(ev.n), '', 'count end');
+        // the last ten seconds stay a beat each second, not a number parked over the floor while everyone scrambles
+        else this.bigShow(String(ev.n), '', 'count end', 650, 280);
         break;
-      case 'horn': this.bigShow('GO!', w.mode === 'lss' ? 'ONE LIFE. LAST SHOPPER STANDING.' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'MOST BOXES AT THE BUZZER', 'go'); break;
+      case 'horn': this.bigShow('GO!', w.mode === 'lss' ? 'ONE LIFE. LAST SHOPPER STANDING.' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'MOST BOXES AT THE BUZZER', 'go', 1400); break;
       case 'buzzer': this.bigShow('BUZZER!', '', 'go'); break;
       case 'end': if (w.mode === 'lss') this.bigShow(w.ms.winners.includes(me) ? 'LAST ONE STANDING' : 'CLOSING TIME', '', 'go sm'); break;
       case 'score':
-        if (ev.a === me && ev.b) this.flyout(ev.b);
+        if (ev.a === me && ev.b) {
+          // name where the boxes landed (or left from): the counter beside it already moved this step
+          const s = w.shoppers[me], L = this.split;
+          const d = [s.sTote - L[0], s.sCart - L[1], s.sBin - L[2]], sg = ev.b > 0 ? 1 : -1;
+          let k = -1; for (let i = 0; i < 3; i++) if (d[i] * sg > 0 && (k < 0 || d[i] * sg > d[k] * sg)) k = i;
+          this.flyout(ev.b, this.tookAt === this.now && ev.b > 0 ? 'TAKEN' : k < 0 ? '' : ['TOTE', 'CART', 'BIN'][k]);
+        }
         break;
       case 'grab': case 'pickup':
         // flown once the counters have caught up this frame, so the slot it lands in is already showing
@@ -418,6 +449,7 @@ export class Hud {
         break;
       case 'retagDone': {
         const prev = Number(ev.k);
+        if (ev.a === me && prev !== me) this.tookAt = this.now;
         if (prev === me) {
           this.stolenBy = ev.a!; this.stolenAt = this.now;
           this.pushAlert('stolen', `${this.name(ev.a!)} STOLE YOUR CART${ev.n ? ` · ${ev.n} ${ev.n === 1 ? 'BOX' : 'BOXES'} GONE` : ''}`, 2, 'cart', 6, 1);
@@ -474,7 +506,25 @@ export class Hud {
         break;
       case 'restock': this.pushAlert('restock', `RESTOCK IS DOWN · ${ev.n ?? 12} BOXES ON THE DEMO COURT`, 1, 'rocket', 6, 2); break;
       case 'close': this.pushAlert('closed', `${up(DEPT_SHORT[ev.a!])}${ev.b !== ev.a ? ' + ' + up(DEPT_SHORT[ev.b!]) : ''} CLOSED`, 2, 'lock', 5, 2); break;
-      case 'leader': this.pushAlert('leader', ev.a === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${ev.n}` : `ONE MINUTE LEFT · ${this.name(ev.a!)} LEADS WITH ${ev.n}`, 1, 'crown', 6, 2); break;
+      case 'leader': {
+        // the event names one leader; a tie is read off the standings (the PA calls it as a tie too)
+        let lead = 0, tied = 0, top = -1;
+        for (const s of w.shoppers) if (s.score > lead) lead = s.score;
+        for (const s of w.shoppers) if (s.score === lead) { tied++; if (top < 0) top = s.id; }
+        const mine = w.shoppers[me].score, gap = lead - mine;
+        this.pushAlert('leader', tied > 1
+          ? (gap === 0 ? `ONE MINUTE LEFT · YOU ARE TIED FOR THE LEAD ON ${lead}` : `ONE MINUTE LEFT · ${tied} TIED FOR THE LEAD ON ${lead}`)
+          : top === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${lead}` : `ONE MINUTE LEFT · ${this.name(top)} LEADS WITH ${lead}`, 1, 'crown', 6, 2);
+        // the last minute is called like the opening horn
+        if (f.watch === me && w.shoppers[me].state !== 'out') {
+          const line = gap > 4 ? 'EVERY BOX COUNTS' : gap > 0 ? `${gap} ${gap === 1 ? 'BOX' : 'BOXES'} OFF THE LEAD`
+            : tied > 1 ? 'TIED FOR THE LEAD · ONE BOX BREAKS IT' : 'YOU LEAD · HOLD ON TO IT';
+          this.bigShow('FINAL MINUTE', line, 'go sm final', 2200);
+          // (the call has the screen: the lesson card steps aside for it and no new move tip lands on top of it)
+          this.coach.hush(2.2); this.tipAt = this.now;
+        }
+        break;
+      }
       case 'hurt':
         if (ev.b === me) this.hitFrom(ev, f);
         else if (ev.a === me && !this.host.settings.reduceMotion) this.hitmark.animate([{ opacity: 1, transform: 'translate(-50%,-50%) rotate(45deg) scale(1.3)' }, { opacity: 0, transform: 'translate(-50%,-50%) rotate(45deg) scale(0.9)' }], { duration: 260 });
@@ -537,9 +587,35 @@ export class Hud {
     this.comboUntil = this.now + (fin ? 1.1 : T.comboWindow + 0.35);
     if (!this.host.settings.reduceMotion) this.comboEl.animate([{ transform: `translate(-100%,-50%) scale(${fin ? 1.7 : 1.3})` }, { transform: 'translate(-100%,-50%) scale(1)' }], { duration: fin ? 260 : 160, easing: 'cubic-bezier(.2,.9,.2,1)' });
   }
-  private flyout(d: number) {
+  /**
+   * A new sole leader is called on the alert line (the one-minute call has the last minute): always when it is us or
+   * we lose it, otherwise only while we are in the race (top three, or within five boxes; the standings panel already
+   * shows the top three to everyone else), and at most one rival call in 25 s. Our place pops when it climbs.
+   */
+  private leadCheck(w: World, ord: Shopper[], meId: number, place: number) {
+    const top = ord[0], second = ord[1];
+    const sole = top && second && top.score > second.score && top.score >= 3 ? top.id : -1;
+    if (sole >= 0 && sole !== this.leadId) {
+      const prev = this.leadId; this.leadId = sole;
+      if (w.time > 15 && w.ms.duration - w.time > 62) {
+        const inRace = place <= 3 || top.score - w.shoppers[meId].score <= 5;
+        let called = true;
+        if (sole === meId) this.pushAlert('lead', `YOU TAKE THE LEAD · ${top.score} BOXES`, 1, 'crown', 4, 2);
+        else if (prev === meId) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD FROM YOU`, 2, 'crown', 4, 2);
+        else if (inRace && this.now - this.leadAt > 25) this.pushAlert('lead', `${up(top.name)} TAKES THE LEAD · ${top.score} BOXES`, 0, 'crown', 3.5, 6);
+        else called = false;
+        // (a change that went unsaid, out of the race or inside the window, leaves the window where it was)
+        if (called) this.leadAt = this.now;
+      }
+    }
+    if (this.placeWas && place < this.placeWas && !this.host.settings.reduceMotion) {
+      (this.placeNum.el as HTMLElement).animate([{ transform: 'scale(1.45)', color: '#f5c400' }, { transform: 'scale(1)', color: '#ffffff' }], { duration: 520, easing: 'cubic-bezier(.2,.9,.3,1)' });
+    }
+    this.placeWas = place;
+  }
+  private flyout(d: number, src = '') {
     const fl = this.fly;
-    fl.textContent = (d > 0 ? '+' : '−') + Math.abs(d);
+    this.flyN.textContent = (d > 0 ? '+' : '−') + Math.abs(d); this.flyL.textContent = src;
     fl.classList.toggle('neg', d < 0);
     const rm = this.host.settings.reduceMotion;
     fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em) scale(0.6)' }, { opacity: 1, transform: 'translateY(0) scale(1.15)', offset: 0.12 }, { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.22 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
@@ -708,6 +784,7 @@ export class Hud {
     this.totNum.set(this.shown); this.totUnit.set(lss ? (this.shown === 1 ? 'BOX HELD' : 'BOXES HELD') : this.shown === 1 ? 'BOX' : 'BOXES');
     this.splitRow.set(!lss);
     this.sTote.set(me.sTote); this.sCart.set(me.sCart); this.sBin.set(me.sBin);
+    this.split[0] = me.sTote; this.split[1] = me.sCart; this.split[2] = me.sBin;
 
     // ---- standings (5 Hz) ----
     this.standAcc += f.dt;
@@ -721,7 +798,7 @@ export class Hud {
     // ---- centre ----
     const active = live && sub.state !== 'ko' && sub.state !== 'out';
     this.centre.set(active && !this.mapOpen);
-    if (active) this.updateCentre(w, sub, f);
+    if (active) this.updateCentre(w, sub, f, spectating);
     this.updateBrawl(w, me, sub, f, active && !this.mapOpen, spectating);
 
     // ---- compass ----
@@ -750,7 +827,28 @@ export class Hud {
       this.koWas = on;
     }
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
-    if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
+    // the fast-forward's held picture sits dimmed under the pill (ui/skip.ts)
+    this.root.classList.toggle('ffwd', spectating && skipAhead.on && w.mode === 'lss' && ms.phase === 'play');
+    if (spectating) {
+      this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id));
+      // out early: the rest of the episode can be run ahead to the buzzer (ui/skip.ts) instead of watched
+      const sk = skipAhead, g = f.glyph('interact');
+      // (not in the first moments after the knockout, while ELIMINATED is being read: a press does nothing yet)
+      const st = w.mode !== 'lss' || ms.phase !== 'play' ? '' : sk.on ? 'ff' : !sk.ready ? '' : sk.t >= 0 ? (sk.latch ? 'arm-l' : 'arm-h') : sk.latch ? 'l' : 'h';
+      // (the fast-forward voices no knockouts: its pill counts the floor down as they go)
+      const left = st === 'ff' ? w.aliveCount() : 0;
+      const key = st && st + g + left;
+      if (key !== this.specKey) {
+        this.specKey = key;
+        const k = `<span class="key sm">${esc(g)}</span>`, to = '<span class="ff">SKIPPING TO THE BUZZER</span>';
+        this.specHint.innerHTML = st === 'ff' ? `<span class="ff">▶▶ FAST FORWARD</span><span class="ff-n">${left} LEFT</span>${k}STOP`
+          : st === 'arm-h' ? `${k}${to}` : st === 'arm-l' ? `${to}${k}CANCEL`
+          : st === 'l' ? `${k}SKIP TO THE BUZZER` : st === 'h' ? `${k}HOLD · SKIP TO THE BUZZER` : '';
+        this.specHint.classList.toggle('arming', st === 'arm-h' || st === 'arm-l');
+      }
+      // the arming hold (or the latched countdown) fills the pill
+      if (sk.t >= 0) this.specFill.set((Math.min(1, sk.t / SKIP_ARM) * 100).toFixed(1) + '%');
+    }
 
     // ---- composure ----
     const comp = Math.max(0, sub.comp);
@@ -808,7 +906,8 @@ export class Hud {
     if (set.minimap && !this.mapOpen && this.miniAcc >= 0.066) { this.miniAcc = 0; this.mini.draw(w, f.me, f.watch, f.view.camYaw, now); }
     if (this.mapOpen) this.bigMap.draw(w, f.me, f.watch, f.view.camYaw, now);
 
-    // ---- markers ----
+    // ---- coach + markers ----
+    this.coach.frame(f, spectating);
     this.updateMarkers(w, me, f, live && !spectating);
 
     // ---- practice ----
@@ -1030,6 +1129,7 @@ export class Hud {
     let higher = 0; for (const s of ord) if (s.score > me.score) higher++;
     const place = higher + 1;
     this.placeNum.set(ordinal(place).toUpperCase());
+    if (w.ms.phase === 'play' && w.mode === 'toyrun') this.leadCheck(w, ord, meId, place);
     if (n < 2) this.gap.set('SOLO FLOOR');
     else if (place === 1) {
       const second = ord[0].id === meId ? ord[1] : ord[0];
@@ -1085,7 +1185,8 @@ export class Hud {
       for (let i = 0; i < 9; i++) if (w.warn[i] > 0 && i !== d) { if (a < 0) a = i; else if (b < 0) b = i; t = w.warn[i]; }
       if (a >= 0 && !(w.warn[d] > 0)) list.push({ key: 'closing', text: `${up(DEPT_SHORT[a])}${b >= 0 ? ' + ' + up(DEPT_SHORT[b]) : ''} CLOSING`, tone: 0, icon: 'lock', val: mmss(t), meter: -1, until: 0, pri: 4 });
       if (ms.restockIn >= 0) list.push({ key: 'restock-in', text: 'RESTOCK INCOMING · DEMO COURT', tone: 1, icon: 'rocket', val: mmss(ms.restockIn), meter: -1, until: 0, pri: 3 });
-      if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6) list.push({ key: 'nocart', text: 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
+      // (not while the practice aisle is teaching you to take your own cart back)
+      if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6 && !(ms.tut && ms.tut.step <= 2)) list.push({ key: 'nocart', text: 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
     }
     // (a move tip steps aside while our own knockout is being called out: see koCall)
     for (const a of this.timed) if (a.key !== 'tip' || now >= this.koCallUntil) list.push(a);
@@ -1123,7 +1224,7 @@ export class Hud {
     return true;
   }
 
-  private updateCentre(w: World, s: Shopper, f: FrameInfo) {
+  private updateCentre(w: World, s: Shopper, f: FrameInfo, spectating = false) {
     const mode = s.preview ? 'build' : s.state === 'cart' || s.state === 'ride' ? 'drive' : s.aiming ? 'aim' : s.brace ? 'brace' : 'foot';
     if (this.ret.dataset.mode !== mode) this.ret.dataset.mode = mode;
     const act = s.act;
@@ -1133,6 +1234,8 @@ export class Hud {
       const q = Math.round(clamp(act.t / act.dur, 0, 1) * 60);
       if (q !== this.ringLast) { this.ringLast = q; this.ring.setAttribute('stroke-dashoffset', (263.9 * (1 - q / 60)).toFixed(1)); }
     } else { this.ringVis.set(false); this.ringLast = -1; }
+    // spectating: the watched shopper's prompts are not ours to press (our interact skips ahead: see the spectate pill)
+    if (spectating) { this.prompt.set(false); this.pv.set(false); this.anchored = false; return; }
 
     const pv = s.preview;
     if (pv) {
@@ -1263,15 +1366,16 @@ export class Hud {
     }
     for (; n < this.threats.length; n++) this.threats[n].vis.set(false);
 
-    // one-time move tips, triggered by what is in front of the player
-    if (active && !spectating && now - this.tipAt > 9 && me.state === 'foot' && me.downT <= 0) {
+    // one-time move tips, triggered by what is in front of the player. Not in the opening seconds (the first job is
+    // the shelves, and the rival at the next door is no fight yet); guarding is taught once somebody hits you.
+    if (active && !spectating && w.time > 12 && now - this.tipAt > 9 && me.state === 'foot' && me.downT <= 0) {
       let near = 99;
       for (const o of w.shoppers) if (o.id !== me.id && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - me.x, o.y - me.y));
-      const unarmed = !me.gadget || me.hands;
+      const unarmed = !me.gadget || me.hands, hurt = w.time - me.lastHurt < 6;
       if (near < 3.2 && unarmed) this.tip('combo');
       else if (near < 8 && (f.device === 'pad' || f.touch)) this.tip('lock');
       else if (near < 8 && near > 3.5 && unarmed && me.cmd.sprint) this.tip('tackle');
-      else if (near < 5) this.tip('guard');
+      else if (near < 5 && hurt) this.tip('guard');
     }
   }
 
@@ -1352,6 +1456,15 @@ export class Hud {
       if (c.thief >= 0 && c.thief !== me.id) { const th = w.shoppers[c.thief]; this.mThief.vis.set(true); this.place(this.mThief, f, th.x, th.y, th.z + 2.25); this.mThief.label.set('THIEF'); }
       else this.mThief.vis.set(false);
     } else { this.mCart.vis.set(false); this.mThief.vis.set(false); }
+    this.cartCue.set(on && this.coach.cartCue);
+    const g = on ? this.coach.goal : null;
+    if (g) {
+      this.mGoal.vis.set(true);
+      if (g.icon !== this.mGoal.icName) { this.mGoal.icName = g.icon; setIco(this.mGoal.ic, g.icon); }
+      const inside = this.place(this.mGoal, f, g.x, g.y, g.z);
+      const d = Math.hypot(g.x - me.x, g.y - me.y);
+      this.mGoal.label.set(inside && d < 12 ? g.label : `${g.label} · ${Math.round(d)} M`);
+    } else this.mGoal.vis.set(false);
     const bin = on ? w.binOf(me.id) : null;
     if (bin && Math.hypot(bin.x - me.x, bin.y - me.y) > 8) {
       this.mBin.vis.set(true); this.place(this.mBin, f, bin.x, bin.y, 1.6);

@@ -30,6 +30,8 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
   const caps = new Captions(layer, host);
   const menus = new Menus(layer, host);
   const results = new Results(layer, host);
+  // the practice receipt's FIRST EPISODE: back on the title, with the episode's contestants introduced
+  results.toLineup = (mode) => { host.quitToMenu(); menus.openLineup(mode); };
 
   let screen: Screen = 'boot';
   let lastRm: boolean | null = null;
