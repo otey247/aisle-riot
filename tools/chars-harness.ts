@@ -443,6 +443,26 @@ import { CONTESTANTS } from '../src/sim/defs';
     const heap = (performance as any).memory?.usedJSHeapSize ?? 0;
     return { kidTextures: seen.size, kidTextureMiB: +(bytes / 1048576).toFixed(1), geometries: R.info.memory.geometries, textures: R.info.memory.textures, programs: R.info.programs.length, heapMiB: +(heap / 1048576).toFixed(1) };
   };
+
+  // ---------- final fix round: the seat and rise of the leg garments, measured on the posed mesh ----------
+  // Cloth vertices of kid id at LOD lod, as posed right now, taken back into the pelvis bone's bind frame (a
+  // vertex that is rigid on the pelvis reads its bind position): [bx, by, bz, u, v, px, py, pz] per vertex, and the
+  // triangles. three's own CPU skinning (SkinnedMesh.getVertexPosition), so it is what the GPU draws.
+  W.clothPosed = (id: number, lod = 0) => {
+    const k = V.actors.rigs[id].kid; if (!k) return null;
+    const mesh = (lod ? k.lod1 : k.lod0).find((m: any) => /cloth/.test(m.material.name || '') || /cloth/.test(m.name || ''));
+    if (!mesh) return null;
+    k.holder.updateWorldMatrix(true, true);
+    const sk = mesh.skeleton, pi = sk.bones.findIndex((b: any) => b.name === 'pelvis');
+    const M = new (mesh.matrixWorld.constructor)().copy(mesh.matrixWorld).invert().multiply(sk.bones[pi].matrixWorld).multiply(sk.boneInverses[pi]).invert();
+    const pos = mesh.geometry.getAttribute('position'), uv = mesh.geometry.getAttribute('uv'), n = pos.count;
+    const out = new Float32Array(n * 8), v = new (k.holder.position.constructor)();
+    for (let i = 0; i < n; i++) {
+      mesh.getVertexPosition(i, v); v.applyMatrix4(M);
+      out.set([pos.getX(i), pos.getY(i), pos.getZ(i), uv.getX(i), uv.getY(i), v.x, v.y, v.z], i * 8);
+    }
+    return { name: k.pack.name, verts: Array.from(out, x => +x.toFixed(4)), index: Array.from(mesh.geometry.index.array as ArrayLike<number>) };
+  };
   document.getElementById('boot')?.remove();
   W.ready = true;
 })();

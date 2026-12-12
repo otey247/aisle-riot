@@ -15,10 +15,21 @@
 //   3. the garments are there: the cloth primitive has triangles inside the box at both LODs, all round the pelvis
 //      (front, back, left, right, and the underside between the legs).
 //   4. skin texels the kid cannot show are blank: tools/chars-sync.mjs fills them, and says so when it runs.
+//   5. the seat is one panel on the pelvis: inside the seat and rise panel (tools/chars-seat.mjs) no garment vertex
+//      keeps more than 15 % thigh weight, at either LOD, so no pose can pull the seat into two halves.
+//   6. the bind-pose seat has no cleft: no back vertex sits more than 2 mm inside the convex outline of its ring.
+//   7. the rise is a gusset: at the crotch line the legs' inner walls stay at least 12 mm from the centre plane
+//      (no crease where two tubes touch) and the seam does not stand more than 3 mm over them (not tucked up).
+//   8. no ruffle skirt: a kid whose items name a 'tutu' has no rigid ring left round the waist (tools/chars-trim.mjs
+//      cuts it; the shorts under it stay).
+//   9. a tail stays behind: it is found, it is 25 cm long at most, it does not point down, and its lowest vertex
+//      is at least 5 cm above the crotch line in the bind pose (it is rigid on the pelvis).
 // It prints one line per kid. Poses are looked at in the game as well (notes/chars-integrate-report.md).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { seatReport, SEAT } from './chars-seat.mjs';
+import { trimReport, TRIM } from './chars-trim.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = resolve(process.argv[2] || resolve(root, 'assets/characters/kids'));
@@ -80,6 +91,32 @@ for (const kid of readdirSync(dir).sort()) {
     for (const [k, v] of Object.entries(side)) if (!v) fail.push(`LOD${lod}: no garment triangles on the ${k} of the pelvis`);
     note.push(`LOD${lod} skin-in-box 0, leg skin top ${legTop < 0 ? 'none' : legTop.toFixed(3)}, cloth in box ${cloth} (f${side.front} b${side.back} l${side.left} r${side.right} u${side.under})`.replace('skin-in-box 0', 'skin-in-box ' + skinIn));
   }
+  const seat = seatReport(j, meta);
+  if (seat.length < 2) fail.push('the leg garment was not found at both LODs (safety.inside_uv)');
+  for (const r of seat) {
+    const lod = r.mesh.replace(/^.*_/, '');
+    if (!r.patched) fail.push(`${lod}: the seat panel was not made rigid (run tools/chars-sync.mjs)`);
+    if (r.inPanel < 20) fail.push(`${lod}: only ${r.inPanel} garment vertices in the seat panel`);
+    if (r.maxThigh > SEAT.maxThigh) fail.push(`${lod}: a seat-panel vertex keeps ${(r.maxThigh * 100).toFixed(0)} % thigh weight`);
+    if (r.cleftMm > 2) fail.push(`${lod}: the bind-pose seat has a ${r.cleftMm} mm cleft`);
+    if (r.gussetMm < 12) fail.push(`${lod}: the legs' inner walls come within ${r.gussetMm} mm of the centre at the crotch (a crease)`);
+    if (r.ridgeMm > 3) fail.push(`${lod}: the rise seam stands ${r.ridgeMm} mm over the inner walls (tucked up)`);
+  }
+  note.push('seat ' + seat.map(r => `${r.mesh.replace(/^.*_/, '')} thigh<=${r.maxThigh} cleft ${r.cleftMm} gusset ${r.gussetMm > 500 ? 'n/a' : r.gussetMm} ridge ${r.ridgeMm}`).join(', '));
+  // rules 8 and 9: no ruffle-skirt ring left on a kid that came with one; a tail stays clear of the crotch line
+  const items = (meta.items ?? []).map(i => i.name);
+  for (const r of trimReport(j, meta)) {
+    const lod = r.mesh.replace(/^.*_/, '');
+    if (r.skirtTris) fail.push(`${lod}: ${r.skirtTris} triangles of a ruffle skirt are still on the pelvis (run tools/chars-sync.mjs)`);
+    if (items.includes('dino_tail') && !r.tail) fail.push(`${lod}: the tail was not found`);
+    if (r.tail) {
+      if (r.tail.overCrotchMm < TRIM.tailClear * 1000) fail.push(`${lod}: the tail comes within ${r.tail.overCrotchMm} mm of the crotch line`);
+      if (r.tail.lenM > TRIM.tailMax) fail.push(`${lod}: the tail is ${r.tail.lenM} m long (limit ${TRIM.tailMax})`);
+      if (r.tail.elevDeg < 0) fail.push(`${lod}: the tail points ${-r.tail.elevDeg} deg down`);
+      note.push(`${lod} tail ${r.tail.lenM} m, ${r.tail.elevDeg} deg up, ${r.tail.overCrotchMm} mm over the crotch line`);
+    }
+  }
+  if (items.includes('tutu') && !fail.some(f => /ruffle/.test(f))) note.push('ruffle skirt cut');
   console.log(`${kid.padEnd(7)} ${fail.length ? 'FAIL' : 'ok  '}  ${S.legs ?? '?'}; skin-free y ${y0.toFixed(3)}-${y1}; ${note.join('; ')}${fail.length ? '\n        ' + fail.join('\n        ') : ''}`);
   if (fail.length) bad++;
 }

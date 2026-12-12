@@ -294,6 +294,7 @@ const kidPool = new Map<string, SkinnedKid>();
 
 const CART_CAP = 96;
 
+const LOD0_MAX = 6;
 export class ActorsGfx {
   group = new THREE.Group();
   sh = makeShared();
@@ -341,6 +342,11 @@ export class ActorsGfx {
   // against them before they are shown, so a kid swapping in never stalls a frame
   private gl: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera; target: THREE.WebGLRenderTarget | null } | null = null;
   private kf: KidFrame = { s: null!, r: null!, w: null!, time: 0, dt: 0, every: 1, lod1: false, face: true, dyn: true, shadow: true, cart: null };
+  /** test hook (tools/chars-harness): every skinned kid at this LOD (0 or 1) whatever the distance; null = by distance */
+  forceLod: number | null = null;
+  /** In play at most LOD0_MAX kids show the full mesh: the distance of the last of them, from the frame before. */
+  private lod0Cut = Infinity;
+  private lodD: number[] = [];
   // first use of the gunk material (a balloon in a fist, a cartoon kid's coat) used to build its program mid-match:
   // a speck of it is drawn for the first frames instead
   private gunkPrimer: THREE.Mesh | null = null; private gunkPrimed = 0;
@@ -1051,6 +1057,9 @@ export class ActorsGfx {
     // ----- shoppers -----
     _fr.setFromProjectionMatrix(_m2.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     const low = this.quality === 'low';
+    // the full mesh for the six nearest kids only (a brawl of sixteen near the lens was 14 full meshes)
+    if (this.lodD.length > LOD0_MAX) { this.lodD.sort((x, y) => x - y); this.lod0Cut = this.lodD[LOD0_MAX - 1]; } else this.lod0Cut = Infinity;
+    this.lodD.length = 0;
     for (const s of w.shoppers) {
       const r = this.rigs[s.id], p = rs.shoppers[s.id];
       if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (this.linked.has(r.kid)) this.warmDraw(r); else this.warm(r.kid); }
@@ -1113,7 +1122,9 @@ export class ActorsGfx {
         // (outside play, the title's attract orbit and the results' winner shot, a kid near the lens shows the
         // full mesh and face on every tier)
         const closeUp = camD < 8 && (me < 0 || w.ms.phase === 'ended');
-        r.far = closeUp ? false : low || camD > (r.far ? 9.5 : 11);
+        this.lodD.push(camD);
+        r.far = closeUp ? false : low || (camD > Math.min(r.far ? 9.5 : 11, this.lod0Cut + (r.far ? 0 : 0.2)) && s.id !== watch);
+        if (this.forceLod !== null) r.far = this.forceLod > 0;
         f.lod1 = r.far; f.face = faceOn;
         // skirt chains and spring bones where they can be seen moving
         f.dyn = camD < (low ? 10 : 18) && _fr.intersectsSphere(_sp.set(_p.set(p.x, p.z + 0.8, p.y), 1.3));
