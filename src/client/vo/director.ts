@@ -64,8 +64,11 @@ const LEAD = 0.06; // scheduling lead on the audio clock
 // every part of a line fades out over its last PART_FADE seconds: a part trimmed close to its last sound (a fragment
 // cut on a hiss) ends without a click
 const PART_FADE = 0.008;
-// pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start
-const PIN_PER_FRAME = 2;
+// pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start.
+// They start PIN_AFTER ms after the roster is set: the scene build's garbage is collected in the half second after a
+// match starts, and a collection that lands on one of the pins' byte copies cost that frame 5-10 ms (the pins'
+// whole work is 12-25 ms over 73 frames). A line that needs a name sooner decodes it itself.
+const PIN_PER_FRAME = 2, PIN_AFTER = 1200;
 // the word ducks (mixer 'words' for the PA, 'hwords' for the host): words closer than PHRASE_GAP share one dip (the
 // pauses inside a line, at its joins and commas, do not let the effects back up for a third of a second), which holds
 // WORDS_TAIL past the last and comes in WORDS_PRE ahead of the first word (the carve's slew, mixer CARVE_ATTACK)
@@ -107,6 +110,8 @@ class Director {
   frameMs = 0; frames = 0; frameMsMax = 0;
   /** frames over 2 ms, and the main-thread time the pinned-name decodes took to start (pumpPins) */
   frameSlow = 0; pinMs = 0; pinMsMax = 0;
+  /** the pinned names decode from here on (performance.now(); PIN_AFTER) */
+  private pinFrom = 0;
   /** the end fade of every part (s), for the tools that render lines offline as they are played */
   readonly partFade = PART_FADE;
 
@@ -234,6 +239,7 @@ class Director {
       for (const i of ['ex', 'st']) ids.push(`name.pa.${n}.${i}`);
     }
     this.bank.pin(ctx, ids.filter(id => this.bank!.idx.clips[id]));
+    if (!this.pinFrom || performance.now() > this.pinFrom) this.pinFrom = performance.now() + PIN_AFTER;
   }
 
   private active(): boolean {
@@ -562,7 +568,7 @@ class Director {
       if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
       this.cur = null; this.queue.length = 0; this.paused = null;
     }
-    if (this.bank && this.bank.pinsWaiting()) {
+    if (this.bank && this.bank.pinsWaiting() && performance.now() >= this.pinFrom) {
       const p0 = performance.now();
       this.bank.pumpPins(e.out.ctx, PIN_PER_FRAME);
       const pm = performance.now() - p0; this.pinMs += pm; if (pm > this.pinMsMax) this.pinMsMax = pm;
