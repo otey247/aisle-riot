@@ -50,6 +50,8 @@ const st = (a: number, b: number) => 12 * Math.log2(b / a);
 const JOIN_UNKNOWN = 3, LV_W = 0.3, JOIN_LV_FREE = 2, REPEAT = 1.0, JITTER = 0.6;
 /** pickFit: the most take paths it walks */
 const FIT_PATHS = 20000;
+/** a line that has to fit a time (compose's fit) may close its pauses up by this share of their length */
+const FIT_GAPS = 0.5;
 // join levelling (levelJoins): a join whose level step (the takes' edge levels, `lv`) is wider than LV_STEP dB is
 // closed to it, half from each side and at most LV_TRIM dB a side: the last LV_EDGE seconds of the part before and
 // the first LV_EDGE of the part after are trimmed towards each other, each easing back to unity over LV_EASE. Inside
@@ -238,7 +240,8 @@ export class VoBank {
    * the caption and word times. null: the line can't be voiced (unknown
    * line, unresolvable slot, bank not loaded; the banks in `loading` count as loaded: their clips decode once their
    * bytes are in). fit (s): the call must be over within it (a match-end call): when the takes pick chose run longer,
-   * the line's takes are chosen again among the ones that fit (pickFit).
+   * the line's takes are chosen again among the ones that fit (pickFit), and when none do its pauses close up by
+   * up to half (FIT_GAPS). The plan's dur says whether it fitted.
    */
   compose(lineId: string, slots: Slots = {}, loading?: ReadonlySet<string>, short = false, fit = 0): Plan | null {
     const lid = this.lineFor(lineId, slots);
@@ -252,10 +255,20 @@ export class VoBank {
       if (!id || !c || !(this.bytes.has(c.bank) || loading?.has(c.bank))) return null;
       ids.push(id);
     }
-    let ks = this.pick(ids);
+    let ks = this.pick(ids), squeeze = 1;
     if (fit > 0) {
       const gaps = line.parts.slice(0, -1).reduce((a, p) => a + (p.gap ?? 0), 0);
-      if (gaps + ks.reduce((a, k, i) => a + takeOf(this.idx.clips[ids[i]], k).dur, 0) > fit) ks = this.pickFit(ids, fit - gaps);
+      const speech = (k: number[]) => k.reduce((a, kk, i) => a + takeOf(this.idx.clips[ids[i]], kk).dur, 0);
+      if (gaps + speech(ks) > fit) {
+        ks = this.pickFit(ids, fit - gaps);
+        // no takes fit with the line's pauses: the pauses close up, as far as it takes and by FIT_GAPS at most (the
+        // takes chosen again for that room), before the caller gives the call up for its short form
+        if (gaps > 0 && gaps + speech(ks) > fit) {
+          ks = this.pickFit(ids, fit - gaps * (1 - FIT_GAPS));
+          const over = gaps + speech(ks) - fit;
+          if (over > 0) squeeze = Math.max(1 - FIT_GAPS, 1 - (over + 1e-4) / gaps);
+        }
+      }
     }
     let at = 0, cap = line.caption;
     const parts: PlanPart[] = [], words: Word[] = [], takes: Take[] = [];
@@ -268,7 +281,7 @@ export class VoBank {
       const bare = !!p.slot && cap.includes('{' + p.slot + '}');
       t.words.forEach(([w, a, b], n) => words.push([bare && n === t.words.length - 1 ? w.replace(CLOSING, '') : w, +(at + a).toFixed(3), +(at + b).toFixed(3)]));
       if (p.slot) cap = cap.replace('{' + p.slot + (MARK[p.infl ?? 'st'] ?? '.') + '}', () => c.text).replace('{' + p.slot + '}', () => c.text.replace(CLOSING, ''));
-      at += t.dur + (i < line.parts.length - 1 ? (p.gap ?? 0) : 0);
+      at += t.dur + (i < line.parts.length - 1 ? (p.gap ?? 0) * squeeze : 0);
     });
     levelJoins(takes, parts);
     return { line: lid, voice: line.voice, caption: cap, parts, dur: at, words };
