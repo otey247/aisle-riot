@@ -120,10 +120,11 @@
   },
   {
     "file": "audio/music/stinger_knockout.mp3",
-    "title": "Stinger: knockout",
-    "author": "Original composition for Aisle Riot (arranged from the game's own THEME/BASS/STAB patterns)",
+    "title": "Stinger: knockout (the first score's version)",
+    "author": "Original composition for Aisle Riot (arranged from the game's own THEME/BASS/STAB patterns); instruments: GeneralUser GS v2.0.3 by S. Christian Collins",
+    "source_url": "https://github.com/mrbumpy409/GeneralUser-GS",
     "license": "ORIGINAL",
-    "note": "Played on CC0 instrument samples: VSCO 2 Community Edition by Versilian Studios / Sam Gossner, recorded by Sam Gossner and Ivy Audio / Simon Dalzell (brass section, string sections, timpani, glockenspiel, xylophone; VSCO: CE homepage vis.versilstudios.net/vsco-community.html, github.com/sgossner/VSCO-2-CE), the Versilian Community Sample Library (hand percussion, drum and cymbal layers, tenor sax; github.com/sgossner/VCSL), and Karoryfer Lecolds' Big Rusty Drums (snare, hi-hats, toms, cymbals, kick layer), Black And Blue Basses (electric bass) and Weresax (alto sax) (github.com/sfzinstruments). FM electric piano, clav and bells rendered with Dexed 1.1.1 (github.com/asb2m10/dexed, GPL-3.0; a tool, not shipped) on patches written for this game; pads, synth brass, square lead, synth kick and claps synthesized by the game's own render scripts; mixed offline with pedalboard (a tool, not shipped). No third-party recording, loop, show theme or copyrighted sample is used."
+    "note": "Instrument samples: GeneralUser GS v2.0.3 soundfont by S. Christian Collins (GeneralUser GS License v2.0: free to use in your own music, commercial or private, attribution given). Rendered offline with FluidSynth 2.6.3, a tool that is not shipped. The first score's stinger, kept over the re-produced one, which measured worse alone and over the match bed."
   },
   {
     "file": "audio/music/stinger_last_minute.mp3",
@@ -155,10 +156,11 @@
   },
   {
     "file": "audio/music/stinger_restock.mp3",
-    "title": "Stinger: restock",
-    "author": "Original composition for Aisle Riot (arranged from the game's own THEME/BASS/STAB patterns)",
+    "title": "Stinger: restock (the first score's version)",
+    "author": "Original composition for Aisle Riot (arranged from the game's own THEME/BASS/STAB patterns); instruments: GeneralUser GS v2.0.3 by S. Christian Collins",
+    "source_url": "https://github.com/mrbumpy409/GeneralUser-GS",
     "license": "ORIGINAL",
-    "note": "Played on CC0 instrument samples: VSCO 2 Community Edition by Versilian Studios / Sam Gossner, recorded by Sam Gossner and Ivy Audio / Simon Dalzell (brass section, string sections, timpani, glockenspiel, xylophone; VSCO: CE homepage vis.versilstudios.net/vsco-community.html, github.com/sgossner/VSCO-2-CE), the Versilian Community Sample Library (hand percussion, drum and cymbal layers, tenor sax; github.com/sgossner/VCSL), and Karoryfer Lecolds' Big Rusty Drums (snare, hi-hats, toms, cymbals, kick layer), Black And Blue Basses (electric bass) and Weresax (alto sax) (github.com/sfzinstruments). FM electric piano, clav and bells rendered with Dexed 1.1.1 (github.com/asb2m10/dexed, GPL-3.0; a tool, not shipped) on patches written for this game; pads, synth brass, square lead, synth kick and claps synthesized by the game's own render scripts; mixed offline with pedalboard (a tool, not shipped). No third-party recording, loop, show theme or copyrighted sample is used."
+    "note": "Instrument samples: GeneralUser GS v2.0.3 soundfont by S. Christian Collins (GeneralUser GS License v2.0: free to use in your own music, commercial or private, attribution given). Rendered offline with FluidSynth 2.6.3, a tool that is not shipped. The first score's stinger, kept over the re-produced one, which measured worse alone and over the match bed."
   },
   {
     "file": "audio/music/stinger_leader_change.mp3",
