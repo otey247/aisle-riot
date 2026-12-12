@@ -2,7 +2,8 @@
 //  · a world marker on the thing to go to (the practice shelf, the brick tub, open floor to build on, the
 //    practice shopper, the rocket),
 //  · a "how to score" card for the first Toy Runs and a survival card for the first Last Shopper Standing,
-//    each lesson cleared by doing it and remembered in the saved profile (profile.seenHints),
+//    each lesson cleared by doing it in the mode that teaches it and remembered in the saved profile
+//    (profile.seenHints),
 //  · the practice extras: a stamp when a step clears, the receipt the buzzer step promises.
 // Read-only over the world; the HUD places the marker (it owns the screen-edge clamping).
 import type { World } from '../../sim/world';
@@ -18,8 +19,10 @@ interface Lesson {
   id: string; // profile.seenHints key once done
   title: string;
   body: string; // [E] style tokens become key glyphs for the device in use
-  /** shown only while this holds (default: always, in order) */
+  /** a moment lesson: shown only while this holds (and a few seconds after); the others are shown in order */
   when?: (w: World, me: Shopper) => boolean;
+  /** the moment outranks the lessons before it in the list */
+  urgent?: boolean;
 }
 // Toy Run: the scoring loop the practice aisle does not teach (load, push), then the steal it does.
 const TOY: Lesson[] = [
@@ -30,7 +33,8 @@ const TOY: Lesson[] = [
 ];
 const LSS: Lesson[] = [
   { id: 'ob-last', title: 'Last one standing', body: 'One composure bar, no comebacks. Hold [RMB] to guard, tap [LMB] to hit back, press [T] in a quiet moment to win composure back.' },
-  { id: 'ob-close', title: 'Get out before it shuts', body: 'A closing department drains composure from everyone inside. Follow the floor arrows out before the shutters drop.', when: (w, me) => w.warn.some((t, d) => t > 0 && d === me.dept) },
+  // standing in a department that is about to shut beats the rules card: it is the one that knocks you out
+  { id: 'ob-close', title: 'Get out before it shuts', body: 'A closing department drains composure from everyone inside. Follow the floor arrows out before the shutters drop.', when: (w, me) => w.warn[me.dept] > 0, urgent: true },
 ];
 // practice steps whose target the marker can point at
 const STEP_LABEL = ['GAME CASES', 'BRICK TUB', '', '', '', '', 'THE ROCKET', ''];
@@ -57,8 +61,11 @@ export class Coach {
   private stamp: HTMLElement; private stampTxt: Txt;
   private rcpt: HTMLElement; private rcptVis: Vis; private rT: Txt; private rC: Txt; private rB: Txt; private rTot: Txt;
   private w: World | null = null; private me = 0;
-  private lessons: Lesson[] = [];
-  private cur: Lesson | null = null; private curKey = ''; private curSince = 0;
+  /** the mode's whole list, and what is still to learn of it */
+  private list: Lesson[] = []; private lessons: Lesson[] = [];
+  private cur: Lesson | null = null; private curKey = ''; private curSince = 0; private html = '';
+  /** stood in a department under a closing warning (cleared by stepping out before it shuts) */
+  private inWarned = false;
   private clearUntil = -1; private now = 0; private acc = 1;
   private spot: { x: number; y: number } | null = null; private spotAt = -9;
   private lastStep = -1;
@@ -77,17 +84,20 @@ export class Coach {
   }
 
   reset(w: World, me: number) {
-    this.w = w; this.me = me; this.cur = null; this.curKey = ''; this.goal = null; this.cartCue = false;
+    this.w = w; this.me = me; this.cur = null; this.curKey = ''; this.html = ''; this.goal = null; this.cartCue = false;
     this.clearUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
+    this.inWarned = false;
     this.vis.set(false); this.rcptVis.set(false); this.stamp.classList.add('off');
     const seen = this.host.profile.seenHints;
     // a seasoned profile (three episodes or more, e.g. one saved before these hints existed) has done all of this
     const veteran = this.host.profile.matches >= 3;
-    const list = w.mode === 'toyrun' ? TOY : w.mode === 'lss' ? LSS : [];
-    this.lessons = veteran ? [] : list.filter(l => !seen.includes(l.id));
+    this.list = w.mode === 'toyrun' ? TOY : w.mode === 'lss' ? LSS : [];
+    this.lessons = veteran ? [] : this.list.filter(l => !seen.includes(l.id));
   }
 
   private learn(id: string) {
+    // a lesson is learned in the mode that teaches it: a Toy Run scrap is not the Last Shopper rules card
+    if (!this.list.some(l => l.id === id)) return;
     const p = this.host.profile;
     if (!p.seenHints.includes(id)) { p.seenHints.push(id); this.host.saveProfile(); }
     const i = this.lessons.findIndex(l => l.id === id);
@@ -124,7 +134,6 @@ export class Coach {
       case 'retagDone': { const prev = Number(ev.k); if (ev.a === me && prev >= 0 && prev !== me) this.learn('ob-steal'); break; }
       case 'jabHit': case 'chargeHit': case 'tackleHit': if (ev.a === me) this.learn('ob-last'); break;
       case 'tauntDone': if (ev.a === me) this.learn('ob-last'); break;
-      case 'close': if (s && s.state !== 'out' && !w.closed[s.dept]) this.learn('ob-close'); break;
     }
   }
 
@@ -141,14 +150,25 @@ export class Coach {
       this.acc = 0;
       if (me.stat.swept >= 2) this.learn('ob-sweep');
       if (me.sCart > 0) this.learn('ob-load');
+      // out of a department under a closing warning and onto open floor before it shut
+      if (live && w.mode === 'lss') {
+        if (w.warn[me.dept] > 0) this.inWarned = true;
+        else if (w.closed[me.dept]) this.inWarned = false;
+        else if (this.inWarned) { this.inWarned = false; this.learn('ob-close'); }
+      }
       let next: Lesson | null = null;
-      if (live) for (const l of this.lessons) { if (!l.when || l.when(w, me)) { next = l; break; } }
+      if (live) {
+        for (const l of this.lessons) if (l.urgent && l.when && l.when(w, me)) { next = l; break; }
+        if (!next) for (const l of this.lessons) { if (!l.when || l.when(w, me)) { next = l; break; } }
+      }
       // a situational lesson stays up a few seconds once it shows, even if the moment passes
       if (live && !next && this.cur && this.cur.when && this.lessons.includes(this.cur) && this.now - this.curSince < 7) next = this.cur;
       if (next !== this.cur) this.curSince = this.now;
       // a cleared card holds its stamp a moment before the next lesson slides in
       if (this.now < this.clearUntil) next = this.cur;
       this.cur = next;
+      // the card's text with the key glyphs of the device in use (any of its keys may be rebound meanwhile)
+      this.html = next ? glyphs(next.body, f) : '';
     }
     this.cartCue = !!this.cur && this.cur.id === 'ob-load' && me.state !== 'cart';
     this.goal = null;
@@ -156,15 +176,14 @@ export class Coach {
     this.vis.set(!!cur);
     this.clear.set(this.now < this.clearUntil);
     if (!cur) return;
-    const key = cur.id + f.device + f.glyph('interact') + (this.now < this.clearUntil ? 'c' : '');
+    const key = cur.id + this.html + (this.now < this.clearUntil ? 'c' : '');
     if (key !== this.curKey) {
       this.curKey = key;
-      const order = (w.mode === 'toyrun' ? TOY : LSS);
-      const n = order.findIndex(l => l.id === cur.id) + 1;
+      const n = this.list.findIndex(l => l.id === cur.id) + 1;
       this.head.set(w.mode === 'toyrun' ? 'FIRST EPISODES · HOW TO SCORE' : 'FIRST EPISODES · HOW TO LAST');
-      this.step.set(`${n} / ${order.length}`);
+      this.step.set(`${n} / ${this.list.length}`);
       this.title.set(cur.title.toUpperCase());
-      this.body.innerHTML = glyphs(cur.body, f);
+      this.body.innerHTML = this.html;
     }
   }
 
