@@ -19,7 +19,8 @@
 // plus the decoded-audio memory over the match (MB, peak, mid-match, final minute), and a picture: the beds'
 // short-term level with the passes marked, and the waveform around each seam (recorded and reconstructed).
 // Scenarios poke the edges: pause-switch (a 3 s pause across a scheduled switch), restart-hold and quit-hold (5 s into
-// the final-minute hold, restart the match from the pause menu, or quit to the title, wait 8 s and start another).
+// the final-minute hold, restart the match from the pause menu, or quit to the title, wait 8 s and start another),
+// quit-xf (the bed stopped 12 ms into the first switch's 30 ms crossfade, as a quit does it, then the quit itself).
 // It exits 1 when a check fails:
 //   alternate every pass before the final minute switches bed (a bed may loop on only into the final minute, at most
 //             FINAL_LEAD before it); the longest run on one bed is reported
@@ -29,9 +30,12 @@
 //             incoming bed's own); no console errors
 //   quit      after the quit no match bed or final is decoded alongside the menu, and only the menu 8 s later
 //   restart   the new match starts on bed A, pass 1, and holds no final until it asks for one
+//   stop      quit-xf: from 40 ms before the downbeat to 45 ms after it the beds only fade, whatever the stop does:
+//             the recording fitted in 5 ms blocks by every layer of both beds (gains free to move linearly within a
+//             block) leaves nothing over -60 dB in any block (a gain step or a cut leaves -50 to -10 dB)
 //
 //   NODE_PATH=./node_modules node tools/music-passes.cjs [html=out/dev.html] [outDir=out/music-passes] [--minutes 10]
-//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold] [--port 8862] [--label run]
+//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf] [--port 8862] [--label run]
 //       [--settings '{"quality":"low"}']
 // Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs.
 const { chromium } = require('playwright');
@@ -47,7 +51,7 @@ const html = path.resolve(pos[0] ?? 'out/dev.html');
 const outDir = path.resolve(pos[1] ?? 'out/music-passes');
 const minutes = +flag('minutes', 10), port = +flag('port', 8862), label = flag('label', 'run');
 const mode = flag('mode', 'toyrun'), scenario = flag('scenario', 'normal');
-if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
+if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold', 'quit-xf'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
 const CARPET_AT = 540; // src/sim/modes.ts: Last Shopper Standing's final minute starts on the red carpet
 const FINAL_LEAD = 25; // music.ts: the most a bed loops on into the final minute
 const settings = { version: 5, announcer: false, ...JSON.parse(flag('settings', '{}')) };
@@ -184,12 +188,28 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     if (Date.now() - lastPoll >= 1000 || s.pass !== lastPass) { polls.push(s); lastPoll = Date.now(); }
     if (s.pass && s.pass !== lastPass) console.log(`  ${s.t.toFixed(1)} s (${s.toFinal} s to the final minute): pass ${s.pass}, layers ${s.layers}, cues ${s.cues}, decoded ${(s.sfxMB + s.musicMB).toFixed(1)} MB`);
     lastPass = s.pass;
-    if (stage === 'armed' && scenario === 'pause-switch' && s.nxt && s.pt && s.pt[0] >= 0) {
+    if (stage === 'armed' && scenario === 'quit-xf' && s.nxt && s.pt && s.pt[0] >= 0) {
+      // the audio clock runs on its own thread: wait for it on timers, then spin through the last few milliseconds
+      const x = await page.evaluate(async () => {
+        const m = window.__mp.mus, c = window.__mp.ctx, n = m.nxt; if (!n) return null;
+        const target = n.start + 0.012, t0 = performance.now();
+        while (c.currentTime < target - 0.05 && performance.now() - t0 < 3000) await new Promise(r => setTimeout(r, 4));
+        while (c.currentTime < target && performance.now() - t0 < 3000) { /* spin */ }
+        const at = c.currentTime; m.stop(0.9);
+        window.__mp.xfStop = { at, start: n.start, T: n.passT0 };
+        return window.__mp.xfStop;
+      });
+      await page.evaluate(() => { const g = window.__game; g.pause(); g.host.quitToMenu(); });
+      await event(`quit in the crossfade (stop ${x ? ((x.at - x.start) * 1000).toFixed(1) : '?'} ms into it)`);
+      const qT = Date.now(); while (Date.now() - qT < 6000) { await sleep(250); polls.push(await snap()); }
+      await event('title + 6 s');
+      break;
+    } else if (stage === 'armed' && scenario === 'pause-switch' && s.nxt && s.pt && s.pt[0] >= 0) {
       await event('pause across a scheduled switch'); await page.evaluate(() => window.__game.pause());
       await sleep(3000); await event('paused 3 s');
       await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
       stage = 'run';
-    } else if (stage === 'armed' && s.hold) {
+    } else if (stage === 'armed' && s.hold && scenario !== 'quit-xf') {
       await event('final-minute hold'); await sleep(5000); await event('hold + 5 s');
       segments.push({ passLog: await passLogNow(), cutAt: (await snap()).t, finalAt: null });
       if (scenario === 'restart-hold') {
@@ -220,7 +240,10 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     const seams = sw.filter(s => !s.calledOff && !stops.some(t => t > s.T - 1.1 && t < s.T + 1.6)).map(s => ({ T: s.T, at: s.at, bed: s.bed, oldBed: s.oldBed, pass: s.pass, lvl: s.lvl, oldLvl: s.oldLvl, loopStart: s.loopStart, oldLoopEnd: s.oldLoopEnd, plan: s.plan, before: strip(s.before), after: strip(s.after), atDownbeat: s.atDownbeat ?? null,
       inWin: win(s.after, s.loopStart - 0.1, 1.75), outWin: win(s.before, s.oldLoopEnd - 0.1, 0.15) }));
     const mids = {}; for (const [bed, m] of Object.entries(mid)) mids[bed] = { rate: m.rate, a: m.a, loopStart: m.loopStart, ch: m.ch.map(enc) };
-    return { seams, skipped, mids, passLog: mus.passLog };
+    const xs = window.__mp.xfStop, s0 = xs ? sw.find(s => s.T === xs.T) : null;
+    const stopSeam = s0 ? { T: s0.T, stopAt: xs.at, start: xs.start, bed: s0.bed, oldBed: s0.oldBed, pass: s0.pass, loopStart: s0.loopStart, oldLoopEnd: s0.oldLoopEnd,
+      inWin: win(s0.after, s0.loopStart - 0.1, 1.75), outWin: win(s0.before, s0.oldLoopEnd - 0.1, 0.15) } : null;
+    return { seams, skipped, mids, passLog: mus.passLog, stopSeam };
   });
   await page.close();
   await browser.close();
@@ -263,6 +286,34 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     return { pass: p.pass, bed: p.bed, checked: true, lagSamples: bestLag, corr: +best.toFixed(4), corrAtZero: +zero.toFixed(4) };
   });
 
+  // the recording fitted in blocks of B samples over [m0, m1) by regressors f(c, u) (u: seconds from the downbeat at
+  // recording index iT), each with a gain that may move linearly within the block: the residual in dB under the signal,
+  // over the window and per block, and the fit itself (left channel) where asked
+  const fitBlocks = (regs, iT, m0, m1, B, keep) => {
+    const K = 2 * regs.length, blocks = [], fitted = keep ? new Map() : null; let e = 0, sig = 0;
+    for (let b0 = Math.ceil(m0); b0 < Math.min(N, m1); b0 += B) {
+      const b1 = Math.min(b0 + B, Math.floor(m1), N), mid = (b0 + b1 - 1) / 2, rows = [];
+      for (let m = b0; m < b1; m++) for (let c = 0; c < 2; c++) {
+        const u = (m - iT) / sr, row = new Float64Array(K);
+        regs.forEach((f, j) => { const x = f(c, u); row[2 * j] = x; row[2 * j + 1] = x * (m - mid) / B; });
+        rows.push([row, bed[2 * m + c], m, c]);
+      }
+      const A = Array.from({ length: K }, () => new Float64Array(K + 1));
+      for (const [row, y] of rows) for (let i = 0; i < K; i++) { if (!row[i]) continue; for (let j = 0; j < K; j++) A[i][j] += row[i] * row[j]; A[i][K] += row[i] * y; }
+      let tr = 0; for (let i = 0; i < K; i++) tr += A[i][i];
+      for (let i = 0; i < K; i++) A[i][i] += 1e-12 * tr / K + 1e-30;
+      for (let i = 0; i < K; i++) { // Gauss-Jordan with partial pivoting
+        let pv = i; for (let k = i + 1; k < K; k++) if (Math.abs(A[k][i]) > Math.abs(A[pv][i])) pv = k;
+        [A[i], A[pv]] = [A[pv], A[i]];
+        for (let k = 0; k < K; k++) { if (k === i || !A[k][i]) continue; const f = A[k][i] / A[i][i]; for (let j = i; j <= K; j++) A[k][j] -= f * A[i][j]; }
+      }
+      const x = A.map((rw, i) => rw[K] / rw[i]); let be = 0, bs = 0;
+      for (const [row, y, m, c] of rows) { let p = 0; for (let i = 0; i < K; i++) p += row[i] * x[i]; be += (y - p) ** 2; bs += y * y; if (fitted && c === 0) fitted.set(m, p); }
+      e += be; sig += bs; blocks.push({ t: +((b0 - iT) / sr * 1000).toFixed(1), db: +(db(be) - db(bs)).toFixed(1) });
+    }
+    return { totalDb: +(db(e) - db(sig)).toFixed(1), blocks, fitted };
+  };
+
   // seams: the recording against the reconstruction of the scheduled crossfade
   const seams = info.seams.map(s => {
     const iT = (s.T - recT0) * sr; // fractional recording index of the downbeat
@@ -295,30 +346,8 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     r.exactAfterDb = resid(iT + 0.002 * sr, iT + 1.5 * sr, false);
     r.exactAfterRoundedStartDb = resid(iT + 0.002 * sr, iT + 1.5 * sr, true);
     // the fit: 10 ms blocks; per layer two columns, the layer and the layer times the time from the block's centre
-    const fit = (m0, m1) => {
-      const regs = [...outL.map(L => (c, u) => (u < 0 ? readAt(L, c, s.oldLoopEnd + u) : 0)), ...inL.map(L => (c, u) => (u >= -XF ? readAt(L, c, s.loopStart + u) : 0))];
-      const B = Math.round(0.01 * sr), K = 2 * regs.length; let e = 0, sig = 0;
-      for (let b0 = Math.ceil(m0); b0 < Math.min(N, m1); b0 += B) {
-        const b1 = Math.min(b0 + B, Math.floor(m1), N), mid = (b0 + b1 - 1) / 2, rows = [];
-        for (let m = b0; m < b1; m++) for (let c = 0; c < 2; c++) {
-          const u = (m - iT) / sr, row = new Float64Array(K);
-          regs.forEach((f, j) => { const x = f(c, u); row[2 * j] = x; row[2 * j + 1] = x * (m - mid) / B; });
-          rows.push([row, bed[2 * m + c]]);
-        }
-        const A = Array.from({ length: K }, () => new Float64Array(K + 1));
-        for (const [row, y] of rows) for (let i = 0; i < K; i++) { if (!row[i]) continue; for (let j = 0; j < K; j++) A[i][j] += row[i] * row[j]; A[i][K] += row[i] * y; }
-        let tr = 0; for (let i = 0; i < K; i++) tr += A[i][i];
-        for (let i = 0; i < K; i++) A[i][i] += 1e-12 * tr / K + 1e-30;
-        for (let i = 0; i < K; i++) { // Gauss-Jordan with partial pivoting
-          let pv = i; for (let k = i + 1; k < K; k++) if (Math.abs(A[k][i]) > Math.abs(A[pv][i])) pv = k;
-          [A[i], A[pv]] = [A[pv], A[i]];
-          for (let k = 0; k < K; k++) { if (k === i || !A[k][i]) continue; const f = A[k][i] / A[i][i]; for (let j = i; j <= K; j++) A[k][j] -= f * A[i][j]; }
-        }
-        const x = A.map((rw, i) => rw[K] / rw[i]);
-        for (const [row, y] of rows) { let p = 0; for (let i = 0; i < K; i++) p += row[i] * x[i]; e += (y - p) ** 2; sig += y * y; }
-      }
-      return +(db(e) - db(sig)).toFixed(1);
-    };
+    const regs = [...outL.map(L => (c, u) => (u < 0 ? readAt(L, c, s.oldLoopEnd + u) : 0)), ...inL.map(L => (c, u) => (u >= -XF ? readAt(L, c, s.loopStart + u) : 0))];
+    const fit = (m0, m1) => fitBlocks(regs, iT, m0, m1, Math.round(0.01 * sr)).totalDb;
     r.fitCrossfadeDb = fit(iT - 0.08 * sr, iT);
     r.fitAfterDb = fit(iT + 0.002 * sr, iT + 1.5 * sr);
     // click: >8 kHz energy in +-1.5 ms at the downbeat; recorded and scheduled, over the no-seam playback
@@ -343,8 +372,24 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     // the picture's zoom: recorded and scheduled, +-40 ms, left channel
     const zh = Math.round(0.04 * sr), rec = [], sch = [];
     for (let m = c0 - zh; m < c0 + zh; m += 2) { rec.push(m >= 0 && m < N ? bed[2 * m] : 0); sch.push(ideal(0, (m - iT) / sr)); }
-    return { r, zoom: { label: `${s.bed === 'matchb' ? 'B' : 'A'}${s.pass + 1} at ${r.t.toFixed(2)} s`, rec, sch } };
+    return { r, zoom: { label: `${s.bed === 'matchb' ? 'B' : 'A'}${s.pass + 1} at ${r.t.toFixed(2)} s (+-40 ms, L; blue recorded, orange scheduled)`, rec, sch } };
   });
+
+  // quit-xf: the stopped switch, fitted in 5 ms blocks by every layer of both beds, the outgoing ones until they stop
+  // (50 ms after the downbeat), from 40 ms before the downbeat to 45 ms after it
+  let stopFit = null, stopZoom = null;
+  if (info.stopSeam) {
+    const s = info.stopSeam, iT = (s.T - recT0) * sr;
+    const lw = (w) => w && w.layers.map(L => ({ rate: w.rate, a: w.a, ch: L.ch.map(f32) }));
+    const inL = lw(s.inWin) || [], outL = lw(s.outWin) || [];
+    const regs = [...outL.map(L => (c, u) => (u < 0.05 ? readAt(L, c, s.oldLoopEnd + u) : 0)), ...inL.map(L => (c, u) => (u >= -XF ? readAt(L, c, s.loopStart + u) : 0))];
+    const f = fitBlocks(regs, iT, iT - 0.04 * sr, iT + 0.045 * sr, Math.round(0.005 * sr), true);
+    const worst = f.blocks.reduce((a, b) => (b.db > a.db ? b : a), { db: -Infinity });
+    stopFit = { t: +(s.T - recT0).toFixed(3), stopMsIntoCrossfade: +((s.stopAt - s.start) * 1000).toFixed(1), totalDb: f.totalDb, worstBlockDb: worst.db, worstBlockMs: worst.t, blocks: f.blocks };
+    const c0 = Math.round(iT), zh = Math.round(0.04 * sr), rec = [], sch = [];
+    for (let m = c0 - zh; m < c0 + zh; m += 2) { rec.push(m >= 0 && m < N ? bed[2 * m] : 0); sch.push(f.fitted.has(m) ? bed[2 * m] - f.fitted.get(m) : 0); }
+    stopZoom = { label: `stop ${stopFit.stopMsIntoCrossfade} ms into the crossfade to ${s.bed === 'matchb' ? 'B' : 'A'}${s.pass + 1}: worst 5 ms block ${worst.db} dB (+-40 ms, L; blue recorded, orange what fading beds leave unexplained)`, rec, sch };
+  }
 
   const play = polls.filter(p => p.state === 'play' || p.phase === 'play');
   const has = (p, c) => (p.cues || []).includes(c);
@@ -384,10 +429,13 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   const lagBad = clockChecks.filter(c => c.checked && c.lagSamples !== 0);
   check('seams: every pass sample-accurate (clock lag 0)', clockChecks.some(c => c.checked) && !lagBad.length, lagBad);
   const seamBad = seams.map(x => x.r).filter(r => !(r.fitAfterDb <= -60 && r.fitCrossfadeDb <= -60 && (r.clickVsNoSeam == null || r.clickVsNoSeam <= 2)));
-  check('seams: fit residual under -60 dB and no click', seams.length > 0 && !seamBad.length, seamBad.map(r => ({ pass: r.pass, t: r.t, fitCrossfadeDb: r.fitCrossfadeDb, fitAfterDb: r.fitAfterDb, click: r.clickVsNoSeam })));
+  if (scenario !== 'quit-xf' || seams.length) check('seams: fit residual under -60 dB and no click', seams.length > 0 && !seamBad.length, seamBad.map(r => ({ pass: r.pass, t: r.t, fitCrossfadeDb: r.fitCrossfadeDb, fitAfterDb: r.fitAfterDb, click: r.clickVsNoSeam })));
   const errs = consoleLog.filter(l => /^(error|pageerror)/.test(l));
   check('console: no errors', !errs.length, errs.slice(0, 5));
-  if (scenario !== 'normal') check(`scenario ${scenario}: triggered`, scenario === 'pause-switch' ? !!ev('resumed') : !!ev(scenario === 'restart-hold' ? 'restart' : 'new match'), events.map(e => e.name));
+  const trigger = { 'pause-switch': 'resumed', 'restart-hold': 'restart', 'quit-hold': 'new match', 'quit-xf': 'title + 6 s' }[scenario];
+  if (scenario !== 'normal') check(`scenario ${scenario}: triggered`, !!ev(trigger), events.map(e => e.name));
+  if (scenario === 'quit-xf') check('stop: inside the crossfade the beds only fade (5 ms fit residual under -60 dB)', !!stopFit && stopFit.stopMsIntoCrossfade >= 0 && stopFit.stopMsIntoCrossfade < XF * 1000 && stopFit.worstBlockDb <= -60,
+    stopFit && { stopMsIntoCrossfade: stopFit.stopMsIntoCrossfade, worstBlockDb: stopFit.worstBlockDb, worstBlockMs: stopFit.worstBlockMs, totalDb: stopFit.totalDb });
   if (scenario === 'quit-hold' && ev('quit') && ev('new match')) {
     const q = ev('quit').t, n = ev('new match').t, win = polls.filter(p => p.t > q && p.t < n);
     const together = win.filter(p => has(p, 'menu') && (has(p, 'match') || has(p, 'matchb') || has(p, 'final'))).length;
@@ -402,7 +450,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   }
   const report = {
     html: htmlRel, settings, mode, scenario, sampleRate: sr, minutes, recordSeconds: +(N / sr).toFixed(1), lean, clock,
-    passes: passes.map(({ end, exact, ...p }) => p), passNames: [...new Set(play.map(p => p.pass).filter(Boolean))], alternation, clockChecks, seams: seams.map(x => x.r), seamsSkipped: info.skipped,
+    passes: passes.map(({ end, exact, ...p }) => p), passNames: [...new Set(play.map(p => p.pass).filter(Boolean))], alternation, clockChecks, seams: seams.map(x => x.r), seamsSkipped: info.skipped, stopInCrossfade: stopFit,
     finalTimeline, memory: { peakMB: mem(() => true), matchPeakMB: mem(p => p.state === 'play'), beforeFinalAskMB: mem(p => p.state === 'play' && p.left > 150), finalMinuteMB: mem(p => p.state === 'play' && p.toFinal <= 0), bothBedsDecodedFracBeforeAsk: bothBedsFrac },
     checks, events: events.map(({ pt, ...e }) => e), polls: polls.map(({ pt, ...p }) => p), console: consoleLog,
   };
@@ -413,7 +461,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   const pg = await browser2.newPage({ viewport: { width: 1800, height: 900 } });
   const hop = Math.round(sr / 10), lev = [];
   for (let i = 0; i + 3 * sr < N; i += hop) lev.push([(i + 1.5 * sr) / sr, db(energy(i, i + 3 * sr))]);
-  const zooms = seams.slice(0, 8).map(x => x.zoom);
+  const zooms = [...(stopZoom ? [stopZoom] : []), ...seams.slice(0, 8).map(x => x.zoom)].slice(0, 8);
   await pg.setContent('<html><body style="margin:0;background:#111"><canvas id="c" width="1800" height="900"></canvas></body></html>');
   await pg.evaluate(({ lev, passes, zooms, total, title, finalAt }) => {
     const g = document.getElementById('c').getContext('2d');
@@ -438,7 +486,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
       const mx = Math.max(1e-6, ...z.rec.map(Math.abs), ...z.sch.map(Math.abs));
       const line = (pts, col, wd) => { g.strokeStyle = col; g.lineWidth = wd; g.beginPath(); pts.forEach((v, i) => { const x = x0 + zw * i / pts.length, y = y0 + zh / 2 - (zh / 2 - 4) * v / mx; if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); };
       line(z.sch, '#ff8a65', 3); line(z.rec, '#7fd1ff', 1.2);
-      g.fillStyle = '#ccc'; g.font = '13px sans-serif'; g.fillText(z.label + ' (+-40 ms, L; blue recorded, orange scheduled)', x0 + 6, y0 + 15);
+      g.fillStyle = '#ccc'; g.font = '13px sans-serif'; g.fillText(z.label, x0 + 6, y0 + 15);
     });
   }, { lev, passes, zooms, total: N / sr, finalAt: finalT - recT0, title: `${label}: match beds only (bedBus), 3 s level, passes A/B; seams below (downbeat at the centre line, crossfade from the left line)` });
   await pg.screenshot({ path: path.join(outDir, `${label}-passes.png`) });
@@ -449,6 +497,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   console.log(`passes (${passes.length}): ` + passes.map(p => `${p.bed === 'matchb' ? 'B' : 'A'}${p.pass + 1}@${p.t.toFixed(1)}`).join(' '));
   console.log('  clock check 20 s into each pass (lag in samples, correlation): ' + clockChecks.map(c => `${c.bed === 'matchb' ? 'B' : 'A'}${c.pass + 1} ${c.checked ? `${c.lagSamples} (${c.corr})` : 'n/a'}`).join(', '));
   for (const x of seams) { const s = x.r; console.log(`  seam ${s.from === 'matchb' ? 'B' : 'A'}->${s.bed === 'matchb' ? 'B' : 'A'}${s.pass + 1} at ${s.t.toFixed(2)} s: layers ${s.layersBefore} (gains ${s.layerGainsBefore}) -> ${s.layersAfter} (at the downbeat ${s.layersAtDownbeat}), exact residual crossfade ${s.exactCrossfadeDb} dB, after ${s.exactAfterDb} dB (start rounded ${s.exactAfterRoundedStartDb}), fit residual crossfade ${s.fitCrossfadeDb} dB, after ${s.fitAfterDb} dB, click vs no seam ${s.clickVsNoSeam} (scheduled ${s.clickScheduledVsNoSeam}, vs loudest beat ${s.clickVsLoudestBeat}), step ${s.stepDb} dB, plan ${JSON.stringify(s.plan)}`); }
+  if (stopFit) console.log(`  stop ${stopFit.stopMsIntoCrossfade} ms into the crossfade before ${stopFit.t.toFixed(2)} s: 5 ms block fit, -40..+45 ms around the downbeat, worst block ${stopFit.worstBlockDb} dB (at ${stopFit.worstBlockMs} ms), all ${stopFit.totalDb} dB`);
   console.log('  final minute (recording s)', JSON.stringify(finalTimeline));
   console.log('  memory (decoded MB)', JSON.stringify(report.memory), 'lean', report.lean);
   if (info.skipped.length) console.log('  seams not checked (the switch was called off, or the bed stopped across it):', JSON.stringify(info.skipped));
