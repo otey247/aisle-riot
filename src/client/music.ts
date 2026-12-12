@@ -53,8 +53,9 @@ export const STINGS_B: Sting[] = ['score', 'big_hit', 'knockout', 'leader_change
  * threshold) sits out whatever the intensity. Both beds run drive 0-7, hook 8-15, climb (A) / scramble (B) 16-23,
  * hook 2 (A) / shout (B) 24-31, breakdown 32-39, drive 40-47. The game's theme opens bed A's hook (8-11) and hook 2
  * (24-27); bed B's hook (8-15) is its own tune, and its shout states the theme (24-27) before hook B answers (28-31),
- * so every pass carries the theme. A 10-minute Toy Run plays six passes before its final minute, three on each bed;
- * a 5-minute one A, B and 60 s of A. Lean memory plays one summed layer, so only the beds and stingers alternate there.
+ * so every pass's lead layer carries the theme (heard once the intensity brings the lead in: threshold 0.45, less the
+ * plan's bias). A 10-minute Toy Run plays six passes before its final minute, three on each bed; a 5-minute one A, B
+ * and 60 s of A. Lean memory plays one summed layer (the lead included), so only the beds and stingers alternate there.
  */
 export interface Rest { thr: number; from: number; to: number; }
 export interface PassPlan { bias: number; rest: Rest[]; }
