@@ -959,8 +959,10 @@ class Engine {
     if (eff === 'match' && ms.phase === 'play' && ((w.mode === 'toyrun' && ms.duration - w.time <= 60) || ms.carpetOn)) eff = 'final';
     if (this.want === 'match' && ms.phase === 'play') {
       const left = w.mode === 'toyrun' ? ms.duration - w.time : w.mode === 'lss' ? CARPET_AT - w.time : 1e9;
-      // asked for with when the final minute is due: the bed keeps alternating until then (music.ts, holdFinal)
+      // asked for with when the final minute is due: the bed keeps alternating until then (music.ts, holdFinal); the
+      // due time is kept current, as a pause holds the sim but not the audio clock
       if (left < 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final', w.mode === 'toyrun' ? left - 60 : left); }
+      else if (left < 150) this.mus.finalDueIn(w.mode === 'toyrun' ? left - 60 : left, held);
       if (left < 40 && !this.seq.resultsAsked) { this.seq.resultsAsked = true; void this.mus.prepare('results'); }
     }
     if (this.want === 'match' && w.mode === 'toyrun' && ms.duration <= 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final'); }

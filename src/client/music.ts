@@ -13,10 +13,12 @@
 // versions (*_b) that play during B's passes. A pass hands over to the next on the downbeat where it would loop: the
 // next bed starts 30 ms early on its own pre-roll while the playing one fades out over the same 30 ms (tick(), on
 // the engine's 25 ms clock); until the next bed is decoded, the playing bed just loops on. The final minute is asked
-// for ahead (finalAsked: 90 s ahead in a Toy Run, 150 s in Last Shopper Standing), with when it is due: a switch due
-// at least FINAL_LEAD before then still happens and the final decodes after it, when the bed it left has gone (two
-// beds and the final are never decoded at once); then the playing bed loops on into the final minute. So both modes
-// alternate to the final minute (the bed loops on for at most FINAL_LEAD).
+// for ahead (finalAsked: 90 s ahead in a Toy Run, 150 s in Last Shopper Standing), with when it is due (kept current
+// by the game: a pause holds the sim, not the audio clock, so it moves the final minute later): every switch due at
+// least FINAL_LEAD before then still happens (150 s ahead can hold two) and the final decodes after the last of them,
+// when the bed it left has gone (two beds and the final are never decoded at once; while the game is paused it waits
+// on, as the due time is still moving); then the playing bed loops on into the final minute. So both modes
+// alternate to the final minute (the bed loops on for at most FINAL_LEAD, unless a pause runs on past the decode).
 //
 // Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
 // (match drums+bass, and the four final stems, which always play together), the menu is released during a match,
@@ -174,8 +176,12 @@ export class Music {
   /** the final minute has been asked for in this match: after the last switch (finalWait) the match bed stays on the
    *  bed it is on and the other one goes (a match short enough to ask for it on its first frame never decodes bed B) */
   private finalAsked = false;
-  /** when the final minute is due on the audio clock (from the ask's dueIn; Infinity when not given) */
+  /** when the final minute is due on the audio clock (from the ask's dueIn, kept current by finalDueIn; Infinity when
+   *  not given) */
   private finalDue = Infinity;
+  /** the game is paused: the final minute's due time is moving later with the audio clock, so a held final is not let
+   *  go on it until play resumes (finalDueIn, holdsOn) */
+  private dueHeld = false;
   /** the final's decode, held until the last switch is done (see the header) */
   private finalWait: { promise: Promise<boolean>; resolve: (v: boolean | Promise<boolean>) => void } | null = null;
   private askedFor = -1; // the pass that last asked for the other bed (a failed decode is retried once a pass, not every tick)
@@ -224,7 +230,7 @@ export class Music {
   /** A match is starting (audio.ts, on entering one, after the last bed was stopped): its bed opens on its base layers
    *  (not on the last match's final-minute intensity), on bed A. Full memory lets bed B go until its first switch. */
   newMatch() {
-    void this.releaseFinal(false); this.intensity = 0; this.finalAsked = false; this.finalDue = Infinity; this.askedFor = -1;
+    void this.releaseFinal(false); this.intensity = 0; this.finalAsked = false; this.finalDue = Infinity; this.dueHeld = false; this.askedFor = -1;
     if (!this.lean && !this.cur) this.drop('matchb');
   }
   /** Decode a cue or bed (stems with the same threshold are summed into one buffer as they arrive). The first ask for
@@ -233,7 +239,7 @@ export class Music {
     if (cue === 'final') {
       if (this.finalWait) return this.releaseFinal(true); // asked again: the final minute is here, decode it now
       if (!this.finalAsked) { // the last minute is coming
-        this.finalAsked = true; this.finalDue = dueIn !== undefined && Number.isFinite(dueIn) ? this.ctx.currentTime + dueIn : Infinity;
+        this.finalAsked = true; this.dueHeld = false; this.finalDue = dueIn !== undefined && Number.isFinite(dueIn) ? this.ctx.currentTime + dueIn : Infinity;
         const w = this.holdFinal(); if (w) return w;
       }
     }
@@ -271,17 +277,32 @@ export class Music {
   }
   /** The final minute was just asked for: when the playing pass hands over to the other bed early enough that the
    *  final can still decode FINAL_LEAD before it is due (or, with no due time, within LAST_SWITCH), the final's decode
-   *  waits for that switch (promote) and the passes alternate to the end. */
+   *  waits for that switch (promote, which holds it on through any further switch due that early) and the passes
+   *  alternate to the end. */
   private holdFinal(): Promise<boolean> | null {
     const p = this.cur;
     if (!p || p.cue !== 'match' || this.missing || this.cues.has('final') || this.pending.has('final')) return null;
-    const end = p.passT0 + p.def.loopEnd - p.def.loopStart;
-    const last = Number.isFinite(this.finalDue) ? this.finalDue - FINAL_LEAD : this.ctx.currentTime + LAST_SWITCH;
-    if (end > last || !this.def(p.bed === 'match' ? 'matchb' : 'match')) return null;
+    if (!this.handsOverBy(p, Number.isFinite(this.finalDue) ? this.finalDue - FINAL_LEAD : this.ctx.currentTime + LAST_SWITCH)) return null;
     let resolve!: (v: boolean | Promise<boolean>) => void;
     const promise = new Promise<boolean>(r => { resolve = r; });
     this.finalWait = { promise, resolve };
     return promise;
+  }
+  /** Whether the pass `p` hands over to the other bed (at its loop end) by `last`. */
+  private handsOverBy(p: Playing, last: number): boolean {
+    return p.passT0 + p.def.loopEnd - p.def.loopStart <= last && !!this.def(p.bed === 'match' ? 'matchb' : 'match');
+  }
+  /** Whether a held final waits on through the pass `p`: it hands over FINAL_LEAD or more before the final minute is
+   *  due (an ask 150 s ahead can hold two switches), or the game is paused (the due time is still moving later; tick()
+   *  decides again when play resumes). Never without a due time. */
+  private holdsOn(p: Playing): boolean {
+    return Number.isFinite(this.finalDue) && (this.dueHeld || this.handsOverBy(p, this.finalDue - FINAL_LEAD));
+  }
+  /** The final minute, asked for with a due time, is now due `dueIn` seconds from now; `paused`: the game is paused
+   *  (audio.ts, every frame until it starts: a pause holds the sim, not the audio clock, so the final minute moves
+   *  later while the passes go on). */
+  finalDueIn(dueIn: number, paused = false) {
+    if (this.finalAsked && Number.isFinite(this.finalDue) && Number.isFinite(dueIn)) { this.finalDue = this.ctx.currentTime + dueIn; this.dueHeld = paused; }
   }
   /** End the hold: decode the final now (the bed not playing goes first, unless a switch is under way), or not at all
    *  (a new match, or no match bed). */
@@ -448,6 +469,8 @@ export class Music {
     const p = this.cur;
     if (!p || p.cue !== 'match') { if (this.finalWait) void this.releaseFinal(false); return; }
     if (this.nxt) { if (now >= this.nxt.passT0) this.promote(); return; }
+    // a held final this pass no longer waits for (a pause held it on through a switch, and play has resumed)
+    if (this.finalWait && Number.isFinite(this.finalDue) && !this.holdsOn(p)) void this.releaseFinal(true);
     const other: 'match' | 'matchb' = p.bed === 'match' ? 'matchb' : 'match';
     const len = p.def.loopEnd - p.def.loopStart, end = p.passT0 + len;
     const last = this.finalAsked && !this.finalWait; // no switch left: the bed plays on into the final minute
@@ -469,7 +492,7 @@ export class Music {
   }
   /** The scheduled pass is the playing one; the one it took over from has stopped (or stops on the downbeat). Full
    *  memory lets the bed it left go (it decodes again before its next pass). With `final`, a held final decodes now
-   *  (the last switch is done; not when the bed is being stopped). */
+   *  (the last switch is done; not when the bed is being stopped), unless it waits on through this pass (holdsOn). */
   private promote(final = true) {
     const old = this.cur, n = this.nxt; if (!n) return;
     this.cur = n; this.nxt = null;
@@ -477,7 +500,7 @@ export class Music {
       setTimeout(() => { try { old.out.disconnect(); } catch { /* gone */ } }, (Math.max(0, n.passT0 - this.ctx.currentTime) + 0.5) * 1000);
       if (!this.lean && old.bed !== n.bed) this.drop(old.bed);
     }
-    if (this.finalWait && final) void this.releaseFinal(true); // the bed it left goes, the final decodes
+    if (this.finalWait && final && !this.holdsOn(n)) void this.releaseFinal(true); // the bed it left goes, the final decodes
   }
   /** Schedule the next pass, on bed `bed`, to take over from `p` at its loop end `T`. */
   private switchTo(p: Playing, bed: 'match' | 'matchb', T: number) {
