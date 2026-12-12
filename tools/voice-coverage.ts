@@ -1,0 +1,180 @@
+// Voice coverage: composes every line the game can ask the recorded voices for, against the shipped index.
+//   npx esbuild tools/voice-coverage.ts --bundle --platform=node --outfile=out/voice-coverage.cjs --log-level=error
+//   node out/voice-coverage.cjs [index=assets/voice/vo-index.json] [--seeds 4] [--json out/voice-coverage.json]
+// 1. Index: every one of its lines composes with every value of each slot (names of all 16 contestants and the
+//    fallback, box counts 0-99, places, shopper counts 2-16), and the composed caption is word for word what the clips
+//    say (the caption shown is the text spoken).
+// 2. Host: every commentary line (commentary.ts, all lists and indices), contestant card, sponsor read, disclaimer and
+//    aside has a voiced line, and its composed caption matches the commentary's own text for the same slot values.
+// 3. PA: every PA string the sim emits in whole matches (Toy Run at three lengths, Last Shopper Standing; all-bot
+//    matches whose shopper 0 is "You", so the .you variants come up) plus the practice aisle's lines, matched with the
+//    index's exact table and patterns, then composed. Reports the match rate, what failed, and how long the
+//    end-of-match calls run against the 5.2 s before the results screen (chime lead included; the Toy Run's buzzer
+//    call has no chime and comes in 1 s after the buzzer), and when the results come up after each (main.ts: 5.2 s
+//    at the earliest, else 0.3 s after the call ends, but no later than 6 s from the buzzer: vo/director.ts paBusy),
+//    and how long a call reads on under the results screen.
+// Exits 1 if anything the game can say is not voiced.
+import * as fs from 'fs';
+import * as path from 'path';
+import { World } from '../src/sim/world';
+import { CONTESTANTS, DEPT_SHORT } from '../src/sim/defs';
+import { VoBank, type VoIndex, type Slots } from '../src/client/vo/bank';
+import { __LINES } from '../src/client/commentary';
+import { SPONSORS } from '../src/client/sponsors';
+import { castLine } from '../src/client/cast';
+
+const args = process.argv.slice(2);
+const flag = (n: string, d: string) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d; };
+const pos = args.filter((a, i) => !a.startsWith('--') && !(args[i - 1] ?? '').startsWith('--'));
+const idxPath = path.resolve(pos[0] ?? 'assets/voice/vo-index.json');
+const seeds = +flag('seeds', '4');
+const jsonOut = flag('json', '');
+const idx = JSON.parse(fs.readFileSync(idxPath, 'utf8')) as VoIndex;
+const bank = new VoBank(idx);
+for (const b of Object.keys((idx as unknown as { banks: Record<string, unknown> }).banks)) bank.addBank(b, new ArrayBuffer(8));
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+// the other contestants (shopper 0 is "You": the PA's .you lines bake that in, and the host never names the player)
+const OTHERS = CONTESTANTS.slice(1).map(c => c.name);
+const ORD = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
+const fails: string[] = [];
+let composed = 0, capMismatch = 0, reworded = 0;
+const rewordedEx: string[] = [];
+
+// ---------- 1. every index line with every slot value ----------
+function slotValues(slot: string, voice: string): (string | number)[] {
+  if (slot === 'a' || slot === 'b' || slot === 'name') return voice === 'host' ? [...OTHERS, 'Somebody'] : OTHERS;
+  if (slot === 'n' || slot === 'score') return [...Array(100).keys()];
+  if (slot === 'p') return ORD;
+  if (slot === 'count') return [...Array(15).keys()].map(i => i + 2);
+  return [];
+}
+function check(lineId: string, slots: Slots, want?: string): boolean {
+  const plan = bank.compose(lineId, slots);
+  if (!plan) { fails.push(`compose ${lineId} ${JSON.stringify(slots)}`); return false; }
+  composed++;
+  const spoken = norm(plan.words.map(w => w[0]).join(' '));
+  if (spoken !== norm(plan.caption)) { capMismatch++; if (capMismatch < 12) fails.push(`caption != words: ${lineId}: "${plan.caption}" vs "${spoken}"`); }
+  // the voice script rewrote some lines so names sit at phrase edges: the caption follows the recording (information)
+  if (want !== undefined && norm(want) !== norm(plan.caption)) { reworded++; if (rewordedEx.length < 3) rewordedEx.push(`${lineId}: game "${want}" / spoken "${plan.caption}"`); }
+  return true;
+}
+const lineIds = Object.keys(idx.lines);
+let idxOk = 0;
+for (const id of lineIds) {
+  const line = idx.lines[id];
+  const slots = [...new Set(line.parts.filter(p => p.slot).map(p => p.slot as string))];
+  const base: Slots = {};
+  for (const s of slots) base[s] = slotValues(s, line.voice)[0];
+  let ok = check(id, base);
+  for (const s of slots) for (const v of slotValues(s, line.voice)) ok = check(id, { ...base, [s]: v }) && ok;
+  if (ok) idxOk++;
+}
+
+// ---------- 2. the game's host lines ----------
+let hostN = 0, hostOk = 0;
+const hostMiss: string[] = [];
+const fill = (t: string, v: Slots) => t.replace(/\{a\}/g, String(v.a)).replace(/\{b\}/g, String(v.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, String(v.p ?? '')).replace(/\{d\}/g, String(v.d ?? ''));
+function host(id: string, text: string, v: Slots = {}) {
+  hostN++;
+  if (bank.lineFor(id, v) && check(id, v, fill(text, v))) hostOk++; else hostMiss.push(id + (v.d ? ' d=' + v.d : '') + (v.p ? ' p=' + v.p : ''));
+}
+const FIRST_OF_PAIR = ['Games', 'Wheels', 'Party', 'Dolls'];
+for (const key in __LINES) __LINES[key].forEach((t, i) => {
+  const id = `host.${key}.${i}`;
+  const base: Slots = { a: 'Lux', b: 'Gus', n: 12 };
+  if (/\{d\}/.test(t)) for (const d of FIRST_OF_PAIR) host(id, t, { ...base, d });
+  else if (key === 'me_break') for (const p of ['noodle', 'bat']) host(id, t, { ...base, p });
+  else if (/\{p\}/.test(t)) for (const p of ORD) host(id, t, { ...base, p });
+  else host(id, t, base);
+});
+CONTESTANTS.forEach((c, i) => { if (i > 0) host(`host.cast.${c.name.toLowerCase()}`, castLine(c.name, i)); });
+for (const s of SPONSORS) s.read.forEach((t, i) => host(`host.sponsor.${s.id}.${i}`, t));
+
+// ---------- 3. the PA strings the sim emits ----------
+const pas = new Map<string, number>();
+const seen = (t: string) => pas.set(t, (pas.get(t) ?? 0) + 1);
+let matches = 0;
+const t0 = Date.now();
+const runs: [string, number][] = [['toyrun', 180], ['toyrun', 300], ['toyrun', 600], ['lss', 600]];
+for (const [mode, dur] of runs) for (let s = 0; s < seeds; s++) {
+  const w = new World({ mode: mode as 'toyrun', seed: 1000 + s * 7919 + dur, duration: dur, shoppers: 16, humans: [], skill: 0.62 + 0.08 * (s % 3), skipIntro: false });
+  let guard = 0;
+  while (w.ms.phase !== 'ended' && guard++ < 60 * (dur + 400)) {
+    w.step();
+    for (const ev of w.events) if (ev.type === 'pa' && ev.s) seen(ev.s);
+  }
+  for (const ev of w.events) if (ev.type === 'pa' && ev.s) seen(ev.s);
+  matches++;
+}
+// the practice aisle's lines (a scripted tutorial: its strings, from src/sim/modes.ts)
+seen('Welcome to the practice aisle. Nobody is watching. Mostly.');
+for (const d of DEPT_SHORT) if (d !== 'Court') seen(`${d} is closing. Follow the arrows to the rocket.`); // never the Court itself
+// cleanups in every department (world.ts: rare in a run, so all of them here)
+const w0 = new World({ mode: 'toyrun', seed: 1, duration: 60, shoppers: 2, humans: [], skill: 0.5, skipIntro: true });
+for (let d = 0; d < DEPT_SHORT.length; d++) {
+  const name = (w0 as unknown as { deptName(d: number): string }).deptName(d);
+  seen(`Cleanup in ${name}. One display bin, slightly used. Gary, we are sorry.`);
+  seen(`Cleanup in ${name}. One dollhouse, slightly used. No refunds.`);
+}
+// the end calls for every contestant and the ties the sim can make (two to four names)
+for (const n of CONTESTANTS.map(c => c.name)) { // "You" included: the .you lines
+  seen(`That is the buzzer! ${n} takes the Toy Run with 47 boxes.`);
+  seen(`${n} is the last shopper standing! Somebody get that kid a towel.`);
+  seen(`One minute left! ${n} leads with 31. Everyone else knows where that cart is.`);
+}
+for (const k of [2, 3, 4]) {
+  const ns = CONTESTANTS.slice(1, 1 + k).map(c => c.name);
+  seen(`That is the buzzer! ${ns.join(' and ')} share first place with 22. Split the prize nicely.`);
+  seen(`${ns.join(' and ')} go down together and share the win. The lawyers will sort it out.`);
+  seen(`One minute left! ${k} shoppers tied on 9. Somebody be selfish.`);
+}
+const simMs = Date.now() - t0;
+let paOk = 0, paReworded = 0;
+const paRewordedEx: string[] = [];
+const paMiss: string[] = [];
+const ends: { text: string; dur: number; lead: number; fits: boolean }[] = [];
+const CHIME_MAX = 2.3; // the longest chime lead (audio.ts CHIME_VOICE)
+const BUZZER_CUE = 1.0; // the Toy Run's buzzer call: no chime, it comes in this long after the buzzer (vo/director.ts)
+const RESULTS_UNDER = 6.0; // a match-end call still reading this long after the buzzer reads on under the results
+for (const t of pas.keys()) {
+  const m = bank.matchPa(t);
+  const plan = m ? bank.compose(m.line, m.slots) : null;
+  if (!plan) { paMiss.push(t); continue; }
+  paOk++;
+  // the patterned PA lines were rewritten for splicing ("The Toy Run goes to... Koji. 19 boxes."): the caption shown
+  // is the recording's wording (information); the caption-vs-words check above applies to every composed line
+  if (norm(plan.caption) !== norm(t)) { paReworded++; if (paRewordedEx.length < 3) paRewordedEx.push(`sim "${t}" / spoken "${plan.caption}"`); }
+  check(m!.line, m!.slots);
+  if (/buzzer|last shopper standing|share the win/.test(t)) {
+    const lead = plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : CHIME_MAX;
+    ends.push({ text: t, dur: +plan.dur.toFixed(2), lead, fits: plan.dur + lead <= 5.2 - 0.3 });
+  }
+}
+for (const t of paMiss) fails.push('PA unmatched: ' + t);
+for (const h of hostMiss) fails.push('host line not voiced: ' + h);
+
+// cold open: open line, then a card that must end before the horn (intro 7.5 s + countdown 3 s)
+const open = Object.keys(idx.lines).filter(k => k.startsWith('host.open.')).map(k => bank.compose(k, {})!.dur);
+const cast = CONTESTANTS.slice(1).map(c => bank.compose(`host.cast.${c.name.toLowerCase()}`, {})?.dur ?? NaN);
+const left = (o: number) => 7.5 + 3 - 0.4 - (0.5 + o + 0.4);
+const cardFit = open.map(o => cast.filter(c => c <= left(o)).length);
+const endsLong = ends.filter(e => !e.fits);
+const stat = (v: number[]) => { const r = [...v].sort((a, b) => a - b); return { min: +r[0].toFixed(2), median: +r[r.length >> 1].toFixed(2), max: +r[r.length - 1].toFixed(2) }; };
+const r = {
+  index: { lines: lineIds.length, linesOk: idxOk, composed, captionMismatches: capMismatch },
+  host: { lines: hostN, voiced: hostOk, rate: +(hostOk / hostN).toFixed(4), missing: hostMiss.slice(0, 20), rewordedInRecording: reworded, rewordedExamples: rewordedEx },
+  pa: { distinct: pas.size, matched: paOk, rate: +(paOk / pas.size).toFixed(4), unmatched: paMiss, matches, simSeconds: +(simMs / 1000).toFixed(1), rewordedInRecording: paReworded, rewordedExamples: paRewordedEx },
+  endCalls: {
+    n: ends.length, longest: ends.reduce((a, e) => Math.max(a, e.dur), 0), over: endsLong.length, overExamples: endsLong.slice(0, 6),
+    // seconds from the buzzer to the results screen, with the longest lead for chimed calls
+    resultsAfter: stat(ends.map(e => Math.max(5.2, Math.min(e.lead + e.dur + 0.3, RESULTS_UNDER)))),
+    // seconds of the call heard under the results screen
+    underResults: stat(ends.map(e => Math.max(0, e.lead + e.dur - Math.max(5.2, Math.min(e.lead + e.dur + 0.3, RESULTS_UNDER))))),
+  },
+  coldOpen: { openDur: [Math.min(...open), Math.max(...open)].map(x => +x.toFixed(2)), castDur: [Math.min(...cast), Math.max(...cast)].map(x => +x.toFixed(2)), cardsThatFitPerOpen: cardFit },
+  fails: fails.slice(0, 40),
+};
+console.log(JSON.stringify(r, null, 1));
+if (jsonOut) fs.writeFileSync(jsonOut, JSON.stringify({ ...r, paStrings: [...pas.entries()] }, null, 1));
+process.exit(fails.length || capMismatch ? 1 : 0);

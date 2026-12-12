@@ -538,11 +538,13 @@ export class AssetLoader {
   /**
    * Forget a file: its raw bytes and everything decoded from it, so memory can go once nothing else holds them.
    * Textures and bitmaps already handed out are not disposed or closed (callers may still be drawing them).
+   * The file counts as consumed from then on: a group load or prefetch that comes later does not download it again
+   * (the caller already holds what it needs); a getter still fetches it.
    */
   release(path: string): void {
     const p = norm(path);
     this.entries.delete(p);
-    this.consumed.delete(p);
+    this.consumed.add(p);
     for (const k of [...this.cache.keys()]) if (k.split('\u0000')[1] === p) this.cache.delete(k);
   }
 
