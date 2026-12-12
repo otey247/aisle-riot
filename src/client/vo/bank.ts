@@ -1,4 +1,4 @@
-// The recorded voices (host and store PA): the index (assets/voice/vo-index.json) and the four compressed banks.
+// The recorded voices (host and store PA): the index (assets/voice/vo-index.json) and the compressed banks.
 // A bank is a run of independently encoded MP3 streams, so any clip's byte range decodes on its own: only the
 // compressed bytes stay in memory, and clips are decoded one at a time into a small LRU; the names of the match's
 // contestants stay decoded (pinned) while the match lasts, inside the same budget. Composition follows the voice
@@ -148,9 +148,10 @@ export class VoBank {
   /**
    * Compose a line: pick the takes (fixed clips rotate, never the same take twice running; name slots take the take
    * whose pitch at its joins best matches the neighbouring parts), lay the parts out with the index's gaps and build
-   * the caption and word times. null: the line can't be voiced (unknown line, unresolvable slot, bank not loaded).
+   * the caption and word times. null: the line can't be voiced (unknown line, unresolvable slot, bank not loaded;
+   * the banks in `loading` count as loaded: their clips decode once their bytes are in).
    */
-  compose(lineId: string, slots: Slots = {}): Plan | null {
+  compose(lineId: string, slots: Slots = {}, loading?: ReadonlySet<string>): Plan | null {
     const lid = this.lineFor(lineId, slots);
     const line = lid ? this.idx.lines[lid] : null;
     if (!lid || !line) return null;
@@ -158,7 +159,7 @@ export class VoBank {
     for (const p of line.parts) {
       const id = p.clip ?? (p.slot ? this.slotClip(line.voice, p.slot, p.infl, slots[p.slot]) : null);
       const c = id ? this.idx.clips[id] : null;
-      if (!id || !c || !this.bytes.has(c.bank)) return null;
+      if (!id || !c || !(this.bytes.has(c.bank) || loading?.has(c.bank))) return null;
       ids.push(id);
     }
     // fixed clips first (rotation), then the slot fillers against their chosen neighbours

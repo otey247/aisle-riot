@@ -35,6 +35,8 @@ interface Job {
   /** waiting for decodes since (live time) */
   wait: number;
   capOnly?: boolean;
+  /** composed while a bank it needs was still downloading (a set piece waits for it, up to BANK_WAIT) */
+  waitBank?: boolean;
   /** resume point after a pause: part index and seconds into it */
   from?: { part: number; off: number };
   /** the clips playing, and the caption's id on the strip */
@@ -48,8 +50,12 @@ export interface VoLog {
 
 const VOICE_PATH = 'voice/';
 const INDEX = VOICE_PATH + 'vo-index.json';
+// what the first seconds of a match say (cold opens, cast cards, the horn PA): a small bank in the title group, so
+// a slow connection has them before the first match; packs before v3 kept them in the lines bank
+const FIRST_BANKS = ['vo-open.mp3', 'vo-host-lines.mp3'];
 const STALE = { pbp: 1.5, set: 5, pa: 8 };
 const DECODE_WAIT = { pbp: 0.35, set: 0.9, paAfterChime: 0.4 };
+const BANK_WAIT = 3.5; // a set piece whose bank is still downloading waits this long for it, then is shown, not spoken
 const LEAD = 0.06; // scheduling lead on the audio clock
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
 const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
@@ -61,6 +67,8 @@ class Director {
   bank: VoBank | null = null;
   private idxState: 'idle' | 'loading' | 'ready' | 'missing' = 'idle';
   private bankState = new Map<string, 'loading' | 'ready' | 'missing'>();
+  /** bank bytes that arrived before the index */
+  private early = new Map<string, ArrayBuffer>();
   private calibrated = false;
   private live = 0;
   private held = false;
@@ -97,7 +105,7 @@ class Director {
   private budget() {
     if (this.bank && this.eng) this.bank.budget = (leanAudio(this.eng.settings()) ? 8 : 24) * 1048576;
   }
-  /** Fetch the index and the banks (the lines bank is in the title group; the rest are lazy, pulled forward when a
+  /** Fetch the index and the banks (the open bank is in the title group; the rest are lazy, pulled forward when a
    *  match starts). Each bank's bytes are copied out of the loader and released there, so they are held once. */
   load(all = false) {
     if (typeof document === 'undefined') return;
@@ -105,13 +113,19 @@ class Director {
       this.idxState = 'loading';
       void assets.init().then(() => {
         if (!assets.has(INDEX)) { this.idxState = 'missing'; this.note('index-missing'); return; }
-        return assets.json<VoIndex>(INDEX).then(idx => {
-          if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.note('index-missing'); return; }
+        const idxP = assets.json<VoIndex>(INDEX);
+        // the first bank downloads alongside the index (on a slow link it would otherwise only start after it)
+        const first = FIRST_BANKS.find(b => assets.has(VOICE_PATH + b));
+        if (first) this.fetchBank(first);
+        return idxP.then(idx => {
+          if (!VoBank.valid(idx)) { this.idxState = 'missing'; this.early.clear(); this.note('index-missing'); return; }
           this.bank = new VoBank(idx);
           this.budget();
           this.idxState = 'ready';
           this.note('index-ready');
-          this.fetchBank('vo-host-lines.mp3');
+          const names = this.bank.bankNames();
+          this.fetchBank(FIRST_BANKS.find(b => names.includes(b)) ?? names[0]);
+          this.addEarly();
           if (all) for (const b of this.bank.bankNames()) this.fetchBank(b);
           else void assets.when('title').then(() => { if (this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b, true); });
         });
@@ -121,28 +135,46 @@ class Director {
     if (all && this.bank) for (const b of this.bank.bankNames()) this.fetchBank(b);
   }
   private fetchBank(name: string, background = false) {
-    if (this.bankState.has(name) || !this.bank) return;
+    if (this.bankState.has(name)) return;
     const path = VOICE_PATH + name;
     if (!assets.has(path)) { this.bankState.set(name, 'missing'); this.note('bank-missing', name); return; }
     this.bankState.set(name, 'loading');
     const go = () => assets.buffer(path).then(buf => {
       assets.release(path); // the loader keeps its own copy of buffer() files: hold the bytes once, here
-      if (!buf || !this.bank) { this.bankState.set(name, 'missing'); this.note('bank-missing', name); return; }
-      this.bank.addBank(name, buf);
-      this.bankState.set(name, 'ready');
-      this.note('bank-ready', name);
-      this.afterBank();
+      if (!buf) { this.bankState.set(name, 'missing'); this.note('bank-missing', name); return; }
+      this.early.set(name, buf);
+      this.addEarly();
     });
     // background: let the lazy group bring it (no demand-priority jump), unless a match asks for it first
     if (background) void assets.prefetch(path, 'lazy').then(go); else void go();
+  }
+  /** Hand the banks that have arrived to the bank (once the index is in). */
+  private addEarly() {
+    if (!this.bank || this.idxState !== 'ready' || !this.early.size) return;
+    for (const [name, buf] of this.early) {
+      this.bank.addBank(name, buf);
+      this.bankState.set(name, 'ready');
+      this.note('bank-ready', name);
+    }
+    this.early.clear();
+    this.afterBank();
+  }
+  /** Banks still downloading: a set piece may wait for them (BANK_WAIT). */
+  private loading(): Set<string> {
+    const s = new Set<string>();
+    for (const [b, st] of this.bankState) if (st === 'loading') s.add(b);
+    return s;
   }
   private afterBank() {
     const ctx = this.eng?.out.ctx;
     if (!ctx || !this.bank) return;
     if (!this.calibrated) { this.calibrated = true; void this.bank.calibrate(ctx).then(() => this.note('calibrated', undefined, `prime ${this.bank?.prime.toFixed(5)} measured ${this.bank?.primeMeasured}`)); }
     this.pinRoster();
+    // lines that waited for these bytes decode now, and their decode wait starts now
+    for (const j of this.queue) if (j.waitBank && j.plan.parts.every(p => this.bank!.hasBank(p.bank))) { j.waitBank = false; this.warm(j); j.wait = this.live; }
   }
-  /** PA voice state: 'ready' (bank decoded-able), 'loading', or 'missing' (no index or no bank: speech may stand in) */
+  /** PA voice state: 'ready' (bank decoded-able), 'loading', or 'missing' (no index or no PA bank: speech may stand
+   *  in). The horn calls are in the open bank and are voiced as soon as it is in, while the PA bank still loads. */
   paState(): 'ready' | 'loading' | 'missing' {
     if (this.idxState === 'missing') return 'missing';
     const s = this.bankState.get('vo-pa.mp3');
@@ -197,7 +229,7 @@ class Director {
   /** Planned length of a line if it can be voiced now (cast-card fitting), else null. */
   lineDur(id: string, slots: Slots = {}): number | null {
     if (!this.active()) return null;
-    const p = this.bank!.compose(id, slots);
+    const p = this.bank!.compose(id, slots, this.loading());
     return p ? p.dur : null;
   }
 
@@ -207,10 +239,13 @@ class Director {
    *  the caller shows its own text. */
   host(l: HostLine): number | null {
     if (!this.active()) return null;
-    const plan = this.bank!.compose(l.id, l.slots);
-    if (!plan) { this.note('unvoiced', l.id, l.text); return null; }
     const set = l.pri >= 3;
+    // a set piece (cold open, cast card...) whose bank is still downloading waits for it, up to BANK_WAIT
+    let plan = this.bank!.compose(l.id, l.slots), waitBank = false;
+    if (!plan && set) { plan = this.bank!.compose(l.id, l.slots, this.loading()); waitBank = !!plan; }
+    if (!plan) { this.note('unvoiced', l.id, l.text); return null; }
     const job = this.job('host', 'color', plan, l.pri, set ? STALE.set : STALE.pbp, 0);
+    if (waitBank) { job.waitBank = true; this.note('bank-wait', plan.line); }
     const pend = this.queue.find(j => j.src === 'host');
     if (pend) {
       if (pend.pri > l.pri) { this.note('dropped-busy', plan.line); return 0; }
@@ -231,10 +266,9 @@ class Director {
     const st = this.paState();
     if (st === 'missing') return false; // speech synthesis may stand in
     const now = this.eng.out.ctx.currentTime;
-    if (st === 'loading' || !this.bank) { this.note('pa-loading', undefined, text); this.ring(kind, now); return true; }
-    const m = this.bank.matchPa(text);
-    const plan = m ? this.bank.compose(m.line, m.slots) : null;
-    if (!plan) { this.note('pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
+    const m = this.idxState === 'ready' && this.bank ? this.bank.matchPa(text) : null;
+    const plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
+    if (!plan) { this.note(st === 'loading' ? 'pa-loading' : 'pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
     capBus.claim(text);
     const job = this.job('pa', kind, plan, 4, STALE.pa, 0);
     // the buzzer call goes first: the PA lines still waiting are old news (a chime already ringing for one rings for
@@ -338,7 +372,9 @@ class Director {
     for (const p of j.plan.parts) { const x = b.ready(p); if (!x) break; bufs.push(x); }
     if (bufs.length < j.plan.parts.length) {
       // the PA's clips decode during its chime: they may take until just after it
-      const late = j.src === 'pa' ? now > j.at + DECODE_WAIT.paAfterChime : this.live - j.wait > (j.pri >= 3 ? DECODE_WAIT.set : DECODE_WAIT.pbp);
+      const bankDue = !!j.waitBank && j.plan.parts.some(p => !b.hasBank(p.bank));
+      const late = bankDue ? this.live - j.born > BANK_WAIT || j.plan.parts.some(p => this.bankState.get(p.bank) !== 'loading' && !b.hasBank(p.bank))
+        : j.src === 'pa' ? now > j.at + DECODE_WAIT.paAfterChime : this.live - j.wait > (j.pri >= 3 ? DECODE_WAIT.set : DECODE_WAIT.pbp);
       if (late) { this.queue.shift(); this.captionOnly(j, now); }
       return;
     }
