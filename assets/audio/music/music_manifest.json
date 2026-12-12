@@ -165,10 +165,10 @@
   {
    "track": "stinger_big_hit",
    "file": "stinger_big_hit.mp3",
-   "duration": 2.0901,
-   "hitAt": 0.0,
-   "tailStart": 0.6,
-   "lufs": -17.02
+   "duration": 3.0448,
+   "hitAt": 0,
+   "tailStart": 0.8,
+   "lufs": -16.99
   },
   {
    "track": "stinger_knockout",
