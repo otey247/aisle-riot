@@ -640,6 +640,7 @@ export class View implements ViewApi {
         k = this.orbitK;
       } else this.orbitK = 1;
       pos.set(o.x + Math.cos(o.a) * o.r * k, o.z + (o.h - o.z) * (0.35 + 0.65 * k), o.y + Math.sin(o.a) * o.r * k); look.set(o.x, o.z, o.y); fov = o.fov;
+      if (this.actors) pos.y = this.actors.camClear(pos, dt); // no kid's head nearer than about 2.5 m: the camera rises instead
     } else { const s = this.still; pos.set(s.px, s.pz, s.py); look.set(s.lx, s.lz, s.ly); fov = s.fov; }
     if (this.blendDur > 0) {
       this.blendT += dt;
