@@ -209,6 +209,8 @@ class Engine {
   lift = { game: 1, crowd: 1, bed: 1 };
   // voice
   pending = 0; speaking = 0; voicePick: SpeechSynthesisVoice | null = null; utter: SpeechSynthesisUtterance[] = [];
+  /** the last store chime rings until here (audio clock): its voice-in time. No second chime starts over it. */
+  chimeQuiet = 0;
   hostIn!: AudioNode; paIn!: AudioNode; voSrc: { src: AudioBufferSourceNode; g: GainNode }[] = [];
 
   constructor(ctx: AudioContext, s: Settings) {
@@ -1678,18 +1680,21 @@ class Engine {
     if (p) {
       const d = this.flat(t - now + p.clip.dur / rate, 0.9, this.voice, true);
       if (d) this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel });
-      return t + (CHIME_VOICE[p.ref] ?? 1) / rate;
+      return (this.chimeQuiet = t + (CHIME_VOICE[p.ref] ?? 1) / rate);
     }
     const f = this.flat(t - now + 0.9, 1, this.voice);
     const hi = kind === 'closure' ? 880 : 987.8, lo = kind === 'closure' ? 659.3 : 784;
     this.bell(f, t, hi, 0.35, 0.1); this.bell(f, t + 0.16, lo, 0.5, 0.1);
-    return t + 0.6;
+    return (this.chimeQuiet = t + 0.6);
   }
   announce(text: string, kind: string) {
     // the recorded PA (vo/director.ts) takes the line, chime and all, once its index is in: it rings the chime when the
     // line comes up, never over another PA line. Browser speech only stands in without the recordings.
     if (this.s.announcer && text) { try { if (voHooks.pa?.(text, kind)) return; } catch { /* fall through to speech */ } }
-    if (this.throttle('pa', 0.35)) this.paChime(kind, this.ctx.currentTime);
+    // captions only (or browser speech): one chime per announcement, never a second one over a chime still ringing
+    // (lines closer together than the chime share it)
+    const now = this.ctx.currentTime;
+    if (now >= this.chimeQuiet - 0.05 && this.throttle('pa', 0.35)) this.paChime(kind, now);
     if (!this.s.announcer || !text) return;
     try {
       const synth = window.speechSynthesis;
@@ -1969,7 +1974,7 @@ class Engine {
     this.sb.silence(['player', 'hit', 'world', 'step', 'crowd', 'show']);
     this.mus.cutSting(now, 0.2);
     try { window.speechSynthesis?.cancel(); } catch { /* none */ }
-    this.pending = 0; this.speaking = 0;
+    this.pending = 0; this.speaking = 0; this.chimeQuiet = 0;
     this.voFade(0.1);
     this.mx.resetDucks();
     try { voHooks.scene?.(); } catch { /* the voice is optional */ }
