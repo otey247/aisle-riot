@@ -442,7 +442,7 @@ function boot() {
           view.orbit.a = w.shoppers[win].yaw + 0.4;
           view.setMode('orbit', 1.4);
         }
-        if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 10.5 || !voice.paBusy())) finish(); // the PA's winner call ends first
+        if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 6.0 || !voice.paBusy())) finish(); // the PA's winner call ends first (by 5 s)
       }
     }
 

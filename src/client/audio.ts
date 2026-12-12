@@ -117,6 +117,7 @@ const freshSeq = (): MatchSeq => ({ intro: false, buzz: false, buzzTail: 0, ende
  * - play(buf, kind): the simple path. Plays a decoded clip on the right chain now (or at `when`) and ducks music
  *   (-4 dB host / -7 dB PA) and crowd (-3 / -4 dB) under it, 60 ms in and 350 ms out. Returns its start/end times
  *   and a stop(fade, at) for that clip alone. Options: offset / dur play part of the buffer (a decoder delay to skip),
+ *   endFade fades the clip out over its last seconds,
  *   duck: false leaves the ducking to the caller (one duck over a whole spliced line).
  * - duck(kind, start, end, hold): the same duck for a line you start yourself, held `hold` seconds after its end
  *   (back-to-back lines share one duck, each at its own depth); 'chime' dips only the music bed (the store chime
@@ -135,7 +136,7 @@ export interface VoiceOut {
   readonly ctx: AudioContext;
   readonly host: AudioNode;
   readonly pa: AudioNode;
-  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean }): VoicePlay | null;
+  play(buf: AudioBuffer, kind: VoiceKind, when?: number, gain?: number, o?: { offset?: number; dur?: number; duck?: boolean; endFade?: number }): VoicePlay | null;
   duck(kind: DuckKind, start: number, end: number, hold?: number): void;
   release(at: number): void;
   busy(): number;
@@ -1689,7 +1690,10 @@ class Engine {
    *  voice comes in, once its last note has rung down (CHIME_VOICE per recording; the bells 0.6 s). */
   paChime(kind: string, when: number): number {
     const now = this.ctx.currentTime, t = Math.max(now, when);
-    const rate = kind === 'closure' ? 0.94 : 1, p = this.sb.pick('pa');
+    const rate = kind === 'closure' ? 0.94 : 1;
+    let p = this.sb.pick('pa');
+    // a match-end call has one of the short chimes: the call is over before the results come up (vo/director.ts)
+    for (let i = 0; i < 3 && p && kind === 'end' && (CHIME_VOICE[p.ref] ?? 1) > 1.2; i++) p = this.sb.pick('pa');
     if (p) {
       const d = this.flat(t - now + p.clip.dur / rate, 0.9, this.voice, true);
       if (d) { this.sb.start(p, d, { cat: 'show', when: t, rate, level: this.lastLevel }); this.chimeOut = { g: d as GainNode, end: t + p.clip.dur / rate }; }
@@ -1794,6 +1798,9 @@ class Engine {
           src.buffer = buf; src.connect(g); g.connect(kind === 'pa' ? this.paIn : this.hostIn);
           src.start(t, off, dur);
           const end = t + dur;
+          // a short fade over the clip's last moments (a part cut close to its last sound ends without a click)
+          const ef = Math.min(o.endFade ?? 0, dur * 0.25);
+          if (ef > 0) { g.gain.setValueAtTime(gain, end - ef); g.gain.linearRampToValueAtTime(0, end); }
           if (o.duck !== false) this.mx.voDuck(kind, t, end);
           const v = { src, g };
           this.voSrc.push(v);

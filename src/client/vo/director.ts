@@ -61,8 +61,18 @@ const STALE = { pbp: 1.5, set: 5, pa: 8 };
 const DECODE_WAIT = { pbp: 0.35, set: 0.9, paAfterChime: 0.4 };
 const BANK_WAIT = 3.5; // a set piece whose bank is still downloading waits this long for it, then is shown, not spoken
 const LEAD = 0.06; // scheduling lead on the audio clock
+// every part of a line fades out over its last PART_FADE seconds: a part trimmed close to its last sound (a fragment
+// cut on a hiss) ends without a click
+const PART_FADE = 0.008;
+// pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start
+const PIN_PER_FRAME = 2;
+// the voice's early download waits for the box fronts this long at the most (afterFronts)
+const FRONTS_WAIT = 8;
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
-const RESULTS_UNDER = 6.0; // a match-end call still reading this long after the buzzer (its chime) reads on under the results
+// a match-end call is over this long after the buzzer (main.ts brings the results up at 5.2 s): the chime before an
+// end call is one of the short ones (its voice comes in by CHIME_END, audio.ts paChime 'end')
+const END_BY = 5.0, CHIME_END = 1.14;
+const RESULTS_UNDER = 5.5; // a match-end call still reading this long after the buzzer (its chime) reads on under the results
 const DUCK_HOLD = 0.45; // the music stays down this long after a line, so back-to-back lines share one duck
 const PA_PRE = 0.05; // the PA duck comes in this long ahead of the voice (the clips' first word starts ~0.04 s in)
 const LOG_MAX = typeof DEV !== 'undefined' && DEV ? 8000 : 300; // the dev build keeps a whole session for the tools
@@ -92,16 +102,19 @@ class Director {
   private lastPa: Job | null = null;
   /** timeline for tests: caption shown / clip scheduled / ended / dropped (ring, newest last) */
   log: VoLog[] = [];
-  frameMs = 0; frames = 0;
+  frameMs = 0; frames = 0; frameMsMax = 0;
+  /** the end fade of every part (s), for the tools that render lines offline as they are played */
+  readonly partFade = PART_FADE;
 
   constructor() {
     voHooks.attach = e => this.attach(e);
     voHooks.pa = (text, kind) => this.pa(text, kind);
     voHooks.frame = (w, me, dt, paused) => this.frame(w, me, dt, paused);
     voHooks.scene = () => this.scene();
-    // the index and the open bank download from page load (once the boot group is in), ahead of the rest of the title
-    // group: on a slow link a quick click from the title into a match still has the cold open's voice
-    if (typeof document !== 'undefined') void assets.when('boot').then(() => {
+    // the index and the open bank download ahead of the rest of the title group once the printed box fronts (the
+    // title screen's shelves) are in: on a slow link a quick click from the title into a match still has the cold
+    // open's voice, and the fronts do not share the link with it (they are what the title screen shows)
+    if (typeof document !== 'undefined') void assets.when('boot').then(afterFronts).then(() => {
       const first = [INDEX, VOICE_PATH + FIRST_BANKS[0]].filter(f => assets.has(f));
       if (first.length) void assets.prefetch(first, 'title');
     });
@@ -291,7 +304,16 @@ class Director {
     if (st === 'missing') return false; // speech synthesis may stand in
     const now = this.eng.out.ctx.currentTime;
     const m = this.idxState === 'ready' && this.bank ? this.bank.matchPa(text) : null;
-    const plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
+    let plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
+    for (const a of m?.alt ?? []) if (!plan) plan = this.bank!.compose(a, m!.slots);
+    if (plan && m && plan.line.startsWith('pa.end.')) {
+      // a match-end call is over by END_BY after the end, before the results come up: its short form (without the
+      // score or the tag) when the whole one would run on. The voice comes in after the buzzer cue (the Toy Run) or the
+      // chime, later when it has to wait for an older call to stop at the end of its word
+      const c = this.cur, older = !!c && c.src === 'pa' && c.end > now && !c.plan.line.startsWith('pa.end.') && c.start <= now;
+      const lead = (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : CHIME_END) + (older ? Math.min(wordEnd(c!, now + 0.12), now + 0.8) + 0.1 - now : 0);
+      if (lead + plan.dur > END_BY) { const s = this.bank!.compose(plan.line, m.slots, undefined, true); if (s) { this.note('end-short', plan.line, s.caption); plan = s; } }
+    }
     if (!plan) { this.note(st === 'loading' ? 'pa-loading' : 'pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
     capBus.claim(text);
     const job = this.job('pa', kind, plan, 4, STALE.pa, 0);
@@ -357,7 +379,7 @@ class Director {
       return;
     }
     const shared = t >= this.chimeAt && t < this.chimeEnd - 0.1;
-    if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.kind, t); }
+    if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.plan.line.startsWith('pa.end.') ? 'end' : j.kind, t); }
     j.chimed = true; j.chimeAt = this.chimeAt; j.at = this.chimeEnd;
     this.chimeDuck(j, t);
     j.wait = this.live;
@@ -428,7 +450,7 @@ class Director {
     const h: VoicePlay[] = [];
     for (let i = p0; i < j.plan.parts.length; i++) {
       const p = j.plan.parts[i], off = i === p0 ? off0 : 0;
-      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false });
+      const r = e.out.play(bufs[i], j.plan.voice, base + p.at + off, 1, { offset: prime + off, dur: Math.max(0.01, p.dur - off), duck: false, endFade: PART_FADE });
       if (!r) break;
       h.push(r);
     }
@@ -515,8 +537,10 @@ class Director {
       if (this.cur) this.cut(e.out.ctx.currentTime, 0.15, 'cut-setting');
       this.cur = null; this.queue.length = 0; this.paused = null;
     }
+    if (this.bank && this.bank.pinsWaiting()) this.bank.pumpPins(e.out.ctx, PIN_PER_FRAME);
     this.pump();
-    this.frameMs += performance.now() - t0; this.frames++;
+    const ms = performance.now() - t0;
+    this.frameMs += ms; this.frames++; if (ms > this.frameMsMax) this.frameMsMax = ms;
   }
   private hold() {
     const c = this.cur, e = this.eng!;
@@ -578,9 +602,28 @@ class Director {
       index: this.idxState, banks: Object.fromEntries(this.bankState), pa: this.paState(), prime: b?.prime ?? null, primeMeasured: b?.primeMeasured ?? false,
       heldMB: b ? +(b.heldBytes() / 1048576).toFixed(2) : 0, decodedMB: b ? +(b.decodedBytes() / 1048576).toFixed(2) : 0, cached: b?.cached() ?? 0,
       decodes: b?.decodes ?? 0, decodeMsAvg: b && b.decodes ? +(b.decodeMs / b.decodes).toFixed(2) : 0, failures: b?.failures ?? 0,
-      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
+      frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
+}
+
+/** Resolves once every printed box front has arrived or failed (the loader's file events), or FRONTS_WAIT seconds
+ *  after the boot group at the most (a slow or stalled link: the voice does not wait on it for ever). */
+function afterFronts(): Promise<void> {
+  const left = new Set(assets.list('packaging/fronts/'));
+  if (!left.size) return Promise.resolve();
+  return new Promise<void>(res => {
+    const offs: (() => void)[] = [];
+    let tm = 0;
+    const done = (p?: string) => {
+      if (p !== undefined) { left.delete(p); if (left.size) return; }
+      for (const o of offs) o();
+      offs.length = 0; clearTimeout(tm); res();
+    };
+    offs.push(assets.on('file', (f: { path: string }) => { if (left.has(f.path)) done(f.path); }));
+    for (const p of [...left]) offs.push(assets.on(`file:${p}`, () => { if (left.has(p)) done(p); }));
+    tm = window.setTimeout(() => done(), FRONTS_WAIT * 1000);
+  });
 }
 
 /** The end (audio clock) of the first word of a playing line that is still being spoken at `t`, plus a breath. */
