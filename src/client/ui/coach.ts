@@ -4,7 +4,8 @@
 //  · a "how to score" card for the first Toy Runs and a survival card for the first Last Shopper Standing,
 //    each lesson cleared by doing it in the mode that teaches it and remembered in the saved profile
 //    (profile.seenHints). A card nobody acts on steps away after SHOW_MAX seconds on screen; the next episode
-//    shows it once more, and after that it counts as read ('<id>~1' marks the first time it ran out),
+//    shows it once more, and after that it counts as read ('<id>~1' marks the first time it ran out). Three
+//    episodes in, a show the profile has plainly played (see reset) has no cards left,
 //  · the practice extras: a stamp when a step clears, the receipt the buzzer step promises.
 // Read-only over the world; the HUD places the marker (it owns the screen-edge clamping).
 import type { World } from '../../sim/world';
@@ -101,11 +102,16 @@ export class Coach {
     this.clearUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
     this.shownT.clear(); this.inWarned = false;
     this.vis.set(false); this.rcptVis.set(false); this.stamp.classList.add('off');
-    const seen = this.host.profile.seenHints;
-    // a seasoned profile (three episodes or more, e.g. one saved before these hints existed) has done all of this
-    const veteran = this.host.profile.matches >= 3;
+    const p = this.host.profile, seen = p.seenHints;
     this.list = w.mode === 'toyrun' ? TOY : w.mode === 'lss' ? LSS : [];
-    this.lessons = veteran ? [] : this.list.filter(l => !seen.includes(l.id));
+    // Three episodes make a veteran (e.g. a profile saved before these hints existed), but only of the show they
+    // were in: three Toy Runs teach nothing about a closing department, nor three Last Shoppers how a cart scores.
+    // The profile keeps no count per show, so each show is read off what it leaves behind: a Toy Run total a tote
+    // cannot hold, a Last Shopper win. A veteran without that still gets the show's cards, each until it is learned
+    // or has run out its time on screen once (not twice, as for a new player).
+    const veteran = p.matches >= 3;
+    const knows = veteran && (w.mode === 'toyrun' ? p.bestToyRun > T.toteCap : p.stamps.includes('last-standing'));
+    this.lessons = knows ? [] : this.list.filter(l => !seen.includes(l.id) && !(veteran && seen.includes(l.id + '~1')));
   }
 
   private learn(id: string) {
