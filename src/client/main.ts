@@ -49,6 +49,7 @@ function boot() {
   let watch = 0;
   let paused = false;
   let acc = 0;
+  let redraw = false; // the window changed size: the canvas went blank with it, so this frame is drawn whatever is being held
   let ffT = -1; // Last Shopper fast-forward: seconds since its time-lapse picture was last drawn, or -1 while it is not running
   let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
   const HIT_STOP_MAX = 0.14; // the tiers ask for 45 ms (light) to 130 ms (knockout): see gfx/impact.ts
@@ -186,7 +187,7 @@ function boot() {
     if (state === 'play' && paused && ui.screen === 'pause') { resume(); skipPause = true; }
     else if (state !== 'play' || paused) ui.nav('accept');
   };
-  window.addEventListener('resize', () => view.resize());
+  window.addEventListener('resize', () => { view.resize(); redraw = true; });
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
   // first gesture anywhere unlocks audio for the title music
   const unlock = () => { audio.unlock(); };
@@ -445,6 +446,7 @@ function boot() {
         while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
         if (n === 3) acc = 0;
       }
+      if (redraw) { draw = true; redraw = false; }
       // (between two frames of the fast-forward's time-lapse the floor holds too)
       if (draw) view.interp.blend(w, paused ? 1 : acc / TICK);
       if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }

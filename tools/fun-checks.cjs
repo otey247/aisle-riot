@@ -978,6 +978,24 @@ async function ffcalm() {
     ok(end.mode === 'orbit' && !end.veil, `${tag}: the buzzer cuts to the winner and the veil lifts`, `camera ${end.mode}, veil ${end.veil}`);
     await page.close();
   }
+  // the window resized under a held still (Reduce Motion): a canvas given a new size goes blank, so that frame is drawn
+  {
+    const page = await open({ settings: { version: 5, reduceMotion: true } });
+    await start(page, 'lss', seeds[0], { auto: true });
+    await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); });
+    await sleep(2100);
+    await page.keyboard.down('KeyE');
+    await page.waitForFunction(() => /FAST FORWARD/.test((document.querySelector('.spec-h') || {}).innerText || ''), null, { timeout: 5000 }).catch(() => {});
+    await page.keyboard.up('KeyE');
+    await sleep(500);
+    await page.setViewportSize({ width: Math.round(+W * 0.85), height: Math.round(+H * 0.85) });
+    await sleep(350);
+    const on = await page.evaluate(() => window.__game.w.ms.phase === 'play' && document.querySelector('.hud').classList.contains('ffwd'));
+    const b = await page.screenshot({ type: 'jpeg', quality: 70 }); fs.writeFileSync(path.join(outDir, 'ffcalm-calm-resized.jpg'), b);
+    const lum = (await grid(b)).reduce((x, y) => x + y, 0) / 576;
+    ok(on && lum > 0.004, 'resized under the held still: the picture is drawn again, not left blank', `fast-forward still on: ${on}; mean luminance ${lum.toFixed(3)}`);
+    await page.close();
+  }
   // stopped half way: back behind a shopper, drawn every frame
   {
     const page = await open();
