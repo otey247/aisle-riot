@@ -7,9 +7,14 @@
 //    and the reflex is to press and hold again before ELIMINATED has been read (the pill offers the skip after it),
 //  · held for SKIP_ARM seconds it starts; with HOLDS LATCH (settings.holdToggle) one press starts the same
 //    countdown and a second press inside it cancels,
-//  · a press while it runs stops it where it is.
+//  · a press while it runs stops it where it is,
+//  · it is paced: whatever is left of the episode takes about SKIP_RUN seconds, long enough to watch the floor
+//    empty on the pill's count and to press STOP (flat out it was over in a second or two).
 export const SKIP_ARM = 0.8;
 export const SKIP_GRACE = 1.5;
+export const SKIP_RUN = 3.5;
+/** the slowest it runs, times real time (a knockout in the last minute still visibly runs ahead) */
+const SKIP_MIN_RATE = 24;
 
 export class SkipAhead {
   /** running the episode ahead to the buzzer */
@@ -20,12 +25,25 @@ export class SkipAhead {
   latch = false;
   /** seconds the player has been out, up to SKIP_GRACE (update runs only while they are) */
   private out = 0;
+  /** this run's pace, times real time (0: not picked yet), and the fraction of a sim step carried over */
+  private rate = 0; private owed = 0;
   /** past the grace: a press now arms the skip, and the pill says so */
   get ready() { return this.out >= SKIP_GRACE; }
-  reset() { this.on = false; this.t = -1; this.out = 0; }
+  reset() { this.on = false; this.t = -1; this.out = 0; this.rate = 0; this.owed = 0; }
+  /**
+   * Sim steps to run this frame while `on`: `left` is the most sim seconds the episode can still take and `tick`
+   * the sim step. The pace is picked when the run starts, so it holds steady to the buzzer.
+   */
+  steps(dt: number, left: number, tick: number): number {
+    if (!this.rate) this.rate = Math.max(SKIP_MIN_RATE, left / SKIP_RUN);
+    this.owed += dt * this.rate / tick;
+    const n = Math.floor(this.owed);
+    this.owed -= n;
+    return n;
+  }
   update(dt: number, pressed: boolean, down: boolean, latch: boolean) {
     this.latch = latch;
-    if (this.on) { if (pressed) this.on = false; return; }
+    if (this.on) { if (pressed) { this.on = false; this.rate = 0; this.owed = 0; } return; }
     if (this.out < SKIP_GRACE) { this.out += dt; return; }
     if (this.t < 0) { if (pressed) this.t = 0; return; }
     // armed: letting go (hold) or a second press (latch) calls it off

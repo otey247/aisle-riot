@@ -396,9 +396,9 @@ function boot() {
           // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
           if (skipAhead.on && w.ms.phase === 'play') {
-            // the same sim run ahead in 25 ms slices; only the step that ends the match is voiced and shown
+            // the same sim run ahead at the skip's pace, 25 ms a frame at most; only the step that ends the match is voiced and shown
             const t0 = performance.now();
-            while (w.ms.phase === 'play' && performance.now() - t0 < 25) { view.interp.pre(w); w.step(); if (w.ms.phase !== 'play') for (const ev of w.events) dispatch(ev); }
+            for (let n = skipAhead.steps(dt, w.ms.duration - w.time, TICK); n > 0 && w.ms.phase === 'play' && performance.now() - t0 < 25; n--) { view.interp.pre(w); w.step(); if (w.ms.phase !== 'play') for (const ev of w.events) dispatch(ev); }
             acc = 0; warm = 0; slow = 0; // (long frames by design: not a reason to drop the quality)
           }
           const imp = view.impact;

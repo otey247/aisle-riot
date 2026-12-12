@@ -831,11 +831,13 @@ export class Hud {
       const sk = skipAhead, g = f.glyph('interact');
       // (not in the first moments after the knockout, while ELIMINATED is being read: a press does nothing yet)
       const st = w.mode !== 'lss' || ms.phase !== 'play' ? '' : sk.on ? 'ff' : !sk.ready ? '' : sk.t >= 0 ? (sk.latch ? 'arm-l' : 'arm-h') : sk.latch ? 'l' : 'h';
-      const key = st && st + g;
+      // (the fast-forward voices no knockouts: its pill counts the floor down as they go)
+      const left = st === 'ff' ? w.aliveCount() : 0;
+      const key = st && st + g + left;
       if (key !== this.specKey) {
         this.specKey = key;
         const k = `<span class="key sm">${esc(g)}</span>`, to = '<span class="ff">SKIPPING TO THE BUZZER</span>';
-        this.specHint.innerHTML = st === 'ff' ? `<span class="ff">▶▶ FAST FORWARD</span>${k}STOP`
+        this.specHint.innerHTML = st === 'ff' ? `<span class="ff">▶▶ FAST FORWARD</span><span class="ff-n">${left} LEFT</span>${k}STOP`
           : st === 'arm-h' ? `${k}${to}` : st === 'arm-l' ? `${to}${k}CANCEL`
           : st === 'l' ? `${k}SKIP TO THE BUZZER` : st === 'h' ? `${k}HOLD · SKIP TO THE BUZZER` : '';
         this.specHint.classList.toggle('arming', st === 'arm-h' || st === 'arm-l');
