@@ -18,6 +18,7 @@
 //   lineup    the practice receipt's FIRST EPISODE, by keyboard and by a scripted pad: tonight's contestants with
 //             ROLL TAPE focused, then the episode
 //   leadcalls (5+ minutes) a Toy Run on autopilot: every lead call on the alert line with the player's place and gap
+//             (FUN_MINUTES=10 for a ten-minute episode, FUN_SEED for another seed; default 8080)
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -431,7 +432,7 @@ async function spectate() {
   let seen = 0, n = 0, sample = '';
   for (let i = 0; i < 40; i++) {
     const p = await page.evaluate(() => { const e = document.querySelector('.ar-ui .prompt'); return e && !e.classList.contains('off') ? e.innerText.replace(/\s+/g, ' ').trim() : ''; });
-    n++; if (p) { seen++; sample = p; }
+    n++; if (p) { if (!seen) await shot(page, 'spectate-prompt-seen'); seen++; sample = p; }
     if (i === 20) await shot(page, 'spectate-watching');
     await sleep(200);
   }
@@ -474,8 +475,8 @@ async function lineup() {
 // ---------------------------------------------------------------------------------------------------------------
 async function leadcalls() {
   const page = await open({ profile: { ...NEW, matches: 3 } });
-  await start(page, 'toyrun', 8080, { minutes: 5, auto: true });
-  const calls = []; const seen = new Set(); let lastT = -1;
+  await start(page, 'toyrun', +(process.env.FUN_SEED || 8080), { minutes: +(process.env.FUN_MINUTES || 5), auto: true });
+  const calls = []; const seen = new Set();
   while (true) {
     const r = await page.evaluate(() => {
       const g = window.__game, w = g.w, S = w.shoppers, me = S[g.me];
@@ -486,8 +487,6 @@ async function leadcalls() {
     });
     for (const a of r.al) { const k = a.replace(/\d+ BOXES?$/, ''); if (!seen.has(k + Math.floor(r.t / 6))) { seen.add(k + Math.floor(r.t / 6)); if (!calls.some((c) => c.text === a && r.t - c.t < 6)) { calls.push({ t: +r.t.toFixed(1), text: a, place: r.place, gap: r.gap }); console.log(`  ${r.t.toFixed(1)} s  ${a}  (you: ${r.place}, ${r.gap} off the lead)`); if (calls.length <= 3 || /YOU/.test(a)) await shot(page, `leadcall-${Math.round(r.t)}s`); } } }
     if (r.phase !== 'play' && r.t > 10) break;
-    if (r.t === lastT && r.phase !== 'countdown' && r.phase !== 'intro') { /* paused? */ }
-    lastT = r.t;
     await sleep(150);
   }
   const third = calls.filter((c) => / TAKES THE LEAD · /.test(c.text));
