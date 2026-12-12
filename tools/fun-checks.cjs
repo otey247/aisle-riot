@@ -27,6 +27,8 @@
 //   finalcard the lesson card steps aside while FINAL MINUTE is up and comes back after it
 //   ffcalm    the fast-forward's picture as the screen shows it: a held time-lapse that changes a few times a
 //             second at most (not at all with Reduce Motion), against normal spectating
+//   winface   the Last Shopper ending shows the winner's face: seconds of the first five after the buzzer with the
+//             lens in front of the winner, behind them, and blocked, skipped and unskipped (FUN_SEEDS)
 //   endcut    the ending camera: a far winner is cut to, a near one moved to, and a skipped Last Shopper cuts
 //             straight to the winner
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
@@ -999,10 +1001,78 @@ async function ffcalm() {
   await dec.close();
 }
 
+// The ending is the winner's shot: the lens should be in front of them for most of it, and on their face as the PA
+// names them (about 2.6 s after the buzzer), not on their back.
+async function winface() {
+  const seeds = (process.env.FUN_SEEDS || '4321,777,2024,31337').split(',').map(Number);
+  const out1 = (page) => page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); return w.time; });
+  // every frame after the buzzer: the angle between the winner's facing and the lens (0: face on)
+  const sampler = (page) => page.evaluate(() => {
+    const R = window.__wf = [];
+    const f = () => {
+      requestAnimationFrame(f);
+      const g = window.__game, w = g.w; if (w.ms.phase !== 'ended') return;
+      const s = w.shoppers[w.ms.winners.length ? w.ms.winners[0] : g.me], p = g.view.camera.position;
+      let d = Math.abs(Math.atan2(p.z - s.y, p.x - s.x) - s.yaw) % (Math.PI * 2); if (d > Math.PI) d = Math.PI * 2 - d;
+      R.push({ t: performance.now(), d: d * 180 / Math.PI, mode: g.view.mode, dist: Math.hypot(p.x - s.x, p.z - s.y) });
+    };
+    requestAnimationFrame(f);
+  });
+  const sum = (R) => {
+    const t0 = R[0].t, E = R.filter((x) => x.t - t0 <= 5000); let front = 0, behind = 0;
+    for (let i = 1; i < E.length; i++) { const dt = (E[i].t - E[i - 1].t) / 1000; if (E[i].d < 75) front += dt; else if (E[i].d > 110) behind += dt; }
+    const at = (ms) => { const e = E.find((x) => x.t - t0 >= ms); return e ? Math.round(e.d) : -1; };
+    return { front, behind, at26: at(2600), at40: at(4000) };
+  };
+  const all = { skip: [], full: [] };
+  for (const seed of seeds) {
+    // skipped to the buzzer
+    let page = await open();
+    await start(page, 'lss', seed, { auto: true });
+    await out1(page); await sleep(1900);
+    await sampler(page);
+    await page.keyboard.down('KeyE'); await sleep(1000); await page.keyboard.up('KeyE');
+    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 60000, polling: 'raf' });
+    await sleep(2600); await shot(page, `winface-skip-${seed}-2600ms`);
+    await sleep(2600);
+    const tEnd = await page.evaluate(() => window.__game.w.time);
+    let m = sum(await page.evaluate(() => window.__wf)); all.skip.push(m);
+    note(`skipped, seed ${seed}: in front ${m.front.toFixed(2)} s, behind ${m.behind.toFixed(2)} s of the first 5; ${m.at26} deg off the face at 2.6 s, ${m.at40} deg at 4 s`);
+    await page.close();
+    // watched to the end (run in place to 2.5 s before the same buzzer)
+    page = await open();
+    await start(page, 'lss', seed, { auto: true });
+    await out1(page);
+    const end = await page.evaluate(() => { const g = window.__game, w = g.w; const c = () => w.ms.phase === 'play'; let i = 0; const ticks = []; while (c() && i < 60 * 1200) { w.step(); i++; } return w.time; });
+    await page.close();
+    page = await open();
+    await start(page, 'lss', seed, { auto: true });
+    await out1(page);
+    await page.evaluate((to) => { const g = window.__game, w = g.w; let i = 0; while (w.time < to && w.ms.phase === 'play' && i < 60 * 1200) { w.step(); i++; } g.view.interp.reset(w); }, end - 2.5);
+    await sampler(page);
+    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' }).catch(() => {});
+    await sleep(2600); await shot(page, `winface-full-${seed}-2600ms`);
+    await sleep(2600);
+    const R = await page.evaluate(() => window.__wf);
+    if (!R.length) { ok(false, `seed ${seed}: the watched ending was reached`, `buzzer expected at sim ${end.toFixed(1)} s`); await page.close(); continue; }
+    m = sum(R); all.full.push(m);
+    note(`watched, seed ${seed}: in front ${m.front.toFixed(2)} s, behind ${m.behind.toFixed(2)} s of the first 5; ${m.at26} deg off the face at 2.6 s, ${m.at40} deg at 4 s`);
+    await page.close();
+    void tEnd;
+  }
+  for (const k of ['skip', 'full']) {
+    const A = all[k]; if (!A.length) continue;
+    const mean = (f) => A.reduce((a, b) => a + f(b), 0) / A.length, lab = k === 'skip' ? 'skipped' : 'watched';
+    const fr = mean((x) => x.front), be = mean((x) => x.behind), worst = Math.min(...A.map((x) => x.front));
+    ok(fr >= 3 && worst >= 2.5, `${lab}: the winner's face is in shot for most of the first five seconds`, `in front ${fr.toFixed(2)} s on average (least ${worst.toFixed(2)} s), behind ${be.toFixed(2)} s, over ${A.length} seeds`);
+    ok(A.every((x) => x.at26 >= 0 && x.at26 < 75), `${lab}: the lens is in front of the winner as the PA names them`, A.map((x) => x.at26 + ' deg').join(', '));
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   browser = await chromium.launch({ headless: true, args: ARGS });
-  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut, ffcalm }[check];
+  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut, ffcalm, winface }[check];
   if (!fn) { console.log('unknown check ' + check); process.exit(1); }
   try { await fn(); } catch (e) { ok(false, 'driver error', String(e && e.stack || e).slice(0, 400)); }
   const errs = out.console.filter((l) => /\[(error|pageerror)\]/.test(l));

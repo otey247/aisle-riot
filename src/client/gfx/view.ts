@@ -177,7 +177,9 @@ export class View implements ViewApi {
   private blendT = 0; private blendDur = 0;
   private fromPos = new THREE.Vector3(); private fromLook = new THREE.Vector3(); private fromFov = 72;
   private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
-  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false, sight: false };
+  /** span (with sight): `a` is the way the subject faces and the shot lasts about this many seconds; the turn is
+   *  then laid out to cross their face half way through (pickOrbit). 0: `a` is where the lens starts. */
+  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false, sight: false, span: 0 };
   private orbitK = 1;
   /** the orbit was cut to: its pull-in starts where it belongs instead of easing there in shot */
   private orbitSnap = false;
@@ -418,23 +420,30 @@ export class View implements ViewApi {
     this.orbitSnap = m === 'orbit' && blend <= 0;
     this.mode = m;
     this.orbitSight = m === 'orbit' && this.orbit.sight; this.orbit.sight = false;
-    if (this.orbitSight) this.pickOrbit();
+    if (this.orbitSight) this.pickOrbit(blend);
+    this.orbit.span = 0;
   }
   /** The winner's orbit starts where it can see them for the next several seconds, turning whichever way stays clear
    *  (near the requested angle, which faces them). */
-  private pickOrbit() {
+  private pickOrbit(blend = 0) {
     const o = this.orbit, R = o.r + 1;
     this.near.length = 0;
     for (const b of this.tall) if (b.x1 > o.x - R && b.x0 < o.x + R && b.y1 > o.y - R && b.y0 < o.y + R) this.near.push(b);
     let bestA = o.a, bestS = -1e9, bestDir = 1;
     const sp = Math.abs(o.speed);
+    // The winner's shot (span): the turn starts half of it before their face and crosses the face mid-shot, so the
+    // lens is in front of them from the cut to the results. Started just off the face it was behind them in two
+    // seconds, and showed their back as the PA named them.
+    const face = o.a, half = sp * o.span / 2;
     for (let i = 0; i < 24; i++) {
-      const a0 = o.a + (i / 24) * Math.PI * 2;
       for (let dir = -1; dir <= 1; dir += 2) {
-        let clear = 0, n = 0;
+        const want = face - dir * half, a0 = want + (i / 24) * Math.PI * 2;
+        let clear = 0, n = 0, front = 0, m = 0;
         for (let t = 0; t <= 6; t += 0.5, n++) if (this.sightT(null, a0 + dir * sp * t) >= 0.999) clear++;
-        for (const p of this.pours) for (let t = 0; t < p.t; t += 0.2) if (this.pourBlocks(p, a0 + dir * sp * t)) clear -= 2;
-        const sc = clear / n - Math.abs(wrapAngle(a0 - o.a)) / Math.PI * 0.3;
+        // (a pour counts for what is left of it when the lens arrives: a blend takes its time getting there)
+        for (const p of this.pours) for (let t = blend; t < p.t; t += 0.2) if (this.pourBlocks(p, a0 + dir * sp * t)) clear -= 2;
+        if (o.span > 0) for (let t = 0; t <= o.span; t += 0.4, m++) if (Math.abs(wrapAngle(a0 + dir * sp * t - face)) < 1.25) front++;
+        const sc = clear / n + (m ? 0.8 * front / m : 0) - Math.abs(wrapAngle(a0 - want)) / Math.PI * 0.3;
         if (sc > bestS) { bestS = sc; bestA = a0; bestDir = dir; }
       }
     }
