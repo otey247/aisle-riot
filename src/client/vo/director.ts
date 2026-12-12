@@ -474,8 +474,11 @@ class Director {
       this.lastWant = want;
       if (want === 'results' || want === 'menu' || want === 'off') {
         const now = e.out.ctx.currentTime, c = this.cur;
-        if (want === 'results' && c && c.src === 'pa' && c.plan.line.startsWith('pa.end.') && !c.capOnly && c.end > now) this.note('under-results', c.plan.line, undefined, c);
-        else if (c && c.end > now) this.cut(now, 0.3, 'cut-results');
+        if (want === 'results' && c && c.src === 'pa' && c.plan.line.startsWith('pa.end.') && !c.capOnly && c.end > now) {
+          // the rest of the call: the host's depth on the bed and the crowd, the results stinger at full level
+          e.out.duck('under', now, c.end, DUCK_HOLD);
+          this.note('under-results', c.plan.line, undefined, c);
+        } else if (c && c.end > now) this.cut(now, 0.3, 'cut-results');
         else e.out.release(now); // the duck's hold after the last line ends here: the results sting comes in at full level
         this.cur = null; this.queue.length = 0; this.paused = null; this.closed = true;
       }
