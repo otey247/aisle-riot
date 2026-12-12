@@ -28,7 +28,8 @@ export const stepDown = (q: Quality): Quality => QUALITIES[Math.max(0, tierRank(
  *           lamp's streak behind it. That mirror cost +1.4-2.4 ms render CPU, +1.2-2.2 ms GPU, +130-220 draw
  *           calls and +4.5 MB at 1600x900 on the 3090 (review A/B, 3 interleaved runs), and high's chase view
  *           without it runs 3.7-4.0 ms CPU against the 4 ms budget, so it is out pending the lead's call (see the
- *           look report). The worked-out lamps cost well under 0.1 ms.
+ *           look report). The worked-out lamps (about 110 tanh terms per floor pixel) showed no cost on the 3090:
+ *           on and off were within the runs' 0.3 ms noise (3 interleaved runs); weaker GPUs are not measured.
  *   ultra   high plus full-resolution AO with more taps, 4096 shadows over a wider area, the planar floor
  *           mirror at full resolution with contact-hardening blur (it reflects everything, lamps included), and a
  *           higher pixel budget.
