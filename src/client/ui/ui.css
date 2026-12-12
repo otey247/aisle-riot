@@ -178,6 +178,8 @@
 .big-n { font: 400 14em/0.92 Anton, sans-serif; color: #fff; text-shadow: 0 0.035em 0 #0b0c0f, 0.03em 0.02em 0 #0b0c0f, -0.03em 0.02em 0 #0b0c0f, 0 -0.02em 0 #0b0c0f, 0 0.08em 0.3em rgba(0, 0, 0, 0.5); letter-spacing: 0.01em; }
 .big.go .big-n { font-size: 11em; color: var(--yel); }
 .big.go.sm .big-n { font-size: 7em; }
+.big.final { top: 30%; }
+.big.final .big-n { font-size: 6em; }
 .big.end { top: 30%; }
 .big.end .big-n { font-size: 8em; }
 .big-s { font: 700 1.3em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.26em; margin-top: 0.5em; text-shadow: var(--ts); }

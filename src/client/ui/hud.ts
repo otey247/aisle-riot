@@ -402,11 +402,11 @@ export class Hud {
     if (this.feed.length > 4) this.feed.length = 4;
     this.feedDirty = true;
   }
-  private bigShow(n: string, sub = '', cls = '') {
+  private bigShow(n: string, sub = '', cls = '', ms = 950) {
     this.bigTxt.set(n); this.bigSub.set(sub);
     this.big.className = 'big ' + cls;
-    if (!this.host.settings.reduceMotion) this.big.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.18 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.7 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: 950, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' });
-    else this.big.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 950, fill: 'forwards' });
+    if (!this.host.settings.reduceMotion) this.big.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.18 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.7 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: ms, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' });
+    else this.big.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: ms, fill: 'forwards' });
   }
 
   // ---------- events ----------
@@ -419,7 +419,7 @@ export class Hud {
         if (ev.k === 'start') this.bigShow(String(ev.n), 'GET READY', 'count');
         else this.bigShow(String(ev.n), '', 'count end');
         break;
-      case 'horn': this.bigShow('GO!', w.mode === 'lss' ? 'ONE LIFE. LAST SHOPPER STANDING.' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'MOST BOXES AT THE BUZZER', 'go'); break;
+      case 'horn': this.bigShow('GO!', w.mode === 'lss' ? 'ONE LIFE. LAST SHOPPER STANDING.' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'MOST BOXES AT THE BUZZER', 'go', 1400); break;
       case 'buzzer': this.bigShow('BUZZER!', '', 'go'); break;
       case 'end': if (w.mode === 'lss') this.bigShow(w.ms.winners.includes(me) ? 'LAST ONE STANDING' : 'CLOSING TIME', '', 'go sm'); break;
       case 'score':
@@ -494,7 +494,14 @@ export class Hud {
         break;
       case 'restock': this.pushAlert('restock', `RESTOCK IS DOWN · ${ev.n ?? 12} BOXES ON THE DEMO COURT`, 1, 'rocket', 6, 2); break;
       case 'close': this.pushAlert('closed', `${up(DEPT_SHORT[ev.a!])}${ev.b !== ev.a ? ' + ' + up(DEPT_SHORT[ev.b!]) : ''} CLOSED`, 2, 'lock', 5, 2); break;
-      case 'leader': this.pushAlert('leader', ev.a === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${ev.n}` : `ONE MINUTE LEFT · ${this.name(ev.a!)} LEADS WITH ${ev.n}`, 1, 'crown', 6, 2); break;
+      case 'leader':
+        this.pushAlert('leader', ev.a === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${ev.n}` : `ONE MINUTE LEFT · ${this.name(ev.a!)} LEADS WITH ${ev.n}`, 1, 'crown', 6, 2);
+        // the last minute is called like the opening horn
+        if (f.watch === me && w.shoppers[me].state !== 'out') {
+          const mine = w.shoppers[me].score, gap = (ev.n ?? 0) - mine;
+          this.bigShow('FINAL MINUTE', ev.a === me ? 'YOU LEAD · HOLD ON TO IT' : gap <= 4 ? `${gap} ${gap === 1 ? 'BOX' : 'BOXES'} OFF THE LEAD` : 'EVERY BOX COUNTS', 'go sm final', 2200);
+        }
+        break;
       case 'hurt':
         if (ev.b === me) this.hitFrom(ev, f);
         else if (ev.a === me && !this.host.settings.reduceMotion) this.hitmark.animate([{ opacity: 1, transform: 'translate(-50%,-50%) rotate(45deg) scale(1.3)' }, { opacity: 0, transform: 'translate(-50%,-50%) rotate(45deg) scale(0.9)' }], { duration: 260 });
