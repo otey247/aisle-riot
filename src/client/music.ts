@@ -84,7 +84,10 @@ const XF = 0.03; // the pass crossfade, ending on the downbeat
 // renders ahead of currentTime by up to an output buffer, so calling it off then could cut into a fade already playing
 const XF_GUARD = 0.05;
 const B_AFTER = 10; // lean: seconds into the first pass that bed B starts decoding (both beds then stay decoded)
-const PRE_DECODE = 20; // full: seconds before a switch that the bed taking over starts decoding (the other goes after it)
+// full: seconds before a switch that the bed taking over starts decoding (the other goes after it). A bed (three
+// stems, 92 s each) decodes in 0.43-0.59 s on a desktop, the same with a 4x CPU throttle (decoding is off the main
+// thread, and nothing is summed): tools/music-decode-bench.cjs. A decode that is late only lets the bed loop on once.
+const PRE_DECODE = 8;
 const FINAL_LEAD = 25; // the final's decode starts at least this long before the final minute is due
 const LAST_SWITCH = 45; // asked for without a due time: a switch due this soon after the ask still happens
 const REVOKE_AHEAD = PRE_DECODE; // a let-go final is taken back for a switch at least this far ahead (revokeFinal)
