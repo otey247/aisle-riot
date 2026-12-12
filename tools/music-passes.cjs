@@ -28,6 +28,13 @@
 // the match, and no audio.frame calls, as a hidden tab has no frames; then it comes back and play resumes), pause-final
 // and hidden-final (right after the final has decoded, a 60 s pause or a 60 s hidden tab: the final minute moves 60 s
 // later, so the last pass's switch is due again and the bed must not loop on into the final minute).
+// The hidden scenarios SIMULATE a hidden tab: Playwright keeps every page focused and visible (document.hidden stays
+// false whatever is in front), so they override document.hidden, fire visibilitychange and stub audio.frame. That
+// exercises the game's own handling, not the browser's background policy (no animation frames, throttled timers):
+// tools/music-hidden-tab.cjs runs the same two cases in a tab that really is hidden.
+// A scenario that cannot arm in the match asked for is refused (exit 2) with the lengths that can: the final-minute
+// hold engages only when the pass playing at the ask (150 s before the end) hands over 25 s or more before the final
+// minute, which a 10-minute Toy Run's does not (its pass B6 ends on the final minute): use 5 or 8 minutes, or lss.
 // It exits 1 when a check fails:
 //   alternate every pass before the final minute switches bed (a bed may loop on only into the final minute, at most
 //             FINAL_LEAD before it); the longest run on one bed is reported
@@ -41,6 +48,7 @@
 //             the recording fitted in 5 ms blocks by every layer of both beds (gains free to move linearly within a
 //             block) leaves nothing over -60 dB in any block (a gain step or a cut leaves -50 to -10 dB)
 //
+// Exit code: 0 every check passed, 1 a check failed (or the run threw), 2 bad arguments or a scenario that cannot arm.
 //   NODE_PATH=./node_modules node tools/music-passes.cjs [html=out/dev.html] [outDir=out/music-passes] [--minutes 10]
 //       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf|pause-ask|pause-hold|
 //                                    hidden-hold|pause-final|hidden-final]
@@ -65,6 +73,30 @@ if (!['toyrun', 'lss'].includes(mode) || !SCENARIOS.includes(scenario)) { consol
 const CARPET_AT = 540; // src/sim/modes.ts: Last Shopper Standing's final minute starts on the red carpet
 const FINAL_LEAD = 25; // music.ts: the most a bed loops on into the final minute
 const settings = { version: 5, announcer: false, ...JSON.parse(flag('settings', '{}')) };
+// Can the scenario arm in this match? Passes are 90 s from the match's start. audio.ts asks for the final minute when
+// 150 s are left before the end (Toy Run: the final minute is then 90 s off) or before the red carpet (LSS: 150 s
+// off); a Toy Run of 150 s or less asks on its first frame without a due time. music.ts holds the final (holdFinal)
+// when the pass playing at the ask hands over FINAL_LEAD or more before the final minute, and decodes it after that
+// switch; otherwise it decodes at the ask and no switch follows. Returns why not, or null.
+const cannotArm = (sc, md, min) => {
+  const PASS = 90, end = md === 'lss' ? CARPET_AT : min * 60, due = md === 'lss' ? CARPET_AT : end - 60, ask = Math.max(0, end - 150);
+  const timed = md === 'lss' || end > 150, passEnd = (Math.floor(ask / PASS) + 1) * PASS;
+  const hold = timed && passEnd <= due - FINAL_LEAD, decodedAt = hold ? passEnd : ask;
+  if (sc === 'pause-switch' || sc === 'quit-xf') return hold || ask >= PASS ? null : 'no pass switch happens before its final minute';
+  if (sc === 'restart-hold' || sc === 'quit-hold' || sc === 'hidden-hold' || sc === 'pause-hold') return hold ? null : `the final-minute hold does not engage (the pass playing at the ask ends ${passEnd - ask} s later, ${due - passEnd} s before the final minute; ${FINAL_LEAD} s or more are needed)`;
+  if (sc === 'pause-ask') return timed && ask >= 45 ? null : 'the final minute is asked for too early to pause 40 s before the ask';
+  if (sc === 'pause-final' || sc === 'hidden-final') return !timed ? 'the final minute is asked for without a due time (a Toy Run of 150 s or less)' : due - decodedAt > 32 ? null : `the final decodes only ${due - decodedAt} s before the final minute (more than 30 s are needed)`;
+  return null;
+};
+{
+  const why = cannotArm(scenario, mode, minutes);
+  if (why) {
+    const ok = [3, 4, 5, 6, 7, 8, 9, 10, 12, 15].filter(m => !cannotArm(scenario, 'toyrun', m));
+    console.error(`scenario ${scenario} cannot arm in ${mode === 'lss' ? 'Last Shopper Standing' : `a ${minutes}-minute Toy Run`}: ${why}.`);
+    console.error(`It arms in ${ok.length ? `a Toy Run of ${ok.join(', ')} minutes (--minutes)` : 'no Toy Run length'}${cannotArm(scenario, 'lss', 0) ? '' : `${ok.length ? ' and' : ''} in Last Shopper Standing (--mode lss)`}.`);
+    process.exit(2);
+  }
+}
 fs.mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const XF = 0.03; // music.ts: the pass crossfade
@@ -266,7 +298,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
       }
       stage = 'run';
     }
-    if (s.state === 'results' && stage === 'run') { await sleep(3000); break; }
+    if (s.state === 'results') { await sleep(3000); break; } // (a scenario still armed here never triggered: its check fails)
   }
   const info = await page.evaluate(async () => {
     const { sw, mid, nodes, mus, stops } = window.__mp;
@@ -555,5 +587,8 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   for (const c of checks) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.what}${c.ok ? '' : ' ' + JSON.stringify(c.detail)}`);
   console.log(`  checks: ${checks.filter(c => c.ok).length} of ${checks.length} passed`);
   console.log('  wrote', path.join(outDir, label + '.json'), path.join(outDir, `${label}-passes.png`));
-  process.exitCode = checks.every(c => c.ok) ? 0 : 1;
+  const code = checks.every(c => c.ok) ? 0 : 1;
+  console.log(`  exit ${code}`);
+  process.exitCode = code;
+  process.stdout.write('', () => process.exit(code)); // once the log is flushed: nothing left running can change it
 })().catch(e => { console.error(e); process.exit(1); });
