@@ -104,10 +104,11 @@ export class Coach {
     this.host.sound('stamp');
     const rm = this.host.settings.reduceMotion;
     s.getAnimations().forEach(a => a.cancel());
+    // the slam is eased on its own keyframes; the hold runs on the clock (an easing on the whole effect squeezes it)
     s.animate(rm
       ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }]
-      : [{ opacity: 0, transform: 'rotate(-7deg) scale(2.2)' }, { opacity: 1, transform: 'rotate(-7deg) scale(0.94)', offset: 0.14 }, { opacity: 1, transform: 'rotate(-7deg) scale(1)', offset: 0.22 }, { opacity: 1, transform: 'rotate(-7deg) scale(1)', offset: 0.8 }, { opacity: 0, transform: 'rotate(-7deg) scale(1.05)' }],
-      { duration: 1300, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' });
+      : [{ opacity: 0, transform: 'rotate(-7deg) scale(2.2)', easing: 'cubic-bezier(.2,.9,.2,1)' }, { opacity: 1, transform: 'rotate(-7deg) scale(0.94)', offset: 0.14, easing: 'ease-out' }, { opacity: 1, transform: 'rotate(-7deg) scale(1)', offset: 0.22 }, { opacity: 1, transform: 'rotate(-7deg) scale(1)', offset: 0.8, easing: 'ease-in' }, { opacity: 0, transform: 'rotate(-7deg) scale(1.05)' }],
+      { duration: 1300, fill: 'forwards' });
   }
 
   event(ev: SimEvent, f: FrameInfo) {

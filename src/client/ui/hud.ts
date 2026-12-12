@@ -402,10 +402,20 @@ export class Hud {
     if (this.feed.length > 4) this.feed.length = 4;
     this.feedDirty = true;
   }
-  private bigShow(n: string, sub = '', cls = '', ms = 950) {
+  /**
+   * A centre banner: a 170 ms pop, held at full strength until `hold` ms, then a fade to `ms`.
+   * The pop's ease sits on its own keyframe and the hold runs on the clock: an easing on the whole effect would
+   * squeeze the hold into the first third (a 2.2 s banner was gone in 0.6 s).
+   */
+  private bigShow(n: string, sub = '', cls = '', ms = 950, hold = ms - Math.min(0.3 * ms, 450)) {
     this.bigTxt.set(n); this.bigSub.set(sub);
     this.big.className = 'big ' + cls;
-    if (!this.host.settings.reduceMotion) this.big.animate([{ opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)' }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.18 }, { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: 0.7 }, { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: ms, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' });
+    const pop = Math.min(170, hold * 0.5) / ms, keep = hold / ms;
+    if (!this.host.settings.reduceMotion) this.big.animate([
+      { opacity: 0, transform: 'translate(-50%,-50%) scale(1.5)', easing: 'cubic-bezier(.2,.9,.2,1)' },
+      { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: pop },
+      { opacity: 1, transform: 'translate(-50%,-50%) scale(1)', offset: keep, easing: 'ease-in' },
+      { opacity: 0, transform: 'translate(-50%,-50%) scale(0.96)' }], { duration: ms, fill: 'forwards' });
     else this.big.animate([{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: ms, fill: 'forwards' });
   }
 
@@ -417,7 +427,8 @@ export class Hud {
     switch (ev.type) {
       case 'count':
         if (ev.k === 'start') this.bigShow(String(ev.n), 'GET READY', 'count');
-        else this.bigShow(String(ev.n), '', 'count end');
+        // the last ten seconds stay a beat each second, not a number parked over the floor while everyone scrambles
+        else this.bigShow(String(ev.n), '', 'count end', 650, 280);
         break;
       case 'horn': this.bigShow('GO!', w.mode === 'lss' ? 'ONE LIFE. LAST SHOPPER STANDING.' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'MOST BOXES AT THE BUZZER', 'go', 1400); break;
       case 'buzzer': this.bigShow('BUZZER!', '', 'go'); break;
