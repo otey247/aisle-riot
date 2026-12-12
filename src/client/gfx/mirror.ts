@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { addPatch } from './patch';
-import { FIX_LAMP, FIX_SKY, FIX_OCULUS, lensRadiance } from './lighting';
+import { FIX_LAMP, FIX_SKY, FIX_OCULUS, FIX_SIGNS, lensRadiance } from './lighting';
 
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
 
@@ -224,7 +224,7 @@ function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
 // exactly (error functions), the rest of the row at its mean density; each near one fades into that mean between
 // 0.5 and 1.5 cells, so the sum stays continuous as the nearest fixture changes, and a footprint wider than the grid
 // comes out as the mean. The ones over the oculus (the gap) are taken out as the product of their rows.
-const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2), f3 = (v: number) => v.toFixed(3);
+const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, G = FIX_SIGNS, f1 = (v: number) => v.toFixed(2), f3 = (v: number) => v.toFixed(3);
 // a row: pitch, first centre, count, half-size
 const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
 const LAMP_FN = /* glsl */`
@@ -317,6 +317,29 @@ const LAMP_FN = /* glsl */`
     float g1 = 0.25 * ( clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ) ) + 0.5 * clearOf( q1, i1, e, hw );
     return mix( g0, g1, f - i0 );
   }
+  // the share of a lobe from p along d that passes the hanging signs (FIX_SIGNS: an open square of boards round each
+  // department's centre, too high for the horizon, which stands everything on the floor). The ray meets a board
+  // where it crosses the square's edge between the boards' foot and top; that is softened over the lobe's spread
+  // in elevation hw taken as a height at the boards (a quarter of it: half of it blurred the gap the forced mirror
+  // shows in the floor's streaks past the boards), and a ray that only clips a corner hides the lamp in part
+  float signsClear( vec3 p, vec3 d, float hw ) {
+    vec2 dh = d.xz / max( d.y, 0.02 ), dir = vec2( dh.x < 0.0 ? -1.0 : 1.0, dh.y < 0.0 ? -1.0 : 1.0 );
+    vec2 inv = dir / max( abs( dh ), 1e-4 );
+    float run = length( dh ), sw = clamp( ${f1(G.y)} * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 1.5 );
+    float y0 = ${f3(G.y - G.h / 2 - G.rail)} - p.y, y1 = ${f3(G.y + G.h / 2 + G.rail)} - p.y, clear = 1.0;
+    for ( int i = 0; i < 9; i++ ) {
+      if ( i == ${G.skip} ) continue;
+      vec2 c = ( vec2( mod( float( i ), 3.0 ), floor( float( i ) / 3.0 ) ) + 0.5 ) * ${f1(G.d)} - p.xz;
+      vec2 t0 = ( c - ${f3(G.w / 2)} ) * inv, t1 = ( c + ${f3(G.w / 2)} ) * inv;
+      vec2 lo = min( t0, t1 ), hi = max( t0, t1 );
+      // the heights over p where the ray's run enters the square and leaves it
+      float yin = max( lo.x, lo.y ), yout = min( hi.x, hi.y );
+      float bin = smoothstep( y0 - sw, y0 + sw, yin ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, yin ) );
+      float bout = smoothstep( y0 - sw, y0 + sw, yout ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, yout ) );
+      clear *= 1.0 - smoothstep( - sw, sw, yout - yin ) * max( bin, bout );
+    }
+    return clear;
+  }
 #endif
 `;
 
@@ -393,7 +416,8 @@ ${LAMP_FN}
         // alpha, its gaussian taken as a smoothstep 1.9 deviations wide, blur times that) that clears the horizon.
         // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
         // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
-        float clr = lampClear( vFloorWorld, rf, ${f1(HORIZON_LOOKUP.blur * 1.14)} * a + ${f3(HORIZON_LOOKUP.blur * 0.03)}, 2.0 * a * rf.y );
+        float clr = lampClear( vFloorWorld, rf, ${f1(HORIZON_LOOKUP.blur * 1.14)} * a + ${f3(HORIZON_LOOKUP.blur * 0.03)}, 2.0 * a * rf.y )
+          * signsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );

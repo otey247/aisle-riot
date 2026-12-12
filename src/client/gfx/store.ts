@@ -10,7 +10,7 @@ import * as TX from './textures';
 import type { FloorMirror, Occluder } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
-import { setFixtureBars, alcoveBars } from './lighting';
+import { setFixtureBars, alcoveBars, FIX_SIGNS } from './lighting';
 import { PropsGfx, type RackSpot } from './props';
 import { prewarmPackaging } from './items';
 
@@ -792,16 +792,16 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
 
   // ---------- hanging department signs ----------
   for (let dpt = 0; dpt < 9; dpt++) {
-    if (dpt === 4) continue;
+    if (dpt === FIX_SIGNS.skip) continue;
     const cx = (dpt % 3) * D + D / 2, cy = Math.floor(dpt / 3) * D + D / 2;
-    const W = 5.4, H = 1.35, y = 6.5;
+    const W = FIX_SIGNS.w, H = FIX_SIGNS.h, y = FIX_SIGNS.y; // the floor's lamp reflections pass behind them (mirror.ts signsClear)
     for (let k = 0; k < 4; k++) {
       const a = k * Math.PI / 2;
       signFor(dpt).add(new THREE.PlaneGeometry(W, H), mA.makeTranslation(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2).multiply(mB.makeRotationY(a)), 0xffffff);
     }
     // open square frame: rails top and bottom, a dark liner inside, four rods up to the trusses
     const q = W / 2;
-    for (const [z0, z1] of [[y + H / 2, y + H / 2 + 0.09], [y - H / 2 - 0.09, y - H / 2]]) for (const o of [-1, 1]) {
+    for (const [z0, z1] of [[y + H / 2, y + H / 2 + FIX_SIGNS.rail], [y - H / 2 - FIX_SIGNS.rail, y - H / 2]]) for (const o of [-1, 1]) {
       bx(wall, cx - q - 0.05, cy + o * q - 0.05, cx + q + 0.05, cy + o * q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
       bx(wall, cx + o * q - 0.05, cy - q - 0.05, cx + o * q + 0.05, cy + q + 0.05, z0, z1, ROYAL_DK, { bottom: true });
     }
