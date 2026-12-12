@@ -314,9 +314,9 @@ class Director {
     let plan = m ? this.bank!.compose(m.line, m.slots) : null; // null too while a bank it needs is still loading
     for (const a of m?.alt ?? []) if (!plan) plan = this.bank!.compose(a, m!.slots);
     if (plan && m && plan.line.startsWith('pa.end.')) {
-      // a match-end call is over by END_BY after the end, before the results come up: its short form (without the
-      // score or the tag) when the whole one would run on, or, for a call without one, the same words in the takes
-      // that fit (VoBank.pickFit; either way in takes that fit when any do). The voice comes in after the buzzer cue
+      // a match-end call is over by END_BY after the end, before the results come up: when the takes picked would
+      // run on, the same words in the takes that fit (VoBank.pickFit: the score is part of the call), else its short
+      // form (without the score or the tag, in takes that fit when any do). The voice comes in after the buzzer cue
       // (the Toy Run) or the chime, later when it has to wait for an older call to stop at the end of its word, or (not
       // the Toy Run: its buzzer stops a chime still ringing) for a chime still ringing to ring down
       const c = this.cur, older = !!c && c.src === 'pa' && c.end > now && !c.plan.line.startsWith('pa.end.') && c.start <= now;
@@ -324,7 +324,8 @@ class Director {
       const lead = t0 - now + (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : Math.max(CHIME_END, this.chimeEnd - t0));
       if (lead + plan.dur > END_BY) {
         const room = END_BY - lead;
-        const s = this.bank!.compose(plan.line, m.slots, undefined, true, room) ?? this.bank!.compose(plan.line, m.slots, undefined, false, room);
+        const whole = this.bank!.compose(plan.line, m.slots, undefined, false, room);
+        const s = whole && whole.dur <= room ? whole : this.bank!.compose(plan.line, m.slots, undefined, true, room) ?? whole;
         if (s) { this.note(s.caption !== plan.caption ? 'end-short' : 'end-fit', plan.line, s.caption); plan = s; }
       }
     }

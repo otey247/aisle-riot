@@ -177,13 +177,14 @@ for (const t of pas.keys()) {
   if (/buzzer|last shopper standing|share the win/.test(t)) {
     const lead = plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : CHIME_END;
     let dur = longest(plan.line, m!.slots), short = false;
-    // the director's choice: a call whose takes can run past END_BY gets its short form, its takes the ones that fit
-    // (VoBank.pickFit), or without a short form the same words in the takes that fit; the check is on the longest
-    // the chosen form can run (any take when it fits as picked, the fitted takes when it is over)
+    // the director's choice: a call whose takes can run past END_BY is said in the takes that fit (VoBank.pickFit);
+    // when none do, in its short form (its takes the ones that fit); the check is on the longest the chosen form can
+    // run (any take when it fits as picked, the fitted takes when it is over)
     if (lead + dur > END_BY) {
       const room = END_BY - lead, l = idx.lines[plan.line];
-      if (l.short) { short = true; const ds = longest(plan.line, m!.slots, true); dur = lead + ds <= END_BY ? ds : bank.compose(plan.line, m!.slots, undefined, true, room)!.dur; check(plan.line, m!.slots, undefined, true); }
-      else dur = bank.compose(plan.line, m!.slots, undefined, false, room)!.dur;
+      const whole = bank.compose(plan.line, m!.slots, undefined, false, room)!.dur;
+      if (whole <= room || !l.short) dur = whole;
+      else { short = true; const ds = longest(plan.line, m!.slots, true); dur = lead + ds <= END_BY ? ds : bank.compose(plan.line, m!.slots, undefined, true, room)!.dur; check(plan.line, m!.slots, undefined, true); }
     }
     ends.push({ text: t, line: plan.line, dur: +dur.toFixed(2), lead, fits: dur + lead <= END_BY, short });
   }
