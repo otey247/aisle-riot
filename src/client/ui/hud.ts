@@ -506,14 +506,23 @@ export class Hud {
         break;
       case 'restock': this.pushAlert('restock', `RESTOCK IS DOWN · ${ev.n ?? 12} BOXES ON THE DEMO COURT`, 1, 'rocket', 6, 2); break;
       case 'close': this.pushAlert('closed', `${up(DEPT_SHORT[ev.a!])}${ev.b !== ev.a ? ' + ' + up(DEPT_SHORT[ev.b!]) : ''} CLOSED`, 2, 'lock', 5, 2); break;
-      case 'leader':
-        this.pushAlert('leader', ev.a === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${ev.n}` : `ONE MINUTE LEFT · ${this.name(ev.a!)} LEADS WITH ${ev.n}`, 1, 'crown', 6, 2);
+      case 'leader': {
+        // the event names one leader; a tie is read off the standings (the PA calls it as a tie too)
+        let lead = 0, tied = 0, top = -1;
+        for (const s of w.shoppers) if (s.score > lead) lead = s.score;
+        for (const s of w.shoppers) if (s.score === lead) { tied++; if (top < 0) top = s.id; }
+        const mine = w.shoppers[me].score, gap = lead - mine;
+        this.pushAlert('leader', tied > 1
+          ? (gap === 0 ? `ONE MINUTE LEFT · YOU ARE TIED FOR THE LEAD ON ${lead}` : `ONE MINUTE LEFT · ${tied} TIED FOR THE LEAD ON ${lead}`)
+          : top === me ? `ONE MINUTE LEFT · YOU LEAD WITH ${lead}` : `ONE MINUTE LEFT · ${this.name(top)} LEADS WITH ${lead}`, 1, 'crown', 6, 2);
         // the last minute is called like the opening horn
         if (f.watch === me && w.shoppers[me].state !== 'out') {
-          const mine = w.shoppers[me].score, gap = (ev.n ?? 0) - mine;
-          this.bigShow('FINAL MINUTE', ev.a === me ? 'YOU LEAD · HOLD ON TO IT' : gap <= 4 ? `${gap} ${gap === 1 ? 'BOX' : 'BOXES'} OFF THE LEAD` : 'EVERY BOX COUNTS', 'go sm final', 2200);
+          const line = gap > 4 ? 'EVERY BOX COUNTS' : gap > 0 ? `${gap} ${gap === 1 ? 'BOX' : 'BOXES'} OFF THE LEAD`
+            : tied > 1 ? 'TIED FOR THE LEAD · ONE BOX BREAKS IT' : 'YOU LEAD · HOLD ON TO IT';
+          this.bigShow('FINAL MINUTE', line, 'go sm final', 2200);
         }
         break;
+      }
       case 'hurt':
         if (ev.b === me) this.hitFrom(ev, f);
         else if (ev.a === me && !this.host.settings.reduceMotion) this.hitmark.animate([{ opacity: 1, transform: 'translate(-50%,-50%) rotate(45deg) scale(1.3)' }, { opacity: 0, transform: 'translate(-50%,-50%) rotate(45deg) scale(0.9)' }], { duration: 260 });
