@@ -21,6 +21,10 @@
 // - skin maps keep only what a kid on the floor ever shows: texels that no remaining skin triangle maps to (the
 //   body under the clothes, whose faces the pipeline deletes) are filled flat (mean skin tone, flat normal),
 //   so no shipped file carries body detail beyond a clothed child's face, neck, arms and legs (ffmpeg needed).
+// - the seat and rise panel of every leg garment is re-weighted onto the pelvis (tools/chars-seat.mjs), so no
+//   garment follows the thighs at the seat or the groin in any pose.
+// - costume trims (tools/chars-trim.mjs): the ruffle skirts are cut (the shorts under them stay), a tail is
+//   shortened and turned up so it cannot hang between the legs.
 // - tools/chars-safety.mjs then checks every mirrored pack (no skin geometry round the pelvis, garments all round
 //   it); a pack that fails makes the sync exit 4, and must not be committed.
 // The copy is a mirror: assets/characters/ is cleared first, so files the art track removed go too. What changed
@@ -31,6 +35,8 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname, relative, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { patchSeat } from './chars-seat.mjs';
+import { patchTrim } from './chars-trim.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2), check = argv.includes('--check');
@@ -92,6 +98,18 @@ for (const area of AREAS) {
   }
 }
 const kids = [...new Set(copied.map(p => /^kids\/([a-z0-9_-]+)\/\1\.gltf$/.exec(p)?.[1]).filter(Boolean))];
+// the seat and rise panel of every leg garment goes rigid on the pelvis (tools/chars-seat.mjs says why)
+const seated = [], trimmed = [];
+for (const k of kids) {
+  const gf = resolve(dest, `kids/${k}/${k}.gltf`), mf = resolve(dest, `kids/${k}/${k}.meta.json`);
+  if (!existsSync(mf)) continue;
+  const j = JSON.parse(readFileSync(gf, 'utf8')), meta = JSON.parse(readFileSync(mf, 'utf8')), r = patchSeat(j, meta);
+  if (r) seated.push(`${k} ${r.verts}`);
+  // costume trims: ruffle skirts cut, a tail shortened and turned up (tools/chars-trim.mjs says why)
+  const t = patchTrim(j, meta);
+  if (t) trimmed.push(`${k}${t.skirtTris ? ` skirt cut (${t.skirtTris} triangles)` : ''}${t.tail ? ` tail ${t.tail.wasLenM} m at ${t.tail.wasElevDeg} deg shortened and turned up` : ''}`);
+  if (r || t) writeFileSync(gf, JSON.stringify(j));
+}
 const blanked = blankHiddenSkin();
 
 // ---- credits ----
@@ -270,6 +288,8 @@ console.log('  ' + AREAS.map(a => `${a} ${mib(size(copied.filter(p => p.startsWi
   + `; title group ${mib(size(copied.filter(p => !p.startsWith('props/'))))}`);
 console.log(`  kids: ${kids.join(', ') || '(none)'}; credits: ${out.length} entries`);
 if (baked.length) console.log('  not in the art track credits, credited as pipeline bakes: ' + baked.join(', '));
+if (seated.length) console.log('  seat panel made rigid on the pelvis (kid, vertices): ' + seated.join(', '));
+if (trimmed.length) console.log('  costume trims: ' + trimmed.join('; '));
 if (blanked.length) console.log('  hidden skin filled: ' + blanked.join(', '));
 if (uncredited.length) { console.warn('  uncredited: ' + uncredited.join(', ')); process.exitCode = 2; }
 

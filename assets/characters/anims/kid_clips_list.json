@@ -98,7 +98,7 @@
     "maxCm": 0.6,
     "volumes": {
      "thigh": 6,
-     "pelvis-cast": 6
+     "pelvis-cast": 7
     }
    },
    "rootMotion": [
@@ -119,7 +119,7 @@
    "loopSeamDeg": 7.3,
    "loopClosed": "appended first frame",
    "tracks": 53,
-   "keysStored": 599
+   "keysStored": 600
   },
   {
    "name": "walk-happy",
@@ -129,7 +129,7 @@
    "keys": 26,
    "handsKeepOut": {
     "armFrames": 31,
-    "maxCm": 1.6,
+    "maxCm": 1.7,
     "volumes": {
      "pelvis-cast": 17
     }
@@ -321,12 +321,26 @@
    "duration": 2.3333,
    "loop": false,
    "keys": 57,
+   "squat": {
+    "depth": 0.8,
+    "width": 0.3,
+    "knee": 0.3,
+    "toe": 0.4,
+    "pelvisDropCm": [
+     35.4,
+     28.3
+    ],
+    "kneeHalfWidthCm": [
+     29.3,
+     18.8
+    ]
+   },
    "handsKeepOut": {
-    "armFrames": 51,
-    "maxCm": 5.8,
+    "armFrames": 83,
+    "maxCm": 5,
     "volumes": {
-     "thigh": 8,
-     "pelvis-cast": 14
+     "pelvis-cast": 18,
+     "thigh": 36
     }
    },
    "rootMotion": [
@@ -339,7 +353,7 @@
    "plantedDriftCm": 0.5,
    "sourcePlantedDriftCm": 4,
    "tracks": 53,
-   "keysStored": 1156
+   "keysStored": 1164
   },
   {
    "name": "pickup-table",
@@ -349,7 +363,7 @@
    "keys": 25,
    "handsKeepOut": {
     "armFrames": 9,
-    "maxCm": 4.1,
+    "maxCm": 4.3,
     "volumes": {
      "pelvis-cast": 3
     }
@@ -428,10 +442,9 @@
    "keys": 22,
    "handsKeepOut": {
     "armFrames": 12,
-    "maxCm": 6.6,
+    "maxCm": 4.9,
     "volumes": {
-     "pelvis-cast": 2,
-     "pelvis": 1
+     "pelvis-cast": 3
     }
    },
    "rootMotion": [
@@ -508,7 +521,7 @@
    "keys": 12,
    "handsKeepOut": {
     "armFrames": 11,
-    "maxCm": 4.5,
+    "maxCm": 6.6,
     "volumes": {
      "pelvis-cast": 1
     }
@@ -924,7 +937,7 @@
     "volumes": {
      "thigh": 5,
      "shin": 1,
-     "pelvis-cast": 14
+     "pelvis-cast": 15
     }
    },
    "rootMotion": [
@@ -967,7 +980,7 @@
    "keys": 10,
    "handsKeepOut": {
     "armFrames": 10,
-    "maxCm": 2.9,
+    "maxCm": 3,
     "volumes": {
      "pelvis-cast": 5
     }
@@ -1045,8 +1058,8 @@
    "loop": true,
    "keys": 58,
    "handsKeepOut": {
-    "armFrames": 71,
-    "maxCm": 7.5,
+    "armFrames": 72,
+    "maxCm": 7.4,
     "volumes": {
      "pelvis-cast": 44,
      "thigh": 11
@@ -1064,17 +1077,17 @@
    "loopSeamDeg": 11.4,
    "loopClosed": "appended first frame",
    "tracks": 53,
-   "keysStored": 641
+   "keysStored": 644
   },
   {
    "name": "idle-hurt",
    "category": "hit",
-   "duration": 1.625,
+   "duration": 1.6667,
    "loop": true,
    "keys": 40,
    "handsKeepOut": {
     "armFrames": 80,
-    "maxCm": 6.3,
+    "maxCm": 6.7,
     "volumes": {
      "pelvis-cast": 75,
      "pelvis": 5
@@ -1089,10 +1102,10 @@
    "sourceMinFootY": -0.002,
    "plantedDriftCm": 0,
    "sourcePlantedDriftCm": 0,
-   "loopSeamDeg": 0.3,
-   "loopClosed": "closed",
+   "loopSeamDeg": 1.1,
+   "loopClosed": "appended first frame",
    "tracks": 53,
-   "keysStored": 331
+   "keysStored": 344
   },
   {
    "name": "death-a",
@@ -1102,7 +1115,7 @@
    "keys": 110,
    "handsKeepOut": {
     "armFrames": 24,
-    "maxCm": 6.7,
+    "maxCm": 6.9,
     "volumes": {
      "pelvis-cast": 11
     }
@@ -1234,7 +1247,7 @@
    "keys": 47,
    "handsKeepOut": {
     "armFrames": 53,
-    "maxCm": 8.8,
+    "maxCm": 8.9,
     "volumes": {
      "pelvis-cast": 27,
      "thigh": 6
@@ -1304,7 +1317,7 @@
    "keys": 41,
    "handsKeepOut": {
     "armFrames": 60,
-    "maxCm": 8.9,
+    "maxCm": 9.1,
     "volumes": {
      "pelvis-cast": 37
     }
@@ -1392,8 +1405,8 @@
    "loop": true,
    "keys": 30,
    "handsKeepOut": {
-    "armFrames": 21,
-    "maxCm": 7.5,
+    "armFrames": 22,
+    "maxCm": 7.6,
     "volumes": {
      "pelvis-cast": 12
     }
@@ -1407,10 +1420,10 @@
    "sourceMinFootY": 0,
    "plantedDriftCm": 2.9,
    "sourcePlantedDriftCm": 0.1,
-   "loopSeamDeg": 3.2,
+   "loopSeamDeg": 15,
    "loopClosed": "appended first frame",
    "tracks": 53,
-   "keysStored": 549
+   "keysStored": 552
   },
   {
    "name": "dance-arm-pump",
@@ -1464,10 +1477,10 @@
    "loop": false,
    "keys": 32,
    "handsKeepOut": {
-    "armFrames": 11,
-    "maxCm": 1.6,
+    "armFrames": 12,
+    "maxCm": 2.4,
     "volumes": {
-     "pelvis-cast": 1
+     "pelvis-cast": 2
     }
    },
    "rootMotion": [
@@ -1480,7 +1493,7 @@
    "plantedDriftCm": 1.2,
    "sourcePlantedDriftCm": 0.3,
    "tracks": 53,
-   "keysStored": 1354
+   "keysStored": 1356
   },
   {
    "name": "pistol-aim-neutral",
@@ -1527,11 +1540,10 @@
    "loop": false,
    "keys": 40,
    "handsKeepOut": {
-    "armFrames": 29,
+    "armFrames": 28,
     "maxCm": 7.6,
     "volumes": {
-     "pelvis-cast": 16,
-     "pelvis": 3
+     "pelvis-cast": 19
     },
     "elbowSwivel": {
      "frames": 14,
@@ -1548,7 +1560,7 @@
    "plantedDriftCm": 12,
    "sourcePlantedDriftCm": 16.7,
    "tracks": 53,
-   "keysStored": 708
+   "keysStored": 709
   },
   {
    "name": "two-handed-overhead-slam",
@@ -1557,11 +1569,11 @@
    "loop": false,
    "keys": 44,
    "handsKeepOut": {
-    "armFrames": 32,
-    "maxCm": 5.7,
+    "armFrames": 33,
+    "maxCm": 5.8,
     "volumes": {
-     "pelvis-cast": 7,
-     "pelvis": 16
+     "pelvis-cast": 20,
+     "pelvis": 3
     }
    },
    "rootMotion": [
@@ -1614,9 +1626,9 @@
    "keys": 23,
    "handsKeepOut": {
     "armFrames": 23,
-    "maxCm": 3.3,
+    "maxCm": 3.6,
     "volumes": {
-     "pelvis": 23
+     "pelvis-cast": 23
     }
    },
    "rootMotion": [
