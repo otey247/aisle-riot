@@ -214,9 +214,14 @@ export class Results {
       (b as any)._act = act;
       this.btns.push(b);
     };
-    mk('btn-primary', practice ? 'PRACTICE AGAIN' : 'NEXT EPISODE', () => this.host.restart());
+    if (practice) {
+      // straight on to a real episode: the practice aisle was the warm-up for this
+      const first = this.host.profile.matches === 0;
+      mk('btn-primary', first ? 'FIRST EPISODE: TOY RUN' : 'PLAY A TOY RUN', () => { const st = this.host.settings; this.host.startMatch({ mode: 'toyrun', minutes: st.minutes, difficulty: st.difficulty }); });
+      mk('', 'PRACTICE AGAIN', () => this.host.restart());
+    } else mk('btn-primary', 'NEXT EPISODE', () => this.host.restart());
     mk('', 'MAIN MENU', () => this.host.quitToMenu());
-    this.focus = -1; this.setFocus(practice ? 1 : 0);
+    this.focus = -1; this.setFocus(0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });
   }
   private setFocus(i: number) { this.focus = i; this.btns.forEach((b, k) => b.classList.toggle('is-focus', k === i)); }
@@ -225,6 +230,6 @@ export class Results {
     if (k === 'left' || k === 'up') { this.setFocus(Math.max(0, this.focus - 1)); this.host.sound('hover'); }
     else if (k === 'right' || k === 'down') { this.setFocus(Math.min(this.btns.length - 1, this.focus + 1)); this.host.sound('hover'); }
     else if (k === 'accept') { const b = this.btns[this.focus]; if (b) { this.host.sound('click'); (b as any)._act(); } }
-    else if (k === 'back') { this.host.sound('back'); this.setFocus(1); }
+    else if (k === 'back') { this.host.sound('back'); this.setFocus(this.btns.length - 1); }
   }
 }

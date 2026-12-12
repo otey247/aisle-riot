@@ -38,6 +38,7 @@ export class Menus {
   private sheetOpen: SheetId | null = null; private opener: HTMLElement | null = null;
   private tab: Tab = 'controls'; private bindDevice: 'kbm' | 'pad' = 'kbm';
   private mode: Mode = 'toyrun';
+  private practiceWas = false;
   private kind: 'title' | 'pause' | null = null;
   private capturing = false;
   private confirmQuit = false;
@@ -57,6 +58,7 @@ export class Menus {
     this.sheetTabs = div('sheet-tabs off', this.sheet);
     this.sheetBody = div('sheet-body', this.sheet);
     if (!host.profile.practiceDone) this.mode = 'practice';
+    this.practiceWas = host.profile.practiceDone;
   }
 
   get open() { return this.kind !== null; }
@@ -179,6 +181,10 @@ export class Menus {
   // ---------- title ----------
   showTitle() {
     this.kind = 'title'; this.confirmQuit = false;
+    // the practice aisle just done for the first time: the title moves on to the first episode
+    const prof = this.host.profile;
+    if (!this.practiceWas && prof.practiceDone && this.mode === 'practice') this.mode = 'toyrun';
+    this.practiceWas = prof.practiceDone;
     this.stopAds();
     this.root.classList.remove('off'); this.root.dataset.kind = 'title';
     this.closeSheet(false);
