@@ -174,8 +174,13 @@ export class View implements ViewApi {
   private blendT = 0; private blendDur = 0;
   private fromPos = new THREE.Vector3(); private fromLook = new THREE.Vector3(); private fromFov = 72;
   private lastPos = new THREE.Vector3(42, 12, 60); private lastLook = new THREE.Vector3(42, 2, 42); private lastFov = 72;
-  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false };
+  orbit = { x: 42, y: 42, z: 4.5, r: 30, h: 9, speed: 0.05, a: 0.6, fov: 58, collide: false, sight: false };
   private orbitK = 1;
+  // a winner's orbit keeps its subject in sight: shelves and standing build pieces count too (set orbit.sight before
+  // setMode('orbit'); the flag is taken by that call)
+  private orbitSight = false;
+  private tall: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
+  private near: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
   still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
   idleLook = 0;
   // aim solution for the local player (sim space)
@@ -224,6 +229,7 @@ export class View implements ViewApi {
     // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
     this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
+    for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
 
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
@@ -392,6 +398,40 @@ export class View implements ViewApi {
   setMode(m: CamMode, blend = 0) {
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
     this.mode = m;
+    this.orbitSight = m === 'orbit' && this.orbit.sight; this.orbit.sight = false;
+    if (this.orbitSight) this.pickOrbit();
+  }
+  /** The winner's orbit starts where it can see them for the next several seconds, turning whichever way stays clear
+   *  (near the requested angle, which faces them). */
+  private pickOrbit() {
+    const o = this.orbit, R = o.r + 1;
+    this.near.length = 0;
+    for (const b of this.tall) if (b.x1 > o.x - R && b.x0 < o.x + R && b.y1 > o.y - R && b.y0 < o.y + R) this.near.push(b);
+    let bestA = o.a, bestS = -1e9, bestDir = 1;
+    const sp = Math.abs(o.speed);
+    for (let i = 0; i < 24; i++) {
+      const a0 = o.a + (i / 24) * Math.PI * 2;
+      for (let dir = -1; dir <= 1; dir += 2) {
+        let clear = 0, n = 0;
+        for (let t = 0; t <= 6; t += 0.5, n++) if (this.sightT(null, a0 + dir * sp * t) >= 0.999) clear++;
+        const sc = clear / n - Math.abs(wrapAngle(a0 - o.a)) / Math.PI * 0.3;
+        if (sc > bestS) { bestS = sc; bestA = a0; bestDir = dir; }
+      }
+    }
+    o.a = bestA; o.speed = sp * bestDir;
+  }
+  /** How far out along the orbit's line of sight at angle a the first tall fixture or standing piece sits (0..1). */
+  private sightT(w: World | null, a: number): number {
+    const o = this.orbit, c = Math.cos(a), s = Math.sin(a), L = o.r + 0.3;
+    const x0 = o.x + c * 0.6, y0 = o.y + s * 0.6, z0 = o.z + (o.h - o.z) * 0.6 / o.r, x1 = o.x + c * L, y1 = o.y + s * L, z1 = o.h;
+    let best = 1;
+    for (const b of this.near) { const t = segAabb(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1); if (t >= 0 && t < best && z0 + (z1 - z0) * t < b.top) best = t; }
+    if (w) for (const p of w.pieces) {
+      if (!p.alive) continue;
+      const t = segAabb(x0, y0, x1, y1, p.x0, p.y0, p.x1, p.y1);
+      if (t >= 0 && t < best && z0 + (z1 - z0) * t < p.top + 0.1) best = t;
+    }
+    return best;
   }
   snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.15; }
 
@@ -635,6 +675,11 @@ export class View implements ViewApi {
         // room-level broadcast camera: never leaves the room its subject is in
         const t = this.hardHit(o.x, o.y, o.z, o.x + Math.cos(o.a) * (o.r + 0.5), o.y + Math.sin(o.a) * (o.r + 0.5), o.h);
         k = t < 1 ? Math.max(0.22, t - 0.5 / o.r) : 1;
+        if (this.orbitSight) {
+          // a shelf between the lens and the winner: come in past it
+          const ts = this.sightT(w, o.a);
+          if (ts < 1) k = Math.min(k, Math.max(0.22, (0.6 + ts * (o.r - 0.3) - 0.45) / o.r));
+        }
         this.orbitK += (k - this.orbitK) * Math.min(1, dt * (k < this.orbitK ? 12 : 1.5));
         k = this.orbitK;
       } else this.orbitK = 1;

@@ -438,7 +438,7 @@ function boot() {
         if (endT > 1.2 && view.mode === 'chase') {
           const win = ms.winners.length ? ms.winners[0] : me;
           const p = view.interp.shoppers[win];
-          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50; view.orbit.collide = true;
+          view.orbit.x = p.x; view.orbit.y = p.y; view.orbit.z = 1.3; view.orbit.r = 5.4; view.orbit.h = 2.6; view.orbit.speed = 0.5; view.orbit.fov = 50; view.orbit.collide = true; view.orbit.sight = true;
           view.orbit.a = w.shoppers[win].yaw + 0.4;
           view.setMode('orbit', 1.4);
         }
