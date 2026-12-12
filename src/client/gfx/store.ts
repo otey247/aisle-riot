@@ -562,7 +562,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     }
   }
 
-  let standeeN = 0;
+  let standeeN = 0, beltN = 0;
   const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
   for (const s of map.solids) {
     const dc = deptColor(s.dept, 46), dcDark = deptColor(s.dept, 32), dcLight = deptColor(s.dept, 62, 80);
@@ -658,10 +658,21 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, 0.3, ROYAL_DK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.12, s.top - 0.03, STEEL_LT, { bottom: true });
         bx(fix, s.x0 + 0.07, s.y0 + 0.1, s.x1 - 0.07, s.y1 - 0.1, s.top - 0.03, s.top, 0x2a2e36);
-        for (let y = s.y0 + 0.5; y < s.y1 - 0.2; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x3d434d);
+        for (let y = s.y0 + 0.5; y < s.y1 - 1.4; y += 0.6) bx(fix, s.x0 + 0.07, y, s.x1 - 0.07, y + 0.03, s.top - 0.03, s.top + 0.002, 0x3d434d);
         bx(fix, s.x0, s.y0 - 0.04, s.x1, s.y0, 0, s.top, STEEL);
         // bagging shelf and divider rail at the far end
         bx(fix, s.x0 - 0.02, s.y1 - 0.9, s.x1 + 0.02, s.y1, s.top - 0.03, s.top + 0.06, STEEL, { bottom: true });
+        // stainless lip guards along the belt, the scanner's bed before the bagging shelf (a red laser cross under its
+        // glass) and a divider bar left lying on the belt, each lane's a little differently
+        const cx = (s.x0 + s.x1) / 2, ys = s.y1 - 1.36, n = beltN++;
+        for (const [a0, a1] of [[s.x0 - 0.012, s.x0 + 0.07], [s.x1 - 0.07, s.x1 + 0.012]]) bx(fix, a0, s.y0 + 0.02, a1, ys, s.top - 0.03, s.top + 0.024, CHROME, { bottom: true });
+        bx(fix, s.x0 - 0.012, ys, s.x1 + 0.012, s.y1 - 0.9, s.top - 0.03, s.top + 0.012, CHROME, { bottom: true });
+        bx(fix, cx - 0.17, ys + 0.08, cx + 0.17, ys + 0.38, s.top + 0.012, s.top + 0.0145, 0x18221f);
+        bx(glow, cx - 0.12, ys + 0.224, cx + 0.12, ys + 0.236, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
+        bx(glow, cx - 0.006, ys + 0.12, cx + 0.006, ys + 0.34, s.top + 0.015, s.top + 0.0158, LASER, { shade: 1 });
+        const dy = s.y0 + 0.9 + ((n * 0.37) % 1) * 1.6;
+        // a three-sided prism across the belt, lying on a face (its foot 2 mm clear of the belt)
+        fix.add(new THREE.CylinderGeometry(0.034, 0.034, s.x1 - s.x0 - 0.24, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2), mA.makeRotationY((n % 3 - 1) * 0.05).premultiply(mB.makeTranslation(cx, s.top + 0.019, dy)), 0x2b3038);
         break;
       }
       case 'standee': {
@@ -1236,7 +1247,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
 }
 
 // ---------- checkout hardware ----------
-const PUTTY = 0xcdc3a9, POS_DARK = 0x2c2f35, VFD = new THREE.Color(0.14, 0.62, 0.46);
+const PUTTY = 0xcdc3a9, POS_DARK = 0x2c2f35, VFD = new THREE.Color(0.14, 0.62, 0.46), CHROME = 0xd5dbe3, LASER = new THREE.Color(2.4, 0.16, 0.1);
 const _box = new THREE.BoxGeometry(1, 1, 1), _pm = new THREE.Matrix4(), _pr = new THREE.Matrix4(), _ps = new THREE.Matrix4(), _pq = new THREE.Matrix4();
 /**
  * An electronic cash register of the period, at sim (x, y) on a counter at height z, front (keyboard) toward
