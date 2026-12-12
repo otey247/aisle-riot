@@ -395,10 +395,12 @@ export class VoBank {
     }
   }
   /** Keep every take of these clips decoded (the match's contestant names); unpins the previous set. The decoding is
-   *  spread out: pumpPins decodes a few each frame (a line that needs a name first decodes it at once, decode()). */
-  pin(_ctx: BaseAudioContext, ids: string[]) {
-    const keys = new Set<string>();
-    for (const id of ids) { const n = this.takes(id); for (let k = 0; k < n; k++) keys.add(id + '#' + k); }
+   *  spread out: pumpPins decodes a few each frame (a line that needs a name first decodes it at once, decode()).
+   *  Where the clips decode at the output's rate (no decode context at the banks' own: twice the PCM), only the
+   *  first take of each is pinned; the others decode when a line picks them, like any other clip. */
+  pin(ctx: BaseAudioContext, ids: string[]) {
+    const keys = new Set<string>(), all = this.decoder(ctx) !== ctx;
+    for (const id of ids) { const n = all ? this.takes(id) : Math.min(1, this.takes(id)); for (let k = 0; k < n; k++) keys.add(id + '#' + k); }
     for (const [k, b] of this.pinned) if (!keys.has(k)) { this.pinned.delete(k); this.lru.set(k, b); this.lruBytes += pcmBytes(b); }
     this.pinKeys = keys;
     for (const key of keys) {
