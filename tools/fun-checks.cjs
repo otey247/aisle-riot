@@ -775,7 +775,14 @@ async function endcut() {
       requestAnimationFrame(f);
       const g = window.__game, w = g.w, p = g.view.camera.position;
       let near = 1e9; for (const s of w.shoppers) if (s.state !== 'out') near = Math.min(near, Math.hypot(p.x - s.x, p.z - s.y, p.y - (s.z + 1.2)));
-      R.push({ t: performance.now(), x: p.x, y: p.y, z: p.z, mode: g.view.mode, blend: g.view.blendDur > 0, phase: w.ms.phase, state: g.state, near });
+      // the gunk pour over the last one out: between the lens and the orbit's subject, and within 0.7 m of that line?
+      let last = null, pour = false;
+      for (const s of w.shoppers) if (s.state === 'out' && (!last || s.outAt > last.outAt)) last = s;
+      if (last && g.view.mode === 'orbit') {
+        const o = g.view.orbit, L = Math.hypot(p.x - o.x, p.z - o.y) || 1, ux = (p.x - o.x) / L, uy = (p.z - o.y) / L, dx = last.x - o.x, dy = last.y - o.y, along = dx * ux + dy * uy;
+        pour = along > 0.3 && along < L - 0.2 && Math.abs(dy * ux - dx * uy) < 0.7;
+      }
+      R.push({ t: performance.now(), x: p.x, y: p.y, z: p.z, mode: g.view.mode, blend: g.view.blendDur > 0, phase: w.ms.phase, state: g.state, near, pour });
     };
     requestAnimationFrame(f);
   });
@@ -786,7 +793,10 @@ async function endcut() {
     let fast = 0, ms = 0, path = 0;
     for (let i = 1; i < E.length; i++) { const d = Math.hypot(E[i].x - E[i - 1].x, E[i].y - E[i - 1].y, E[i].z - E[i - 1].z), dt = (E[i].t - E[i - 1].t) / 1000; if (dt > 0 && d / dt > 8) { fast++; ms += dt * 1000; path += d; } }
     const orbit = E.find((x) => x.mode === 'orbit'), blendMs = E.filter((x) => x.mode === 'orbit' && x.blend).length ? E.filter((x) => x.mode === 'orbit' && x.blend).slice(-1)[0].t - orbit.t : 0;
-    return { fast, ms: Math.round(ms), path: +path.toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
+    // (the pour stands from 0.3 to 1.8 s after the knockout that ends a Last Shopper)
+    let pourMs = 0;
+    for (let i = 1; i < E.length; i++) if (E[i].pour && E[i].t - t0 > 300 && E[i].t - t0 < 1800) pourMs += E[i].t - E[i - 1].t;
+    return { pourMs: Math.round(pourMs), fast, ms: Math.round(ms), path: +path.toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
   };
   const vet = { ...NEW, matches: 3, bestToyRun: 14 };
   // 1. a Toy Run the bots play while the player stands at the start: the winner is across the store
@@ -837,6 +847,7 @@ async function endcut() {
     const ts = travel(await page.evaluate(() => window.__ec));
     note(`skip, seed ${seed}: orbit from ${ts.orbitAt} ms after the buzzer, blending for ${ts.blendMs} ms; nearest the lens came to a shopper's head in the first 1.3 s: ${ts.near} m; results ${ts.resultsAt} s after the buzzer`);
     ok(ts.orbitAt >= 0 && ts.orbitAt <= 120 && ts.blendMs === 0, `seed ${seed}: the skip's buzzer cuts straight to the winner`, `orbit from ${ts.orbitAt} ms; nearest head ${ts.near} m`);
+    ok(ts.pourMs <= 120, `seed ${seed}: the gunk pour over the last one out is not between the lens and the winner`, `in the way for ${ts.pourMs} ms of the 1.5 s it stands`);
     await page.close();
   }
 }
