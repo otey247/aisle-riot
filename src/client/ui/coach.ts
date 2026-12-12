@@ -3,12 +3,14 @@
 //    practice shopper, the rocket),
 //  · a "how to score" card for the first Toy Runs and a survival card for the first Last Shopper Standing,
 //    each lesson cleared by doing it in the mode that teaches it and remembered in the saved profile
-//    (profile.seenHints),
+//    (profile.seenHints). A card nobody acts on steps away after SHOW_MAX seconds on screen; the next episode
+//    shows it once more, and after that it counts as read ('<id>~1' marks the first time it ran out),
 //  · the practice extras: a stamp when a step clears, the receipt the buzzer step promises.
 // Read-only over the world; the HUD places the marker (it owns the screen-edge clamping).
 import type { World } from '../../sim/world';
 import type { SimEvent, Shopper } from '../../sim/state';
 import { Loc } from '../../sim/state';
+import { T } from '../../sim/defs';
 import type { FrameInfo, UiHost } from '../api';
 import type { Action } from '../settings';
 import { div, span, Txt, Vis, Flag } from './dom';
@@ -23,12 +25,15 @@ interface Lesson {
   when?: (w: World, me: Shopper) => boolean;
   /** the moment outranks the lessons before it in the list */
   urgent?: boolean;
+  /** passed over while this holds: it cannot be done just now */
+  not?: (w: World, me: Shopper) => boolean;
 }
 // Toy Run: the scoring loop the practice aisle does not teach (load, push), then the steal it does.
 const TOY: Lesson[] = [
   { id: 'ob-sweep', title: 'Sweep a shelf', body: 'Hold [E] on any shelf: boxes slide into your tote. Every box you hold at the buzzer counts.' },
   { id: 'ob-load', title: 'Fill your cart', body: 'Your tote holds four. Your tagged cart holds sixteen: walk to it and hold [E] at the handle to load.' },
-  { id: 'ob-push', title: 'Push it to the shelves', body: 'Tap [E] to grip the handle and push. Hold [E] at a shelf as you roll up: boxes sweep straight in.' },
+  // (a full cart takes no more boxes, and no cart has no handle: nothing to push)
+  { id: 'ob-push', title: 'Push it to the shelves', body: 'Tap [E] to grip the handle and push. Hold [E] at a shelf as you roll up: boxes sweep straight in.', not: (w, me) => !roomInCart(w, me) },
   { id: 'ob-steal', title: 'Take theirs', body: 'Knock a driver off their cart from the side, then hold [E] on the handle. Every box inside becomes yours.', when: (w, me) => rivalCartNear(w, me) },
 ];
 const LSS: Lesson[] = [
@@ -36,6 +41,8 @@ const LSS: Lesson[] = [
   // standing in a department that is about to shut beats the rules card: it is the one that knocks you out
   { id: 'ob-close', title: 'Get out before it shuts', body: 'A closing department drains composure from everyone inside. Follow the floor arrows out before the shutters drop.', when: (w, me) => w.warn[me.dept] > 0, urgent: true },
 ];
+/** seconds a card stays up in one episode when nobody acts on it */
+const SHOW_MAX = 45;
 // practice steps whose target the marker can point at
 const STEP_LABEL = ['GAME CASES', 'BRICK TUB', '', '', '', '', 'THE ROCKET', ''];
 
@@ -45,6 +52,10 @@ function rivalCartNear(w: World, me: Shopper): boolean {
     if (Math.hypot(c.x - me.x, c.y - me.y) < 14) return true;
   }
   return false;
+}
+function roomInCart(w: World, me: Shopper): boolean {
+  const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
+  return !!c && T.cartCap - w.bulkOf(c.items) >= 1;
 }
 const hit = (x: number, y: number, r: number, list: { x0: number; y0: number; x1: number; y1: number }[]) => {
   for (const b of list) if (x > b.x0 - r && x < b.x1 + r && y > b.y0 - r && y < b.y1 + r) return true;
@@ -64,6 +75,8 @@ export class Coach {
   /** the mode's whole list, and what is still to learn of it */
   private list: Lesson[] = []; private lessons: Lesson[] = [];
   private cur: Lesson | null = null; private curKey = ''; private curSince = 0; private html = '';
+  /** seconds each card has been on screen this episode */
+  private shownT = new Map<string, number>();
   /** stood in a department under a closing warning (cleared by stepping out before it shuts) */
   private inWarned = false;
   private clearUntil = -1; private now = 0; private acc = 1;
@@ -86,7 +99,7 @@ export class Coach {
   reset(w: World, me: number) {
     this.w = w; this.me = me; this.cur = null; this.curKey = ''; this.html = ''; this.goal = null; this.cartCue = false;
     this.clearUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
-    this.inWarned = false;
+    this.shownT.clear(); this.inWarned = false;
     this.vis.set(false); this.rcptVis.set(false); this.stamp.classList.add('off');
     const seen = this.host.profile.seenHints;
     // a seasoned profile (three episodes or more, e.g. one saved before these hints existed) has done all of this
@@ -105,6 +118,16 @@ export class Coach {
     const showing = this.cur && this.cur.id === id;
     this.lessons.splice(i, 1);
     if (showing) this.celebrate(this.lessons.length ? 'NICE!' : 'GOT IT!');
+  }
+  /** a card nobody acted on steps away for this episode; the second time that happens it counts as read */
+  private retire(l: Lesson) {
+    const p = this.host.profile, once = l.id + '~1';
+    if (!p.seenHints.includes(once)) p.seenHints.push(once);
+    else if (!p.seenHints.includes(l.id)) p.seenHints.push(l.id);
+    this.host.saveProfile();
+    const i = this.lessons.indexOf(l);
+    if (i >= 0) this.lessons.splice(i, 1);
+    if (this.cur === l) this.cur = null;
   }
   private celebrate(word: string) {
     this.clearUntil = this.now + 1.1;
@@ -147,7 +170,7 @@ export class Coach {
     // ---- lessons (10 Hz is plenty) ----
     this.acc += f.dt;
     if (this.acc >= 0.1) {
-      this.acc = 0;
+      const el = Math.min(this.acc, 0.25); this.acc = 0;
       if (me.stat.swept >= 2) this.learn('ob-sweep');
       if (me.sCart > 0) this.learn('ob-load');
       // out of a department under a closing warning and onto open floor before it shut
@@ -156,10 +179,17 @@ export class Coach {
         else if (w.closed[me.dept]) this.inWarned = false;
         else if (this.inWarned) { this.inWarned = false; this.learn('ob-close'); }
       }
+      // the card on screen counts its time; one nobody acts on steps away (see retire)
+      const cur0 = this.cur;
+      if (live && cur0 && this.now >= this.clearUntil && this.lessons.includes(cur0)) {
+        const t = (this.shownT.get(cur0.id) ?? 0) + el;
+        this.shownT.set(cur0.id, t);
+        if (t >= SHOW_MAX) this.retire(cur0);
+      }
       let next: Lesson | null = null;
       if (live) {
         for (const l of this.lessons) if (l.urgent && l.when && l.when(w, me)) { next = l; break; }
-        if (!next) for (const l of this.lessons) { if (!l.when || l.when(w, me)) { next = l; break; } }
+        if (!next) for (const l of this.lessons) { if (l.not && l.not(w, me)) continue; if (!l.when || l.when(w, me)) { next = l; break; } }
       }
       // a situational lesson stays up a few seconds once it shows, even if the moment passes
       if (live && !next && this.cur && this.cur.when && this.lessons.includes(this.cur) && this.now - this.curSince < 7) next = this.cur;
