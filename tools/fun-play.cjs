@@ -14,7 +14,8 @@
 //   FUN_MINUTES=5               Toy Run clock option to pick
 //   FUN_HAND=90                 seconds of hand play before the autopilot takes over (0: never)
 //   FUN_FF=1                    fast-forward the quiet middle of a match (steps the sim; skips presentation)
-// Writes <outDir>/NNN-name.png, timeline.json (state + events per shot) and console.txt.
+// Writes <outDir>/NNN-name.png, timeline.json (state + events per shot), console.txt and profile.json (the saved
+// profile as the session leaves it: pass it as FUN_PROFILE to play the next sitting as the same player).
 // The pointer locks in headless Chromium and movementX follows Playwright mouse moves, so mouse look is real.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -501,6 +502,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     console.log('driver error: ' + (e && e.stack || e));
     await shot('driver-error').catch(() => {});
   }
+  // the saved profile as this session leaves it: FUN_PROFILE for the next one (the same player, a later sitting)
+  const saved = await ev(() => localStorage.getItem('aisle-riot.profile')).catch(() => null);
+  if (saved) fs.writeFileSync(path.join(outDir, 'profile.json'), saved);
   fs.writeFileSync(path.join(outDir, 'console.txt'), consoleLines.join('\n'));
   fs.writeFileSync(path.join(outDir, 'timeline.json'), JSON.stringify(timeline, null, 1));
   console.log(`${shotN} shots, ${consoleLines.length} console warnings/errors -> ${outDir}`);
