@@ -157,13 +157,15 @@ export interface AudioStats {
   shifts: Record<string, number>;
   /** when the produced cue started or is scheduled to start, on the audio clock (null: none) */
   bedStart: number | null;
+  /** the match bed's pass, its bed and number ('A1', 'B2', 'A3' ...; '' off the match bed) */
+  pass: string;
   /** live one-shot voices per category */
   voiceCats: Partial<Record<Cat, number>>;
 }
 export type AudioCtlEx = AudioCtl & {
   voice(): VoiceOut | null;
   stats(): AudioStats | null;
-  __tap: () => { ctx: AudioContext; out: AudioNode; voices: () => number; stats: () => AudioStats; buses: Record<'master' | 'fx' | 'mus' | 'sfx' | 'crowd' | 'amb' | 'vox', GainNode> } | null;
+  __tap: () => { ctx: AudioContext; out: AudioNode; voices: () => number; stats: () => AudioStats; buses: Record<'master' | 'fx' | 'mus' | 'sfx' | 'crowd' | 'amb' | 'vox', GainNode>; mus: Music } | null;
 };
 
 class Engine {
@@ -888,7 +890,7 @@ class Engine {
         // entering a match: the menu goes, the match decodes, the produced flow waits for the match phases
         this.seq = freshSeq(); this.held = false;
         this.mus.stop(0.8); this.mus.cutSting(now, 0.2); this.prod = null; this.stopSynth();
-        this.mus.intensity = 0; // the bed opens on its base layers, not on the last match's final-minute intensity
+        this.mus.newMatch(); // the bed opens on bed A, on its base layers (not on the last match's final-minute intensity)
         void this.mus.prepare('match'); void this.sb.load(LAZY); void this.mus.loadStingers();
         // the menu and results go once the fade is over; so does a final minute left over from a restarted match
         // (asked for again at 150 s left), unless this match is short enough to have asked for it already
@@ -922,6 +924,8 @@ class Engine {
     // menu / results
     this.armed = false;
     if (name === 'results' && (this.prod === 'results' || this.track?.name === 'results')) return; // already rolling from the end sequence
+    // out of a match (a quit): its beds and final go before this cue decodes, not 2.5 s after it starts
+    if (inMatch(prev)) { this.mus.stop(0.9); this.prod = null; this.mus.release('match'); this.mus.release('final'); }
     void this.mus.prepare(name as Cue);
     if (this.mus.ready(name as Cue)) {
       this.stopSynth(); this.mus.cutSting(now, 0.5);
@@ -937,6 +941,7 @@ class Engine {
   }
   /** Deferred starts for menu/results (25 ms clock): produced as soon as decoded, the band after a short wait. */
   musicTick(now: number) {
+    this.mus.tick(now); // the match bed's A/B passes
     const name = this.playing;
     // a match that ended on the synth sting (no produced stinger): the band's results tune follows it
     if (this.bandAt && now >= this.bandAt) { this.bandAt = 0; if (!this.prod && !this.track) this.startSynth('results'); }
@@ -982,7 +987,10 @@ class Engine {
     if (eff === 'match' && ms.phase === 'play' && ((w.mode === 'toyrun' && ms.duration - w.time <= 60) || ms.carpetOn)) eff = 'final';
     if (this.want === 'match' && ms.phase === 'play') {
       const left = w.mode === 'toyrun' ? ms.duration - w.time : w.mode === 'lss' ? CARPET_AT - w.time : 1e9;
-      if (left < 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final'); }
+      // asked for with when the final minute is due: the bed keeps alternating until then (music.ts, holdFinal); the
+      // due time is kept current, as a pause holds the sim but not the audio clock
+      if (left < 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final', w.mode === 'toyrun' ? left - 60 : left); }
+      else if (left < 150) this.mus.finalDueIn(w.mode === 'toyrun' ? left - 60 : left, held);
       if (left < 40 && !this.seq.resultsAsked) { this.seq.resultsAsked = true; void this.mus.prepare('results'); }
     }
     if (this.want === 'match' && w.mode === 'toyrun' && ms.duration <= 150 && !this.seq.finalAsked) { this.seq.finalAsked = true; void this.mus.prepare('final'); }
@@ -2002,7 +2010,7 @@ class Engine {
       banks: this.sb.loaded(), cues: this.mus.decoded(), stingers: (['show_intro', 'round_start', 'score', 'big_hit', 'knockout', 'last_minute', 'final_buzzer', 'winner', 'loser', 'restock', 'leader_change'] as Sting[]).filter(s => this.mus.hasSting(s)).length,
       voices: this.sb.count(), chains: this.chains.length, music: this.playing, produced: this.prod, layers: this.mus.layers(), sting: this.mus.stingName(),
       intensity: +this.inten.toFixed(3), reduction: this.mx.reduction(), ducks: this.mx.ducks(), anticipation: { started: this.anticN, paid: this.payN },
-      lean: this.lean, lift: { ...this.lift }, shifts: { ...this.sb.shifts }, bedStart: this.mus.cur ? +this.mus.cur.start.toFixed(3) : null, voiceCats: this.sb.byCat(),
+      lean: this.lean, lift: { ...this.lift }, shifts: { ...this.sb.shifts }, bedStart: this.mus.cur ? +this.mus.cur.start.toFixed(3) : null, pass: this.mus.passName(), voiceCats: this.sb.byCat(),
     };
   }
 }
@@ -2056,7 +2064,7 @@ export function createAudio(settings: Settings): AudioCtlEx {
     stopAll() { safe(e => e.stopAll()); },
     voice() { return eng ? eng.voiceOut() : null; },
     stats() { return eng ? eng.stats() : null; },
-    __tap: () => (eng ? { ctx: eng.ctx, out: eng.out, voices: () => eng!.chains.length + eng!.sb.count(), stats: () => eng!.stats(), buses: { master: eng.mx.master, fx: eng.mx.fx, mus: eng.mx.mus, sfx: eng.mx.sfx, crowd: eng.mx.voCrowd, amb: eng.mx.amb, vox: eng.mx.vox } } : null),
+    __tap: () => (eng ? { ctx: eng.ctx, out: eng.out, voices: () => eng!.chains.length + eng!.sb.count(), stats: () => eng!.stats(), buses: { master: eng.mx.master, fx: eng.mx.fx, mus: eng.mx.mus, sfx: eng.mx.sfx, crowd: eng.mx.voCrowd, amb: eng.mx.amb, vox: eng.mx.vox }, mus: eng.mus } : null),
   };
   return ctl;
 }
