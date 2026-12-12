@@ -340,7 +340,10 @@ export class ActorsGfx {
   // renderer, scene and camera from the first frame that draws this group: skinned kids build their shaders
   // against them before they are shown, so a kid swapping in never stalls a frame
   private gl: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera; target: THREE.WebGLRenderTarget | null } | null = null;
-  private kf: KidFrame = { s: null!, r: null!, w: null!, time: 0, dt: 0, every: 1, lod1: false, face: true, shadow: true, cart: null };
+  private kf: KidFrame = { s: null!, r: null!, w: null!, time: 0, dt: 0, every: 1, lod1: false, face: true, dyn: true, shadow: true, cart: null };
+  // first use of the gunk material (a balloon in a fist, a cartoon kid's coat) used to build its program mid-match:
+  // a speck of it is drawn for the first frames instead
+  private gunkPrimer: THREE.Mesh | null = null; private gunkPrimed = 0;
 
   constructor(w: World, me: number, settings: Settings, profile: Profile) {
     this.me = me; this.settings = settings;
@@ -482,12 +485,19 @@ export class ActorsGfx {
     };
     this.group.add(this.blob);
     this.disposables.push(blobTex);
+    {
+      // same program as every gunk mesh (plain, unskinned, no shadow received); under the floor, a millimetre across
+      const pm = this.gunkPrimer = new THREE.Mesh(this.sh.balloon, this.sh.gunkM);
+      pm.frustumCulled = false; pm.position.set(0, -4, 0); pm.scale.setScalar(0.004);
+      pm.onBeforeRender = () => { this.gunkPrimed++; };
+      this.group.add(pm);
+    }
     this.loadKids();
   }
 
   // ----- skinned kids -----
   /** Graphics tier: the low tier draws skinned kids at their light LOD. */
-  setQuality(q: Quality) { this.quality = q; }
+  setQuality(q: Quality) { this.quality = q; kidLib.lowTex = q === 'low'; }
   /** Contestants whose pack ships get their skinned body as soon as it has loaded (any time, even mid-match). */
   private loadKids() {
     for (const r of this.rigs) {
@@ -556,6 +566,9 @@ export class ActorsGfx {
     const k = r.kid!;
     k.live = true;
     r.body.visible = false; r.body.removeFromParent(); // out of the per-frame matrix walk
+    // From here the rig's "body" is a shell round the skinned kid: what the feel layer does to a body (fx.squash
+    // scales it about the feet, after this frame's pose) lands on the real kid, with no change on its side.
+    r.body = new THREE.Group(); r.body.add(k.holder); r.root.add(r.body);
     for (const o of [r.bat, r.blaster, r.ball, r.noodle, r.balloon, r.bag]) k.handR.add(o);
     for (const o of r.spare) k.back.add(o);
     k.back.add(r.tote);
@@ -968,6 +981,7 @@ export class ActorsGfx {
   update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number, watch: number) {
     let bi = 0;
     this.warmedThisFrame = false;
+    if (this.gunkPrimer && this.gunkPrimed > 3) { this.gunkPrimer.removeFromParent(); this.gunkPrimer = null; }
     // the packs turned out to be missing (no clip files): back to the cartoon cast's own size
     if (this.mixed && kidLib.failed) { this.mixed = false; for (const r of this.rigs) r.setScale(1); }
     const blob = this.blob;
@@ -1066,8 +1080,15 @@ export class ActorsGfx {
         // close, posing thinned out for kids that are far away or off screen
         const f = this.kf;
         f.s = s; f.r = r; f.w = w; f.time = time; f.dt = dt;
-        r.far = low || camD > (r.far ? 9.5 : 11);
+        // (outside play, the title's attract orbit and the results' winner shot, a kid near the lens shows the
+        // full mesh and face on every tier)
+        const closeUp = camD < 8 && (me < 0 || w.ms.phase === 'ended');
+        r.far = closeUp ? false : low || camD > (r.far ? 9.5 : 11);
         f.lod1 = r.far; f.face = faceOn;
+        // skirt chains and spring bones where they can be seen moving
+        f.dyn = camD < (low ? 10 : 18) && _fr.intersectsSphere(_sp.set(_p.set(p.x, p.z + 0.8, p.y), 1.3));
+        r.body.scale.set(1, 1, 1); // the feel layer's squash multiplies this after the pose
+        if (s.id === 0) sk.setHue(CONTESTANTS[0].hue); // the locker's jersey colour (no-op while it is the pack's own)
         f.shadow = camD < 20 || s.id === watch;
         _sp.center.set(p.x, p.z + 0.8, p.y);
         const key = s.id === watch || s.id === me;
@@ -1102,7 +1123,7 @@ export class ActorsGfx {
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
       const bodyOn = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
-      if (sk) { r.body.visible = false; sk.holder.visible = bodyOn; } else r.body.visible = bodyOn;
+      if (sk) sk.holder.visible = bodyOn; else r.body.visible = bodyOn; // (a live kid's body is the shell round its holder)
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
       r.ring.visible = s.state !== 'ride';
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));

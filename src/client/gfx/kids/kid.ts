@@ -9,8 +9,10 @@
 //      round whatever is held and on the cart bar.
 //   4. procedural: hips toward the direction of travel, chest and head toward the aim (never twisted further than
 //      a kid can turn), two-bone IK onto the cart handle and off the floor, the gunk trudge, a short stun's
-//      wobble, the boost kick, the marbles bowl, the KO's pedalling legs, the skirt hinges; spin and squash at the
-//      holder (never inside the skeleton).
+//      wobble, the boost kick, the marbles bowl, the KO's pedalling legs; spin and squash at the holder (never
+//      inside the skeleton).
+//   5. secondary motion (dyn.ts): skirt chains, spring bones, the propeller; then the face (the art track's
+//      setFace: absolute ARKit weights over a rest level).
 // Every posed frame starts again from the mixer's clean output. three's PropertyMixer writes a bone only when its
 // mixed value changed since the last frame, so whatever layers 3 and 4 rotate would otherwise stay rotated and
 // stack up under a held clip. Layer weights and procedural angles ride on springs: nothing switches on or off
@@ -24,7 +26,8 @@ import { T } from '../../../sim/defs';
 import { clamp, wrapAngle } from '../../../sim/util';
 import { copyPatches } from '../patch';
 import { kidLib, type KidPack, type ClipMeta } from './pack';
-import { addGunk, gunkUniforms, partOf, type GunkUniforms } from './look';
+import { addGunk, gunkUniforms, partOf, releaseTint, tintAtlas, type GunkUniforms } from './look';
+import { KidDyn } from './dyn';
 import { PoseLayer, Spring, armMask, fingerMask, rotateWorld, twoBoneIK } from './pose';
 
 /** The procedural rig's bookkeeping that the skinned kid reads (timers and slapstick state). */
@@ -40,6 +43,7 @@ export interface KidFrame {
   every: number;        // pose every Nth frame (1 = every frame); the pose holds in between
   lod1: boolean;        // the 4-draw mesh without face shapes
   face: boolean;        // close enough for blinks and expressions to matter
+  dyn: boolean;         // close enough for skirt chains and spring bones to matter (else they rest)
   shadow: boolean;
   cart: THREE.Matrix4 | null; // world matrix of the cart being pushed
 }
@@ -60,19 +64,36 @@ const HEAD_MAX = 1.66;                  // ...and the head no more than 95 (unle
 const LAYER = 14;                       // spring rate of the arm layers, the chest aim and the cart IK (about 0.3 s)
 const CART_BACK = 0.1;                  // a cart's driver stands this much further back than the sim's spot (m)
 
-// face shapes (ARKit names); a pack may carry any subset
+// Face shapes (ARKit names); a pack may carry any subset. The first two are the blinks (they ease faster).
 const FACE = ['eyeBlinkLeft', 'eyeBlinkRight', 'eyeWideLeft', 'eyeWideRight', 'eyeSquintLeft', 'eyeSquintRight', 'browDownLeft', 'browDownRight', 'browInnerUp',
   'browOuterUpLeft', 'browOuterUpRight', 'jawOpen', 'mouthSmileLeft', 'mouthSmileRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel', 'mouthPucker',
-  'mouthStretchLeft', 'mouthStretchRight', 'cheekPuff'] as const;
+  'mouthStretchLeft', 'mouthStretchRight', 'cheekPuff', 'mouthUpperUpLeft', 'mouthUpperUpRight', 'mouthLowerDownLeft', 'mouthLowerDownRight',
+  'cheekSquintLeft', 'cheekSquintRight'] as const;
 type FaceKey = typeof FACE[number];
-/** Resting face for packs with a neutral basis. Dev-tunable. */
+type Face = Partial<Record<FaceKey, number>> & { rest: number };
+/** Resting face for packs with a neutral basis (no resting_expression in their meta). Dev-tunable. */
 export const REST_PLAIN: Partial<Record<FaceKey, number>> = { mouthSmileLeft: 0.22, mouthSmileRight: 0.22, eyeSquintLeft: 0.08, eyeSquintRight: 0.08 };
-/** Added to the resting face a pack bakes into its mesh (empty: the art track's rest is the look). Dev-tunable. */
-export const REST_BAKED: Partial<Record<FaceKey, number>> = {};
-/** How much of a baked lopsided smile the runtime evens out at rest (any bigger expression evens it out fully); the
- *  baked dimples and cheeks keep a cheeky kid's hint of a smirk. */
-export const SMILE_EVEN = { k: 0.8 };
+// The art track's expressions (kidmat.js FACE_PRESETS, same numbers): ABSOLUTE ARKit weights plus a rest level, the
+// share of the pack's baked resting expression that stays. The morph weights follow kidmat.js setFace:
+//   restOff = 1 - rest,  key = max(0, weight - rest * resting[key])
+// so a sad or hurt face loses the resting smile and a cheer does not stack a full smile on top of it.
+// 'dizzy' and 'out' are the game's own (a knocked-out kid sees stars with half-open rolling eyes: never eyes shut
+// and still), 'smirk' is the first taunt.
+export const FACE_PRESETS: Record<string, Face> = {
+  rest: { rest: 1 },
+  happy: { rest: 1, mouthSmileLeft: 0.75, mouthSmileRight: 0.75, cheekSquintLeft: 0.4, cheekSquintRight: 0.4, eyeSquintLeft: 0.35, eyeSquintRight: 0.35, jawOpen: 0.15,
+    mouthUpperUpLeft: 0.05, mouthUpperUpRight: 0.05, mouthLowerDownLeft: 0.25, mouthLowerDownRight: 0.25 },
+  cheer: { rest: 1, mouthSmileLeft: 0.95, mouthSmileRight: 0.95, cheekSquintLeft: 0.5, cheekSquintRight: 0.5, jawOpen: 0.3, eyeSquintLeft: 0.4, eyeSquintRight: 0.4,
+    browOuterUpLeft: 0.45, browOuterUpRight: 0.45, mouthUpperUpLeft: 0.05, mouthUpperUpRight: 0.05, mouthLowerDownLeft: 0.4, mouthLowerDownRight: 0.4 },
+  smirk: { rest: 1, mouthSmileLeft: 0.85, mouthSmileRight: 0.6, cheekSquintLeft: 0.4, cheekSquintRight: 0.3, browOuterUpLeft: 0.5, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
+  sad: { rest: 0, mouthFrownLeft: 0.75, mouthFrownRight: 0.75, browInnerUp: 0.85, eyeBlinkLeft: 0.22, eyeBlinkRight: 0.22 },
+  hurt: { rest: 0, eyeSquintLeft: 0.8, eyeSquintRight: 0.8, mouthFrownLeft: 0.6, mouthFrownRight: 0.6, jawOpen: 0.25, browInnerUp: 0.6, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.3 },
+  effort: { rest: 0, browDownLeft: 0.65, browDownRight: 0.65, mouthStretchLeft: 0.4, mouthStretchRight: 0.4, jawOpen: 0.08, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
+  dizzy: { rest: 0, eyeBlinkLeft: 0.42, eyeBlinkRight: 0.42, jawOpen: 0.2, mouthFunnel: 0.25, browInnerUp: 0.5 },
+  out: { rest: 0, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.26, jawOpen: 0.22, mouthFunnel: 0.2, browInnerUp: 0.55 },
+};
 const F = Object.fromEntries(FACE.map((k, i) => [k, i])) as Record<FaceKey, number>;
+const JAW_NO_MOUTH = 0.16; // a pack without a mouth material (no teeth, no mouth bag) keeps its lips nearly together
 
 // Clean kids of one pack draw with one shared material set (consecutive draws skip the uniform refresh); a kid
 // switches to its own copies (same programs) only while it carries gunk, whose amount is a per-kid uniform.
@@ -85,7 +106,6 @@ function cleanSet(pack: KidPack): Map<THREE.Material, THREE.Material> {
 
 interface Slot { act: THREE.AnimationAction; meta: ClipMeta; w: number; tgt: number; t: number; free: boolean; rate: number; playing: boolean }
 type Side = 'l' | 'r';
-interface Skirt { sides: Side[]; axis: THREE.Vector3; d0: Record<Side, THREE.Vector3>; sign: number; rest: Partial<Record<Side, THREE.Quaternion>>; axisLocal: Partial<Record<Side, THREE.Vector3>> }
 
 // Each attack: its clip and the sim's wind-up (the strike lands at its end) and recovery, from the procedural timings.
 const ATTACK: Record<string, { clip: string; alt?: string; wind: number; rec: number; end: number }> = {
@@ -135,7 +155,12 @@ export class SkinnedKid {
   private flinchOn = new Set<string>();
   private layers = new Map<string, PoseLayer>();
   private mats: THREE.Material[] = [];
-  private swaps: { mesh: THREE.SkinnedMesh; clean: THREE.Material; own: THREE.Material }[] = [];
+  private swaps: { mesh: THREE.SkinnedMesh; clean: THREE.Material; own: THREE.Material; cloth: boolean }[] = [];
+  /** secondary motion: skirt chains, spring bones, spinning props */
+  readonly dyn: KidDyn;
+  // the locker's jersey colour: this kid's own cloth materials with a re-tinted atlas (null = the pack's colours)
+  private tint: { tex: THREE.Texture; orig: Map<THREE.Material, THREE.Texture | null>; hue: number } | null = null;
+  private hasMouth = false;
   private gunkOn = false;
   private sphere = new THREE.Sphere(new THREE.Vector3(0, 0.75, 0), 1.15);
   private id: number;
@@ -144,9 +169,12 @@ export class SkinnedKid {
   private lod = -1; private shadowOn = true;
   private lastState = ''; private stateT = 0; private endT = -1; private shotT = 9; private lastRecoil = 0;
   private idleVar = ''; private idleVarT = 0; private nextVar: number;
-  private faceCur = new Float32Array(FACE.length); private faceTgt = new Float32Array(FACE.length);
-  private faceRest = new Float32Array(FACE.length); // the face baked into the mesh: the morphs move away from it
-  private faceIdx: number[] = [];
+  // morph weights now and wanted: one per FACE key, then restOff (the art track's setFace output, eased)
+  private faceCur = new Float32Array(FACE.length + 1); private faceTgt = new Float32Array(FACE.length + 1);
+  private faceRest = new Float32Array(FACE.length); // the pack's baked resting expression (0 for a neutral basis)
+  private faceIdx: number[] = []; private restOffIdx = -1;
+  /** dev review: hold this expression (a FACE_PRESETS name) instead of what the state picks */
+  forceFace: string | null = null;
   private blinkT = 0; private blinkNext: number; private happyT = 9; private squash = 0;
   // the mixer's clean output, put back before every mixer update (see the top of the file)
   private boneArr: THREE.Object3D[] = [];
@@ -156,7 +184,6 @@ export class SkinnedKid {
   private fwdL = new Map<THREE.Object3D, THREE.Vector3>();
   private leftL = new Map<THREE.Object3D, THREE.Vector3>();
   private tips: Record<Side, THREE.Object3D[]> = { l: [], r: [] };
-  private skirt: Skirt | null = null;
   // procedural angles and layer weights
   private hip = new Spring(); private hipTgt = 0; private backMode = false;
   private lookS = new Spring(); private wChest = new Spring(); private wAim = new Spring(); private wFist = new Spring();
@@ -197,7 +224,8 @@ export class SkinnedKid {
       const m = o as THREE.SkinnedMesh;
       if (!m.isSkinnedMesh) return;
       const src = m.material as THREE.Material; // glTF primitives carry one material each
-      this.swaps.push({ mesh: m, clean: cleanOf(src), own: ownOf(src) });
+      this.swaps.push({ mesh: m, clean: cleanOf(src), own: ownOf(src), cloth: partOf(src) === 'cloth' });
+      if (partOf(src) === 'mouth') this.hasMouth = true;
       m.material = cleanOf(src);
       const path = (m.parent ? m.parent.name : '') + '/' + m.name;
       (/LOD1/i.test(path) ? this.lod1 : this.lod0).push(m);
@@ -218,8 +246,8 @@ export class SkinnedKid {
     this.clean = new Float32Array(this.boneArr.length * 4);
     const faceMesh = this.lod0.find(m => m.morphTargetDictionary && Object.keys(m.morphTargetDictionary).length);
     if (faceMesh) for (const k of FACE) this.faceIdx.push(faceMesh.morphTargetDictionary![k] ?? -1);
+    if (faceMesh && pack.restOff) this.restOffIdx = faceMesh.morphTargetDictionary![pack.restOff] ?? -1;
     for (let i = 0; i < FACE.length; i++) this.faceRest[i] = pack.rest[FACE[i]] ?? 0;
-    this.faceCur.set(this.faceRest);
     this.mixer = new THREE.AnimationMixer(this.scene);
     for (const [n, c] of pack.additive) {
       const a = this.mixer.clipAction(c); a.blendMode = THREE.AdditiveAnimationBlendMode; a.weight = 0; a.timeScale = 0; this.flinch.set(n, a);
@@ -233,7 +261,7 @@ export class SkinnedKid {
     if (fist) { this.layers.set('fist', new PoseLayer(fist, this.bones, fingerMask('r'))); this.layers.set('fistL', new PoseLayer(fist, this.bones, fingerMask('l'))); }
     this.mountFrames();
     this.bindAxes();
-    this.setupSkirt();
+    this.dyn = new KidDyn(this.scene, this.bones, pack.rt);
     this.setLod(0);
   }
 
@@ -301,45 +329,32 @@ export class SkinnedKid {
     }
   }
 
-  // Skirt hinges (Nell's apron, future tutus: bones skirt_l / skirt_r under the pelvis), as the art track's
-  // kidmat.js updateKid(): each half swings forward about the pelvis' lateral axis with its thigh's forward flexion
-  // from the bind pose, and tents after the other thigh at 0.7 of its flexion, up to 92 degrees.
-  private setupSkirt() {
-    const b = this.bones, P = b.get('pelvis');
-    const sides = (['l', 'r'] as const).filter(s => b.get('skirt_' + s));
-    const th = { l: b.get('thigh_l'), r: b.get('thigh_r') }, ca = { l: b.get('calf_l'), r: b.get('calf_r') };
-    if (!sides.length || !P || !th.l || !th.r || !ca.l || !ca.r || th.l.parent !== P || th.r.parent !== P) return;
-    this.scene.updateMatrixWorld(true);
-    const toPelvis = P.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(this.scene.getWorldQuaternion(new THREE.Quaternion()));
-    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(toPelvis).normalize(); // the kid's lateral axis, pelvis frame
-    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(toPelvis);
-    const d0 = { l: ca.l.position.clone().applyQuaternion(th.l.quaternion), r: ca.r.position.clone().applyQuaternion(th.r.quaternion) };
-    const sign = Math.sign(axis.dot(d0.l.clone().cross(fwd))) || 1; // forward flexion counts positive
-    const sk: Skirt = { sides, axis, d0, sign, rest: {}, axisLocal: {} };
-    for (const s of sides) {
-      const k = b.get('skirt_' + s)!;
-      sk.rest[s] = k.quaternion.clone();
-      sk.axisLocal[s] = axis.clone().applyQuaternion(k.quaternion.clone().invert());
+  /** The locker's jersey colour: turn the pack's contestant hue in the cloth atlas to `hue` (degrees), or back
+   *  (null, or a hue the pack already has). Works on any pack whose meta names its contestant colour. */
+  setHue(hue: number | null) {
+    const from = this.pack.hue;
+    const same = hue === null || from === null || Math.abs(((hue - from + 540) % 360) - 180) < 6;
+    if (same ? !this.tint : this.tint?.hue === Math.round(hue!)) return;
+    if (this.tint) {
+      for (const [m, t] of this.tint.orig) (m as THREE.MeshStandardMaterial).map = t;
+      releaseTint(this.tint.tex); this.tint = null;
     }
-    this.skirt = sk;
+    if (!same) {
+      const orig = new Map<THREE.Material, THREE.Texture | null>();
+      let tex: THREE.Texture | null = null;
+      for (const x of this.swaps) {
+        const m = x.own as THREE.MeshStandardMaterial;
+        if (!x.cloth || !m.map || orig.has(m) || m === x.clean) continue;
+        tex ??= tintAtlas(m.map, from!, hue!);
+        if (!tex) break;
+        orig.set(m, m.map); m.map = tex;
+      }
+      if (tex) this.tint = { tex, orig, hue: Math.round(hue!) };
+    }
+    for (const x of this.swaps) x.mesh.material = this.matFor(x);
   }
-  private skirtUpdate() {
-    const S = this.skirt;
-    if (!S) return;
-    const phi = { l: 0, r: 0 }, max = THREE.MathUtils.degToRad(92);
-    for (const s of ['l', 'r'] as const) {
-      // the signed angle about the axis from the bind direction of the shin to this one, both seen along the axis
-      _v.copy(this.B['calf_' + s].position).applyQuaternion(this.B['thigh_' + s].quaternion);
-      _v2.copy(S.d0[s]).addScaledVector(S.axis, -S.d0[s].dot(S.axis));
-      _v3.copy(_v).addScaledVector(S.axis, -_v.dot(S.axis));
-      phi[s] = Math.atan2(S.axis.dot(_v4.crossVectors(_v2, _v3)), _v2.dot(_v3)) * S.sign;
-    }
-    for (const s of S.sides) {
-      const o = s === 'l' ? 'r' : 'l';
-      const a = Math.min(max, Math.max(0, phi[s], 0.7 * phi[o]));
-      this.bones.get('skirt_' + s)!.quaternion.copy(S.rest[s]!).multiply(_q.setFromAxisAngle(S.axisLocal[s]!, a * S.sign));
-    }
-  }
+  // a kid wears the pack's shared clean materials, or its own copies while it carries gunk or a locker colour
+  private matFor(x: { clean: THREE.Material; own: THREE.Material; cloth: boolean }) { return this.gunkOn || (x.cloth && this.tint) ? x.own : x.clean; }
 
   private setLod(l: number) {
     if (l === this.lod) return;
@@ -401,7 +416,7 @@ export class SkinnedKid {
     if (c.shadow !== this.shadowOn) { this.shadowOn = c.shadow; for (const m of this.casters) m.castShadow = c.shadow; }
     this.gunkU.kidGunk.value = r.gunk;
     const gunked = r.gunk > 0.002;
-    if (gunked !== this.gunkOn) { this.gunkOn = gunked; for (const x of this.swaps) x.mesh.material = gunked ? x.own : x.clean; }
+    if (gunked !== this.gunkOn) { this.gunkOn = gunked; for (const x of this.swaps) x.mesh.material = this.matFor(x); }
     this.holderPose(c);
     // hit-stop and pause: the pose holds exactly where it is
     if (this.posed && c.dt <= 0) return false;
@@ -425,7 +440,7 @@ export class SkinnedKid {
     for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.toArray(this.clean, i * 4);
     this.cleanOk = true;
     this.post(c, dt);
-    this.skirtUpdate();
+    if (this.dyn.active) this.dyn.update(dt, s.speed, 0, c.dyn);
     if (c.face && this.lod === 0) this.faceUpdate(c, dt);
     this.posed = true;
     return true;
@@ -870,63 +885,57 @@ export class SkinnedKid {
   private faceUpdate(c: KidFrame, dt: number) {
     if (!this.faceIdx.length) return;
     const { s, r, w } = c;
-    const R = this.faceRest, t = this.faceTgt;
-    t.set(R);
-    const set = (k: FaceKey, v: number) => { t[F[k]] = v; };
-    const both = (a: FaceKey, b: FaceKey, v: number) => { t[F[a]] = v; t[F[b]] = v; };
     const down = s.downT > 0 || r.prone > 0.05;
     const ended = w.ms.phase === 'ended';
     const taunt = s.tauntT > 0 || r.tauntT >= 0;
-    // resting: a neutral pack gets a gentle smile and soft eyes; a baked one keeps its own face, a lopsided smile
-    // evened out most of the way (a cheeky kid keeps a hint of the smirk)
-    if (!this.pack.restBaked) { for (const k in REST_PLAIN) t[F[k as FaceKey]] = REST_PLAIN[k as FaceKey]!; }
-    else {
-      for (const k in REST_BAKED) t[F[k as FaceKey]] += REST_BAKED[k as FaceKey]!;
-      const d = R[F.mouthSmileLeft] - R[F.mouthSmileRight];
-      if (d > 0.04) t[F.mouthSmileRight] += SMILE_EVEN.k * d; else if (d < -0.04) t[F.mouthSmileLeft] -= SMILE_EVEN.k * d;
-    }
     const effort = !!s.act || s.speed > 6.2 || s.charge > 0 || s.comboT > 0 || s.tackleT > 0 || (r.anim in ATTACK && r.animT < 0.5);
-    // The packs have no teeth or mouth material yet (the mouth inside is fully occluded and reads as dark glass), so
-    // every expression keeps the lips nearly together: jawOpen stays at 0.16 or less.
-    if (s.state === 'ko') {
-      // out cold, cartoon style: seeing stars, eyes half open and rolling, mouth agape (never eyes shut and still)
-      const wob = Math.sin(c.time * 3 + this.id);
-      set('eyeBlinkLeft', 0.3 + 0.12 * wob); set('eyeBlinkRight', 0.26 - 0.1 * wob); set('jawOpen', 0.12); set('mouthFunnel', 0.2);
-      set('browInnerUp', 0.55); both('mouthSmileLeft', 'mouthSmileRight', 0.08); both('eyeSquintLeft', 'eyeSquintRight', 0);
-    } else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) {
-      both('mouthFrownLeft', 'mouthFrownRight', 0.75); set('browInnerUp', 0.85); both('eyeBlinkLeft', 'eyeBlinkRight', 0.22); both('mouthSmileLeft', 'mouthSmileRight', 0);
-    } else if (ended) {
-      both('mouthSmileLeft', 'mouthSmileRight', 1); set('jawOpen', 0.14); both('eyeSquintLeft', 'eyeSquintRight', 0.4); both('browOuterUpLeft', 'browOuterUpRight', 0.45);
-    } else if (r.hurtT < 0.45) {
-      both('eyeSquintLeft', 'eyeSquintRight', 0.8); both('mouthFrownLeft', 'mouthFrownRight', 0.6); set('jawOpen', 0.1); set('browInnerUp', 0.6);
-      both('mouthSmileLeft', 'mouthSmileRight', 0); both('eyeBlinkLeft', 'eyeBlinkRight', 0.3);
-    } else if (down || s.stun > 0 || r.staggerT < T.guardBreakStun) {
-      const wob = Math.sin(c.time * 5 + this.id);
-      set('eyeBlinkLeft', 0.42 + 0.15 * wob); set('eyeBlinkRight', 0.42 - 0.1 * wob); set('jawOpen', 0.1); set('mouthFunnel', 0.25); set('browInnerUp', 0.5);
-      both('mouthSmileLeft', 'mouthSmileRight', 0);
-    } else if (taunt) {
-      const n = (s.tauntT > 0 ? s.tauntN : r.tauntN) & 3;
-      if (n === 0) { set('mouthSmileLeft', 0.85); set('mouthSmileRight', 0.6); set('browOuterUpLeft', 0.5); both('eyeSquintLeft', 'eyeSquintRight', 0.3); }
-      else if (n === 3) { both('mouthSmileLeft', 'mouthSmileRight', 0.9); set('jawOpen', 0.16); both('eyeSquintLeft', 'eyeSquintRight', 0.6); }
-      else { both('mouthSmileLeft', 'mouthSmileRight', 0.8); both('browOuterUpLeft', 'browOuterUpRight', 0.35); }
-    } else if (effort) {
-      both('browDownLeft', 'browDownRight', 0.65); both('mouthStretchLeft', 'mouthStretchRight', 0.4); set('jawOpen', 0.08); both('eyeSquintLeft', 'eyeSquintRight', 0.3);
-      both('mouthSmileLeft', 'mouthSmileRight', 0);
-    } else if (this.happyT < 1.2) {
-      both('mouthSmileLeft', 'mouthSmileRight', 0.75); both('eyeSquintLeft', 'eyeSquintRight', 0.35); set('jawOpen', 0.1);
-    }
+    let name = 'rest', wobL = 0, wobR = 0;
+    if (this.forceFace) name = this.forceFace;
+    else if (s.state === 'ko') { name = 'out'; const wob = Math.sin(c.time * 3 + this.id); wobL = 0.12 * wob; wobR = -0.1 * wob; }
+    else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) name = 'sad';
+    else if (ended) name = w.ms.winners.includes(s.id) ? 'cheer' : 'happy';
+    else if (r.hurtT < 0.45) name = 'hurt';
+    else if (down || s.stun > 0 || r.staggerT < T.guardBreakStun) { name = 'dizzy'; const wob = Math.sin(c.time * 5 + this.id); wobL = 0.15 * wob; wobR = -0.1 * wob; }
+    else if (taunt) { const n = (s.tauntT > 0 ? s.tauntN : r.tauntN) & 3; name = n === 0 ? 'smirk' : n === 3 ? 'cheer' : 'happy'; }
+    else if (effort) name = 'effort';
+    else if (this.happyT < 1.2) name = 'happy';
     // blinks every 2-6 s; eyes already shut skip them
     this.blinkT += dt;
     if (this.blinkT > this.blinkNext) { this.blinkT = 0; this.blinkNext = 2 + ((this.id * 37 + Math.floor(c.time * 7)) % 41) / 10; }
     const bl = this.blinkT < 0.14 ? Math.sin((this.blinkT / 0.14) * Math.PI) : 0;
-    t[F.eyeBlinkLeft] = Math.max(t[F.eyeBlinkLeft], bl); t[F.eyeBlinkRight] = Math.max(t[F.eyeBlinkRight], bl);
-    const cur = this.faceCur, kf = 1 - Math.exp(-14 * dt), kb = 1 - Math.exp(-60 * dt);
+    this.faceTarget(FACE_PRESETS[name] ?? FACE_PRESETS.rest, wobL, wobR, bl);
+    const cur = this.faceCur, t = this.faceTgt, kf = 1 - Math.exp(-14 * dt), kb = 1 - Math.exp(-60 * dt);
     for (let i = 0; i < cur.length; i++) cur[i] += (t[i] - cur[i]) * (i <= 1 ? kb : kf);
+    this.faceWrite();
+  }
+  // morph weights for an expression: the art track's setFace (kidmat.js)
+  private faceTarget(P: Face, wobL: number, wobR: number, bl: number) {
+    const lv = P.rest, R = this.faceRest, t = this.faceTgt, n = FACE.length;
+    const off = this.restOffIdx >= 0, plain = !this.pack.restBaked;
+    for (let i = 0; i < n; i++) {
+      let a = P[FACE[i]] ?? 0;
+      if (i === 0) a = Math.max(a + wobL, bl); else if (i === 1) a = Math.max(a + wobR, bl);
+      else if (i === F.jawOpen && !this.hasMouth) a = Math.min(a, JAW_NO_MOUTH);
+      if (plain) a = Math.max(a, lv * (REST_PLAIN[FACE[i]] ?? 0));
+      // with a restOff morph: restOff = 1 - rest, key = max(0, weight - rest * resting[key]). Without one (an
+      // older pack that bakes its rest): the keys themselves take the rest out again
+      t[i] = off || plain ? Math.max(0, Math.min(1, a) - lv * R[i]) : Math.max(Math.min(1, a), lv * R[i]) - R[i];
+    }
+    t[n] = off ? 1 - lv : 0;
+  }
+  private faceWrite() {
+    const cur = this.faceCur, n = FACE.length;
     for (const m of this.lod0) {
       const inf = m.morphTargetInfluences;
       if (!inf) continue;
-      for (let i = 0; i < this.faceIdx.length; i++) { const j = this.faceIdx[i]; if (j >= 0) inf[j] = cur[i] - R[i]; }
+      for (let i = 0; i < this.faceIdx.length; i++) { const j = this.faceIdx[i]; if (j >= 0) inf[j] = cur[i]; }
+      if (this.restOffIdx >= 0) inf[this.restOffIdx] = cur[n];
     }
+  }
+  /** Look-dev and tests: show a FACE_PRESETS expression at once (no easing, no blink). */
+  snapFace(name: string) {
+    this.faceTarget(FACE_PRESETS[name] ?? FACE_PRESETS.rest, 0, 0, 0);
+    this.faceCur.set(this.faceTgt); this.faceWrite();
   }
 
   /** Ready for the next match: nothing playing, nothing attached, shaders still built. */
@@ -940,8 +949,12 @@ export class SkinnedKid {
     this.back.scale.copy(this.backScale); this.back.visible = true;
     this.holder.removeFromParent(); this.holder.visible = false;
     this.holder.position.set(0, 0, 0); this.holder.rotation.set(0, Math.PI / 2, 0); this.holder.scale.set(1, 1, 1);
-    this.faceCur.set(this.faceRest); this.gunkU.kidGunk.value = 0;
-    if (this.gunkOn) { this.gunkOn = false; for (const x of this.swaps) x.mesh.material = x.clean; }
+    this.faceCur.fill(0); this.forceFace = null; this.gunkU.kidGunk.value = 0;
+    for (const m of this.lod0) m.morphTargetInfluences?.fill(0);
+    this.gunkOn = false;
+    this.setHue(null);
+    for (const x of this.swaps) x.mesh.material = x.clean;
+    this.dyn.reset();
     this.lastState = ''; this.stateT = 0; this.endT = -1; this.shotT = 9; this.lastRecoil = 0;
     this.idleVar = ''; this.idleVarT = 0; this.happyT = 9; this.squash = 0; this.phase = 0; this.dtAcc = 0;
     this.cleanOk = false; this.cartSeen = false; this.backMode = false; this.hipTgt = 0;
@@ -951,6 +964,7 @@ export class SkinnedKid {
   }
 
   dispose() {
+    this.setHue(null);
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.scene);
     for (const m of this.mats) m.dispose();
