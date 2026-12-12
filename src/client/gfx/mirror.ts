@@ -36,13 +36,20 @@ export interface Occluder { x0: number; z0: number; x1: number; z1: number; top:
 export const HORIZON = { x0: -1, cell: 0.25, n: 344, dirs: 32 };
 // How the floor reads it (lampClear). Each of the two directions either side of a ray's azimuth is read on a ray
 // parallel to its own, from the point where that ray meets the reflected one at the distance out to which an occluder
-// `height` tall can still hide the lobe (no further than `cap`), and twice, `soft` times the lobe's spread across
-// either side, so a streak fades out at a gondola's end instead of stopping on a cell's edge. Read at the floor point
+// `height` tall can still hide the lobe (no further than `cap`), and three times across it (1/4, 1/2, 1/4: on it and
+// `soft` times the lobe's spread across either side), so a streak fades out at a gondola's end instead of stopping
+// on a cell's edge; each read is a smoothstep `blur` times the lobe's spread in elevation. Read at the floor point
 // itself, a ray 11 degrees round from one running down an aisle meets the end of the gondola that the reflected ray
 // clears: in the lab's aisle view on high, 56% of what the planar mirror adds was at pixels where the lamps added
 // nothing (2% on head), and the streaks down the aisle broke into stubs. Read this way, 21%, and the lamps' light
 // where the mirror adds none went from 16.5% of theirs to 10%; the lab's nine other views move by under a point.
-export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1 };
+// The map's 32 directions and 25 cm cells still left the streaks' sides in steps (the two directions' edges sit apart
+// and each is a digital line), which crawled as the camera moved; read three times across and twice as soft in
+// elevation the steps melt into the fade the planar mirror shows, for 1-2 points more light where it adds none (lab,
+// high: aisle 9.8% to 11.9%, endcaps 12.1 to 13.3, grime 3.7 to 5.2, block 0 to 0.3), while the share of the mirror's
+// lamp light the lamps miss fell from 40% to 22% (aisle) and a hidden streak no longer leaves the floor darker than
+// with the lamps off (1.3% of the aisle frame's light to 0.5%).
+export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1.4, blur: 2 };
 // the lenses' plane: nothing above it stands between the floor and a lamp, so taller things count as this tall and
 // the horizon is exact for the high bays (the skylights and the oculus sit higher still, over the same floor)
 const LENS_Y = FIX_LAMP.y - 0.03;
@@ -163,7 +170,7 @@ function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Flo
 // exactly (error functions), the rest of the row at its mean density; each near one fades into that mean between
 // 0.5 and 1.5 cells, so the sum stays continuous as the nearest fixture changes, and a footprint wider than the grid
 // comes out as the mean. The ones over the oculus (the gap) are taken out as the product of their rows.
-const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2);
+const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2), f3 = (v: number) => v.toFixed(3);
 // a row: pitch, first centre, count, half-size
 const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
 const LAMP_FN = /* glsl */`
@@ -252,7 +259,9 @@ const LAMP_FN = /* glsl */`
     float a0 = i0 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)}, a1 = i1 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)};
     vec2 o = p.xz + r * d.xz / l, c0 = vec2( cos( a0 ), sin( a0 ) ), c1 = vec2( cos( a1 ), sin( a1 ) );
     vec2 q0 = o - r * c0, q1 = o - r * c1, s0 = w * vec2( - c0.y, c0.x ), s1 = w * vec2( - c1.y, c1.x );
-    return 0.5 * mix( clearOf( q0 + s0, i0, e, hw ) + clearOf( q0 - s0, i0, e, hw ), clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ), f - i0 );
+    float g0 = 0.25 * ( clearOf( q0 + s0, i0, e, hw ) + clearOf( q0 - s0, i0, e, hw ) ) + 0.5 * clearOf( q0, i0, e, hw );
+    float g1 = 0.25 * ( clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ) ) + 0.5 * clearOf( q1, i1, e, hw );
+    return mix( g0, g1, f - i0 );
   }
 #endif
 `;
@@ -327,14 +336,14 @@ ${LAMP_FN}
         }
         wide *= step( 0.02, dp.y ) * uBoxOn;
         // what stands on the floor hides the fixtures behind it: the share of the lobe's spread in elevation (0.6
-        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon. The probe's copy
-        // stays whole: it is taken out wherever the sharp ones are swapped in, hidden or not, since the probe saw the
-        // lamps from its own point over the shelves
-        sharp *= lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y );
+        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide, blur times that) that clears the horizon.
+        // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
+        // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
+        float clr = lampClear( vFloorWorld, rf, ${f1(HORIZON_LOOKUP.blur * 1.14)} * a + ${f3(HORIZON_LOOKUP.blur * 0.03)}, 2.0 * a * rf.y );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
-        c = max( c + k * ( sharp - wide ), 0.3 * c );
+        c = max( c + k * clr * ( sharp - wide ), 0.3 * c );
       }
 #endif
     }

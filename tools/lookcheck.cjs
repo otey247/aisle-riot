@@ -299,8 +299,9 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
 
     // down an aisle: the floor the envshots/lab aisle view sees (camera rays cast at the boxes; one that holds the
     // camera is skipped), reflected rays 8-30 degrees up. The share of a lobe (floor alpha 0.1) that clears, read the
-    // way lampClear does (each direction on rays parallel to its own; with and without its two taps across) and read at
-    // the point itself (as before), against the share from the exact horizon at the ray's own azimuth
+    // way lampClear does (each direction on rays parallel to its own; with and without its taps across: on the ray and
+    // either side, 1/4 1/2 1/4, each smoothstep blur times wider) and read at the point itself (as before), against the
+    // share from the exact horizon at the ray's own azimuth
     const LK = L.HORIZON_LOOKUP, a = 0.1, hw = 1.14 * a + 0.03;
     const ss = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
     const bilAt = (d, x, z) => {
@@ -308,15 +309,16 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
       const iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv;
       return (at(d, iu, iv) * (1 - fu) + at(d, iu + 1, iv) * fu) * (1 - fv) + (at(d, iu, iv + 1) * (1 - fu) + at(d, iu + 1, iv + 1) * fu) * fv;
     };
-    const share = (x, z, az, e, parallel, soft) => {
-      const f = ((az / (2 * Math.PI)) * K % K + K) % K, i0 = Math.floor(f), i1 = (i0 + 1) % K, t = f - i0;
+    const share = (x, z, az, e, parallel, soft, blur = 1) => {
+      const f = ((az / (2 * Math.PI)) * K % K + K) % K, i0 = Math.floor(f), i1 = (i0 + 1) % K, t = f - i0, hb = blur * hw;
       const r = Math.min(LK.cap, LK.height / Math.max(Math.tan(e), 0.02)), w = soft * r * 2 * a * Math.sin(e) / Math.cos(e);
       const one = (k) => {
         if (!parallel) { const h = bilAt(k, x, z); return ss(h - hw, h + hw, e); }
         const ak = k / K * 2 * Math.PI, cx = Math.cos(ak), cz = Math.sin(ak);
         const qx = x + r * (Math.cos(az) - cx), qz = z + r * (Math.sin(az) - cz), sx = -cz * w, sz = cx * w;
-        const h1 = bilAt(k, qx + sx, qz + sz), h2 = bilAt(k, qx - sx, qz - sz);
-        return 0.5 * (ss(h1 - hw, h1 + hw, e) + ss(h2 - hw, h2 + hw, e));
+        if (!soft) { const h = bilAt(k, qx, qz); return ss(h - hw, h + hw, e); }
+        const h0 = bilAt(k, qx, qz), h1 = bilAt(k, qx + sx, qz + sz), h2 = bilAt(k, qx - sx, qz - sz);
+        return 0.5 * ss(h0 - hb, h0 + hb, e) + 0.25 * (ss(h1 - hb, h1 + hb, e) + ss(h2 - hb, h2 + hb, e));
       };
       return one(i0) * (1 - t) + one(i1) * t;
     };
@@ -348,17 +350,20 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
       if (e < 8 * Math.PI / 180 || e > 30 * Math.PI / 180) continue;
       const h = exact(x, z, az), ex = ss(h - hw, h + hw, e);
       tot.ex += ex; n2++;
-      for (const [key, par, soft] of [['pt', false, 0], ['par', true, 0], ['tap', true, LK.soft]]) {
-        const v = share(x, z, az, e, par, soft);
+      for (const [key, par, soft, blur] of [['pt', false, 0, 1], ['par', true, 0, 1], ['tap', true, LK.soft, LK.blur]]) {
+        const v = share(x, z, az, e, par, soft, blur);
         tot[key][0] += Math.max(0, ex - v); tot[key][1] += Math.max(0, v - ex);
       }
     }
     const pc = (v) => (100 * v / tot.ex).toFixed(1);
-    console.log(`     down an aisle (the aisle view, ${n2} floor points it sees): of the light the exact horizon lets through, read at the point the map hides ${pc(tot.pt[0])}% and adds ${pc(tot.pt[1])}%; on parallel rays ${pc(tot.par[0])}% and ${pc(tot.par[1])}%; with the two taps across (soft, judged against the mirror in the lab) ${pc(tot.tap[0])}% and ${pc(tot.tap[1])}%`);
+    console.log(`     down an aisle (the aisle view, ${n2} floor points it sees): of the light the exact horizon lets through, read at the point the map hides ${pc(tot.pt[0])}% and adds ${pc(tot.pt[1])}%; on parallel rays ${pc(tot.par[0])}% and ${pc(tot.par[1])}%; as shipped, three taps across and blur ${LK.blur} (soft, judged against the mirror in the lab) ${pc(tot.tap[0])}% and ${pc(tot.tap[1])}%`);
     check(n2 > 1000 && tot.par[0] < 0.5 * tot.pt[0] && tot.par[1] < tot.pt[1] + 0.01 * tot.ex, 'horizon: read on parallel rays, the floor down an aisle hides under half of what reading at the point hid, and adds no more');
     const src = fs.readFileSync(path.join(root, 'src/client/gfx/mirror.ts'), 'utf8');
     const body = (src.match(/float lampClear\([\s\S]*?\n  }/) || [''])[0];
-    check(/o - r \* c0/.test(body) && /clearOf\( q0 \+ s0/.test(body) && /clearOf\( q1 - s1/.test(body), 'horizon: the shader reads each direction on parallel rays, two taps across (the lookup tested above)');
+    check(/o - r \* c0/.test(body) && /clearOf\( q0 \+ s0/.test(body) && /clearOf\( q1 - s1/.test(body) && /0\.5 \* clearOf\( q0, i0/.test(body) && /0\.5 \* clearOf\( q1, i1/.test(body), 'horizon: the shader reads each direction on parallel rays, three taps across (the lookup tested above)');
+    // the shipped read is softer than this sharp exact share (the lab judges it against the planar mirror): it moves
+    // light across the streaks' edges both ways, but must not hide or add on the whole
+    check(tot.tap[0] < 0.2 * tot.ex && tot.tap[1] < 0.2 * tot.ex && Math.abs(tot.tap[1] - tot.tap[0]) < 0.03 * tot.ex, 'horizon: as shipped, the floor down an aisle hides and adds under 20% each of what the exact horizon lets through, within 3 points of each other');
   }
 
   console.log(fails.length ? `\n${fails.length} check(s) failed` : '\nall look checks passed');
