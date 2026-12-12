@@ -1,7 +1,10 @@
 #!/usr/bin/env node
-// Copy the character packs the art track ships into assets/characters/ and write the two _meta fragments.
+// Mirror the character packs the art track ships into assets/characters/ and write the two _meta fragments.
+// Run it again whenever the art track changes a pack: the result depends on the ship folder alone.
 //
-//   node tools/chars-assets.mjs [shipDir]        (default J:/aisle-riot-work/ship/characters)
+//   node tools/chars-sync.mjs [shipDir] [--check]     (default J:/aisle-riot-work/ship/characters)
+//
+// --check changes nothing: it lists what a sync would add, remove or change and exits 1 if anything would.
 //
 // - kids/<name>/ (one folder per contestant, lower-case name; "you" is contestant 0), anims/, shared/ and
 //   props/ are copied with their relative layout, so a glTF that points at ../../shared/x.webp keeps working.
@@ -9,29 +12,37 @@
 //   (*_1k.webp) that no pack's glTF points at and the pipeline's texture-memory report (kids/cast_gpu.json) stay
 //   behind. A pack whose glTF uses the 1k atlas ships it together with the 512 one its meta.json names under
 //   lowTextures (the game's low tier swaps to that).
-// - assets/_meta/groups.chars.json puts every character file in the 'title' group: the kids stream in while
-//   the title screen shows and are ready before the first match.
+// - assets/_meta/groups.chars.json: the clips, the shared textures and the sixteen kids are in the 'title' group,
+//   so they stream in while the title screen shows and are in before the first match (a match that starts sooner
+//   fetches what it still needs at once, ahead of the rest of the group); props/ no pack points at are 'lazy'.
 // - assets/_meta/credits.chars.json comes from the art track's credits.json: its comma-separated file lists
 //   are split into one entry per shipped file (paths under characters/), entries for files that do not ship
 //   are dropped, and the pack assembly itself (made for the game) is credited ORIGINAL.
 // - skin maps keep only what a kid on the floor ever shows: texels that no remaining skin triangle maps to (the
 //   body under the clothes, whose faces the pipeline deletes) are filled flat (mean skin tone, flat normal),
 //   so no shipped file carries body detail beyond a clothed child's face, neck, arms and legs (ffmpeg needed).
-// The copy is a mirror: assets/characters/ is cleared first, so files the art track removed go too.
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, rmSync, existsSync } from 'node:fs';
+// The copy is a mirror: assets/characters/ is cleared first, so files the art track removed go too. What changed
+// against the last sync (added, removed, changed files) is listed at the end.
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, rmSync, existsSync, mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname, relative, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ship = resolve(process.argv[2] || 'J:/aisle-riot-work/ship/characters');
-const dest = resolve(root, 'assets/characters');
-const meta = resolve(root, 'assets/_meta');
+const argv = process.argv.slice(2), check = argv.includes('--check');
+const ship = resolve(argv.find(a => !a.startsWith('--')) || 'J:/aisle-riot-work/ship/characters');
+const live = resolve(root, 'assets/characters'), liveMeta = resolve(root, 'assets/_meta');
+// --check builds the mirror in a scratch folder and compares
+const scratch = check ? mkdtempSync(join(tmpdir(), 'chars-sync-')) : null;
+const dest = scratch ? resolve(scratch, 'characters') : live;
+const meta = scratch ? resolve(scratch, '_meta') : liveMeta;
 const SHIP_EXT = new Set(['.gltf', '.json', '.webp', '.png', '.jpg', '.jpeg']);
 const AREAS = ['kids', 'anims', 'shared', 'props'];
 const posix = (p) => p.split('\\').join('/');
 
-if (!existsSync(ship)) { console.error(`chars-assets: no ship folder at ${ship}`); process.exit(1); }
+if (!existsSync(ship)) { console.error(`chars-sync: no ship folder at ${ship}`); process.exit(1); }
 
 function* walk(dir) {
   for (const name of readdirSync(dir).sort()) {
@@ -52,6 +63,12 @@ for (const area of AREAS) {
   }
 }
 
+const digest = (dir) => {
+  const m = new Map();
+  if (existsSync(dir)) for (const abs of walk(dir)) m.set(posix(relative(dir, abs)), createHash('sha1').update(readFileSync(abs)).digest('hex'));
+  return m;
+};
+const before = digest(live), beforeMeta = ['credits.chars.json', 'groups.chars.json'].map(f => (existsSync(resolve(liveMeta, f)) ? readFileSync(resolve(liveMeta, f), 'utf8') : ''));
 rmSync(dest, { recursive: true, force: true });
 const copied = [];
 for (const area of AREAS) {
@@ -149,7 +166,9 @@ const uncredited = copied.filter(p => !credited.has(p));
 
 mkdirSync(meta, { recursive: true });
 writeFileSync(resolve(meta, 'credits.chars.json'), JSON.stringify(out, null, 2) + '\n');
-writeFileSync(resolve(meta, 'groups.chars.json'), JSON.stringify({ title: ['characters/**'] }, null, 2) + '\n');
+// (build.mjs takes the first rule that matches, in file order: the title rules come first)
+const groups = { title: ['characters/anims/**', 'characters/shared/**', 'characters/kids/**'], lazy: ['characters/**'] };
+writeFileSync(resolve(meta, 'groups.chars.json'), JSON.stringify(groups, null, 2) + '\n');
 
 // ---- hidden skin ----
 // For every glTF, the UV triangles of each *_skin material, gathered per image file (an image shared between
@@ -228,7 +247,7 @@ function blankHiddenSkin() {
     let cleared = 0;
     for (let i = 0; i < W * H; i++) if (!keep[i]) cleared++;
     // no skin triangle on the map at all: the UVs were misread (a new accessor format?), not a kid without skin
-    if (n === 0 || cleared > 0.97 * W * H) { console.error(`chars-assets: ${im}: no skin triangles found on it; not filled`); process.exitCode = 3; continue; }
+    if (n === 0 || cleared > 0.97 * W * H) { console.error(`chars-sync: ${im}: no skin triangles found on it; not filled`); process.exitCode = 3; continue; }
     for (let i = 0; i < W * H; i++) if (!keep[i]) for (let c = 0; c < 4; c++) rgba[i * 4 + c] = fill[c];
     const tmp = abs + '.tmp.' + (im.endsWith('.png') ? 'png' : 'webp');
     // encode the way the art track did: a lossless source (VP8L) stays lossless, a lossy one stays lossy
@@ -242,9 +261,30 @@ function blankHiddenSkin() {
   return done;
 }
 
-const bytes = copied.reduce((s, p) => s + statSync(resolve(dest, p)).size, 0);
-console.log(`chars-assets: ${copied.length} files (${(bytes / 1048576).toFixed(2)} MiB) from ${ship}`);
+const size = (list) => list.reduce((s, p) => s + statSync(resolve(dest, p)).size, 0), mib = (b) => (b / 1048576).toFixed(2) + ' MiB';
+const bytes = size(copied);
+console.log(`chars-sync: ${copied.length} files (${mib(bytes)}) from ${ship}${check ? ' (check only: nothing written)' : ''}`);
+console.log('  ' + AREAS.map(a => `${a} ${mib(size(copied.filter(p => p.startsWith(a + '/'))))}`).join(', ')
+  + `; title group ${mib(size(copied.filter(p => !p.startsWith('props/'))))}`);
 console.log(`  kids: ${kids.join(', ') || '(none)'}; credits: ${out.length} entries`);
 if (baked.length) console.log('  not in the art track credits, credited as pipeline bakes: ' + baked.join(', '));
 if (blanked.length) console.log('  hidden skin filled: ' + blanked.join(', '));
 if (uncredited.length) { console.warn('  uncredited: ' + uncredited.join(', ')); process.exitCode = 2; }
+
+// ---- what changed against the last sync ----
+{
+  const after = digest(dest);
+  const added = [...after.keys()].filter(p => !before.has(p)), removed = [...before.keys()].filter(p => !after.has(p));
+  const changed = [...after.keys()].filter(p => before.has(p) && before.get(p) !== after.get(p));
+  const metaChanged = ['credits.chars.json', 'groups.chars.json'].filter((f, i) => readFileSync(resolve(meta, f), 'utf8') !== beforeMeta[i]);
+  const short = (l) => (l.length > 12 ? l.slice(0, 12).join(', ') + `, ... (${l.length})` : l.join(', '));
+  if (!added.length && !removed.length && !changed.length && !metaChanged.length) console.log('  no change against assets/characters');
+  else {
+    if (added.length) console.log('  added: ' + short(added));
+    if (removed.length) console.log('  removed: ' + short(removed));
+    if (changed.length) console.log('  changed: ' + short(changed));
+    if (metaChanged.length) console.log('  _meta rewritten: ' + metaChanged.join(', '));
+    if (check && !process.exitCode) process.exitCode = 1;
+  }
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+}
