@@ -775,28 +775,30 @@ async function endcut() {
       requestAnimationFrame(f);
       const g = window.__game, w = g.w, p = g.view.camera.position;
       let near = 1e9; for (const s of w.shoppers) if (s.state !== 'out') near = Math.min(near, Math.hypot(p.x - s.x, p.z - s.y, p.y - (s.z + 1.2)));
-      // the gunk pour over the last one out: between the lens and the orbit's subject, and within 0.7 m of that line?
-      let last = null, pour = false;
-      for (const s of w.shoppers) if (s.state === 'out' && (!last || s.outAt > last.outAt)) last = s;
-      if (last && g.view.mode === 'orbit') {
-        const o = g.view.orbit, L = Math.hypot(p.x - o.x, p.z - o.y) || 1, ux = (p.x - o.x) / L, uy = (p.z - o.y) / L, dx = last.x - o.x, dy = last.y - o.y, along = dx * ux + dy * uy;
-        pour = along > 0.3 && along < L - 0.2 && Math.abs(dy * ux - dx * uy) < 0.7;
+      // a gunk pour that is being drawn (fx.ts, test-only peek): between the lens and the orbit's subject, and within
+      // 0.6 m of that line?
+      let pour = false;
+      if (g.view.mode === 'orbit') for (const d of g.view.fx.dumps) {
+        if (!d.g.visible || !d.col.visible) continue;
+        const o = g.view.orbit, L = Math.hypot(p.x - o.x, p.z - o.y) || 1, ux = (p.x - o.x) / L, uy = (p.z - o.y) / L, dx = d.x - o.x, dy = d.y - o.y, along = dx * ux + dy * uy;
+        if (along > 0.3 && along < L - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) pour = true;
       }
       R.push({ t: performance.now(), x: p.x, y: p.y, z: p.z, mode: g.view.mode, blend: g.view.blendDur > 0, phase: w.ms.phase, state: g.state, near, pour });
     };
     requestAnimationFrame(f);
   });
-  // frames after the buzzer in which the lens moves faster than 8 m/s (an orbit turns at 2.7 m/s; a cut is one frame)
+  // frames after the buzzer in which the lens moves faster than 8 m/s (an orbit turns at 2.7 m/s; a cut is one frame).
+  // jump: the longest move in one frame; drag: the rest of the fast travel (a blend across the store drags the lens
+  // tens of metres over many frames; a cut leaves next to nothing, whatever the frame pacing)
   const travel = (R) => {
     const i0 = R.findIndex((x) => x.phase === 'ended'); if (i0 < 0) return null;
     const t0 = R[i0].t, E = R.slice(i0).filter((x) => x.t - t0 < 4500), res = R.find((x) => x.state === 'results');
-    let fast = 0, ms = 0, path = 0;
-    for (let i = 1; i < E.length; i++) { const d = Math.hypot(E[i].x - E[i - 1].x, E[i].y - E[i - 1].y, E[i].z - E[i - 1].z), dt = (E[i].t - E[i - 1].t) / 1000; if (dt > 0 && d / dt > 8) { fast++; ms += dt * 1000; path += d; } }
+    let fast = 0, ms = 0, path = 0, jump = 0;
+    for (let i = 1; i < E.length; i++) { const d = Math.hypot(E[i].x - E[i - 1].x, E[i].y - E[i - 1].y, E[i].z - E[i - 1].z), dt = (E[i].t - E[i - 1].t) / 1000; if (dt > 0 && d / dt > 8) { fast++; ms += dt * 1000; path += d; jump = Math.max(jump, d); } }
     const orbit = E.find((x) => x.mode === 'orbit'), blendMs = E.filter((x) => x.mode === 'orbit' && x.blend).length ? E.filter((x) => x.mode === 'orbit' && x.blend).slice(-1)[0].t - orbit.t : 0;
-    // (the pour stands from 0.3 to 1.8 s after the knockout that ends a Last Shopper)
     let pourMs = 0;
-    for (let i = 1; i < E.length; i++) if (E[i].pour && E[i].t - t0 > 300 && E[i].t - t0 < 1800) pourMs += E[i].t - E[i - 1].t;
-    return { pourMs: Math.round(pourMs), fast, ms: Math.round(ms), path: +path.toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
+    for (let i = 1; i < E.length; i++) if (E[i].pour) pourMs += E[i].t - E[i - 1].t;
+    return { pourMs: Math.round(pourMs), fast, ms: Math.round(ms), path: +path.toFixed(1), jump: +jump.toFixed(1), drag: +(path - jump).toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
   };
   const vet = { ...NEW, matches: 3, bestToyRun: 14 };
   // 1. a Toy Run the bots play while the player stands at the start: the winner is across the store
@@ -813,8 +815,8 @@ async function endcut() {
   await sleep(300);
   let far = await page.evaluate(() => { const g = window.__game, w = g.w, a = w.shoppers[g.me], b = w.shoppers[w.ms.winners[0]]; return { winner: b.name, d: Math.hypot(a.x - b.x, a.y - b.y) }; });
   const tf = travel(await page.evaluate(() => window.__ec));
-  note(`far: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tf.orbitAt} ms, blending for ${tf.blendMs} ms; the lens moved faster than 8 m/s in ${tf.fast} frames (${tf.ms} ms, ${tf.path} m); results ${tf.resultsAt} s after the buzzer`);
-  ok(far.d > 15 && tf.fast <= 2 && tf.blendMs === 0, 'a winner across the store is cut to: no travel over the floor', `${far.d.toFixed(1)} m away; ${tf.fast} fast frames (${tf.ms} ms, ${tf.path} m), blend ${tf.blendMs} ms`);
+  note(`far: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tf.orbitAt} ms, blending for ${tf.blendMs} ms; the lens moved faster than 8 m/s in ${tf.fast} frames (${tf.ms} ms, ${tf.path} m: one jump of ${tf.jump} m, ${tf.drag} m besides); results ${tf.resultsAt} s after the buzzer`);
+  ok(far.d > 15 && tf.jump > 15 && tf.drag < 2 && tf.blendMs === 0, 'a winner across the store is cut to: no travel over the floor', `${far.d.toFixed(1)} m away; one jump of ${tf.jump} m and ${tf.drag} m of other fast travel in ${tf.fast} frames, blend ${tf.blendMs} ms`);
   await page.close();
   // 2. the same buzzer with the player standing by the leader (test-only teleport): the move is still a move
   page = await open({ profile: vet });
@@ -850,6 +852,39 @@ async function endcut() {
     ok(ts.pourMs <= 120, `seed ${seed}: the gunk pour over the last one out is not between the lens and the winner`, `in the way for ${ts.pourMs} ms of the 1.5 s it stands`);
     await page.close();
   }
+  // 4. the same pick, swept (test-only: a shopper is put down around a winner on open floor, facing every way, and
+  //    reported out; then the ending's orbit is asked for as main.ts asks). The pour lands 0.95 m behind where the
+  //    one who fell was facing; it must not stand between the lens and the winner at any time in its 1.5 s
+  page = await open({ profile: vet });
+  await start(page, 'lss', 777);
+  const sweep = await page.evaluate(() => {
+    const g = window.__game, w = g.w, v = g.view, win = w.shoppers[1], los = w.shoppers[2];
+    let n = 0, bad = 0, worst = 0, turned = 0; const fails = [];
+    for (const [wx, wy] of [[42, 42], [30, 52], [14, 70]]) for (const d of [0.8, 1.3, 2, 3.5]) for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) for (const face of [0, 2.4]) {
+      const th = i / 12 * Math.PI * 2, yaw = j / 8 * Math.PI * 2;
+      win.x = wx; win.y = wy; win.yaw = th + face; // (facing the one who fell, or turned well away)
+      los.x = wx + Math.cos(th) * d; los.y = wy + Math.sin(th) * d; los.yaw = yaw; los.state = 'out';
+      for (const p of v.pours) p.t = 0;
+      v.event({ type: 'eliminated', b: los.id, n: 2 }, w, g.me);
+      const o = v.orbit;
+      o.x = win.x; o.y = win.y; o.z = 1.3; o.r = 5.4; o.h = 2.6; o.speed = 0.5; o.fov = 50; o.collide = true; o.sight = true; o.a = win.yaw + 0.4;
+      const asked = o.a;
+      v.setMode('orbit', 0);
+      const cx = los.x - Math.cos(yaw) * 0.95, cy = los.y - Math.sin(yaw) * 0.95;
+      let ms = 0;
+      for (let t = 0.3; t < 1.8; t += 0.05) {
+        const a = o.a + o.speed * t, ux = Math.cos(a), uy = Math.sin(a), dx = cx - o.x, dy = cy - o.y, along = dx * ux + dy * uy;
+        if (along > 0.3 && along < o.r - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) ms += 50;
+      }
+      let da = Math.abs(o.a - asked) % (Math.PI * 2); if (da > Math.PI) da = Math.PI * 2 - da;
+      n++; turned += da; if (ms > 0) { bad++; worst = Math.max(worst, ms); if (fails.length < 4) fails.push({ d, th: +th.toFixed(2), yaw: +yaw.toFixed(2), ms }); }
+    }
+    v.setMode('chase', 0);
+    return { n, bad, worst, turned: +(turned / n * 180 / Math.PI).toFixed(0), fails };
+  });
+  note(`pick sweep: ${sweep.n} set-ups (3 places, 4 distances, 12 bearings, 8 facings, winner facing them or not); the pour in the way in ${sweep.bad}, worst ${sweep.worst} ms; the start angle moved ${sweep.turned} degrees from the one asked for on average${sweep.fails.length ? '; e.g. ' + JSON.stringify(sweep.fails) : ''}`);
+  ok(sweep.bad === 0, 'wherever the last one out fell and faced, the orbit starts clear of their pour', `${sweep.bad} of ${sweep.n} set-ups had it in the way (worst ${sweep.worst} ms)`);
+  await page.close();
 }
 
 (async () => {
