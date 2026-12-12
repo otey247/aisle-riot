@@ -973,6 +973,7 @@ class Engine {
    *  sets it up again from where the sim stands when play resumes. */
   hold(now: number) {
     this.held = true;
+    this.mus.holdDue(); // the final minute's due time moves with the clock from now (a hidden tab sends no frames)
     const m = this.mus.cur;
     if (m && m.start > now + 0.005 && (m.cue === 'match' || m.cue === 'final')) { this.mus.stop(0.02); this.prod = null; this.armed = true; this.armedAt = now; }
     if (this.mus.cutAhead(['round_start', 'final_buzzer'])) { this.seq.buzz = false; this.seq.buzzTail = 0; }

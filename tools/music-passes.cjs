@@ -23,7 +23,11 @@
 // quit-xf (the bed stopped 12 ms into the first switch's 30 ms crossfade, as a quit does it, then the quit itself),
 // pause-ask and pause-hold (a 40 s pause 40 s before the final minute is asked for, or across the first switch while
 // the final is held: the pause holds the sim, not the audio clock, so the passes run on and the final minute comes
-// 40 s later on the audio clock; in Last Shopper Standing either makes the hold span two switches).
+// 40 s later on the audio clock; in Last Shopper Standing either makes the hold span two switches), hidden-hold (2 s
+// after the final-minute hold engages the tab goes hidden for 120 s: document.hidden and visibilitychange, which pause
+// the match, and no audio.frame calls, as a hidden tab has no frames; then it comes back and play resumes), pause-final
+// and hidden-final (right after the final has decoded, a 60 s pause or a 60 s hidden tab: the final minute moves 60 s
+// later, so the last pass's switch is due again and the bed must not loop on into the final minute).
 // It exits 1 when a check fails:
 //   alternate every pass before the final minute switches bed (a bed may loop on only into the final minute, at most
 //             FINAL_LEAD before it); the longest run on one bed is reported
@@ -38,7 +42,8 @@
 //             block) leaves nothing over -60 dB in any block (a gain step or a cut leaves -50 to -10 dB)
 //
 //   NODE_PATH=./node_modules node tools/music-passes.cjs [html=out/dev.html] [outDir=out/music-passes] [--minutes 10]
-//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf|pause-ask|pause-hold]
+//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf|pause-ask|pause-hold|
+//                                    hidden-hold|pause-final|hidden-final]
 //       [--port 8862] [--label run]
 //       [--settings '{"quality":"low"}']
 // Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs.
@@ -55,7 +60,8 @@ const html = path.resolve(pos[0] ?? 'out/dev.html');
 const outDir = path.resolve(pos[1] ?? 'out/music-passes');
 const minutes = +flag('minutes', 10), port = +flag('port', 8862), label = flag('label', 'run');
 const mode = flag('mode', 'toyrun'), scenario = flag('scenario', 'normal');
-if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold', 'quit-xf', 'pause-ask', 'pause-hold'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
+const SCENARIOS = ['normal', 'pause-switch', 'restart-hold', 'quit-hold', 'quit-xf', 'pause-ask', 'pause-hold', 'hidden-hold', 'pause-final', 'hidden-final'];
+if (!['toyrun', 'lss'].includes(mode) || !SCENARIOS.includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
 const CARPET_AT = 540; // src/sim/modes.ts: Last Shopper Standing's final minute starts on the red carpet
 const FINAL_LEAD = 25; // music.ts: the most a bed loops on into the final minute
 const settings = { version: 5, announcer: false, ...JSON.parse(flag('settings', '{}')) };
@@ -178,7 +184,8 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
     // left: what audio.ts counts the final minute's ask from (150 s); toFinal: seconds to the final minute
     const left = w.mode === 'lss' ? CARPET_AT - w.time : w.ms.duration - w.time, toFinal = w.mode === 'lss' ? left : left - 60;
     return { t: +window.__mp.ctx.currentTime.toFixed(2), state: g.state, phase: w.ms.phase, left: +left.toFixed(1), toFinal: +toFinal.toFixed(1), pass: st.pass, music: st.music, layers: st.layers, intensity: st.intensity, cues: st.cues, sfxMB: st.sfxMB, musicMB: st.musicMB, lean: st.lean, stinger: m.stingFile ? m.stingFile() : null,
-      nxt: !!m.nxt, hold: !!m.finalWait, paused: !!g.paused, pt: m.cur && m.cur.cue === 'match' ? [m.cur.pass, m.cur.bed, m.cur.passT0] : null };
+      nxt: !!m.nxt, hold: !!m.finalWait, paused: !!g.paused, hidden: document.hidden ? 1 : 0, dueHeld: m.dueHeld ? 1 : 0,
+      pt: m.cur && m.cur.cue === 'match' ? [m.cur.pass, m.cur.bed, m.cur.passT0] : null };
   }, CARPET_AT);
   const matchSec = mode === 'lss' ? CARPET_AT + 60 : minutes * 60, nMatches = scenario === 'restart-hold' || scenario === 'quit-hold' ? 2 : 1;
   await startMatch();
@@ -217,6 +224,33 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
       await event(scenario === 'pause-ask' ? 'pause 40 s before the ask' : 'pause across a switch in the final-minute hold'); await page.evaluate(() => window.__game.pause());
       const pT = Date.now(); while (Date.now() - pT < 40000) { await sleep(250); polls.push(await snap()); }
       await event('paused 40 s');
+      await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
+      stage = 'run';
+    } else if (stage === 'armed' && ((scenario === 'hidden-hold' && s.hold) || ((scenario === 'pause-final' || scenario === 'hidden-final')
+      && s.phase === 'play' && !s.hold && (s.cues || []).includes('final') && s.toFinal > 30))) {
+      // away: paused from the pause menu, or the tab hidden (main.ts pauses the match on visibilitychange, and a hidden tab
+      // has no frames: audio.frame is not called until it is back)
+      const hidden = scenario !== 'pause-final', away = scenario === 'hidden-hold' ? 120 : 60;
+      if (scenario === 'hidden-hold') { await event('final-minute hold'); await sleep(2000); } else await event('the final decoded');
+      if (hidden) {
+        await page.evaluate(() => {
+          const a = window.__game.audio; window.__mp.frameFn = a.frame; a.frame = () => {};
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      } else await page.evaluate(() => window.__game.pause());
+      await event(hidden ? 'tab hidden' : 'paused');
+      const pT = Date.now(); while (Date.now() - pT < away * 1000) { await sleep(250); polls.push(await snap()); }
+      await event(`${hidden ? 'hidden' : 'paused'} ${away} s`);
+      if (hidden) {
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.__game.audio.frame = window.__mp.frameFn;
+        });
+      }
       await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
       stage = 'run';
     } else if (stage === 'armed' && s.hold && (scenario === 'restart-hold' || scenario === 'quit-hold')) {
@@ -442,8 +476,14 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   if (scenario !== 'quit-xf' || seams.length) check('seams: fit residual under -60 dB and no click', seams.length > 0 && !seamBad.length, seamBad.map(r => ({ pass: r.pass, t: r.t, fitCrossfadeDb: r.fitCrossfadeDb, fitAfterDb: r.fitAfterDb, click: r.clickVsNoSeam })));
   const errs = consoleLog.filter(l => /^(error|pageerror)/.test(l));
   check('console: no errors', !errs.length, errs.slice(0, 5));
-  const trigger = { 'pause-switch': 'resumed', 'restart-hold': 'restart', 'quit-hold': 'new match', 'quit-xf': 'title + 6 s', 'pause-ask': 'resumed', 'pause-hold': 'resumed' }[scenario];
+  const trigger = { 'pause-switch': 'resumed', 'restart-hold': 'restart', 'quit-hold': 'new match', 'quit-xf': 'title + 6 s', 'pause-ask': 'resumed', 'pause-hold': 'resumed',
+    'hidden-hold': 'resumed', 'pause-final': 'resumed', 'hidden-final': 'resumed' }[scenario];
   if (scenario !== 'normal') check(`scenario ${scenario}: triggered`, !!ev(trigger), events.map(e => e.name));
+  if (scenario.startsWith('hidden')) {
+    // a hidden tab sends no frames: the final minute's due time must still be held from the moment it goes hidden
+    const away = polls.filter(p => p.hidden), held = away.filter(p => p.dueHeld).length;
+    check('hidden: the final minute\'s due time is held while the tab is hidden', away.length > 0 && held === away.length, { polls: away.length, held });
+  }
   if (scenario === 'quit-xf') check('stop: inside the crossfade the beds only fade (5 ms fit residual under -60 dB)', !!stopFit && stopFit.stopMsIntoCrossfade >= 0 && stopFit.stopMsIntoCrossfade < XF * 1000 && stopFit.worstBlockDb <= -60,
     stopFit && { stopMsIntoCrossfade: stopFit.stopMsIntoCrossfade, worstBlockDb: stopFit.worstBlockDb, worstBlockMs: stopFit.worstBlockMs, totalDb: stopFit.totalDb });
   if (scenario === 'quit-hold' && ev('quit') && ev('new match')) {
