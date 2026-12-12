@@ -7,6 +7,14 @@
 //     and the gameplay effects and ambience to 0.63 (a host line leaves them);
 //   - stop() mid-line cuts the clip and releases the duck after the fade (busy() drops to the fade length);
 //   - a line that plays out releases on its own and busy() returns to 0.
+// The duck's kinds and how they meet (duck(kind, start, end, hold), sampled on the duck gains):
+//   - a host line that starts inside a PA line's hold has the host's depth from its first word (music 0.63, stingers
+//     0.63, crowd 0.71, effects 1), not the PA's (0.45 / 0.45 / 0.63 / 0.63);
+//   - a PA line that comes in during a host line has the PA's depth while it talks, then the host's again;
+//   - the chime ahead of a PA line dips only the music bed (0.8): stingers, crowd and effects stay at 1;
+//   - 'under' (a match-end call reading on under the results) puts the stingers back at 1 within 0.25 s, the bed at
+//     the host's depth;
+//   - release() lets every duck go, holds included: busy() 0.
 // Then a 440 Hz tone (0.25 peak) as a host line, stopped 1 s in by stop(0.15) and by stopAll(), recorded off the voice
 // bus: a cut line must fade, not click. The largest sample-to-sample step from the stop call on must stay within
 // 1.5x the steady tone's own largest step (a hard cut of a 0.25 sine steps up to 0.25; the tone's own step is ~0.015).
@@ -73,6 +81,36 @@ registerProcessor('vc-rec', Rec);`;
       await wait(700); out.underPa = d();
       await wait(2200); out.afterPa = d(); out.busyAfterPa = +vo.busy().toFixed(2);
       return out;
+    });
+    // the duck's kinds: scripted ducks, the gains read on every turn of the page's event loop with the audio clock
+    // (a busy title scene can hold the loop for half a second: each check uses the reads that fall in its window)
+    const k = await p.evaluate(async () => {
+      const a = window.__game.audio, vo = a.voice(), ctx = vo.ctx;
+      const wait = (ms) => new Promise(res => setTimeout(res, ms));
+      const run = async (setup, dur, mid) => {
+        const t = ctx.currentTime + 0.15, rows = [];
+        setup(t);
+        while (ctx.currentTime < t + dur) {
+          const now = ctx.currentTime, s = a.stats().ducks;
+          rows.push([+(now - t).toFixed(3), +s.voMusic.toFixed(3), +s.voSting.toFixed(3), +s.voCrowd.toFixed(3), +s.voFx.toFixed(3), +vo.busy().toFixed(2)]);
+          if (mid && now >= t + mid.at && !mid.done) { mid.done = true; mid.fn(); mid.t = +(ctx.currentTime - t).toFixed(3); rows.release = mid.t; }
+          await wait(5);
+        }
+        vo.release(ctx.currentTime); await wait(1000);
+        return mid ? { rows, at: mid.t } : rows;
+      };
+      return {
+        // a PA line, then a host line 0.15 s after it (inside the PA's 0.45 s hold)
+        paThenHost: await run(t => { vo.duck('pa', t, t + 2.0, 0.45); vo.duck('host', t + 2.15, t + 4.5, 0.45); }, 6.5),
+        // a PA line during a host line
+        paInHost: await run(t => { vo.duck('host', t, t + 5.0, 0.45); vo.duck('pa', t + 1.5, t + 3.5, 0.45); }, 5.2),
+        // the chime, then the PA voice
+        chime: await run(t => { vo.duck('chime', t, t + 2.0); vo.duck('pa', t + 2.0, t + 4.0, 0.45); }, 4.2),
+        // a PA line that goes under the results 1.5 s in
+        under: await run(t => { vo.duck('pa', t, t + 4.0, 0.45); vo.duck('under', t + 1.5, t + 4.0, 0.45); }, 4.2),
+        // release() 1 s into a host line: everything lets go, its hold included
+        release: await run(t => { vo.duck('host', t, t + 3.0, 0.45); }, 3.4, { at: 1.0, fn: () => vo.release(ctx.currentTime) }),
+      };
     });
     const clicks = [];
     for (const how of ['stop', 'stopAll', 'clip']) {
@@ -160,6 +198,9 @@ registerProcessor('vc-rec', Rec);`;
     const fw = rv.firstWord.map(x => x.diff).filter(x => x !== null), fwMax = Math.max(...fw.map(Math.abs));
     const fwMed = fw.map(Math.abs).sort((a, b) => a - b)[Math.floor(fw.length / 2)];
     const near = (x, v) => Math.abs(x - v) <= 0.02;
+    // VO_DEPTH in src/client/mixer.ts
+    const D = { host: [0.63, 0.63, 0.71, 1], pa: [0.45, 0.45, 0.63, 0.63], chime: [0.8, 1, 1, 1], under: [0.63, 1, 0.71, 1], none: [1, 1, 1, 1] };
+    const is = (r, d) => d.every((v, i) => Math.abs(r[1 + i] - v) <= 0.025); // r: [t, music, stingers, crowd, effects, busy]
     const clickFree = (c) => c.maxStepSteady > 0.005 && c.maxStepFromStop <= 1.5 * c.maxStepSteady && c.fadeS > 0.03;
     const checks = [
       ['stop() with nothing playing leaves the ducks alone', r.busyAfterIdleStop === 0 && r.idleStopMin >= 0.99],
@@ -168,6 +209,17 @@ registerProcessor('vc-rec', Rec);`;
       ['stop() mid-line: ducks back within 1.2 s', r.after1200ms.mus >= 0.97 && r.after1200ms.crowd >= 0.97 && r.busyAfter1200ms === 0],
       ['PA line ducks music 0.45 / crowd 0.63 / effects 0.63', near(r.underPa.mus, 0.45) && near(r.underPa.crowd, 0.63) && near(r.underPa.fx, 0.63)],
       ['a finished line releases, busy() 0', r.afterPa.mus >= 0.99 && r.afterPa.crowd >= 0.99 && r.afterPa.fx >= 0.99 && r.busyAfterPa === 0],
+      ...[
+        ['a host line inside a PA line\'s hold has the host\'s depth from its first word', k.paThenHost, [[0.5, 2.0, D.pa], [2.65, 4.9, D.host], [5.5, 6.5, D.none]]],
+        ['a PA line during a host line: the PA\'s depth, then the host\'s again', k.paInHost, [[0.5, 1.5, D.host], [2.0, 3.5, D.pa], [4.0, 5.0, D.host]]],
+        ['the chime dips only the music bed (0.8); the PA voice ducks it all', k.chime, [[0.5, 2.0, D.chime], [2.3, 4.0, D.pa]]],
+        ['under the results: stingers back at 1 within 0.25 s, the bed at the host\'s depth', k.under, [[0.5, 1.5, D.pa], [1.75, 4.0, D.under]]],
+        ['release() lets every duck go, its hold included', k.release.rows, [[0.5, k.release.at, D.host], [k.release.at + 0.6, 3.4, D.none]]],
+      ].map(([name, rows, wins]) => {
+        const got = wins.map(([a, b, d]) => { const w = rows.filter(r => r[0] >= a && r[0] <= b); return { a, b, n: w.length, ok: w.length > 0 && w.every(r => is(r, d)), worst: w.find(r => !is(r, d)) || null }; });
+        return [`${name} (${got.map(g => `${g.a}-${g.b} s: ${g.n} reads${g.ok ? '' : ' FAIL ' + JSON.stringify(g.worst)}`).join('; ')})`, got.every(g => g.ok)];
+      }),
+      [`release() at ${k.release.at} s: busy() 0 from then on (${k.release.rows.filter(r => r[0] > k.release.at).map(r => r[5]).join(', ')})`, k.release.rows.some(r => r[0] > k.release.at) && k.release.rows.filter(r => r[0] > k.release.at).every(r => r[5] === 0)],
       ...clicks.map(c => [`${c.how}() fades a line out (no click): largest step ${c.maxStepFromStop} vs ${c.maxStepSteady} steady, silent ${c.fadeS} s after the call`, clickFree(c)]),
       [`decoded-clip budget ${rv.budgetMB} MiB with the low-memory policy ${rv.lean ? 'on' : 'off'}`, rv.budgetMB === (rv.lean ? 8 : 24)],
       [`decoder delay: measured ${rv.prime.toFixed(5)} s vs index ${rv.primeIndex} s`, rv.primeMeasured && Math.abs(rv.prime - rv.primeIndex) < 0.001],
@@ -177,7 +229,7 @@ registerProcessor('vc-rec', Rec);`;
       [`release() ends a duck early (${rv.release.under} -> ${rv.release.after})`, near(rv.release.under, 0.45) && rv.release.after >= 0.97 && rv.release.busy === 0],
       ['no console errors', logs.length === 0],
     ];
-    console.log(JSON.stringify({ ...r, clicks, voices: rv }));
+    console.log(JSON.stringify({ ...r, kinds: k, clicks, voices: rv }));
     for (const [name, ok] of checks) console.log((ok ? 'PASS ' : 'FAIL ') + name);
     if (logs.length) console.log(logs.join('\n'));
     code = checks.every(c => c[1]) ? 0 : 1;
