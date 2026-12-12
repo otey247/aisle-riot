@@ -66,12 +66,16 @@ const LAMP_FN = /* glsl */`
     vec2 u = d.xz * inversesqrt( max( dot( d.xz, d.xz ), 1e-8 ) );
     return vec4( o.xz + d.xz * t, sqrt( sa * sa * u * u + sc * sc * u.yx * u.yx ) );
   }
-  // the radiance of the fixtures overhead (high bays, skylights, the oculus) seen from o along d through that lobe;
-  // aa 1: no finer than a pixel's footprint
-  vec3 fixturesSeen( vec3 o, vec3 d, float along, float across, float aa ) {
+  // a pixel's footprint where a ray from o along d meets the lamps' plane (xy) and the skylights' (zw)
+  vec4 fixturesFootprint( vec3 o, vec3 d ) {
+    return vec4( fwidth( lampHit( o, d, ${f1(L.y - 0.03)}, 0.0, 0.0 ).xy ), fwidth( lampHit( o, d, ${f1(S.y - 0.06)}, 0.0, 0.0 ).xy ) );
+  }
+  // the radiance of the fixtures overhead (high bays, skylights, the oculus) seen from o along d through that lobe,
+  // no finer than the footprint fw (fixturesFootprint, or 0)
+  vec3 fixturesSeen( vec3 o, vec3 d, float along, float across, vec4 fw ) {
     vec4 hl = lampHit( o, d, ${f1(L.y - 0.03)}, along, across ), hs = lampHit( o, d, ${f1(S.y - 0.06)}, along, across );
     vec4 hc = lampHit( o, d, ${f1(O.y)}, along, across ), ht = lampHit( o, d, ${f1(O.y + 2.8)}, along, across );
-    vec2 fl = fwidth( hl.xy ) * aa, fs = fwidth( hs.xy ) * aa;
+    vec2 fl = fw.xy, fs = fw.zw;
     float lamps = gridCover( hl.xy, sqrt( hl.zw * hl.zw + 0.25 * fl * fl ), ${row(L.dx, L.x0, L.nx, 1.7)}, ${row(L.dz, L.z0, L.nz, 0.16)},
       vec2( ${f1(L.gapI[0])}, ${f1(L.gapI[1])} ), vec2( ${f1(L.gapJ[0])}, ${f1(L.gapJ[1])} ) );
     float sky = gridCover( hs.xy, sqrt( hs.zw * hs.zw + 0.25 * fs * fs ), ${row(S.d, S.x0, S.n, 2.6)}, ${row(S.d, S.x0, S.n, 1.25)},
@@ -132,14 +136,24 @@ ${LAMP_FN}
         // mirror shows them; across it is as soft as the mirror's (2 alpha n.r).
         vec3 vw = normalize( vFloorWorld - cameraPosition ), rf = vec3( vw.x, - vw.y, vw.z );
         float a = pow2( floorLampR );
-        vec3 sharp = fixturesSeen( vFloorWorld, rf, 0.6 * a, 2.0 * a * rf.y, 1.0 );
         // what the lookups above already hold of them: seen from the probe, through its lobe (the level's GGX, the
         // capture's 0.04 rad blur, the five taps' stretch), where the box projection reads them - displaced and
         // wide. They are swapped for the sharp ones, not added to them. Off the floor's plane too: taken along the
         // normal map's grain, the model's sharper edges would overshoot the probe's own and pepper the floor dark.
         vec3 dp = floorBoxDir( rf );
         float sp = sqrt( pow2( 1.2 * pow2( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) ) ) + 0.0016 );
-        vec3 wide = fixturesSeen( uProbePos, dp, sqrt( sp * sp + pow2( 0.52 * roughness * roughness * st ) ), sp, 0.0 ) * ( step( 0.02, dp.y ) * uBoxOn );
+        float spAlong = sqrt( sp * sp + pow2( 0.52 * roughness * roughness * st ) );
+        vec4 fw = fixturesFootprint( vFloorWorld, rf );
+        // the sharp ones (i = 0) and the probe's (i = 1) through one copy of fixturesSeen: the loop's bound is a
+        // uniform (uLampOn is 1 here), so the D3D compiler keeps a loop instead of inlining the function twice, which
+        // doubled the time it spent on this code
+        vec3 sharp = vec3( 0.0 ), wide = vec3( 0.0 );
+        for ( int i = 0; i <= int( uLampOn ); i++ ) {
+          bool w = i == 1;
+          vec3 f = fixturesSeen( w ? uProbePos : vFloorWorld, w ? dp : rf, w ? spAlong : 0.6 * a, w ? sp : 2.0 * a * rf.y, w ? vec4( 0.0 ) : fw );
+          if ( w ) wide = f; else sharp = f;
+        }
+        wide *= step( 0.02, dp.y ) * uBoxOn;
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
