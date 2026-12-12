@@ -135,7 +135,7 @@ class Rig {
   prop: THREE.Mesh | null = null; tails: THREE.Mesh | null = null;
   face = 0; // -1 dazed .. 0 neutral .. 1 effort
   tagY = 2.2; browY = K.browY;
-  mats: { dispose(): void }[] = [];
+  mats: { dispose(): void }[] = []; geos: THREE.BufferGeometry[] = []; // this rig's own (not shared) resources
   casters: THREE.Mesh[] = []; shadowOn = true;
 
   constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
@@ -225,7 +225,7 @@ class Rig {
     this.root.add(this.ring);
     if (!isMe) {
       const tm = new THREE.SpriteMaterial({ map: nameTagTex(CONTESTANTS[id % 16].name, contestantCss(id)), transparent: true, depthWrite: false });
-      this.mats.push(tm);
+      this.mats.push(tm, tm.map!); // the tag's canvas goes with its rig (a material does not dispose its map)
       this.tag = new THREE.Sprite(tm); this.tag.scale.set(1.28, 0.32, 1); this.tag.position.y = this.tagY; this.tag.renderOrder = 6;
       this.root.add(this.tag);
       // composure bar under the tag, shown once they have taken a hit
@@ -233,6 +233,7 @@ class Rig {
       const bg = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.07), new THREE.MeshBasicMaterial({ color: 0x0c0d10, depthWrite: false }));
       const fill = this.barFill = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.04).translate(0.33, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, toneMapped: false }));
       fill.position.set(-0.33, 0, 0.001); bg.renderOrder = 6; fill.renderOrder = 7;
+      for (const m of [bg, fill]) { this.mats.push(m.material); this.geos.push(m.geometry); }
       this.bar.add(bg, fill); this.root.add(this.bar);
     }
     this.cur[BY] = 0; this.tgt.fill(0);
@@ -973,9 +974,11 @@ export class ActorsGfx {
   }
 
   dispose() {
-    for (const r of this.rigs) for (const m of r.mats) m.dispose();
+    for (const r of this.rigs) { for (const m of r.mats) m.dispose(); for (const g of r.geos) g.dispose(); }
     for (const d of this.disposables) d.dispose();
-    this.cartChrome.dispose(); this.cartPlastic.dispose(); this.blob.dispose();
+    // an InstancedMesh's dispose() leaves its geometry alone
+    for (const im of [this.cartChrome, this.cartPlastic, this.blob]) { im.geometry.dispose(); im.dispose(); }
+    { const bm = this.blob.material as THREE.MeshBasicMaterial; bm.map?.dispose(); bm.dispose(); }
     for (const d of Object.values(this.sh)) (d as { dispose(): void }).dispose();
   }
 }
