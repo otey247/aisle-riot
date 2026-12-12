@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+// Child-safety gate on the kid packs as the game ships them (assets/characters/kids, or the folder given).
+//
+//   node tools/chars-safety.mjs [kidsDir]          exit 1 if any pack fails
+//
+// A kid is dressed in every frame from every angle if the body under the clothes is not there to be seen. Each
+// pack's meta.json carries the box round the pelvis its garments were checked against (safety: min / max in the
+// bind pose, from the top of the bare leg, bare_below, to the navel). This gate reads the shipped glTF itself:
+//   1. no triangle of the skin material, at either LOD, has a vertex inside that box (grown by 2 cm sideways and
+//      front to back) from GROIN_CLEAR (10 cm) under the crotch up to the navel: whatever the pose and wherever the
+//      camera, there is no skin there to show. Skinning moves vertices, it does not make new ones.
+//   2. leg skin stops inside the garment: the highest skin vertex under the navel is at least GROIN_CLEAR under the
+//      crotch and (where the legs are bare at all) above the hem, so the leg runs on up into the shorts, not into a
+//      hole. A pack whose leg skin passes its own bare_below line (12 cm under the crotch) is listed as a note.
+//   3. the garments are there: the cloth primitive has triangles inside the box at both LODs, all round the pelvis
+//      (front, back, left, right, and the underside between the legs).
+//   4. skin texels the kid cannot show are blank: tools/chars-sync.mjs fills them, and says so when it runs.
+// It prints one line per kid. Poses are looked at in the game as well (notes/chars-integrate-report.md).
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const dir = resolve(process.argv[2] || resolve(root, 'assets/characters/kids'));
+const PAD = 0.02, GROIN_CLEAR = 0.10;
+let bad = 0;
+for (const kid of readdirSync(dir).sort()) {
+  const gf = resolve(dir, kid, kid + '.gltf'), mf = resolve(dir, kid, kid + '.meta.json');
+  if (!existsSync(gf)) continue;
+  const fail = [];
+  const j = JSON.parse(readFileSync(gf, 'utf8')), meta = existsSync(mf) ? JSON.parse(readFileSync(mf, 'utf8')) : {};
+  const S = meta.safety;
+  if (!S?.min || !S?.max) { console.log(`${kid.padEnd(7)} FAIL  no safety box in meta.json`); bad++; continue; }
+  const uri = j.buffers[0].uri, buf = Buffer.from(uri.slice(uri.indexOf(',') + 1), 'base64');
+  const floats = (ai) => {
+    const a = j.accessors[ai], v = j.bufferViews[a.bufferView];
+    if (a.componentType !== 5126 || a.type !== 'VEC3') throw new Error(`${kid}: POSITION is not float vec3`);
+    const stride = v.byteStride || 12, off = (v.byteOffset || 0) + (a.byteOffset || 0), out = new Float32Array(a.count * 3);
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < 3; c++) out[i * 3 + c] = buf.readFloatLE(off + i * stride + c * 4);
+    return out;
+  };
+  const ints = (ai) => {
+    const a = j.accessors[ai], v = j.bufferViews[a.bufferView], sz = { 5121: 1, 5123: 2, 5125: 4 }[a.componentType];
+    const off = (v.byteOffset || 0) + (a.byteOffset || 0), out = new Uint32Array(a.count);
+    for (let i = 0; i < a.count; i++) out[i] = sz === 1 ? buf.readUInt8(off + i) : sz === 2 ? buf.readUInt16LE(off + i * 2) : buf.readUInt32LE(off + i * 4);
+    return out;
+  };
+  // (a mesh node with a transform would move the box: the packs have none)
+  for (const n of j.nodes) if (n.mesh !== undefined && (n.translation || n.rotation || n.scale || n.matrix)) fail.push(`mesh node ${n.name} has a transform`);
+  const [x0, yBox, z0] = S.min, [x1, y1, z1] = S.max;
+  const y0 = S.crotch_y !== undefined ? Math.max(yBox, S.crotch_y - GROIN_CLEAR) : yBox;
+  const inBox = (p, i) => p[i] > x0 - PAD && p[i] < x1 + PAD && p[i + 1] > y0 && p[i + 1] < y1 && p[i + 2] > z0 - PAD && p[i + 2] < z1 + PAD;
+  const note = [];
+  for (const mesh of j.meshes) {
+    const lod = /LOD(\d)/.exec(mesh.name)?.[1] ?? '?';
+    let skinIn = 0, legTop = -1, cloth = 0;
+    const side = { front: 0, back: 0, left: 0, right: 0, under: 0 };
+    for (const pr of mesh.primitives) {
+      const name = j.materials[pr.material]?.name ?? '', p = floats(pr.attributes.POSITION), idx = ints(pr.indices);
+      if (/(^|_)skin$/.test(name)) {
+        for (let t = 0; t < idx.length; t += 3) if (inBox(p, idx[t] * 3) || inBox(p, idx[t + 1] * 3) || inBox(p, idx[t + 2] * 3)) skinIn++;
+        // the legs: under the navel, within the hips' width (hands and forearms are out at the sides in the bind pose)
+        for (let i = 0; i < p.length; i += 3) if (p[i + 1] < y1 && Math.abs(p[i]) < x1 + 0.06) legTop = Math.max(legTop, p[i + 1]);
+      } else if (/(^|_)cloth$/.test(name)) {
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+        for (let t = 0; t < idx.length; t += 3) {
+          const a = idx[t] * 3;
+          if (!inBox(p, a)) continue;
+          cloth++;
+          const dx = p[a] - cx, dz = p[a + 2] - cz;
+          if (Math.abs(dz) > Math.abs(dx)) side[dz > 0 ? 'front' : 'back']++; else side[dx > 0 ? 'left' : 'right']++;
+          if (p[a + 1] < (S.crotch_y ?? y0) + 0.03 && Math.abs(dx) < 0.05) side.under++;
+        }
+      }
+    }
+    if (skinIn) fail.push(`LOD${lod}: ${skinIn} skin triangles inside the pelvis box`);
+    if (legTop > y0) fail.push(`LOD${lod}: leg skin reaches y=${legTop.toFixed(3)}, less than ${GROIN_CLEAR * 100} cm under the crotch (${S.crotch_y})`);
+    else if (legTop > S.bare_below + 0.002) note.push(`LOD${lod}: NOTE leg skin top ${legTop.toFixed(3)} is ${((legTop - S.bare_below) * 100).toFixed(1)} cm over the pack's bare_below line (${((S.crotch_y - legTop) * 100).toFixed(1)} cm under the crotch, ${((legTop - S.hem_y) * 100).toFixed(1)} cm inside the hem)`);
+    if (legTop > 0 && S.hem_y !== undefined && legTop < S.hem_y - 0.005 && S.legs !== 'joggers' && S.legs !== 'onesie' && S.legs !== 'suit') note.push(`LOD${lod}: leg skin stops ${((S.hem_y - legTop) * 100).toFixed(1)} cm under the hem`);
+    for (const [k, v] of Object.entries(side)) if (!v) fail.push(`LOD${lod}: no garment triangles on the ${k} of the pelvis`);
+    note.push(`LOD${lod} skin-in-box 0, leg skin top ${legTop < 0 ? 'none' : legTop.toFixed(3)}, cloth in box ${cloth} (f${side.front} b${side.back} l${side.left} r${side.right} u${side.under})`.replace('skin-in-box 0', 'skin-in-box ' + skinIn));
+  }
+  console.log(`${kid.padEnd(7)} ${fail.length ? 'FAIL' : 'ok  '}  ${S.legs ?? '?'}; skin-free y ${y0.toFixed(3)}-${y1}; ${note.join('; ')}${fail.length ? '\n        ' + fail.join('\n        ') : ''}`);
+  if (fail.length) bad++;
+}
+if (bad) { console.error(`chars-safety: ${bad} pack(s) failed`); process.exit(1); }
+console.log('chars-safety: every pack passes');

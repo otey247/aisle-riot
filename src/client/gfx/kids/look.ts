@@ -4,7 +4,9 @@
 //
 // This file is the game's port of the art track's look-dev runtime (J:/aisle-riot-work/ship/characters/scripts):
 //   anim_test/kidmat.js       prepareKid: skin SSS, eye catchlight, lash / hair / mouth set-up      -> applyRecipe
-//   items/hair/hair_rt.js     prepareHair: colour floor and lift, Kajiya-Kay strands, hairTangents  -> hairPatch, hairTangents
+//   items/hair/hair_rt.js     hair is plain PBR now: the final cast bakes its colour response into the pack (scene
+//                             extras hair.look). hairPatch / hairTangents (colour floor and lift, Kajiya-Kay strands)
+//                             stay for a pack without a baked look
 //   anim_test/costume_rt.js   applyClothFx: per-fabric clearcoat and sheen lookups                  -> clothFx
 // The GLSL is the art modules' text, composed through gfx/patch.ts instead of a bare onBeforeCompile so the gunk
 // coat can share the material. Motion from the same modules (skirt chains, tails, propeller) is in dyn.ts, the
@@ -59,8 +61,9 @@ export function partOf(mat: THREE.Material): KidPart {
 type Std = THREE.MeshStandardMaterial & Partial<THREE.MeshPhysicalMaterial>;
 
 /** Shape a pack's source material in place (once per pack; instances clone it). hairShade: the pack's own strand
- *  parameters (scene extras aisleRiot.hair.shade), over HAIR_SHADE. */
-export function applyRecipe(mat: THREE.Material, part: KidPart, hairShade?: Partial<HairShade> | null) {
+ *  parameters (scene extras aisleRiot.hair.shade), over HAIR_SHADE. hairBaked: the pack's hair colours are final
+ *  (scene extras aisleRiot.hair.look): no colour lift, no strand shading on top. */
+export function applyRecipe(mat: THREE.Material, part: KidPart, hairShade?: Partial<HairShade> | null, hairBaked = false) {
   const m = mat as Std;
   if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
   const x = packLook(m);
@@ -110,9 +113,10 @@ export function applyRecipe(mat: THREE.Material, part: KidPart, hairShade?: Part
       m.alphaToCoverage = x ? !!x.alphaToCoverage : false;
       m.envMapIntensity = x?.envMapIntensity ?? r.envMapIntensity;
       if (!x) m.roughness = Math.max(m.roughness, r.roughnessMin);
-      // the cast's hair is one grey sheet x the kid's colour x vertex colour: only a pack that says so gets the
-      // strand shading (an older pack with a painted hair texture keeps plain PBR)
-      else if (x.kind === 'hair') hairPatch(m, hairShade ?? null);
+      // one grey sheet x the kid's colour x vertex colour. The final cast bakes the lift into those three (the
+      // runtime adding its own would lift twice): plain PBR. An earlier pack that says kind 'hair' without a baked
+      // look gets the strand shading; one with a painted hair texture keeps plain PBR.
+      else if (x.kind === 'hair' && !hairBaked) hairPatch(m, hairShade ?? null);
       break;
     }
     case 'mouth':

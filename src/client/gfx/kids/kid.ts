@@ -53,7 +53,7 @@ const SPIN = 19; // procedural channel (actors.ts)
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion();
 const _hl = new THREE.Vector3(), _hr = new THREE.Vector3();
-const DEF_META: ClipMeta = { dur: 1, loop: true, speed: 0, stride: 0, phase0: 0, contact: 0.3, pelvisY: 0.72 };
+const DEF_META: ClipMeta = { dur: 1, loop: true, speed: 0, stride: 0, phase0: 0, contact: 0.3, pelvisD: 0 };
 
 // limits for what the procedural layers add (radians)
 const HIP_MAX = 1.83;                   // hips follow the travel direction up to 105 deg off the facing...
@@ -78,21 +78,27 @@ export const REST_PLAIN: Partial<Record<FaceKey, number>> = { mouthSmileLeft: 0.
 //   restOff = 1 - rest,  key = max(0, weight - rest * resting[key])
 // so a sad or hurt face loses the resting smile and a cheer does not stack a full smile on top of it.
 // 'dizzy' and 'out' are the game's own (a knocked-out kid sees stars with half-open rolling eyes: never eyes shut
-// and still), 'smirk' is the first taunt.
+// and still; the art track's 'ko' and 'sleep' are here for clips that ask for them), 'smirk' is the first taunt.
+// A smile opens the jaw to JAW_SMILE at most (the lips part, the mouth does not gape); only 'shout' goes further.
 export const FACE_PRESETS: Record<string, Face> = {
   rest: { rest: 1 },
-  happy: { rest: 1, mouthSmileLeft: 0.75, mouthSmileRight: 0.75, cheekSquintLeft: 0.4, cheekSquintRight: 0.4, eyeSquintLeft: 0.35, eyeSquintRight: 0.35, jawOpen: 0.15,
-    mouthUpperUpLeft: 0.05, mouthUpperUpRight: 0.05, mouthLowerDownLeft: 0.25, mouthLowerDownRight: 0.25 },
-  cheer: { rest: 1, mouthSmileLeft: 0.95, mouthSmileRight: 0.95, cheekSquintLeft: 0.5, cheekSquintRight: 0.5, jawOpen: 0.3, eyeSquintLeft: 0.4, eyeSquintRight: 0.4,
-    browOuterUpLeft: 0.45, browOuterUpRight: 0.45, mouthUpperUpLeft: 0.05, mouthUpperUpRight: 0.05, mouthLowerDownLeft: 0.4, mouthLowerDownRight: 0.4 },
+  happy: { rest: 1, mouthSmileLeft: 0.75, mouthSmileRight: 0.75, cheekSquintLeft: 0.4, cheekSquintRight: 0.4, eyeSquintLeft: 0.35, eyeSquintRight: 0.35, jawOpen: 0.10,
+    mouthUpperUpLeft: 0.08, mouthUpperUpRight: 0.08, mouthLowerDownLeft: 0.08, mouthLowerDownRight: 0.08 },
+  cheer: { rest: 1, mouthSmileLeft: 0.85, mouthSmileRight: 0.85, cheekSquintLeft: 0.5, cheekSquintRight: 0.5, jawOpen: 0.2, eyeSquintLeft: 0.4, eyeSquintRight: 0.4,
+    browOuterUpLeft: 0.45, browOuterUpRight: 0.45, browInnerUp: 0.4, mouthUpperUpLeft: 0.08, mouthUpperUpRight: 0.08, mouthLowerDownLeft: 0.15, mouthLowerDownRight: 0.15 },
+  talk: { rest: 1, jawOpen: 0.2, mouthLowerDownLeft: 0.05, mouthLowerDownRight: 0.05 },
+  shout: { rest: 0.5, jawOpen: 0.6, browInnerUp: 0.3, mouthUpperUpLeft: 0.1, mouthUpperUpRight: 0.1, mouthLowerDownLeft: 0.25, mouthLowerDownRight: 0.25 },
+  ko: { rest: 0.3, eyeBlinkLeft: 1, eyeBlinkRight: 1, eyeSquintLeft: 0.4, eyeSquintRight: 0.4, jawOpen: 0.07, mouthPucker: 0.35, mouthFunnel: 0.25, browInnerUp: 0.6, browOuterUpLeft: 0.25 },
+  sleep: { rest: 0.45, eyeBlinkLeft: 1, eyeBlinkRight: 1, jawOpen: 0, browInnerUp: 0.1 },
   smirk: { rest: 1, mouthSmileLeft: 0.85, mouthSmileRight: 0.6, cheekSquintLeft: 0.4, cheekSquintRight: 0.3, browOuterUpLeft: 0.5, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
   sad: { rest: 0, mouthFrownLeft: 0.75, mouthFrownRight: 0.75, browInnerUp: 0.85, eyeBlinkLeft: 0.22, eyeBlinkRight: 0.22 },
-  hurt: { rest: 0, eyeSquintLeft: 0.8, eyeSquintRight: 0.8, mouthFrownLeft: 0.6, mouthFrownRight: 0.6, jawOpen: 0.25, browInnerUp: 0.6, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.3 },
+  hurt: { rest: 0, eyeSquintLeft: 0.8, eyeSquintRight: 0.8, mouthFrownLeft: 0.6, mouthFrownRight: 0.6, jawOpen: 0.1, browInnerUp: 0.6, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.3 },
   effort: { rest: 0, browDownLeft: 0.65, browDownRight: 0.65, mouthStretchLeft: 0.4, mouthStretchRight: 0.4, jawOpen: 0.08, eyeSquintLeft: 0.3, eyeSquintRight: 0.3 },
   dizzy: { rest: 0, eyeBlinkLeft: 0.42, eyeBlinkRight: 0.42, jawOpen: 0.2, mouthFunnel: 0.25, browInnerUp: 0.5 },
-  out: { rest: 0, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.26, jawOpen: 0.22, mouthFunnel: 0.2, browInnerUp: 0.55 },
+  out: { rest: 0, eyeBlinkLeft: 0.3, eyeBlinkRight: 0.26, jawOpen: 0.2, mouthFunnel: 0.2, browInnerUp: 0.55 },
 };
 const F = Object.fromEntries(FACE.map((k, i) => [k, i])) as Record<FaceKey, number>;
+const JAW_SMILE = 0.2;
 const JAW_NO_MOUTH = 0.16; // a pack without a mouth material (no teeth, no mouth bag) keeps its lips nearly together
 
 // Clean kids of one pack draw with one shared material set (consecutive draws skip the uniform refresh); a kid
@@ -203,6 +209,9 @@ export class SkinnedKid {
     this.scene = cloneSkinned(pack.scene);
     this.holder.rotation.y = Math.PI / 2;
     this.holder.add(this.scene);
+    for (const g of [pack.rt.hats, pack.rt.props]) for (const h of Object.values(g ?? {})) {
+      if (h?.instead && pack.clips.has(h.instead)) for (const n of h.avoid_clips ?? []) this.subst.set(n, h.instead);
+    }
     this.gunkU = gunkUniforms(pack.headTop);
     // the name tag floats a hand's width above the head (hat included)
     this.tagY = pack.headTop + 0.3;
@@ -390,8 +399,13 @@ export class SkinnedKid {
   }
 
   // ---------- clips ----------
-  private meta(n: string): ClipMeta { return kidLib.meta.get(n) ?? { ...DEF_META, dur: this.pack.clips.get(n)?.duration ?? 1 }; }
+  /** Clips this kid's outfit cannot wear (pack: hats / props `avoid_clips`) and what plays in their place. */
+  private subst = new Map<string, string>();
+  private meta(n: string): ClipMeta { n = this.subst.get(n) ?? n; return kidLib.meta.get(n) ?? { ...DEF_META, dur: this.pack.clips.get(n)?.duration ?? 1 }; }
+  /** Pelvis height at the start of clip n on this kid, metres. */
+  private pelvisY(n: string): number { return this.pack.pelvisRestY + this.meta(n).pelvisD * this.pack.legScale; }
   private slot(n: string): Slot | null {
+    n = this.subst.get(n) ?? n;
     let s = this.slots.get(n);
     if (!s) {
       const c = this.pack.clips.get(n);
@@ -482,8 +496,8 @@ export class SkinnedKid {
     this.holder.scale.set(1 + q * 0.4, 1 - q, 1 + q * 0.4);
     // the seat of a ride-on, a skim above the floor in a flying tackle, a lunge behind a charged shove
     let y = 0, x = 0;
-    if (s.state === 'ride') { y = 0.47 - this.meta(s.speed > 0.6 ? 'driving' : 'sitting-idle').pelvisY; x = -0.16; }
-    else if (this.isDiving(c)) y = 0.38 - this.meta('flying-forward-super').pelvisY;
+    if (s.state === 'ride') { y = 0.47 - this.pelvisY(s.speed > 0.6 ? 'driving' : 'sitting-idle'); x = -0.16; }
+    else if (this.isDiving(c)) y = 0.38 - this.pelvisY('flying-forward-super');
     else if (r.anim === 'blast' && r.animT < 0.46) x = 0.25 * Math.sin(Math.min(1, r.animT / 0.3) * Math.PI);
     else if (s.state === 'cart') x = -CART_BACK; // the bar is at a kid's shoulder: stand back so the arms reach out to it
     const k = Math.min(1, c.dt * 18);
@@ -659,7 +673,8 @@ export class SkinnedKid {
     // one cadence for the whole blend: the blend's stride is the weighted mix of the clips' strides (ground covered
     // per cycle), so the planted foot keeps pace with the floor at any speed
     const L = (n: string, d: number) => { const m = this.meta(n); return m.stride || m.speed * m.dur || d; };
-    const stride = ww * L('walk', 1.0) + wj * L('jog', 4.26) + ws * L('sprint', 4.33);
+    // (the clips' strides are the reference body's: this kid's hips, and so its feet, travel legScale times as far)
+    const stride = (ww * L('walk', 1.0) + wj * L('jog', 4.26) + ws * L('sprint', 4.33)) * this.pack.legScale;
     const f = v / Math.max(0.2, stride);
     this.phase = (this.phase + (back ? -f : f) * dt + 4) % 1;
     const at = (n: string) => { const m = this.meta(n); return ((this.phase + m.phase0) % 1) * m.dur; };
@@ -913,6 +928,8 @@ export class SkinnedKid {
     else if (taunt) { const n = (s.tauntT > 0 ? s.tauntN : r.tauntN) & 3; name = n === 0 ? 'smirk' : n === 3 ? 'cheer' : 'happy'; }
     else if (effort) name = 'effort';
     else if (this.happyT < 1.2) name = 'happy';
+    // a clip that names its face is played with it (the sulk on the floor is sad whatever else is going on)
+    if (!this.forceFace) for (const sl of this.slots.values()) if (sl.w > 0.5 && sl.meta.face && FACE_PRESETS[sl.meta.face]) name = sl.meta.face;
     // blinks every 2-6 s; eyes already shut skip them
     this.blinkT += dt;
     if (this.blinkT > this.blinkNext) { this.blinkT = 0; this.blinkNext = 2 + ((this.id * 37 + Math.floor(c.time * 7)) % 41) / 10; }
@@ -929,7 +946,7 @@ export class SkinnedKid {
     for (let i = 0; i < n; i++) {
       let a = P[FACE[i]] ?? 0;
       if (i === 0) a = Math.max(a + wobL, bl); else if (i === 1) a = Math.max(a + wobR, bl);
-      else if (i === F.jawOpen && !this.hasMouth) a = Math.min(a, JAW_NO_MOUTH);
+      else if (i === F.jawOpen) a = Math.min(a, !this.hasMouth ? JAW_NO_MOUTH : P === FACE_PRESETS.shout ? 1 : JAW_SMILE);
       if (plain) a = Math.max(a, lv * (REST_PLAIN[FACE[i]] ?? 0));
       // with a restOff morph: restOff = 1 - rest, key = max(0, weight - rest * resting[key]). Without one (an
       // older pack that bakes its rest): the keys themselves take the rest out again

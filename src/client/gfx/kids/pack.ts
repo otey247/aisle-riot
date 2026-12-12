@@ -19,14 +19,16 @@ declare const DEV: boolean;
 export const KIDS_DIR = 'characters/kids/';
 const CLIPS = 'characters/anims/kid_clips.json', LIST = 'characters/anims/kid_clips_list.json', RETARGET = 'characters/anims/kid_retarget.json';
 
-/** Timing facts about a clip, measured once on the first kid that loads (retargeting keeps timing). */
+/** Facts about a clip, measured once on the first kid that loads and kept in the reference body's measure
+ *  (retargeting keeps timing; lengths scale with a kid's legs: KidPack.legScale). */
 export interface ClipMeta {
   dur: number; loop: boolean;
   speed: number;   // authored ground speed, m/s (locomotion), else 0
-  stride: number;  // ground covered per cycle, metres (locomotion: two steps), else 0
+  stride: number;  // ground covered per cycle by the reference body, metres (locomotion: two steps), else 0
   phase0: number;  // normalised time at the middle of the stances (locomotion sync: blended cycles plant together)
   contact: number; // seconds: the strike/release frame of an attack, the deepest point of a crouch
-  pelvisY: number; // pelvis height at t = 0, metres
+  pelvisD: number; // pelvis height at t = 0 against its rest height, reference metres (a kid's own: x legScale)
+  face?: string;   // the expression the clip is played with (clip list `face`), if it names one
 }
 
 export interface KidPack {
@@ -35,7 +37,12 @@ export interface KidPack {
   scene: THREE.Object3D;                         // source: clone per instance, never render
   clips: Map<string, THREE.AnimationClip>;
   additive: Map<string, THREE.AnimationClip>;    // flinches, made additive against their first frame
-  headTop: number;                               // metres, bind pose
+  headTop: number;                               // metres, bind pose (hat included)
+  /** The retarget table's pelvisScale: how far this kid's hips travel against the reference body's (strides,
+   *  crouches, seats). 1 for the reference. */
+  legScale: number;
+  /** Pelvis height in the bind pose, metres. */
+  pelvisRestY: number;
   morphs: string[];
   /** The face at rest is baked into the mesh (<name>.meta.json lists a resting_expression): the runtime adds none. */
   restBaked: boolean;
@@ -54,15 +61,19 @@ export interface KidPack {
 /** Runtime requests a pack may carry (art track: ITEMS.md; scripts kidmat.js, hair_rt.js, hat_rt.js, costume_rt.js). */
 export interface KidRuntime {
   skirt?: { split?: boolean; row?: number[]; follow?: number[] };
-  hair?: { shade?: Partial<HairShade>; chains?: ChainSpec[]; colliders?: { bone: string; c: number[]; r: number }[] };
+  /** `look`: the hair's colour response is baked into the pack (base colour x sheet x vertex colour): plain PBR,
+   *  no strand patch. `shade`: an older pack's strand parameters. */
+  hair?: { shade?: Partial<HairShade>; look?: Record<string, unknown>; chains?: ChainSpec[]; colliders?: { bone: string; c: number[]; r: number }[] };
   tail?: ChainSpec & { parent?: string; floor?: number; max_angle?: number[] };
   spin?: { bone: string; axis?: string; rpm_idle?: number; rpm_run?: number; rpm_max?: number; spin_up_s?: number }[];
   cloth_fx?: Record<string, ClothFx>;
   /** props the kid carries. `inline`: built into the kid, rigid on that bone (every shipped bag). `bind` and `box`
    *  (min xyz, max xyz) place the prop in the pack's bind pose. `file` (a separate prop glTF) is a test path of the
    *  art tools and is not loaded by the game. */
-  props?: Record<string, { inline?: string; bone?: string; file?: string; bind?: { position?: number[]; quaternion?: number[] }; box?: number[] }>;
-  hats?: Record<string, { inline?: string }>;
+  props?: Record<string, { inline?: string; bone?: string; file?: string; bind?: { position?: number[]; quaternion?: number[] }; box?: number[]; avoid_clips?: string[]; instead?: string }>;
+  /** headwear is part of the kid's mesh, rigid on the head bone. `avoid_clips` + `instead`: clips the hat cannot
+   *  wear (an arm through a box helmet) and the clip to play in their place. */
+  hats?: Record<string, { inline?: string; rigid?: string; centre?: number[]; box?: number[]; avoid_clips?: string[]; instead?: string }>;
   hat?: { bone?: string; parent?: string };
   /** generic spring chains a later pack may list for its spring_* bones (same fields as hair.chains) */
   springs?: ChainSpec[];
@@ -192,7 +203,7 @@ class KidLibrary {
       if (!m.isMesh) return;
       for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
         const part = partOf(mat);
-        if (!mat.userData.kidRecipe) { applyRecipe(mat, part, rt.hair?.shade); mat.userData.kidRecipe = true; }
+        if (!mat.userData.kidRecipe) { applyRecipe(mat, part, rt.hair?.shade, !!rt.hair?.look); mat.userData.kidRecipe = true; }
         // strand highlights follow smooth per-vertex tangents where the hair has a normal map (else UV derivatives)
         if (part === 'hair' && (mat as THREE.MeshStandardMaterial).normalMap && mat.userData.kidHair) hairTangents(m.geometry);
       }
@@ -200,7 +211,11 @@ class KidLibrary {
       headTop = Math.max(headTop, bb.max.y);
       if (m.morphTargetDictionary && !morphs.length) morphs.push(...Object.keys(m.morphTargetDictionary));
     });
-    const clips = this.retarget(src.rt.kids?.[name] ? name : (info?.kid ?? name), src);
+    const body = src.rt.kids?.[name] ? name : (info?.kid ?? name);
+    const clips = this.retarget(body, src);
+    const legScale = body === src.rt.reference ? 1 : +(src.rt.kids?.[body]?.pelvisScale ?? 1) || 1;
+    scene.updateMatrixWorld(true);
+    const pelvisRestY = scene.getObjectByName('pelvis')?.getWorldPosition(new THREE.Vector3()).y ?? 0.72;
     const additive = new Map<string, THREE.AnimationClip>();
     for (const n of ['hit-chest', 'hit-head']) {
       const c = clips.get(n);
@@ -211,7 +226,7 @@ class KidLibrary {
     const restBaked = Object.keys(rest).length > 0;
     clothFx(scene, rt.cloth_fx);
     const restOff = info?.rest_off_morph && morphs.includes(info.rest_off_morph) ? info.rest_off_morph : '';
-    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, morphs, restBaked, rest, restOff,
+    const pack: KidPack = { name, path, scene, clips, additive, headTop: headTop || 1.4, legScale, pelvisRestY, morphs, restBaked, rest, restOff,
       body: info?.kid ?? name, rt, hue: hueOfHex(info?.contestant_hex) };
     if (!this.analysing) this.analysing = analyse(pack, src.list, this.meta);
     await this.analysing;
@@ -350,12 +365,13 @@ async function analyse(pack: KidPack, list: Map<string, any>, out: Map<string, C
   let n = 0;
   for (const [name, clip] of pack.clips) {
     const L = list.get(name) ?? {};
-    const meta: ClipMeta = { dur: clip.duration, loop: !!L.loop, speed: +L.authoredSpeed || 0, stride: +L.distancePerCycle || 0, phase0: 0, contact: clip.duration * 0.4, pelvisY: 0.72 };
+    const meta: ClipMeta = { dur: clip.duration, loop: !!L.loop, speed: +L.authoredSpeed || 0, stride: +L.distancePerCycle || 0, phase0: 0, contact: clip.duration * 0.4, pelvisD: 0 };
+    if (typeof L.face === 'string') meta.face = L.face;
     const act = mixer.clipAction(clip);
     act.play();
     const at = (t: number) => { act.time = Math.min(t, clip.duration - 1e-4); mixer.update(0); root.updateMatrixWorld(true); };
     at(0);
-    if (pel) meta.pelvisY = pel.getWorldPosition(a).y;
+    if (pel) meta.pelvisD = (pel.getWorldPosition(a).y - pack.pelvisRestY) / pack.legScale;
     const rule = CONTACT[name];
     if (LOCO.has(name) && footL && footR && pel) {
       // Locomotion cycles are blended at the same phase, so each is anchored at the middle of its two stances (the

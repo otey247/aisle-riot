@@ -21,6 +21,8 @@
 // - skin maps keep only what a kid on the floor ever shows: texels that no remaining skin triangle maps to (the
 //   body under the clothes, whose faces the pipeline deletes) are filled flat (mean skin tone, flat normal),
 //   so no shipped file carries body detail beyond a clothed child's face, neck, arms and legs (ffmpeg needed).
+// - tools/chars-safety.mjs then checks every mirrored pack (no skin geometry round the pelvis, garments all round
+//   it); a pack that fails makes the sync exit 4, and must not be committed.
 // The copy is a mirror: assets/characters/ is cleared first, so files the art track removed go too. What changed
 // against the last sync (added, removed, changed files) is listed at the end.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, rmSync, existsSync, mkdtempSync } from 'node:fs';
@@ -270,6 +272,15 @@ console.log(`  kids: ${kids.join(', ') || '(none)'}; credits: ${out.length} entr
 if (baked.length) console.log('  not in the art track credits, credited as pipeline bakes: ' + baked.join(', '));
 if (blanked.length) console.log('  hidden skin filled: ' + blanked.join(', '));
 if (uncredited.length) { console.warn('  uncredited: ' + uncredited.join(', ')); process.exitCode = 2; }
+
+// ---- child-safety gate on what was just mirrored ----
+try {
+  execFileSync(process.execPath, [resolve(root, 'tools/chars-safety.mjs'), resolve(dest, 'kids')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  console.log('  chars-safety: every pack passes');
+} catch (e) {
+  console.error('  chars-safety FAILED: do not commit these packs\n' + String(e.stdout ?? '').split('\n').filter(l => /FAIL|^\s{8}/.test(l)).join('\n'));
+  process.exitCode = 4;
+}
 
 // ---- what changed against the last sync ----
 {
