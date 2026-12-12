@@ -8,7 +8,9 @@
 //   - the grade's tone curve (gfx/lighting.ts GRADE_GLSL) is monotonic, and what it does to the deep shadows;
 //   - the floor's worked-out fixture reflection (gfx/mirror.ts lampRow) against the sum over every lens;
 //   - the horizon map that hides those reflections behind what stands on the floor (gfx/mirror.ts bakeHorizon, read
-//     the way the shader reads it) against rays cast at the occluders themselves, and how long the bake takes.
+//     the way the shader reads it) against rays cast at the occluders themselves, and how long the bake takes;
+//   - the share of a lamp's lobe the floor lets through down an aisle (lampClear: each direction read on parallel
+//     rays, HORIZON_LOOKUP) against the same share from the exact horizon, next to reading the map at the point itself.
 // Exits 1 if a check fails.
 const path = require('path');
 const fs = require('fs');
@@ -21,14 +23,14 @@ const ENTRY = `
 import { origBegin } from 'lookcheck:orig';
 import * as THREE from 'three';
 import { CHUNKS, installLowToneCurve, setFixtureBars, alcoveBars, fixtureE, fixtureStats, FIELD, LOOK } from './src/client/gfx/lighting';
-import { bakeHorizon, HORIZON } from './src/client/gfx/mirror';
+import { bakeHorizon, HORIZON, HORIZON_LOOKUP } from './src/client/gfx/mirror';
 import { storeOccluders } from './src/client/gfx/store';
 import { studioOccluders } from './src/client/gfx/studio';
 import { buildMap } from './src/sim/map';
 const map = buildMap();
 setFixtureBars(alcoveBars(map.spawns));
 const occluders = [...storeOccluders(map), ...studioOccluders()];
-module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns), bakeHorizon, HORIZON, occluders };
+module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns), bakeHorizon, HORIZON, HORIZON_LOOKUP, occluders };
 `;
 
 (async () => {
@@ -294,6 +296,69 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
     bias *= 180 / Math.PI / (far.length + near.length);
     console.log(`     horizon vs rays cast at the boxes, ${far.length} points a metre or more from one: |error| median ${q(far, 0.5).toFixed(1)} deg, 90th percentile ${q(far, 0.9).toFixed(1)}, 99th ${q(far, 0.99).toFixed(1)}; ${near.length} nearer: median ${q(near, 0.5).toFixed(1)}, 90th ${q(near, 0.9).toFixed(1)}; mean signed error ${bias.toFixed(1)} deg`);
     check(q(far, 0.5) < 1.5 && q(far, 0.9) < 6 && Math.abs(bias) < 2, 'horizon: matches rays cast at the boxes a metre or more away (median under 1.5 deg, 90th percentile under 6, no bias over 2)');
+
+    // down an aisle: the floor the envshots/lab aisle view sees (camera rays cast at the boxes; one that holds the
+    // camera is skipped), reflected rays 8-30 degrees up. The share of a lobe (floor alpha 0.1) that clears, read the
+    // way lampClear does (each direction on rays parallel to its own; with and without its two taps across) and read at
+    // the point itself (as before), against the share from the exact horizon at the ray's own azimuth
+    const LK = L.HORIZON_LOOKUP, a = 0.1, hw = 1.14 * a + 0.03;
+    const ss = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+    const bilAt = (d, x, z) => {
+      const u = Math.min(N - 1, Math.max(0, (x - X0) / C - 0.5)), v = Math.min(N - 1, Math.max(0, (z - X0) / C - 0.5));
+      const iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv;
+      return (at(d, iu, iv) * (1 - fu) + at(d, iu + 1, iv) * fu) * (1 - fv) + (at(d, iu, iv + 1) * (1 - fu) + at(d, iu + 1, iv + 1) * fu) * fv;
+    };
+    const share = (x, z, az, e, parallel, soft) => {
+      const f = ((az / (2 * Math.PI)) * K % K + K) % K, i0 = Math.floor(f), i1 = (i0 + 1) % K, t = f - i0;
+      const r = Math.min(LK.cap, LK.height / Math.max(Math.tan(e), 0.02)), w = soft * r * 2 * a * Math.sin(e) / Math.cos(e);
+      const one = (k) => {
+        if (!parallel) { const h = bilAt(k, x, z); return ss(h - hw, h + hw, e); }
+        const ak = k / K * 2 * Math.PI, cx = Math.cos(ak), cz = Math.sin(ak);
+        const qx = x + r * (Math.cos(az) - cx), qz = z + r * (Math.sin(az) - cz), sx = -cz * w, sz = cx * w;
+        const h1 = bilAt(k, qx + sx, qz + sz), h2 = bilAt(k, qx - sx, qz - sz);
+        return 0.5 * (ss(h1 - hw, h1 + hw, e) + ss(h2 - hw, h2 + hw, e));
+      };
+      return one(i0) * (1 - t) + one(i1) * t;
+    };
+    const seen = (P, D, tMax) => {
+      for (const o of occ) {
+        if (o.x0 < P[0] && P[0] < o.x1 && o.z0 < P[2] && P[2] < o.z1) continue;
+        let t0 = 0, t1 = tMax;
+        for (const [p, u, lo, hi] of [[P[0], D[0], o.x0, o.x1], [P[1], D[1], 0, o.top], [P[2], D[2], o.z0, o.z1]]) {
+          if (Math.abs(u) < 1e-12) { if (p < lo || p > hi) { t0 = 1; t1 = 0; } continue; }
+          let ta = (lo - p) / u, tb = (hi - p) / u; if (ta > tb) [ta, tb] = [tb, ta];
+          t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        }
+        if (t1 > t0) return false;
+      }
+      return true;
+    };
+    const pos = [13.9, 1.55, 56.2], fwd = (() => { const d = [0, 0.95 - 1.55, 44 - 56.2], l = Math.hypot(...d); return d.map(v => v / l); })();
+    const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const rt = (() => { const c = cross(fwd, [0, 1, 0]), l = Math.hypot(...c); return c.map(v => v / l); })(), up = cross(rt, fwd), th = Math.tan(32 * Math.PI / 180);
+    const tot = { ex: 0, pt: [0, 0], par: [0, 0], tap: [0, 0] };
+    let n2 = 0;
+    for (let sy = 4; sy < 900; sy += 8) for (let sx = 4; sx < 1600; sx += 8) {
+      const D = fwd.map((v, i) => v + rt[i] * (sx / 800 - 1) * th * 16 / 9 + up[i] * (1 - sy / 450) * th), dl = Math.hypot(...D);
+      for (let i = 0; i < 3; i++) D[i] /= dl;
+      if (D[1] >= 0) continue;
+      const t = -pos[1] / D[1];
+      if (!seen(pos, D, t)) continue;
+      const x = pos[0] + D[0] * t, z = pos[2] + D[2] * t, e = Math.asin(-D[1]), az = Math.atan2(D[2], D[0]);
+      if (e < 8 * Math.PI / 180 || e > 30 * Math.PI / 180) continue;
+      const h = exact(x, z, az), ex = ss(h - hw, h + hw, e);
+      tot.ex += ex; n2++;
+      for (const [key, par, soft] of [['pt', false, 0], ['par', true, 0], ['tap', true, LK.soft]]) {
+        const v = share(x, z, az, e, par, soft);
+        tot[key][0] += Math.max(0, ex - v); tot[key][1] += Math.max(0, v - ex);
+      }
+    }
+    const pc = (v) => (100 * v / tot.ex).toFixed(1);
+    console.log(`     down an aisle (the aisle view, ${n2} floor points it sees): of the light the exact horizon lets through, read at the point the map hides ${pc(tot.pt[0])}% and adds ${pc(tot.pt[1])}%; on parallel rays ${pc(tot.par[0])}% and ${pc(tot.par[1])}%; with the two taps across (soft, judged against the mirror in the lab) ${pc(tot.tap[0])}% and ${pc(tot.tap[1])}%`);
+    check(n2 > 1000 && tot.par[0] < 0.5 * tot.pt[0] && tot.par[1] < tot.pt[1] + 0.01 * tot.ex, 'horizon: read on parallel rays, the floor down an aisle hides under half of what reading at the point hid, and adds no more');
+    const src = fs.readFileSync(path.join(root, 'src/client/gfx/mirror.ts'), 'utf8');
+    const body = (src.match(/float lampClear\([\s\S]*?\n  }/) || [''])[0];
+    check(/o - r \* c0/.test(body) && /clearOf\( q0 \+ s0/.test(body) && /clearOf\( q1 - s1/.test(body), 'horizon: the shader reads each direction on parallel rays, two taps across (the lookup tested above)');
   }
 
   console.log(fails.length ? `\n${fails.length} check(s) failed` : '\nall look checks passed');

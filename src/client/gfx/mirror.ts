@@ -34,6 +34,15 @@ export interface Occluder { x0: number; z0: number; x1: number; z1: number; top:
 // both let a lamp through low down the aisle. Measured against rays cast at the boxes themselves, the error is
 // 0.6 degrees median, 3 at the 90th percentile.)
 export const HORIZON = { x0: -1, cell: 0.25, n: 344, dirs: 32 };
+// How the floor reads it (lampClear). Each of the two directions either side of a ray's azimuth is read on a ray
+// parallel to its own, from the point where that ray meets the reflected one at the distance out to which an occluder
+// `height` tall can still hide the lobe (no further than `cap`), and twice, `soft` times the lobe's spread across
+// either side, so a streak fades out at a gondola's end instead of stopping on a cell's edge. Read at the floor point
+// itself, a ray 11 degrees round from one running down an aisle meets the end of the gondola that the reflected ray
+// clears: in the lab's aisle view on high, 56% of what the planar mirror adds was at pixels where the lamps added
+// nothing (2% on head), and the streaks down the aisle broke into stubs. Read this way, 21%, and the lamps' light
+// where the mirror adds none went from 16.5% of theirs to 10%; the lab's nine other views move by under a point.
+export const HORIZON_LOOKUP = { height: 1.75, cap: 12, soft: 1 };
 // the lenses' plane: nothing above it stands between the floor and a lamp, so taller things count as this tall and
 // the horizon is exact for the high bays (the skylights and the oculus sit higher still, over the same floor)
 const LENS_Y = FIX_LAMP.y - 0.03;
@@ -221,16 +230,29 @@ const LAMP_FN = /* glsl */`
     vec4 v = texture( tMirrorLogD, ( vec2( mod( layer, 4.0 ), floor( layer * 0.25 ) ) + uv ) * vec2( 0.25, 0.5 ) );
     return 1.5708 * dot( v, step( abs( vec4( 0.0, 1.0, 2.0, 3.0 ) - mod( k, 4.0 ) ), vec4( 0.5 ) ) );
   }
-  // the share of a lobe toward d, its spread in elevation hw, that clears what stands on the floor at p: bilinear
-  // over the floor, and taken in the two directions either side of d's azimuth and blended. The share is blended,
-  // not the horizon: past the end of a gondola the horizon drops at once, and a blended horizon would hide a lamp
-  // down the aisle behind a gondola that only the next direction round meets
-  float lampClear( vec3 p, vec3 d, float hw ) {
-    vec2 uv = clamp( ( p.xz - ${f1(HORIZON.x0)} ) / ${f1(HORIZON.n * HORIZON.cell)}, ${(0.5 / HORIZON.n).toFixed(6)}, ${(1 - 0.5 / HORIZON.n).toFixed(6)} );
+  vec2 horizonUv( vec2 xz ) {
+    return clamp( ( xz - ${f1(HORIZON.x0)} ) / ${f1(HORIZON.n * HORIZON.cell)}, ${(0.5 / HORIZON.n).toFixed(6)}, ${(1 - 0.5 / HORIZON.n).toFixed(6)} );
+  }
+  // the share of a lobe at elevation e, its spread in elevation hw, that clears the horizon in direction k at xz
+  float clearOf( vec2 xz, float k, float e, float hw ) {
+    float h = horizonAt( horizonUv( xz ), k );
+    return smoothstep( h - hw, h + hw, e );
+  }
+  // the share of a lobe toward d (its spread in elevation hw, across it the angle across) that clears what stands on
+  // the floor at p: taken in the two directions either side of d's azimuth, bilinear over the floor, and blended. The
+  // share is blended, not the horizon: past the end of a gondola the horizon drops at once, and a blended horizon
+  // would hide a lamp down the aisle behind a gondola that only the next direction round meets. Each direction is read
+  // on a ray parallel to its own that meets d's at r, the distance out to which a shelf-high occluder can still hide
+  // the lobe, and at w either side of that ray, the lobe's spread across at r (HORIZON_LOOKUP)
+  float lampClear( vec3 p, vec3 d, float hw, float across ) {
     float f = mod( atan( d.z, d.x + 1e-6 ) * ${(HORIZON.dirs / (2 * Math.PI)).toFixed(6)} + ${f1(HORIZON.dirs)}, ${f1(HORIZON.dirs)} );
     float i0 = floor( f ), i1 = i0 > ${f1(HORIZON.dirs - 1.5)} ? 0.0 : i0 + 1.0, e = asin( clamp( d.y, 0.0, 1.0 ) );
-    float h0 = horizonAt( uv, i0 ), h1 = horizonAt( uv, i1 );
-    return mix( smoothstep( h0 - hw, h0 + hw, e ), smoothstep( h1 - hw, h1 + hw, e ), f - i0 );
+    float l = max( length( d.xz ), 1e-4 ), r = min( ${f1(HORIZON_LOOKUP.cap)}, ${f1(HORIZON_LOOKUP.height)} / max( d.y / l, 0.02 ) );
+    float w = ${f1(HORIZON_LOOKUP.soft)} * r * across / l;
+    float a0 = i0 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)}, a1 = i1 * ${(2 * Math.PI / HORIZON.dirs).toFixed(6)};
+    vec2 o = p.xz + r * d.xz / l, c0 = vec2( cos( a0 ), sin( a0 ) ), c1 = vec2( cos( a1 ), sin( a1 ) );
+    vec2 q0 = o - r * c0, q1 = o - r * c1, s0 = w * vec2( - c0.y, c0.x ), s1 = w * vec2( - c1.y, c1.x );
+    return 0.5 * mix( clearOf( q0 + s0, i0, e, hw ) + clearOf( q0 - s0, i0, e, hw ), clearOf( q1 + s1, i1, e, hw ) + clearOf( q1 - s1, i1, e, hw ), f - i0 );
   }
 #endif
 `;
@@ -308,7 +330,7 @@ ${LAMP_FN}
         // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon. The probe's copy
         // stays whole: it is taken out wherever the sharp ones are swapped in, hidden or not, since the probe saw the
         // lamps from its own point over the shelves
-        sharp *= lampClear( vFloorWorld, rf, 1.14 * a + 0.03 );
+        sharp *= lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
