@@ -313,9 +313,11 @@ class Director {
     if (plan && m && plan.line.startsWith('pa.end.')) {
       // a match-end call is over by END_BY after the end, before the results come up: its short form (without the
       // score or the tag) when the whole one would run on. The voice comes in after the buzzer cue (the Toy Run) or the
-      // chime, later when it has to wait for an older call to stop at the end of its word
+      // chime, later when it has to wait for an older call to stop at the end of its word, or (not the Toy Run: its
+      // buzzer stops a chime still ringing) for a chime still ringing to ring down
       const c = this.cur, older = !!c && c.src === 'pa' && c.end > now && !c.plan.line.startsWith('pa.end.') && c.start <= now;
-      const lead = (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : CHIME_END) + (older ? Math.min(wordEnd(c!, now + 0.12), now + 0.8) + 0.1 - now : 0);
+      const t0 = older ? Math.min(wordEnd(c!, now + 0.12), now + 0.8) + 0.1 : now;
+      const lead = t0 - now + (plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : Math.max(CHIME_END, this.chimeEnd - t0));
       if (lead + plan.dur > END_BY) { const s = this.bank!.compose(plan.line, m.slots, undefined, true); if (s) { this.note('end-short', plan.line, s.caption); plan = s; } }
     }
     if (!plan) { this.note(st === 'loading' ? 'pa-loading' : 'pa-unmatched', m?.line, text); this.ring(kind, now); return true; }
@@ -323,10 +325,10 @@ class Director {
     const job = this.job('pa', kind, plan, 4, STALE.pa, 0);
     // the buzzer call goes first: the PA lines still waiting are old news (a chime already ringing for one rings for
     // it instead), and one still talking gives way below
-    const end = plan.line.startsWith('pa.end.');
+    const end = plan.line.startsWith('pa.end.'), toyEnd = plan.line.startsWith('pa.end.toyrun');
     if (end) for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].src === 'pa') {
       const [j] = this.queue.splice(i, 1);
-      if (j.chimed && !job.chimed) {
+      if (j.chimed && !job.chimed && !toyEnd) {
         job.chimed = true; job.chimeAt = j.chimeAt; job.at = j.at;
         // the buzzer and its stinger ring at full level: the chime's duck is the buzzer call's own from here (no bridge)
         if (!this.cur || this.cur.end <= now) { this.eng.out.release(now); this.chimeDuck(job, now); }
@@ -376,7 +378,9 @@ class Director {
   private chime(j: Job, t: number) {
     const e = this.eng!;
     if (j.plan.line.startsWith('pa.end.toyrun')) {
-      j.chimed = true; j.chimeAt = t; j.at = Math.max(t + BUZZER_CUE, this.chimeEnd); // nor over a chime still ringing
+      // a chime still ringing (for a call that is no longer coming) stops under the buzzer: the call keeps its cue
+      if (this.chimeEnd > t) { e.out.chimeStop(t, 0.12); this.chimeEnd = Math.min(this.chimeEnd, t + 0.12); if (!this.cur || this.cur.end <= t) e.out.release(t); }
+      j.chimed = true; j.chimeAt = t; j.at = t + BUZZER_CUE;
       // no duck before the voice: the buzzer and the final-buzzer stinger's hit ring at full level
       j.wait = this.live;
       this.note('cue-buzzer', j.plan.line, undefined, j, { start: +t.toFixed(3), end: +j.at.toFixed(3) });
