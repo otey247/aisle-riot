@@ -41,6 +41,11 @@ const OTHERS = CONTESTANTS.slice(1).map(c => c.name);
 const ORD = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
 const fails: string[] = [];
 let composed = 0, capMismatch = 0, shownMismatch = 0, reworded = 0;
+// the word ducks a line gets (vo/director.ts phrases(): words closer than the gap share one dip) at the gap in use
+// (0.6 s) and at the one before (0.35 s), and the joins whose level step compose() closed (PlanPart.env)
+const dips = { host: { lines: 0, at035: 0, at06: 0 }, pa: { lines: 0, at035: 0, at06: 0 } };
+const levelled = { joins: 0, of: 0, lines: 0 };
+const nPhrases = (w: [string, number, number][], gap: number) => { let n = 0, end = -9; for (const [, a, b] of w) { if (a - end >= gap) n++; end = Math.max(end, b); } return n; };
 const rewordedEx: string[] = [];
 
 // ---------- 1. every index line with every slot value ----------
@@ -55,6 +60,9 @@ function check(lineId: string, slots: Slots, want?: string, short = false): bool
   const plan = bank.compose(lineId, slots, undefined, short);
   if (!plan) { fails.push(`compose ${lineId} ${JSON.stringify(slots)}`); return false; }
   composed++;
+  const dv = dips[plan.voice === 'pa' ? 'pa' : 'host']; dv.lines++; dv.at035 += nPhrases(plan.words, 0.35); dv.at06 += nPhrases(plan.words, 0.6);
+  const lj = plan.parts.slice(1).filter((p, i) => p.env && plan.parts[i].env && p.env[0][1] !== 1).length;
+  levelled.joins += lj; levelled.of += plan.parts.length - 1; if (lj) levelled.lines++;
   const spoken = norm(plan.words.map(w => w[0]).join(' '));
   if (spoken !== norm(plan.caption)) { capMismatch++; if (capMismatch < 12) fails.push(`caption != words: ${lineId}: "${plan.caption}" vs "${spoken}"`); }
   // what the HUD shows word by word (ui/hud.ts voLay: the plan's word tokens) against the caption, mark for mark
@@ -202,6 +210,8 @@ const endsLong = ends.filter(e => !e.fits);
 const stat = (v: number[]) => { const r = [...v].sort((a, b) => a - b); return { min: +r[0].toFixed(2), median: +r[r.length >> 1].toFixed(2), max: +r[r.length - 1].toFixed(2) }; };
 const r = {
   index: { lines: lineIds.length, linesOk: idxOk, composed, captionMismatches: capMismatch, shownMismatches: shownMismatch },
+  wordDucksPerLine: { host: { gap035: +(dips.host.at035 / dips.host.lines).toFixed(2), gap06: +(dips.host.at06 / dips.host.lines).toFixed(2) }, pa: { gap035: +(dips.pa.at035 / dips.pa.lines).toFixed(2), gap06: +(dips.pa.at06 / dips.pa.lines).toFixed(2) } },
+  levelledJoins: { ...levelled, share: +(levelled.joins / Math.max(1, levelled.of)).toFixed(4) },
   host: { lines: hostN, voiced: hostOk, rate: +(hostOk / hostN).toFixed(4), missing: hostMiss.slice(0, 20), rewordedInRecording: reworded, rewordedExamples: rewordedEx },
   pa: { distinct: pas.size, matched: paOk, rate: +(paOk / pas.size).toFixed(4), unmatched: paMiss, matches, simSeconds: +(simMs / 1000).toFixed(1), rewordedInRecording: paReworded, rewordedExamples: paRewordedEx },
   endCalls: {
