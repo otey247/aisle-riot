@@ -779,7 +779,7 @@ export class Hud {
     // ---- centre ----
     const active = live && sub.state !== 'ko' && sub.state !== 'out';
     this.centre.set(active && !this.mapOpen);
-    if (active) this.updateCentre(w, sub, f);
+    if (active) this.updateCentre(w, sub, f, spectating);
     this.updateBrawl(w, me, sub, f, active && !this.mapOpen, spectating);
 
     // ---- compass ----
@@ -1200,7 +1200,7 @@ export class Hud {
     return true;
   }
 
-  private updateCentre(w: World, s: Shopper, f: FrameInfo) {
+  private updateCentre(w: World, s: Shopper, f: FrameInfo, spectating = false) {
     const mode = s.preview ? 'build' : s.state === 'cart' || s.state === 'ride' ? 'drive' : s.aiming ? 'aim' : s.brace ? 'brace' : 'foot';
     if (this.ret.dataset.mode !== mode) this.ret.dataset.mode = mode;
     const act = s.act;
@@ -1210,6 +1210,8 @@ export class Hud {
       const q = Math.round(clamp(act.t / act.dur, 0, 1) * 60);
       if (q !== this.ringLast) { this.ringLast = q; this.ring.setAttribute('stroke-dashoffset', (263.9 * (1 - q / 60)).toFixed(1)); }
     } else { this.ringVis.set(false); this.ringLast = -1; }
+    // spectating: the watched shopper's prompts are not ours to press (our interact skips ahead: see the spectate pill)
+    if (spectating) { this.prompt.set(false); this.pv.set(false); this.anchored = false; return; }
 
     const pv = s.preview;
     if (pv) {
