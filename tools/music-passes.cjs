@@ -118,7 +118,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   await page.goto(`http://127.0.0.1:${port}/${htmlRel}`);
   await page.waitForFunction(() => window.__game && window.__game.state === 'title', null, { timeout: 120000 });
   await page.evaluate(() => window.__game.audio.unlock());
-  await page.waitForFunction(() => { const t = window.__game.audio.__tap && window.__game.audio.__tap(); return !!t && t.ctx.state === 'running'; }, null, { timeout: 20000 });
+  await page.waitForFunction(() => { const t = window.__game.audio.__tap && window.__game.audio.__tap(); return !!t && !!t.mus && t.ctx.state === 'running'; }, null, { timeout: 20000 });
   const sr = await page.evaluate(async (code) => {
     const tap = window.__game.audio.__tap(), ctx = tap.ctx, mus = tap.mus;
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
