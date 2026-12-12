@@ -347,9 +347,11 @@ export class View implements ViewApi {
   /**
    * Issue the programs of every material under `roots`, lit by the scene's lights, without waiting for them: for
    * drawing into a target (the probe's passes, and the main pass on medium and up) and, with `canvas`, straight to
-   * the canvas (low). The driver compiles them side by side in the background; nothing stalls unless a program is
-   * used before it is ready. drawn (a tier change): only what is shown now, and on low only the probe's subjects
-   * (the store and the studio) for a target; boot issues everything, hidden or not, behind the splash.
+   * the canvas (low). On low only the probe's subjects (the store and the studio) are issued for a target too: nothing
+   * else is drawn into one there (the probe hides the contestants, the items and the effects), and their target
+   * programs would only lengthen the boot hold on the slowest machines. The driver compiles them side by side in the
+   * background; nothing stalls unless a program is used before it is ready. drawn (a tier change): only what is shown
+   * now; boot issues everything, hidden or not, behind the splash.
    */
   private issuePrograms(canvas: boolean, roots: THREE.Object3D[] = [this.scene], drawn = false) {
     const r = this.renderer, prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
@@ -357,7 +359,7 @@ export class View implements ViewApi {
       for (const o of list) if (drawn) visibleParts(o, x => r.compile(x, this.camera, this.scene)); else r.compile(o, this.camera, this.scene);
     };
     try {
-      r.setRenderTarget(rt); issue(canvas && drawn ? [this.store.group, this.studio.group] : roots);
+      r.setRenderTarget(rt); issue(canvas ? [this.store.group, this.studio.group] : roots);
       if (canvas) { r.setRenderTarget(null); issue(roots); }
     } catch { /* compiled at first draw instead */ }
     r.setRenderTarget(prev); rt.dispose();
