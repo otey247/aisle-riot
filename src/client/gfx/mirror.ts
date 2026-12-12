@@ -6,8 +6,9 @@
 // the oculus - from one point and blurs them, so on its own it gives a dull sheen where the lamps should run down
 // the floor as bright streaks. Medium and high (TierRender.floorLamps) swap the probe's share of them for the
 // lenses themselves, worked out from their grids (LAMP_FN) and seen through the floor's own lobe; low keeps the
-// probe's sheen, and its floor programs leave that code out (FloorMirror.setLamps). Nothing stands in their way: a
-// gondola does not hide a lamp's reflection the way it does in the mirror.
+// probe's sheen, and its floor programs leave that code out (FloorMirror.setLamps). What stands on the floor hides
+// them the way it does in the mirror: a horizon map baked from the store's fixtures (bakeHorizon) says, for every
+// quarter metre of floor and every direction, how high the reflection must climb to clear them.
 // Ultra: the scene is also rendered from a camera mirrored through y = 0. The floor takes that image as
 // its incoming specular light, and three's split-sum BRDF applies Fresnel and roughness to it exactly as it does
 // to the probe, so nothing is counted twice. The image is read from its mip chain at a level set by how far the
@@ -21,6 +22,132 @@ import { addPatch } from './patch';
 import { FIX_LAMP, FIX_SKY, FIX_OCULUS, lensRadiance } from './lighting';
 
 const _n = new THREE.Vector3(0, 1, 0), _cp = new THREE.Vector3(), _look = new THREE.Vector3(), _up = new THREE.Vector3(), _rot = new THREE.Matrix4();
+
+/** Something standing on the sales floor, as the floor's worked-out reflections see it: a box (world x, z) from the floor up to top (m). */
+export interface Occluder { x0: number; z0: number; x1: number; z1: number; top: number }
+
+// The occluders' horizon: over the sales floor, a quarter-metre grid; at each cell and in each of 32 directions (k:
+// azimuth 2 pi k / 32 from +x toward +z) the elevation above which a ray from the floor clears everything standing on
+// it, in quarter turns, 8 bits. Eight layers of RGBA, direction k in layer k / 4, channel k % 4, laid out in one
+// texture four layers across and two down. (A quarter metre, not a half: at a half the near face of a gondola can
+// sit a quarter metre off in the grid, and with 16 directions the horizon past a gondola's end blurs over 22 degrees;
+// both let a lamp through low down the aisle. Measured against rays cast at the boxes themselves, the error is
+// 0.6 degrees median, 3 at the 90th percentile.)
+export const HORIZON = { x0: -1, cell: 0.25, n: 344, dirs: 32 };
+// the lenses' plane: nothing above it stands between the floor and a lamp, so taller things count as this tall and
+// the horizon is exact for the high bays (the skylights and the oculus sit higher still, over the same floor)
+const LENS_Y = FIX_LAMP.y - 0.03;
+
+/**
+ * Bake the horizon (HORIZON) of a set of occluders, as the texture's bytes (4 n x 2 n texels, RGBA). Each direction is
+ * swept along digital lines across the grid, from the far end back, keeping the upper convex hull of the profile
+ * passed so far: the steepest line from a cell to that hull is its horizon, so a cell costs a few comparisons whatever
+ * the distance to what hides it (45-60 ms for the store, 75-90 ms on the first call while the code is still cold). A
+ * box covers the cells whose centres it covers; one thinner than a cell, the cells along its middle. Cells under an
+ * occluder take their neighbours' horizon, so the floor's bilinear lookup is not pulled up toward the top of a wall
+ * at its foot.
+ */
+export function bakeHorizon(occ: Occluder[]): Uint8Array {
+  const { x0: X0, cell: C, n: N, dirs: K } = HORIZON, NN = N * N;
+  const H = new Float32Array(NN);
+  const cellOf = (v: number) => Math.floor((v - X0) / C);
+  for (const o of occ) {
+    const top = Math.min(o.top, LENS_Y);
+    if (!(top > 0)) continue;
+    let i0 = Math.ceil((o.x0 - X0) / C - 0.5), i1 = Math.floor((o.x1 - X0) / C - 0.5);
+    let j0 = Math.ceil((o.z0 - X0) / C - 0.5), j1 = Math.floor((o.z1 - X0) / C - 0.5);
+    if (i1 < i0) i0 = i1 = cellOf((o.x0 + o.x1) / 2);
+    if (j1 < j0) j0 = j1 = cellOf((o.z0 + o.z1) / 2);
+    for (let j = Math.max(0, j0); j <= Math.min(N - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(N - 1, i1); i++) {
+      const c = j * N + i;
+      if (H[c] < top) H[c] = top;
+    }
+  }
+  // the cells under an occluder that take their open neighbours' mean, three cells deep, in order (worked out once)
+  const fill = new Int32Array(NN), fillNb = new Int32Array(4 * NN);
+  let nf = 0;
+  {
+    const done = new Uint8Array(NN), add = new Int32Array(NN);
+    for (let c = 0; c < NN; c++) done[c] = H[c] > 0 ? 0 : 1;
+    for (let pass = 0; pass < 3; pass++) {
+      let na = 0;
+      for (let c = 0; c < NN; c++) {
+        if (done[c]) continue;
+        const i = c % N, j = (c - i) / N;
+        const n0 = i > 0 && done[c - 1] ? c - 1 : -1, n1 = i < N - 1 && done[c + 1] ? c + 1 : -1;
+        const n2 = j > 0 && done[c - N] ? c - N : -1, n3 = j < N - 1 && done[c + N] ? c + N : -1;
+        if (n0 < 0 && n1 < 0 && n2 < 0 && n3 < 0) continue;
+        add[na++] = c; fill[nf] = c;
+        fillNb[4 * nf] = n0; fillNb[4 * nf + 1] = n1; fillNb[4 * nf + 2] = n2; fillNb[4 * nf + 3] = n3;
+        nf++;
+      }
+      for (let k = 0; k < na; k++) done[add[k]] = 1;
+    }
+  }
+  // quantised as it goes: the clamped array rounds and clamps on assignment
+  const out = new Uint8ClampedArray(NN * K);
+  const stS = new Float64Array(N + 1), stH = new Float64Array(N + 1), rT = new Int32Array(N);
+  for (let d = 0; d < K; d++) {
+    const at = (d >> 2) * NN * 4 + (d & 3); // cell c of direction d is out[at + 4 c]
+    const az = (d / K) * Math.PI * 2, ux = Math.cos(az), uz = Math.sin(az);
+    // march along the major axis one cell a step; the minor axis follows at m cells a step (|m| <= 1)
+    const xMajor = Math.abs(ux) >= Math.abs(uz), ua = xMajor ? ux : uz, ub = xMajor ? uz : ux;
+    const sg = ua >= 0 ? 1 : -1, m = ub / Math.abs(ua), ds = C / Math.abs(ua);
+    // a cell's major index a lies on line q with minor index b = q + round(m t), t = sg a counting along the ray;
+    // the lines q = b - round(m t) partition the grid. Far end first: t from its largest down.
+    const tLo = sg > 0 ? 0 : 1 - N;
+    for (let k = 0; k < N; k++) rT[k] = Math.round(m * (tLo + k));
+    const rMin = Math.min(rT[0], rT[N - 1]), rMax = Math.max(rT[0], rT[N - 1]);
+    for (let q = -rMax; q <= N - 1 - rMin; q++) {
+      // rT runs one way, so the line is on the grid for one run of k: find its far end
+      const lim = m >= 0 ? N - 1 - q : -q;
+      let lo = 0, hi = N - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (m >= 0 ? rT[mid] <= lim : rT[mid] >= lim) lo = mid; else hi = mid - 1; }
+      sweepLine(H, out, at, stS, stH, rT, N, q, lo, tLo, sg, ds, xMajor ? N : 1, xMajor ? 1 : N);
+    }
+    for (let f = 0; f < nf; f++) {
+      let sum = 0, k = 0;
+      for (let e = 4 * f; e < 4 * f + 4; e++) { const n = fillNb[e]; if (n >= 0) { sum += out[at + 4 * n]; k++; } }
+      out[at + 4 * fill[f]] = sum / k;
+    }
+  }
+  // the eight layers into the texture, four across and two down
+  const atlas = new Uint8Array(NN * K), row = 4 * N;
+  for (let L = 0; L < K / 4; L++) for (let j = 0; j < N; j++) {
+    const from = (L * NN + j * N) * 4;
+    atlas.set(out.subarray(from, from + row), (((L >> 2) * N + j) * 4 * N + (L & 3) * N) * 4);
+  }
+  return atlas;
+}
+
+// One digital line of the sweep (bakeHorizon), from its far end (k0) back: the cell of step k is b * bStride +
+// a * aStride with b = q + rT[k], a = sg * (tLo + k). Each open cell's horizon goes to out[at + 4 c] (quarter turns
+// in 255ths); a cell under an occluder is left for bakeHorizon's fill. The hull is kept in stS (distance along the
+// ray) and stH (height). Its own function: called a few thousand times, it is optimised early instead of running in
+// the interpreter until the bake's one long call is replaced on the stack.
+const HZ_Q = 255 / (Math.PI / 2);
+function sweepLine(H: Float32Array, out: Uint8ClampedArray, at: number, stS: Float64Array, stH: Float64Array, rT: Int32Array, N: number,
+  q: number, k0: number, tLo: number, sg: number, ds: number, bStride: number, aStride: number) {
+  let top = 0;
+  for (let k = k0; k >= 0; k--) {
+    const b = q + rT[k];
+    if (b < 0 || b >= N) break; // b runs one way: once off the grid it stays off
+    const t = tLo + k, c = b * bStride + sg * t * aStride, s = t * ds, h = H[c];
+    // pop the hull points that the next one along hides from here
+    while (top >= 2 && (stH[top - 1] - h) * (stS[top - 2] - s) <= (stH[top - 2] - h) * (stS[top - 1] - s)) top--;
+    if (top && h === 0) {
+      // atan of the slope to the hull, for x >= 0 to 0.0015 rad (the texture keeps 0.006)
+      const x = (stH[top - 1] - h) / (stS[top - 1] - s);
+      let e = 0;
+      if (x > 0) {
+        const y = x <= 1 ? x : 1 / x, a = y * (0.7853982 - (y - 1) * (0.2447 + 0.0663 * y));
+        e = x <= 1 ? a : 1.5707963 - a;
+      }
+      out[at + 4 * c] = e * HZ_Q;
+    }
+    stS[top] = s; stH[top] = h; top++;
+  }
+}
 
 // The fixtures overhead, worked out: for a gaussian footprint on a fixture's plane, the share of it that falls on
 // a lens. Separable: along each axis a row of fixtures, the ones within a cell and a half of the footprint summed
@@ -84,6 +211,26 @@ const LAMP_FN = /* glsl */`
     // the oculus: its glazed top, seen through the hole in the roof
     sky += discCover( hc.xy, hc.zw, ${f1(O.r)} ) * discCover( ht.xy, ht.zw, ${f1(O.r)} );
     return uLampL * lamps + uSkyL * sky;
+  }
+  // the horizon (bakeHorizon) in direction k at uv on the floor's grid (kept half a texel inside, so the bilinear
+  // lookup never reads the next layer over). It shares tMirrorLogD's sampler: the floor reads the horizon only with
+  // the mirror off and the mirror's depth only with it on (uMirrorK), and on ultra the floor's program is at WebGL's
+  // 16 samplers already (FloorMirror.render binds the one it is reading)
+  float horizonAt( vec2 uv, float k ) {
+    float layer = floor( k * 0.25 );
+    vec4 v = texture( tMirrorLogD, ( vec2( mod( layer, 4.0 ), floor( layer * 0.25 ) ) + uv ) * vec2( 0.25, 0.5 ) );
+    return 1.5708 * dot( v, step( abs( vec4( 0.0, 1.0, 2.0, 3.0 ) - mod( k, 4.0 ) ), vec4( 0.5 ) ) );
+  }
+  // the share of a lobe toward d, its spread in elevation hw, that clears what stands on the floor at p: bilinear
+  // over the floor, and taken in the two directions either side of d's azimuth and blended. The share is blended,
+  // not the horizon: past the end of a gondola the horizon drops at once, and a blended horizon would hide a lamp
+  // down the aisle behind a gondola that only the next direction round meets
+  float lampClear( vec3 p, vec3 d, float hw ) {
+    vec2 uv = clamp( ( p.xz - ${f1(HORIZON.x0)} ) / ${f1(HORIZON.n * HORIZON.cell)}, ${(0.5 / HORIZON.n).toFixed(6)}, ${(1 - 0.5 / HORIZON.n).toFixed(6)} );
+    float f = mod( atan( d.z, d.x + 1e-6 ) * ${(HORIZON.dirs / (2 * Math.PI)).toFixed(6)} + ${f1(HORIZON.dirs)}, ${f1(HORIZON.dirs)} );
+    float i0 = floor( f ), i1 = i0 > ${f1(HORIZON.dirs - 1.5)} ? 0.0 : i0 + 1.0, e = asin( clamp( d.y, 0.0, 1.0 ) );
+    float h0 = horizonAt( uv, i0 ), h1 = horizonAt( uv, i1 );
+    return mix( smoothstep( h0 - hw, h0 + hw, e ), smoothstep( h1 - hw, h1 + hw, e ), f - i0 );
   }
 #endif
 `;
@@ -157,6 +304,11 @@ ${LAMP_FN}
           if ( w ) wide = f; else sharp = f;
         }
         wide *= step( 0.02, dp.y ) * uBoxOn;
+        // what stands on the floor hides the fixtures behind it: the share of the lobe's spread in elevation (0.6
+        // alpha, its gaussian taken as a smoothstep 1.9 deviations wide) that clears the horizon. The probe's copy
+        // stays whole: it is taken out wherever the sharp ones are swapped in, hidden or not, since the probe saw the
+        // lamps from its own point over the shelves
+        sharp *= lampClear( vFloorWorld, rf, 1.14 * a + 0.03 );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
@@ -245,6 +397,12 @@ export class FloorMirror {
   enabled = false;
   /** the materials carrying the floor's patch, and the copies made of them (follow) */
   private patched = new Set<THREE.Material>();
+  private occluders: Occluder[] = [];
+  private horizonDue = false;
+  /** ms the last horizon bake took (look development) */
+  horizonMs = 0;
+  /** what hides the worked-out lamps (bakeHorizon), read through tMirrorLogD while the mirror is off; until it is baked, nothing */
+  private horizon = horizonTexture(new Uint8Array(4 * 2 * 4), 1);
 
   constructor(w: number, h: number) {
     this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: true, samples: 0 });
@@ -253,7 +411,7 @@ export class FloorMirror {
     this.rt.depthTexture.minFilter = this.rt.depthTexture.magFilter = THREE.NearestFilter;
     this.logD = new THREE.WebGLRenderTarget(Math.max(1, w >> 1), Math.max(1, h >> 1), { type: THREE.HalfFloatType, depthBuffer: false });
     this.uniforms.tMirror.value = this.rt.texture;
-    this.uniforms.tMirrorLogD.value = this.logD.texture;
+    this.uniforms.tMirrorLogD.value = this.horizon; // the mirror is off until render() finds it on
     this.logDMat.uniforms.tDepth.value = this.rt.depthTexture;
     const { lamp, sky } = lensRadiance();
     this.uniforms.uLampL.value.set(lamp.r, lamp.g, lamp.b); this.uniforms.uSkyL.value.set(sky.r, sky.g, sky.b);
@@ -278,6 +436,28 @@ export class FloorMirror {
   setLamps(on: boolean) {
     this.uniforms.uLampOn.value = on ? 1 : 0;
     for (const m of this.patched) this.lampDefine(m);
+  }
+
+  /**
+   * What stands on the sales floor (store.ts storeOccluders, studio.ts studioOccluders): it hides the worked-out
+   * reflections behind it. Its horizon is baked by bakeIfDue, once the reflections are on, so low never pays for it.
+   */
+  setOccluders(occ: Occluder[]) {
+    this.occluders = occ; this.horizonDue = true;
+  }
+
+  /**
+   * Bake the occluders' horizon if it is wanted and stale (50-90 ms at boot, once). render() calls it; the view's
+   * boot calls it first, while the driver compiles the programs it has just issued, so the two overlap.
+   */
+  bakeIfDue() {
+    if (!this.horizonDue || this.uniforms.uLampOn.value < 0.5) return;
+    this.horizonDue = false;
+    const t0 = performance.now(), data = bakeHorizon(this.occluders);
+    this.horizonMs = performance.now() - t0;
+    this.horizon.dispose();
+    this.horizon = horizonTexture(data, HORIZON.n);
+    if (this.uniforms.uMirrorK.value < 0.5) this.uniforms.tMirrorLogD.value = this.horizon;
   }
 
   /**
@@ -323,7 +503,9 @@ export class FloorMirror {
 
   // Render the mirrored view. Call before the main pass; `hide` are objects that must not appear (the floor itself).
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, hide: THREE.Object3D[]) {
-    if (!this.enabled) { this.uniforms.uMirrorK.value = 0; return; }
+    this.bakeIfDue();
+    // the floor reads tMirrorLogD as the mirror's depth with uMirrorK on and as the lamps' horizon with it off
+    if (!this.enabled) { this.uniforms.uMirrorK.value = 0; this.uniforms.tMirrorLogD.value = this.horizon; return; }
     const c = this.cam;
     _cp.setFromMatrixPosition(camera.matrixWorld);
     _rot.extractRotation(camera.matrixWorld);
@@ -352,7 +534,17 @@ export class FloorMirror {
     renderer.setRenderTarget(prevRT);
     renderer.shadowMap.autoUpdate = prevShadow;
     for (const o of hide) o.visible = true;
-    u.uMirrorK.value = 1;
+    u.uMirrorK.value = 1; u.tMirrorLogD.value = this.logD.texture;
   }
-  dispose() { this.rt.depthTexture?.dispose(); this.rt.dispose(); this.logD.dispose(); this.logDMat.dispose(); this.quad.dispose(); }
+  dispose() { this.rt.depthTexture?.dispose(); this.rt.dispose(); this.logD.dispose(); this.logDMat.dispose(); this.quad.dispose(); this.horizon.dispose(); }
+}
+
+// the horizon's texture: its eight layers of n x n, four across and two down (bakeHorizon)
+function horizonTexture(data: Uint8Array, n: number) {
+  const t = new THREE.DataTexture(data, 4 * n, 2 * n);
+  t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return t;
 }

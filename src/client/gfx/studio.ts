@@ -10,6 +10,7 @@ import { Batch } from './batch';
 import { addPatch } from './patch';
 import { Quality, atLeast } from './quality';
 import { MIRROR_HIDE } from './store';
+import type { Occluder } from './mirror';
 import * as MT from './materials';
 import { studioAtlas, Scoreboard, BANNER_CELLS, LOGO_CELL, GUNK_CELL, HOST_CELL, APPLAUSE_CELL, ONAIR_CELL, Cell, BoardRow } from './studiotex';
 
@@ -28,6 +29,23 @@ const SIDES: Side[] = [
   { alongX: false, face: 55.5, out: 1 }, // east
 ];
 const P = (s: Side, u: number, v: number, h: number): [number, number, number] => (s.alongX ? [u, h, s.face + s.out * v] : [s.face + s.out * v, h, u]);
+const GALLERY_U = [[30.0, 36.6], [47.4, 54.0]];
+
+/**
+ * The audience galleries on the court walls, as the floor's worked-out lamp reflections see them
+ * (FloorMirror.setOccluders): boxes from the floor, since the wall under each one stands almost as high as its deck.
+ * The tiers top out at 6.4 m, the back wall at 7.55 m. The host's booth and the camera platforms bridge doorways and
+ * are left out, like the store's doorway headers.
+ */
+export function studioOccluders(): Occluder[] {
+  const out: Occluder[] = [];
+  const add = (s: Side, u0: number, u1: number, v0: number, v1: number, top: number) => {
+    const a = P(s, u0, v0, 0), c = P(s, u1, v1, 0);
+    out.push({ x0: Math.min(a[0], c[0]), z0: Math.min(a[2], c[2]), x1: Math.max(a[0], c[0]), z1: Math.max(a[2], c[2]), top });
+  };
+  for (const s of SIDES) for (const [u0, u1] of GALLERY_U) { add(s, u0 - 0.08, u1 + 0.08, -0.85, 1.95, 6.4); add(s, u0 - 0.06, u1 + 0.06, 1.5, 1.96, 7.55); }
+  return out;
+}
 const NRM = (s: Side): [number, number] => (s.alongX ? [0, s.out] : [s.out, 0]); // outward normal in (x, z)
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0), _one = new THREE.Vector3(1, 1, 1);
 
@@ -104,7 +122,7 @@ export class StudioGfx {
     let ban = 0;
     for (const s of SIDES) {
       const [nx, nz] = NRM(s);
-      for (const [u0, u1] of [[30.0, 36.6], [47.4, 54.0]]) {
+      for (const [u0, u1] of GALLERY_U) {
         sbox(st, s, u0 - 0.05, u1 + 0.05, -0.75, 1.9, H0 - 0.14, H0, STEEL_DK);
         for (let k = 0; k < 3; k++) sbox(carpet, s, u0, u1, -0.7 + k * 0.85, 1.9, H0, H0 + 0.1 + k * 0.45, CARPET, 0.8);
         // front board with a rail and a light strip under it

@@ -5,7 +5,10 @@
 //     sum over every fixture: over the floor, over walls 1.2 m up, on every face of the map's solids, and across the
 //     old neighbourhood boundaries (where the model used to step);
 //   - the same face test for the old neighbourhood model (the one the field replaced), for comparison;
-//   - the grade's tone curve (gfx/lighting.ts GRADE_GLSL) is monotonic, and what it does to the deep shadows.
+//   - the grade's tone curve (gfx/lighting.ts GRADE_GLSL) is monotonic, and what it does to the deep shadows;
+//   - the floor's worked-out fixture reflection (gfx/mirror.ts lampRow) against the sum over every lens;
+//   - the horizon map that hides those reflections behind what stands on the floor (gfx/mirror.ts bakeHorizon, read
+//     the way the shader reads it) against rays cast at the occluders themselves, and how long the bake takes.
 // Exits 1 if a check fails.
 const path = require('path');
 const fs = require('fs');
@@ -18,10 +21,14 @@ const ENTRY = `
 import { origBegin } from 'lookcheck:orig';
 import * as THREE from 'three';
 import { CHUNKS, installLowToneCurve, setFixtureBars, alcoveBars, fixtureE, fixtureStats, FIELD, LOOK } from './src/client/gfx/lighting';
+import { bakeHorizon, HORIZON } from './src/client/gfx/mirror';
+import { storeOccluders } from './src/client/gfx/store';
+import { studioOccluders } from './src/client/gfx/studio';
 import { buildMap } from './src/sim/map';
 const map = buildMap();
 setFixtureBars(alcoveBars(map.spawns));
-module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns) };
+const occluders = [...storeOccluders(map), ...studioOccluders()];
+module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns), bakeHorizon, HORIZON, occluders };
 `;
 
 (async () => {
@@ -237,6 +244,54 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
     console.log(`     fixture reflection rows vs every lens: mean |err| ${(100 * sum / cnt).toFixed(3)}%, worst ${(100 * worst).toFixed(2)}% at ${JSON.stringify(worstAt)} (of the row's mean density or the value); largest step of the error between 2 mm samples ${(100 * jump).toFixed(3)}% at ${JSON.stringify(jumpAt)}`);
     check(sum / cnt < 0.01 && worst < 0.05, 'fixture reflection: the near-lens-exact, far-mean row matches the sum over every lens (mean < 1%, worst < 5%)');
     check(jump < 0.002, 'fixture reflection: continuous as the nearest lens changes (no step over 0.2% of the mean density)');
+  }
+
+  // ---- the floor's horizon (mirror.ts bakeHorizon) against rays cast at the boxes ----
+  {
+    const occ = L.occluders, { x0: X0, cell: C, n: N, dirs: K } = L.HORIZON, LY = 9.27;
+    check(occ.length > 200 && occ.every(o => o.x0 < o.x1 && o.z0 < o.z1 && o.top > 0), `horizon: ${occ.length} occluders, every one a box with a top`);
+    const ms = [];
+    let data;
+    for (let k = 0; k < 4; k++) { const t0 = performance.now(); data = L.bakeHorizon(occ); ms.push(performance.now() - t0); }
+    console.log(`     horizon bake: ${ms.map(v => v.toFixed(0)).join(', ')} ms (the first cold), ${data.length} bytes`);
+    check(data.length === 4 * N * 2 * N * 4 && K === 32, 'horizon: 32 directions in one texture, eight layers of RGBA four across and two down');
+    check(Math.min(...ms.slice(1)) < 250, 'horizon: a warm bake under 250 ms (node)');
+    // the exact horizon: the steepest line from the point over any box along the azimuth (tops at the lenses' plane)
+    const exact = (px, pz, az) => {
+      const ux = Math.cos(az), uz = Math.sin(az); let best = 0;
+      for (const o of occ) {
+        let t0 = 0, t1 = 1e9;
+        for (const [p, u, a, b] of [[px, ux, o.x0, o.x1], [pz, uz, o.z0, o.z1]]) {
+          if (Math.abs(u) < 1e-12) { if (p < a || p > b) { t0 = 1; t1 = 0; } continue; }
+          let ta = (a - p) / u, tb = (b - p) / u; if (ta > tb) [ta, tb] = [tb, ta];
+          t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+        }
+        if (t1 >= t0) best = Math.max(best, Math.atan2(Math.min(o.top, LY), Math.max(t0, 1e-3)));
+      }
+      return best;
+    };
+    // the baked one as the shader reads it: bilinear over the floor, linear between the two directions either side
+    const at = (d, i, j) => { i = Math.max(0, Math.min(N - 1, i)); j = Math.max(0, Math.min(N - 1, j)); const L8 = d >> 2; return data[(((L8 >> 2) * N + j) * 4 * N + (L8 & 3) * N + i) * 4 + (d & 3)] / 255 * Math.PI / 2; };
+    const baked = (x, z, az) => {
+      const f = ((az / (2 * Math.PI)) * K % K + K) % K, i0 = Math.floor(f), i1 = (i0 + 1) % K, t = f - i0;
+      const u = (x - X0) / C - 0.5, v = (z - X0) / C - 0.5, iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv;
+      const bil = d => (at(d, iu, iv) * (1 - fu) + at(d, iu + 1, iv) * fu) * (1 - fv) + (at(d, iu, iv + 1) * (1 - fu) + at(d, iu + 1, iv + 1) * fu) * fv;
+      return bil(i0) * (1 - t) + bil(i1) * t;
+    };
+    let seed = 12345; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const far = [], near = []; let bias = 0;
+    while (far.length + near.length < 3000) {
+      const x = 0.3 + rnd() * 83.4, z = 0.3 + rnd() * 83.4, az = rnd() * Math.PI * 2;
+      let dn = 1e9;
+      for (const o of occ) dn = Math.min(dn, Math.hypot(Math.max(o.x0 - x, 0, x - o.x1), Math.max(o.z0 - z, 0, z - o.z1)));
+      if (dn === 0) continue; // under a box
+      const d = baked(x, z, az) - exact(x, z, az);
+      (dn >= 1 ? far : near).push(Math.abs(d) * 180 / Math.PI); bias += d;
+    }
+    const q = (a, p) => { const s = [...a].sort((u, v) => u - v); return s[Math.floor(p * (s.length - 1))]; };
+    bias *= 180 / Math.PI / (far.length + near.length);
+    console.log(`     horizon vs rays cast at the boxes, ${far.length} points a metre or more from one: |error| median ${q(far, 0.5).toFixed(1)} deg, 90th percentile ${q(far, 0.9).toFixed(1)}, 99th ${q(far, 0.99).toFixed(1)}; ${near.length} nearer: median ${q(near, 0.5).toFixed(1)}, 90th ${q(near, 0.9).toFixed(1)}; mean signed error ${bias.toFixed(1)} deg`);
+    check(q(far, 0.5) < 1.5 && q(far, 0.9) < 6 && Math.abs(bias) < 2, 'horizon: matches rays cast at the boxes a metre or more away (median under 1.5 deg, 90th percentile under 6, no bias over 2)');
   }
 
   console.log(fails.length ? `\n${fails.length} check(s) failed` : '\nall look checks passed');

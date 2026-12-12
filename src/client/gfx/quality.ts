@@ -24,14 +24,15 @@ export const stepDown = (q: Quality): Quality => QUALITIES[Math.max(0, tierRank(
  *   high    the target look: MSAA 4x, 14-tap AO, 2048 soft shadows; floor reflection as medium.
  *           What high gives up against ultra (and against base's high, which had a half-resolution planar mirror):
  *           the floor reflects nothing but the probe and the lamps. Shelves, kids, carts, signs and the Demo Court
- *           set have no reflection, only the probe's soft sheen of the store, and a gondola does not cut off a
- *           lamp's streak behind it. That mirror cost +1.4-2.4 ms render CPU, +1.2-2.2 ms GPU, +130-220 draw
- *           calls and +4.5 MB at 1600x900 on the 3090 (review A/B, 3 interleaved runs), and high's chase view
- *           without it runs 3.7-4.0 ms CPU against the 4 ms budget, so it is out pending the lead's call (see the
- *           look report). The worked-out lamps (about 110 tanh terms per floor pixel) showed no cost on the 3090:
- *           on and off were within the runs' 0.3 ms noise (3 interleaved runs); weaker GPUs are not measured.
- *           They do add about 0.1-0.25 s to compiling each of the floor's two programs (cold, D3D11 on this
- *           machine) on medium, high and ultra; low's floor leaves their code out.
+ *           set have no reflection, only the probe's soft sheen of the store; the lamps' streaks are cut off by what
+ *           stands on the floor (a horizon map baked from the store's boxes at boot, 50-110 ms once, mirror.ts
+ *           bakeHorizon), but not by the hanging signs. That mirror cost +1.4-2.4 ms render CPU, +1.2-2.2 ms GPU,
+ *           +130-220 draw calls and +4.5 MB at 1600x900 on the 3090 (review A/B, 3 interleaved runs), and high's
+ *           chase view without it runs 3.7-4.0 ms CPU against the 4 ms budget, so it is out pending the lead's call
+ *           (see the look report). The worked-out lamps (about 110 tanh terms per floor pixel) showed no cost on the
+ *           3090: on and off were within the runs' 0.3 ms noise (3 interleaved runs); weaker GPUs are not measured.
+ *           They do add about 0.1-0.25 s to compiling each of the floor's two programs (cold, D3D11 on this machine)
+ *           on medium, high and ultra; low's floor leaves their code out.
  *   ultra   high plus full-resolution AO with more taps, 4096 shadows over a wider area, the planar floor
  *           mirror at full resolution with contact-hardening blur (it reflects everything, lamps included), and a
  *           higher pixel budget.

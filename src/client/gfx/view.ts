@@ -8,7 +8,7 @@ import { buildMap, StoreMap } from '../../sim/map';
 import { clamp, wrapAngle, segAabb } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import type { ViewApi } from '../api';
-import { buildStore, StoreGfx, CEIL } from './store';
+import { buildStore, storeOccluders, StoreGfx, CEIL } from './store';
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
@@ -21,7 +21,7 @@ import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
 import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight } from './lighting';
 import { tierRender } from './quality';
-import { StudioGfx } from './studio';
+import { StudioGfx, studioOccluders } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
@@ -218,6 +218,8 @@ export class View implements ViewApi {
     MT.attach(r, this.scene, this.camera, () => !!(this.composer && this.fxPass)); // env: texture upgrades compile for the main pass
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
+    // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
+    this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
 
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
@@ -241,6 +243,7 @@ export class View implements ViewApi {
   private bootProbe() {
     const post = tierRender(this.quality).post;
     if (this.rig.seedEnvironment(this.renderer)) this.issuePrograms(!post);
+    this.mirror.bakeIfDue(); // the floor's horizon (medium and up), while the driver compiles
     this.captureProbe(post ? 2 : 1);
     this.rig.watch(this.store.group, this.studio.group);
   }

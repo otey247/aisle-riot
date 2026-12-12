@@ -7,7 +7,7 @@ import { deptAt } from '../../sim/map';
 import { DEPT_HUE, STORE, D, ITEMS } from '../../sim/defs';
 import type { World } from '../../sim/world';
 import * as TX from './textures';
-import type { FloorMirror } from './mirror';
+import type { FloorMirror, Occluder } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
 import { setFixtureBars, alcoveBars } from './lighting';
@@ -57,6 +57,52 @@ export interface StoreGfx {
 const STANDEE_GEO = new THREE.PlaneGeometry(1.1, 2.2);
 const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
 const TRUSS = 1.7; // truss depth below the deck
+const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
+
+/**
+ * What stands on the sales floor as the floor's worked-out lamp reflections see it (FloorMirror.setOccluders): each
+ * fixture a box from the floor to the top of what buildStore puts on it, in world x, z. Loose things count at a
+ * typical height: the overstock cartons on a gondola (up to 0.85 m over 60% of its top) as 0.45 m, the pallets in the
+ * perimeter racking as 5.3 m, a cardboard standee (cut out, with gaps between) as 1.7 m. Things that hang (signs, the
+ * doorway headers) are left out: a box from the floor would close the doorway under them.
+ */
+export function storeOccluders(map: StoreMap): Occluder[] {
+  const out: Occluder[] = [];
+  const box = (x0: number, y0: number, x1: number, y1: number, top: number) => { if (x1 > x0 && y1 > y0) out.push({ x0, z0: y0, x1, z1: y1, top }); };
+  for (const s of map.solids) {
+    const t = s.top, cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
+    switch (s.kind) {
+      case 'outer': box(s.x0, s.y0, s.x1, s.y1, CEIL); break;
+      case 'partition': box(s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.9); break;
+      case 'gondola': case 'endcap': box(s.x0, s.y0, s.x1, s.y1, t + 0.45); break;
+      case 'wallshelf': box(s.x0, s.y0, s.x1, s.y1, onPerimeter(s) ? 5.3 : t + 0.45); break;
+      case 'tower':
+        box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 0.25, s.y0 + 0.25, s.x1 - 0.25, s.y1 - 0.25, t + 0.5);
+        box(cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3, CEIL);
+        break;
+      case 'house': box(s.x0, s.y0, s.x1, s.y1, t + 0.3); break; // the gable, on average
+      case 'season':
+        box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 1.1, s.y0 + 0.9, s.x1 - 1.1, s.y1 - 0.9, t + 0.35);
+        box(s.x0 + 1.6, s.y0 + 1.15, s.x1 - 1.6, s.y1 - 1.15, t + 1.0);
+        break;
+      case 'table': box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 0.95, s.y0 + 0.95, s.x1 - 0.95, s.y1 - 0.95, t + 0.56); break;
+      case 'softbin': box(cx - 0.89, cy - 0.89, cx + 0.89, cy + 0.89, t); break; // the square of the bin's area
+      case 'standee': box(s.x0, s.y0, s.x1, s.y1, 1.7); break;
+      case 'rack': box(s.x0, s.y0, s.x1, s.y1, 1.0); break; // the corral's rails are open above the bed
+      case 'kiosk': box(s.x0, s.y0, s.x1, s.y1, t + 0.2); break; // register and pole display
+      case 'island': box(s.x0, s.y0, s.x1, s.y1, t + 0.15); break;
+      default: box(s.x0, s.y0, s.x1, s.y1, t); // lowrack, counter, platform, pedestal, belt
+    }
+  }
+  // a contestant alcove's mouth: the wall carries on over it (buildStore), and nothing in the alcove is a lamp
+  for (const p of map.pads) {
+    if (p.y0 < -0.5) box(p.x0, -1, p.x1, 0, CEIL);
+    else if (p.y1 > STORE + 0.5) box(p.x0, STORE, p.x1, STORE + 1, CEIL);
+    else if (p.x0 < -0.5) box(-1, p.y0, 0, p.y1, CEIL);
+    else box(STORE, p.y0, STORE + 1, p.y1, CEIL);
+  }
+  return out;
+}
 
 export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, mirror: FloorMirror | null): StoreGfx {
   const group = new THREE.Group();
@@ -494,7 +540,6 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       }
     }
   }
-  const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
   let standeeN = 0;
   const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
