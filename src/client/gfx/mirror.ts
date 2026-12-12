@@ -6,8 +6,8 @@
 // the oculus - from one point and blurs them, so on its own it gives a dull sheen where the lamps should run down
 // the floor as bright streaks. Medium and high (TierRender.floorLamps) swap the probe's share of them for the
 // lenses themselves, worked out from their grids (LAMP_FN) and seen through the floor's own lobe; low keeps the
-// probe's sheen. Nothing stands in their way: a gondola does not hide a lamp's reflection the way it does in the
-// mirror.
+// probe's sheen, and its floor programs leave that code out (FloorMirror.setLamps). Nothing stands in their way: a
+// gondola does not hide a lamp's reflection the way it does in the mirror.
 // Ultra: the scene is also rendered from a camera mirrored through y = 0. The floor takes that image as
 // its incoming specular light, and three's split-sum BRDF applies Fresnel and roughness to it exactly as it does
 // to the probe, so nothing is counted twice. The image is read from its mip chain at a level set by how far the
@@ -31,6 +31,7 @@ const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, f1 = (v: number) => v.toFixed(2
 // a row: pitch, first centre, count, half-size
 const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
 const LAMP_FN = /* glsl */`
+#ifdef FLOOR_LAMPS
   uniform vec3 uLampL, uSkyL; uniform float uLampOn;
   float lampErf( float x ) { return tanh( clamp( 1.2025 * x, -9.0, 9.0 ) ); }
   // a row along one axis (g: pitch, first centre, count, half-size; gap: the gap's first and last index), the
@@ -84,6 +85,7 @@ const LAMP_FN = /* glsl */`
     sky += discCover( hc.xy, hc.zw, ${f1(O.r)} ) * discCover( ht.xy, ht.zw, ${f1(O.r)} );
     return uLampL * lamps + uSkyL * sky;
   }
+#endif
 `;
 
 // the floor's IBL radiance, parallax-corrected against the store box; same lobe and mip choice as three's
@@ -126,6 +128,7 @@ ${LAMP_FN}
       float ms = roughnessToMip( min( 1.0, roughness * ( 1.0 + 0.15 * st ) ) );
       c = ( 3.0 * floorEnv( r, ms ) + 2.0 * ( floorEnv( r + o, ms ) + floorEnv( r - o, ms ) )
         + floorEnv( r + 2.0 * o, ms ) + floorEnv( r - 2.0 * o, ms ) ) / 9.0;
+#ifdef FLOOR_LAMPS
       if ( uLampOn > 0.5 ) {
         // the fixtures through the floor's own lobe, taken off the floor's plane (the normal map's grain would scatter
         // a thin streak into glitter; the mirror ignores it too) at the floor's broad roughness (floorLampR: the
@@ -159,6 +162,7 @@ ${LAMP_FN}
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
         c = max( c + k * ( sharp - wide ), 0.3 * c );
       }
+#endif
     }
     return c * envMapIntensity;
   }
@@ -235,10 +239,12 @@ export class FloorMirror {
     tMirror: { value: null as THREE.Texture | null }, tMirrorLogD: { value: null as THREE.Texture | null },
     uMirrorMatrix: { value: this.matrix }, uMirrorK: { value: 0 }, uMirrorProj: { value: 1 },
     uProbePos: { value: new THREE.Vector3(42, 3, 19) }, uBoxMin: { value: new THREE.Vector3(0, 0, 0) }, uBoxMax: { value: new THREE.Vector3(84, 10, 84) }, uBoxOn: { value: 0 },
-    /** the fixtures' worked-out reflection (no mirror): on, and the high bays' and skylights' lens radiance */
+    /** the fixtures' worked-out reflection (no mirror): on (setLamps), and the high bays' and skylights' lens radiance */
     uLampOn: { value: 0 }, uLampL: { value: new THREE.Vector3() }, uSkyL: { value: new THREE.Vector3() },
   };
   enabled = false;
+  /** the materials carrying the floor's patch, and the copies made of them (follow) */
+  private patched = new Set<THREE.Material>();
 
   constructor(w: number, h: number) {
     this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: true, samples: 0 });
@@ -263,10 +269,40 @@ export class FloorMirror {
     u.uProbePos.value.copy(pos); u.uBoxMin.value.copy(boxMin); u.uBoxMax.value.copy(boxMax); u.uBoxOn.value = 1;
   }
 
+  /**
+   * The fixtures' worked-out reflection on or off (TierRender.floorLamps). Off, the floor's programs leave its code
+   * out (FLOOR_LAMPS), so low does not spend 0.2-0.3 s compiling, twice, code it never runs (cold, D3D11). Low's
+   * programs differ from every other tier's anyway (no shadows, its own tone mapping), so a switch to or from low
+   * compiles no more than it did; medium, high and ultra all keep the code, so switching among them compiles nothing.
+   */
+  setLamps(on: boolean) {
+    this.uniforms.uLampOn.value = on ? 1 : 0;
+    for (const m of this.patched) this.lampDefine(m);
+  }
+
+  /**
+   * A copy of a patched material follows setLamps too. three's clone() keeps the patches (copyPatches) but resets a
+   * MeshStandardMaterial's defines, so whatever copies the floor's material (its detail levels) must call this.
+   */
+  follow(mat: THREE.Material) {
+    if (this.patched.has(mat)) return;
+    this.patched.add(mat);
+    mat.addEventListener('dispose', () => this.patched.delete(mat));
+    this.lampDefine(mat);
+  }
+
+  private lampDefine(m: THREE.Material) {
+    const d = (m.defines ??= {}), on = this.uniforms.uLampOn.value > 0.5;
+    if (('FLOOR_LAMPS' in d) === on) return;
+    if (on) d.FLOOR_LAMPS = ''; else delete d.FLOOR_LAMPS;
+    m.needsUpdate = true;
+  }
+
   patch(mat: THREE.MeshStandardMaterial) {
     // the old mirror was added on top of the probe's reflection, so the floor took the probe at half strength;
     // this one replaces the probe's specular where it has an image, so the floor takes full image-based light
     mat.envMapIntensity = 1;
+    this.follow(mat);
     const maps = THREE.ShaderChunk.lights_fragment_maps;
     const call = 'getIBLRadiance( geometryViewDir, geometryNormal, material.roughness )';
     const boxMaps = maps.includes(call) ? maps.replace(call, 'floorIBLRadiance( geometryViewDir, geometryNormal, material.roughness )') : maps;

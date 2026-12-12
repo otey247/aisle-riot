@@ -114,7 +114,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // polished concrete under the paint, with grime and scuffs: 1K on medium and high; ultra adds the 2K scan and the
   // carpet, VCT and rubber zones
   slots.push(MT.slot([floor], floorMat, lvl => (lvl >= 3 ? ['concrete', 'carpet', 'vct', 'rubber', 'wear'] : ['concrete', 'wear']),
-    (lvl, s) => MT.floorDetail(floorMat, lvl, s, to => copyPatches(floorMat, to)), { owner }));
+    (lvl, s) => MT.floorDetail(floorMat, lvl, s, to => { copyPatches(floorMat, to); mirror?.follow(to); }), { owner }));
 
   // ---------- shell ----------
   const splitAt = (a: number, b: number) => { const cuts = [a]; for (const c of [0, D, 2 * D, STORE]) if (c > a + 0.01 && c < b - 0.01) cuts.push(c); cuts.push(b); return cuts; };

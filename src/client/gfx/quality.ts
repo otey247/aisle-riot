@@ -30,6 +30,8 @@ export const stepDown = (q: Quality): Quality => QUALITIES[Math.max(0, tierRank(
  *           without it runs 3.7-4.0 ms CPU against the 4 ms budget, so it is out pending the lead's call (see the
  *           look report). The worked-out lamps (about 110 tanh terms per floor pixel) showed no cost on the 3090:
  *           on and off were within the runs' 0.3 ms noise (3 interleaved runs); weaker GPUs are not measured.
+ *           They do add about 0.1-0.25 s to compiling each of the floor's two programs (cold, D3D11 on this
+ *           machine) on medium, high and ultra; low's floor leaves their code out.
  *   ultra   high plus full-resolution AO with more taps, 4096 shadows over a wider area, the planar floor
  *           mirror at full resolution with contact-hardening blur (it reflects everything, lamps included), and a
  *           higher pixel budget.
@@ -47,7 +49,8 @@ export interface TierRender {
   shadows: boolean; shadowSize: number; shadowRange: number;
   /** planar floor mirror: 0 off (probe reflection only), else its scale of the frame */
   mirror: number;
-  /** without the mirror, the high bays' streaks in the floor worked out from their grid (mirror.ts LAMP_FN) */
+  /** without the mirror, the high bays' streaks in the floor worked out from their grid (mirror.ts LAMP_FN); off,
+   * their code is left out of the floor's programs too (FloorMirror.setLamps) */
   floorLamps: boolean;
   /** post anti-aliasing on top of MSAA (applied to the display image, after tone mapping) */
   aa: 'none' | 'fxaa';

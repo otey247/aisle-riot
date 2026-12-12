@@ -279,7 +279,7 @@ export class View implements ViewApi {
     this.rig.setQuality(q);
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
-    this.mirror.uniforms.uLampOn.value = t.floorLamps ? 1 : 0;
+    this.mirror.setLamps(t.floorLamps);
     // post tiers tone-map in OutputPass (scene programs render to a target, untone-mapped); low's own curve, above
     this.renderer.toneMapping = t.post ? LOOK.toneMapping : THREE.CustomToneMapping;
     // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot.
