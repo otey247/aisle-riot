@@ -11,8 +11,9 @@
 // quit to the title mid-line.
 // Writes <out>/timeline.json (everything), <out>/<scene>.wav (master, 32-bit float) and <out>/<scene>-vox.wav (voice
 // bus) per scene, and prints the checks: sync (caption up with the voice, each word revealed as it is spoken), no
-// overlaps (one line at a time), no orphans (nothing plays or shows after a restart / quit / results), the results
-// waiting for the winner call, join gaps and level steps inside spliced lines, loudness and ducking per scene.
+// overlaps (one line at a time), no orphans (nothing plays or shows after a restart / quit), the results waiting for
+// the winner call (6 s from the buzzer at most: a longer call reads on under the results, and nothing new starts
+// there), join gaps and level steps inside spliced lines, loudness and ducking per scene.
 //   node tools/voice-timeline.cjs [out/dev.html] [--port 8840] [--out J:/aisle-riot-work/voice/qa/timeline]
 //        [--only coldopen,ko,...] [--settings '{"announcer":true}']
 const { chromium } = require('playwright');
@@ -427,6 +428,9 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     // the winner call and the results
     const win = sched.find(s => /^pa\.end\./.test(s.line));
     const res = out.states.find(s => s.state === 'results');
+    // the buzzer: the end call's chime or buzzer cue (vo/director.ts), and what starts after the results are up
+    const cue = win ? L.find(e => (e.ev === 'cue-buzzer' || e.ev === 'chime' || e.ev === 'chime-shared') && e.line === win.line) : null;
+    const afterResults = res ? sched.filter(s => s.start > res.t + 0.05).map(s => s.line) : [];
     // joins inside spliced lines, on the voice bus: the silence between the parts and the level step
     const joins = [];
     for (const s of sched) {
@@ -459,7 +463,8 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       scheduled: sched.length, overlaps,
       captionAppearLag: { median: q(capLag, 0.5), p95: q(capLag, 0.95), max: q(capLag, 1), n: capLag.length }, linesWithoutCaption: noCap, unspoken, shownUnspoken,
       wordRevealLag: { median: q(wordLag, 0.5), p95: q(wordLag, 0.95), max: q(wordLag, 1), min: q(wordLag, 0), n: wordLag.length },
-      orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null } : null,
+      orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null,
+        resultsAfterBuzzer: res && cue ? +(res.t - cue.start).toFixed(2) : null, underResults: res ? +Math.max(0, win.end - res.t).toFixed(2) : null, startedAfterResults: afterResults } : null,
       joins: { n: joins.length, gapMedian: q(joins.map(j => j.gap), 0.5), gapMax: q(joins.map(j => j.gap), 1), levelStepAbsMedianDb: q(joins.map(j => Math.abs(j.levelStepDb)), 0.5), levelStepAbsP90Db: q(joins.map(j => Math.abs(j.levelStepDb)), 0.9) },
       categories: { n: out.cats.length, voiced: out.cats.filter(c => c.result === 'scheduled').length, missing: out.cats.filter(c => c.result !== 'scheduled').map(c => `${c.key}:${c.result}`) },
       errors: out.errors,
@@ -469,7 +474,9 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     console.log(JSON.stringify(out.checks, null, 1));
     console.log(JSON.stringify(out.scenes.map(s => ({ name: s.name, loud: s.loud, duck: s.duck })), null, 1));
     console.log(JSON.stringify(out.stats));
+    const w = out.checks.winner;
     if (overlaps.length || noCap.length || shownUnspoken.length || out.errors.length || orph.some(o => o.voxDb > -60 || o.captionsAfter)) code = 1;
+    if (w && ((w.resultsAfterBuzzer !== null && w.resultsAfterBuzzer > 6.5) || w.startedAfterResults.length)) code = 1;
   } catch (e) { console.error(e); code = 1; } finally {
     await browser.close();
     srv.kill();

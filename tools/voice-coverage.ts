@@ -9,7 +9,10 @@
 // 3. PA: every PA string the sim emits in whole matches (Toy Run at three lengths, Last Shopper Standing; all-bot
 //    matches whose shopper 0 is "You", so the .you variants come up) plus the practice aisle's lines, matched with the
 //    index's exact table and patterns, then composed. Reports the match rate, what failed, and how long the
-//    end-of-match calls run against the 5.2 s before the results screen (chime lead included).
+//    end-of-match calls run against the 5.2 s before the results screen (chime lead included; the Toy Run's buzzer
+//    call has no chime and comes in 1 s after the buzzer), and when the results come up after each (main.ts: 5.2 s
+//    at the earliest, else 0.3 s after the call ends, but no later than 6 s from the buzzer: vo/director.ts paBusy),
+//    and how long a call reads on under the results screen.
 // Exits 1 if anything the game can say is not voiced.
 import * as fs from 'fs';
 import * as path from 'path';
@@ -130,8 +133,10 @@ const simMs = Date.now() - t0;
 let paOk = 0, paReworded = 0;
 const paRewordedEx: string[] = [];
 const paMiss: string[] = [];
-const ends: { text: string; dur: number; fits: boolean }[] = [];
+const ends: { text: string; dur: number; lead: number; fits: boolean }[] = [];
 const CHIME_MAX = 2.3; // the longest chime lead (audio.ts CHIME_VOICE)
+const BUZZER_CUE = 1.0; // the Toy Run's buzzer call: no chime, it comes in this long after the buzzer (vo/director.ts)
+const RESULTS_UNDER = 6.0; // a match-end call still reading this long after the buzzer reads on under the results
 for (const t of pas.keys()) {
   const m = bank.matchPa(t);
   const plan = m ? bank.compose(m.line, m.slots) : null;
@@ -141,7 +146,10 @@ for (const t of pas.keys()) {
   // is the recording's wording (information); the caption-vs-words check above applies to every composed line
   if (norm(plan.caption) !== norm(t)) { paReworded++; if (paRewordedEx.length < 3) paRewordedEx.push(`sim "${t}" / spoken "${plan.caption}"`); }
   check(m!.line, m!.slots);
-  if (/buzzer|last shopper standing|share the win/.test(t)) ends.push({ text: t, dur: +plan.dur.toFixed(2), fits: plan.dur + CHIME_MAX <= 5.2 - 0.3 });
+  if (/buzzer|last shopper standing|share the win/.test(t)) {
+    const lead = plan.line.startsWith('pa.end.toyrun') ? BUZZER_CUE : CHIME_MAX;
+    ends.push({ text: t, dur: +plan.dur.toFixed(2), lead, fits: plan.dur + lead <= 5.2 - 0.3 });
+  }
 }
 for (const t of paMiss) fails.push('PA unmatched: ' + t);
 for (const h of hostMiss) fails.push('host line not voiced: ' + h);
@@ -152,11 +160,18 @@ const cast = CONTESTANTS.slice(1).map(c => bank.compose(`host.cast.${c.name.toLo
 const left = (o: number) => 7.5 + 3 - 0.4 - (0.5 + o + 0.4);
 const cardFit = open.map(o => cast.filter(c => c <= left(o)).length);
 const endsLong = ends.filter(e => !e.fits);
+const stat = (v: number[]) => { const r = [...v].sort((a, b) => a - b); return { min: +r[0].toFixed(2), median: +r[r.length >> 1].toFixed(2), max: +r[r.length - 1].toFixed(2) }; };
 const r = {
   index: { lines: lineIds.length, linesOk: idxOk, composed, captionMismatches: capMismatch },
   host: { lines: hostN, voiced: hostOk, rate: +(hostOk / hostN).toFixed(4), missing: hostMiss.slice(0, 20), rewordedInRecording: reworded, rewordedExamples: rewordedEx },
   pa: { distinct: pas.size, matched: paOk, rate: +(paOk / pas.size).toFixed(4), unmatched: paMiss, matches, simSeconds: +(simMs / 1000).toFixed(1), rewordedInRecording: paReworded, rewordedExamples: paRewordedEx },
-  endCalls: { n: ends.length, longest: ends.reduce((a, e) => Math.max(a, e.dur), 0), over: endsLong.slice(0, 6) },
+  endCalls: {
+    n: ends.length, longest: ends.reduce((a, e) => Math.max(a, e.dur), 0), over: endsLong.length, overExamples: endsLong.slice(0, 6),
+    // seconds from the buzzer to the results screen, with the longest lead for chimed calls
+    resultsAfter: stat(ends.map(e => Math.max(5.2, Math.min(e.lead + e.dur + 0.3, RESULTS_UNDER)))),
+    // seconds of the call heard under the results screen
+    underResults: stat(ends.map(e => Math.max(0, e.lead + e.dur - Math.max(5.2, Math.min(e.lead + e.dur + 0.3, RESULTS_UNDER))))),
+  },
   coldOpen: { openDur: [Math.min(...open), Math.max(...open)].map(x => +x.toFixed(2)), castDur: [Math.min(...cast), Math.max(...cast)].map(x => +x.toFixed(2)), cardsThatFitPerOpen: cardFit },
   fails: fails.slice(0, 40),
 };
