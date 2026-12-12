@@ -39,6 +39,7 @@ const HOST_GAIN = 1.12, PA_GAIN = 0.73;
 // (within 0.4 dB) and the images down by 13 dB at 13 kHz to 50 dB at 20 kHz. The PA chain's horn low-passes them
 // already (4.2 and 6 kHz).
 const HOST_RESAMPLE = { lp: 11000, q1: -5.33, q2: 3.5, peak: 11000, pq: 1.4, pg: 5 };
+const HOST_PRES = { f: 3000, q: 0.9, db: 2 };
 // When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
 // pa2's second note is 12 dB down by 1.05 s, pa3 rings its third note at 1.97 s. Measured from the recordings.
 const CHIME_VOICE: Record<string, number> = { 'show/chime.pa1': 1.14, 'show/chime.pa2': 1.0, 'show/chime.pa3': 2.3 };
@@ -1777,8 +1778,10 @@ class Engine {
     comp.threshold.value = HOST_COMP.threshold; comp.knee.value = HOST_COMP.knee; comp.ratio.value = HOST_COMP.ratio; comp.attack.value = HOST_COMP.attack; comp.release.value = HOST_COMP.release;
     const trim = c.createGain(); trim.gain.value = HOST_GAIN / HOST_MAKEUP;
     const air = c.createBiquadFilter(); air.type = 'highshelf'; air.frequency.value = 5000; air.gain.value = 2;
+    // a presence lift for the consonants: the host over a brawl's effects (which the host's duck leaves alone)
+    const hpres = c.createBiquadFilter(); hpres.type = 'peaking'; hpres.frequency.value = HOST_PRES.f; hpres.Q.value = HOST_PRES.q; hpres.gain.value = HOST_PRES.db;
     hp.connect(rs[0]); rs[0].connect(rs[1]); rs[1].connect(rs[2]); rs[2].connect(comp);
-    comp.connect(trim); trim.connect(air); air.connect(this.voice);
+    comp.connect(trim); trim.connect(hpres); hpres.connect(air); air.connect(this.voice);
     this.hostIn = hp;
     // the store PA: two high-passes, a low-pass, the horn's honk, a little drive (oversampled, then the horn's own
     // roll-off), a presence lift for the consonants (the direct sound only), two slap echoes off the ceiling

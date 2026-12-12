@@ -1,9 +1,9 @@
 // Mix and master. Every sound in the game ends in one of these buses; the bus levels below are the broadcast mix
 // (about -17 LUFS integrated in a busy match, true peak under -1 dBTP), the player's sliders scale them.
 //
-//   sfx ───┐ voFx (PA duck)                       gameplay one-shots, cart loops, footsteps
+//   sfx ───┐ voFx → voCarve (voice ducks)         gameplay one-shots, cart loops, footsteps
 //   crowd ─┤ voCrowd (host/PA duck)               studio audience reactions and the crowd bed
-//   amb ───┤ voFx                                 store ambience, air handling
+//   amb ───┤ voFx → voCarve                       store ambience, air handling
 //   hall ──┘→ kill (stopAll gate) → fx (EFFECTS slider) ─┐
 //   ui ─────────────────────────────→ fx                 │
 //   music → gameDuck → stingDuck → voMusic ─┐            │
@@ -63,26 +63,37 @@ export type VoiceKind = 'host' | 'pa';
 /**
  * What a voice duck is for, and how deep it goes (gains on the music bed, the stingers, the crowd and the effects).
  * - host: a host line. Music -4 dB, crowd -3 dB (code-audio-show §16.3).
- * - pa: a PA line while it talks. Music -7 dB, crowd -4 dB, and the gameplay effects and store ambience -4 dB too: in a
- *   busy brawl they are what masks the PA (1-4 kHz, 9 frames in 10).
+ * - pa: a PA line while it talks. Music -7 dB, crowd -4 dB; the gameplay effects and the store ambience keep their
+ *   level.
+ * - words: under the PA's words (each phrase of a PA line, vo/director.ts): as 'pa', and the effects and the store
+ *   ambience -2 dB with their presence band carved out (-5 dB at 2.2 kHz, about -4 dB over 1.4-3.5 kHz): in a busy
+ *   brawl they are what masks the PA (1-4 kHz, 9 frames in 10), and a dip there keeps the brawl's weight (the thumps,
+ *   the carts) where a broadband duck pulled the whole brawl back under every call. Only under the words, so the
+ *   brawl is not held down through the pauses, the chime and the hold after the call.
+ * - hwords: under the host's words (each phrase of a host line): as 'host', and the effects' presence band carved
+ *   -4 dB (their level stays): the host over a brawl's thumps and carts, without a duck that pumps the brawl.
  * - chime: the store chime ahead of a PA line. Only the music bed dips 2 dB: the horn, the buzzer, a stinger or the
  *   crowd that came with the line keep their level, and the full PA duck comes in with the voice.
  * - under: a match-end call still reading when the results come up. The host's depth on the bed and the crowd, and
  *   the results stinger at full level.
  */
-export type DuckKind = VoiceKind | 'chime' | 'under';
-const VO_DEPTH: Record<DuckKind, { music: number; sting: number; crowd: number; fx: number }> = {
-  host: { music: 0.63, sting: 0.63, crowd: 0.71, fx: 1 },
-  pa: { music: 0.45, sting: 0.45, crowd: 0.63, fx: 0.63 },
-  chime: { music: 0.8, sting: 1, crowd: 1, fx: 1 },
-  under: { music: 0.63, sting: 1, crowd: 0.71, fx: 1 },
+export type DuckKind = VoiceKind | 'words' | 'hwords' | 'chime' | 'under';
+// carve: the effects bus's presence band (CARVE), dB
+const VO_DEPTH: Record<DuckKind, { music: number; sting: number; crowd: number; fx: number; carve: number }> = {
+  host: { music: 0.63, sting: 0.63, crowd: 0.71, fx: 1, carve: 0 },
+  pa: { music: 0.45, sting: 0.45, crowd: 0.63, fx: 1, carve: 0 },
+  words: { music: 0.45, sting: 0.45, crowd: 0.63, fx: 0.79, carve: -5 },
+  hwords: { music: 0.63, sting: 0.63, crowd: 0.71, fx: 1, carve: -4 },
+  chime: { music: 0.8, sting: 1, crowd: 1, fx: 1, carve: 0 },
+  under: { music: 0.63, sting: 1, crowd: 0.71, fx: 1, carve: 0 },
 };
+const CARVE = { hz: 2200, q: 0.9 };
 // which voiced duck wins where two overlap: a PA line over a host line, and the results over everything
-const VO_RANK: Record<DuckKind, number> = { chime: 1, host: 2, pa: 3, under: 4 };
+const VO_RANK: Record<DuckKind, number> = { chime: 1, host: 2, hwords: 3, pa: 4, words: 5, under: 6 };
 const VO_ATTACK = 0.02, VO_RELEASE = 0.12; // setTargetAtTime constants: ~60 ms in, ~350 ms out
 const VO_DIP = 0.08; // the chime's dip on the bed: ~0.25 s, a fader ridden down, not a cut
 const VO_SWITCH = 0.05; // into 'under': the results come up, the stingers are back at full level in ~0.15 s
-const NO_DUCK = { music: 1, sting: 1, crowd: 1, fx: 1 };
+const NO_DUCK = { music: 1, sting: 1, crowd: 1, fx: 1, carve: 0 };
 /** One duck: the voice (or chime) from start to end, then `hold` seconds that bridge to the next line. */
 interface DuckSeg { kind: DuckKind; start: number; end: number; hold: number; n: number }
 
@@ -97,6 +108,8 @@ export class Mixer {
   // stages
   readonly kill: GainNode; readonly fx: GainNode; readonly mus: GainNode; readonly vox: GainNode; readonly master: GainNode;
   readonly gameDuck: GainNode; readonly stingDuck: GainNode; readonly voMusic: GainNode; readonly voSting: GainNode; readonly voCrowd: GainNode; readonly voFx: GainNode;
+  /** the voices' carve of the effects bus's presence band (a peak filter whose gain the word ducks ride) */
+  readonly voCarve: BiquadFilterNode;
   readonly glue: DynamicsCompressorNode; readonly limiter: DynamicsCompressorNode;
   private segs: DuckSeg[] = []; private segN = 0;
   /** browser speech holding a duck open (voHold / voRelease), and its segment */
@@ -123,7 +136,9 @@ export class Mixer {
     // effects family
     this.fx = g(MIX.sfx); this.fx.connect(this.master);
     this.kill = g(1); this.kill.connect(this.fx);
-    this.voFx = g(1); this.voFx.connect(this.kill);
+    this.voFx = g(1);
+    this.voCarve = ctx.createBiquadFilter(); this.voCarve.type = 'peaking'; this.voCarve.frequency.value = CARVE.hz; this.voCarve.Q.value = CARVE.q; this.voCarve.gain.value = 0;
+    this.voFx.connect(this.voCarve); this.voCarve.connect(this.kill);
     this.sfx = g(MIX.game / MIX.sfx); this.sfx.connect(this.voFx);
     this.voCrowd = g(1); this.voCrowd.connect(this.kill);
     this.crowd = g(MIX.crowd / MIX.sfx); this.crowd.connect(this.voCrowd);
@@ -187,11 +202,11 @@ export class Mixer {
   }
 
   /**
-   * Voice-over ducking, sidechain style: the music, stingers, crowd and (for the PA) the effects dip while a line
-   * speaks (start..end, AudioContext time), then hold `hold` seconds so back-to-back lines share one duck. Each moment
-   * gets the depth of what speaks then: where two lines overlap the higher VO_RANK wins (a PA line over a host line),
-   * a line that starts inside another's hold has its own depth from its first word (a host line after a PA call goes
-   * back to the host's), and a chime dip counts only where no line speaks or holds.
+   * Voice-over ducking, sidechain style: the music, stingers and crowd dip while a line speaks (start..end,
+   * AudioContext time; the effects only under its words: 'words', 'hwords'), then hold `hold` seconds so back-to-back
+   * lines share one duck. Each moment gets the depth of what speaks then: where two lines overlap the higher VO_RANK
+   * wins (a PA line over a host line), a line that starts inside another's hold has its own depth from its first word
+   * (a host line after a PA call goes back to the host's), and a chime dip counts only where no line speaks or holds.
    */
   voDuck(kind: DuckKind, start: number, end: number, hold = 0) {
     const now = this.ctx.currentTime;
@@ -259,6 +274,7 @@ export class Mixer {
     const nodes: [GainNode, 'music' | 'sting' | 'crowd' | 'fx'][] = [[this.voMusic, 'music'], [this.voSting, 'sting'], [this.voCrowd, 'crowd'], [this.voFx, 'fx']];
     const depth = (k: DuckKind | null) => (k ? VO_DEPTH[k] : NO_DUCK);
     for (const [n] of nodes) n.gain.cancelScheduledValues(from);
+    this.voCarve.gain.cancelScheduledValues(from);
     let prev = depth(this.kindAt(from - 1e-4));
     for (const t of ts) {
       const k = this.kindAt(t), d = depth(k);
@@ -266,6 +282,7 @@ export class Mixer {
         if (d[key] === prev[key]) continue;
         n.gain.setTargetAtTime(d[key], t, k === 'under' ? VO_SWITCH : d[key] > prev[key] ? VO_RELEASE : k === 'chime' ? VO_DIP : VO_ATTACK);
       }
+      if (d.carve !== prev.carve) this.voCarve.gain.setTargetAtTime(d.carve, t, d.carve > prev.carve ? VO_RELEASE : VO_ATTACK);
       prev = d;
     }
   }
@@ -274,6 +291,7 @@ export class Mixer {
     const now = this.ctx.currentTime;
     this.voHeld = 0; this.heldSeg = null; this.segs = [];
     for (const n of [this.gameDuck, this.stingDuck, this.voMusic, this.voSting, this.voCrowd, this.voFx]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(1, now, 0.15); }
+    this.voCarve.gain.cancelScheduledValues(now); this.voCarve.gain.setTargetAtTime(0, now, 0.15);
   }
   /** Gate the gameplay families for `hold` seconds (swallows scheduled synth tails on a scene change). */
   gate(hold: number) {
@@ -285,7 +303,7 @@ export class Mixer {
     return { glue: this.glue.reduction, limiter: this.limiter.reduction };
   }
   /** Current duck gains (1 = not ducked), for tests and the debug overlay. */
-  ducks(): { game: number; sting: number; voMusic: number; voSting: number; voCrowd: number; voFx: number } {
-    return { game: this.gameDuck.gain.value, sting: this.stingDuck.gain.value, voMusic: this.voMusic.gain.value, voSting: this.voSting.gain.value, voCrowd: this.voCrowd.gain.value, voFx: this.voFx.gain.value };
+  ducks(): { game: number; sting: number; voMusic: number; voSting: number; voCrowd: number; voFx: number; voCarve: number } {
+    return { game: this.gameDuck.gain.value, sting: this.stingDuck.gain.value, voMusic: this.voMusic.gain.value, voSting: this.voSting.gain.value, voCrowd: this.voCrowd.gain.value, voFx: this.voFx.gain.value, voCarve: this.voCarve.gain.value };
   }
 }

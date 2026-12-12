@@ -66,6 +66,9 @@ const LEAD = 0.06; // scheduling lead on the audio clock
 const PART_FADE = 0.008;
 // pinned name takes decoded per frame after a match starts (VoBank.pumpPins): no burst of decodes at the start
 const PIN_PER_FRAME = 2;
+// the word ducks (mixer 'words' for the PA, 'hwords' for the host): words closer than PHRASE_GAP share one dip, which
+// holds WORDS_TAIL past the last; the host's comes in HOST_PRE ahead of its first word (the PA's with its duck, PA_PRE)
+const PHRASE_GAP = 0.35, WORDS_TAIL = 0.08, HOST_PRE = 0.05;
 const BUZZER_CUE = 1.0; // the Toy Run's buzzer call comes in this long after the buzzer (the buzzer clips run 0.65-1.19 s)
 // a match-end call is over this long after the buzzer (main.ts brings the results up at 5.2 s): the chime before an
 // end call is one of the short ones (its voice comes in by CHIME_END, audio.ts paChime 'end')
@@ -474,6 +477,13 @@ class Director {
     // (commentary.ts), so the horn and the round-start stinger's hit come in with the duck let go
     const hold = j.plan.line.startsWith('host.cast.') ? 0 : DUCK_HOLD;
     e.out.duck(j.plan.voice, j.plan.voice === 'pa' ? t0 - PA_PRE : t0, j.end, hold);
+    // the phrases: under the PA's words the effects and the store ambience dip (mixer 'words'), under the host's their
+    // presence band is carved (mixer 'hwords')
+    for (const [a, b] of phrases(j.plan.words)) {
+      if (base + b <= t0) continue;
+      if (j.plan.voice === 'pa') e.out.duck('words', Math.max(t0, base + a) - PA_PRE, base + b + WORDS_TAIL, 0);
+      else e.out.duck('hwords', Math.max(t0, base + a - HOST_PRE), base + b + WORDS_TAIL, 0);
+    }
     this.cur = j;
     if (j.src === 'pa') this.lastPa = j;
     const words = this.post(j, base, t0);
@@ -621,6 +631,16 @@ class Director {
       frameMsAvg: this.frames ? +(this.frameMs / this.frames).toFixed(4) : 0, frameMsMax: +this.frameMsMax.toFixed(3), frameSlow: this.frameSlow, pinMs: +this.pinMs.toFixed(2), pinMsMax: +this.pinMsMax.toFixed(3), decodeRate: b?.decodeRate ?? 0, pinsWaiting: b?.pinsWaiting() ?? 0, busy: this.busy(), queue: this.queue.length, cur: this.cur?.plan.line ?? null,
     };
   }
+}
+
+/** A line's phrases (line time): its words, run together where they are less than PHRASE_GAP apart. */
+function phrases(words: Word[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [, a, b] of words) {
+    const l = out[out.length - 1];
+    if (l && a - l[1] < PHRASE_GAP) l[1] = Math.max(l[1], b); else out.push([a, b]);
+  }
+  return out;
 }
 
 /** The end (audio clock) of the first word of a playing line that is still being spoken at `t`, plus a breath. */
