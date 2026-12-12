@@ -8,11 +8,14 @@ import { TICK, CONTESTANTS, Mode, T } from '../sim/defs';
 import { emptyCmd, WheelAction } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
 import { View } from './gfx/view';
+import { stepDown } from './gfx/quality';
 import { Input } from './input';
 import { createAudio } from './audio';
+import { assets } from './assets';
 import { createUi } from './ui/index';
 import type { FrameInfo, MatchRequest, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
+import { voice } from './vo/director';
 
 declare const DEV: boolean;
 
@@ -45,15 +48,15 @@ function boot() {
   let watch = 0;
   let paused = false;
   let acc = 0;
-  let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a heavy hit on or by the player
-  const HIT_STOP_MAX = 0.12;
+  let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
+  const HIT_STOP_MAX = 0.14; // the tiers ask for 45 ms (light) to 130 ms (knockout): see gfx/impact.ts
   let lastReq: MatchRequest = { mode: 'toyrun', minutes: settings.minutes, difficulty: settings.difficulty };
   let endT = 0;
   let introCut = false;
   let attractT = 0, attractId = 0;
+  // 'auto' starts where gfx/quality.ts autoStartQuality puts it (software rasterizer: low, touch: medium, else high);
+  // the watchdog below can only step down from there
   let quality = view.quality;
-  // phones and tablets start a tier down; the auto-scaler can still drop further
-  try { if (settings.quality === 'auto' && window.matchMedia('(pointer: coarse)').matches) { quality = 'medium'; view.setQuality('medium'); } } catch { /* no matchMedia */ }
   let slow = 0, warm = 0, fpsAvg = 60;
   let stepped = false;
   const latch: Partial<Record<Action, boolean>> = {};
@@ -389,11 +392,12 @@ function boot() {
         else {
           // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
           control(dt);
-          const fxg = view.fx;
+          const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;
           else {
-            acc += dt;
+            // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
+            acc += dt * view.timeScale;
             let n = 0;
             while (acc >= TICK && n < 5) {
               const s = w.shoppers[me];
@@ -401,10 +405,10 @@ function boot() {
               view.interp.pre(w); w.step(); stepped = true;
               for (const ev of w.events) dispatch(ev);
               acc -= TICK; n++;
-              if (fxg && fxg.hitStop > 0) {
-                // the impact tick is the frame that holds: stop stepping here and drop the catch-up
-                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, fxg.hitStop); acc = Math.min(acc, TICK * 0.5); }
-                fxg.hitStop = 0;
+              if (imp.hitStop > 0) {
+                // the impact tick is the frame that holds: stop stepping here, drop the catch-up and show the contact pose
+                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, imp.hitStop); acc = TICK * 0.98; }
+                imp.hitStop = 0;
                 if (hitFreeze > 0) break;
               }
             }
@@ -413,14 +417,14 @@ function boot() {
           }
         }
       } else if (state === 'ending' || state === 'results') {
-        // keep the floor alive for the celebration
-        acc += dt;
+        // keep the floor alive for the celebration (a final knockout's slow motion plays out into it)
+        acc += dt * view.timeScale;
         let n = 0;
         while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
         if (n === 3) acc = 0;
       }
       view.interp.blend(w, paused ? 1 : acc / TICK);
-      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; if (view.fx) view.fx.hitStop = 0; }
+      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
 
       // camera direction through the match phases
       const ms = w.ms;
@@ -438,7 +442,7 @@ function boot() {
           view.orbit.a = w.shoppers[win].yaw + 0.4;
           view.setMode('orbit', 1.4);
         }
-        if (endT > (w.mode === 'practice' ? 2.5 : 5.2)) finish();
+        if (endT > (w.mode === 'practice' ? 2.5 : 5.2) && (endT > 10.5 || !voice.paBusy())) finish(); // the PA's winner call ends first
       }
     }
 
@@ -461,7 +465,7 @@ function boot() {
       warm += dt;
       if (warm > 4) {
         if (dt > 1 / 34) slow += dt; else slow = Math.max(0, slow - dt * 0.5);
-        if (slow > 2.5 && quality !== 'low') { quality = quality === 'high' ? 'medium' : 'low'; view.setQuality(quality); slow = 0; warm = 0; }
+        if (slow > 2.5 && quality !== 'low') { quality = stepDown(quality); view.setQuality(quality); slow = 0; warm = 0; }
       }
     }
     skipPause = false;
@@ -485,7 +489,7 @@ function boot() {
   requestAnimationFrame(frame);
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, view, input, ui, audio, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, view, input, ui, audio, assets, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
@@ -493,15 +497,29 @@ function boot() {
 
 // fonts first: every texture and sign is drawn with them
 (async () => {
+  // asset files marked 'boot' (assets/groups.json) start downloading at once, alongside the fonts
+  void assets.load('boot');
   try {
     await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('500 40px "Barlow Condensed"'), document.fonts.load('700 40px "Barlow Condensed"'), document.fonts.load('400 40px "Inter Tight"')]);
   } catch { /* fall back to system faces */ }
   const splash = document.getElementById('boot'), note = document.getElementById('boot-s');
+  // the splash counts the boot group's bytes; a stalled or slow download never holds the game: past the
+  // deadline it boots with the procedural versions and the files keep arriving in the background
+  try {
+    await assets.init();
+    if (assets.groupBytes('boot') > 0) {
+      const label = note?.textContent ?? '';
+      await assets.loadWithin('boot', { stallMs: 8000, maxMs: 30000, onProgress: (got, total) => { if (note) note.textContent = `${label} ${Math.min(100, Math.floor((100 * got) / Math.max(1, total)))}%`; } });
+    }
+  } catch { /* no assets */ }
   // two frames so the splash paints before the store is built
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   try {
     boot();
     if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
+    // the title screen is up: what it shows comes first, then everything else trickles in unless data is scarce
+    const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    void assets.load('title').then(() => { if (!saveData) void assets.load('lazy'); });
   } catch (e) {
     // no WebGL, or the context was refused: say so instead of leaving a black page
     if (note) note.textContent = 'THIS STORE NEEDS WEBGL 2. TRY A CURRENT DESKTOP BROWSER WITH HARDWARE ACCELERATION ON.';

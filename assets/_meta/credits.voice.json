@@ -1,0 +1,50 @@
+[
+  {
+    "file": "voice/vo-open.mp3",
+    "title": "Host and store PA voices: the start of a match (cold opens, cast cards, the horn calls)",
+    "author": "Generated for Aisle Riot with Qwen3-TTS-12Hz-1.7B-Base and -VoiceDesign (Qwen team, Alibaba Cloud)",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Synthetic voices: the host and the store PA were designed from text descriptions with Qwen3-TTS VoiceDesign (no real person, celebrity or child was cloned or imitated); every clip was then rendered with Qwen3-TTS Base, cloning only those designed reference voices. Model weights: Apache-2.0 (Qwen team, Alibaba Cloud). Script written for Aisle Riot."
+  },
+  {
+    "file": "voice/vo-host-lines.mp3",
+    "title": "Host voice: whole lines (play-by-play, asides, sponsor reads and disclaimers)",
+    "author": "Generated for Aisle Riot with Qwen3-TTS-12Hz-1.7B-Base and -VoiceDesign (Qwen team, Alibaba Cloud)",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Synthetic voices: the host and the store PA were designed from text descriptions with Qwen3-TTS VoiceDesign (no real person, celebrity or child was cloned or imitated); every clip was then rendered with Qwen3-TTS Base, cloning only those designed reference voices. Model weights: Apache-2.0 (Qwen team, Alibaba Cloud). Script written for Aisle Riot."
+  },
+  {
+    "file": "voice/vo-host-frags.mp3",
+    "title": "Host voice: line fragments for splicing names, box counts and places",
+    "author": "Generated for Aisle Riot with Qwen3-TTS-12Hz-1.7B-Base and -VoiceDesign (Qwen team, Alibaba Cloud)",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Synthetic voices: the host and the store PA were designed from text descriptions with Qwen3-TTS VoiceDesign (no real person, celebrity or child was cloned or imitated); every clip was then rendered with Qwen3-TTS Base, cloning only those designed reference voices. Model weights: Apache-2.0 (Qwen team, Alibaba Cloud). Script written for Aisle Riot."
+  },
+  {
+    "file": "voice/vo-host-fill.mp3",
+    "title": "Host voice: contestant names, box counts and places",
+    "author": "Generated for Aisle Riot with Qwen3-TTS-12Hz-1.7B-Base and -VoiceDesign (Qwen team, Alibaba Cloud)",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Synthetic voices: the host and the store PA were designed from text descriptions with Qwen3-TTS VoiceDesign (no real person, celebrity or child was cloned or imitated); every clip was then rendered with Qwen3-TTS Base, cloning only those designed reference voices. Model weights: Apache-2.0 (Qwen team, Alibaba Cloud). Script written for Aisle Riot. Most box counts and places were rendered inside a short carrier sentence and cut out of it, so they end on a mid-sentence pitch."
+  },
+  {
+    "file": "voice/vo-pa.mp3",
+    "title": "Store PA voice: announcements, names, counts and scores (the horn calls are in vo-open.mp3)",
+    "author": "Generated for Aisle Riot with Qwen3-TTS-12Hz-1.7B-Base and -VoiceDesign (Qwen team, Alibaba Cloud)",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Synthetic voices: the host and the store PA were designed from text descriptions with Qwen3-TTS VoiceDesign (no real person, celebrity or child was cloned or imitated); every clip was then rendered with Qwen3-TTS Base, cloning only those designed reference voices. Model weights: Apache-2.0 (Qwen team, Alibaba Cloud). Script written for Aisle Riot."
+  },
+  {
+    "file": "voice/vo-index.json",
+    "title": "Voice index: clip byte ranges, timings, caption words, line composition and PA match tables",
+    "author": "Generated for Aisle Riot by its voice pipeline from the Qwen3-TTS renders and the game script",
+    "source_url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "license": "Apache-2.0",
+    "note": "Data derived from the generated audio and the Aisle Riot script (word times from Whisper, per-take start and end pitch from a pulse-based F0 estimate)."
+  }
+]

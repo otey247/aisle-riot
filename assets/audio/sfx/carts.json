@@ -1,0 +1,139 @@
+{
+ "clank.1": {
+  "start": 0.15,
+  "dur": 0.4,
+  "gain": 0.9139
+ },
+ "clank.2": {
+  "start": 0.65,
+  "dur": 0.5,
+  "gain": 1.0
+ },
+ "clank.3": {
+  "start": 1.25,
+  "dur": 0.447029,
+  "gain": 0.9158
+ },
+ "clank.4": {
+  "start": 1.797029,
+  "dur": 0.43,
+  "gain": 0.9984
+ },
+ "clank.5": {
+  "start": 2.327029,
+  "dur": 0.494921,
+  "gain": 0.6293
+ },
+ "crash.s1": {
+  "start": 2.92195,
+  "dur": 0.363651,
+  "gain": 1.0
+ },
+ "crash.s2": {
+  "start": 3.385601,
+  "dur": 0.43,
+  "gain": 1.0
+ },
+ "crash.s3": {
+  "start": 3.915601,
+  "dur": 0.392154,
+  "gain": 0.9676
+ },
+ "crash.m1": {
+  "start": 4.407755,
+  "dur": 0.591701,
+  "gain": 1.0
+ },
+ "crash.m2": {
+  "start": 5.099456,
+  "dur": 0.6,
+  "gain": 0.8815
+ },
+ "crash.m3": {
+  "start": 5.799456,
+  "dur": 0.62,
+  "gain": 0.993
+ },
+ "crash.l1": {
+  "start": 6.519456,
+  "dur": 1.25,
+  "gain": 0.9669
+ },
+ "crash.l2": {
+  "start": 7.869456,
+  "dur": 1.388889,
+  "gain": 0.8461
+ },
+ "crash.l3": {
+  "start": 9.358345,
+  "dur": 1.125011,
+  "gain": 0.9087
+ },
+ "spill.1": {
+  "start": 10.583356,
+  "dur": 1.785986,
+  "gain": 0.5961
+ },
+ "spill.2": {
+  "start": 12.469342,
+  "dur": 2.097279,
+  "gain": 0.5862
+ },
+ "loop.roll": {
+  "start": 14.666621,
+  "dur": 4.5,
+  "gain": 0.542,
+  "loop": true,
+  "loopStart": 14.916621,
+  "loopEnd": 18.916621
+ },
+ "loop.roll2": {
+  "start": 19.266621,
+  "dur": 4.5,
+  "gain": 0.4431,
+  "loop": true,
+  "loopStart": 19.516621,
+  "loopEnd": 23.516621
+ },
+ "loop.rattle": {
+  "start": 23.866621,
+  "dur": 3.5,
+  "gain": 0.4609,
+  "loop": true,
+  "loopStart": 24.116621,
+  "loopEnd": 27.116621
+ },
+ "loop.skid": {
+  "start": 27.466621,
+  "dur": 2.7,
+  "gain": 0.4623,
+  "loop": true,
+  "loopStart": 27.716621,
+  "loopEnd": 29.916621
+ },
+ "rattle.1": {
+  "start": 30.266621,
+  "dur": 0.45,
+  "gain": 0.6168
+ },
+ "rattle.2": {
+  "start": 30.816621,
+  "dur": 0.45,
+  "gain": 0.332
+ },
+ "skid.1": {
+  "start": 31.366621,
+  "dur": 0.32,
+  "gain": 0.3919
+ },
+ "skid.2": {
+  "start": 31.786621,
+  "dur": 0.34,
+  "gain": 0.3278
+ },
+ "skid.3": {
+  "start": 32.226621,
+  "dur": 0.33,
+  "gain": 0.3363
+ }
+}

@@ -1,0 +1,10 @@
+{
+  "boot": [],
+  "title": [
+    "voice/vo-index.json",
+    "voice/vo-open.mp3"
+  ],
+  "lazy": [
+    "voice/**"
+  ]
+}

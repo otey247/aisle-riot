@@ -1,13 +1,19 @@
 // Scene pass with screen-space ambient occlusion.
-// Renders the scene into a multisampled target that keeps its depth, estimates occlusion at half
-// resolution from that depth alone, blurs it edge-aware, and composites the result for the post chain.
+// Renders the scene into a multisampled target that keeps its depth, estimates occlusion from that depth alone
+// (at half or full resolution), blurs it edge-aware, and composites the result for the post chain.
+// The estimator works at two scales in one pass: alternate taps reach `contact` metres (the dark line where a
+// carton meets a shelf, a wheel meets the floor, a kid stands on the court) and `radius` metres (the soft shade
+// under a gondola's base deck and between stacked boxes); the two are multiplied.
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
-const AO_FRAG = (n: number) => `
-  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uIntensity, uProjScale, uAspectInv, uFar;
+// The tap count is a uniform, not a constant: medium, high and ultra then share one AO program, so a tier change
+// compiles nothing here (the loop's bound is uniform across the frame, so the break costs nothing measurable).
+const MAX_TAPS = 16;
+const AO_FRAG = `
+  uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar, uThick, uVertMin; uniform vec3 uUpV; uniform int uTaps;
   varying vec2 vUv;
   vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
   void main(){
@@ -20,22 +26,35 @@ const AO_FRAG = (n: number) => `
     vec3 dx = abs(Pr.z - P.z) < abs(P.z - Pl.z) ? Pr - P : P - Pl;
     vec3 dy = abs(Pu.z - P.z) < abs(P.z - Pd.z) ? Pu - P : P - Pd;
     vec3 nrm = normalize(cross(dx, dy));
-    float rad = min(uRadius * uProjScale / max(0.05, -P.z), 0.11);
+    float z = max(0.05, -P.z);
+    float radL = min(uRadius * uProjScale / z, 0.11), radS = min(uContact * uProjScale / z, 0.05);
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float bias = 0.012 + 0.0022 * -P.z;
-    float r2 = uRadius * uRadius, sum = 0.0;
-    for (int i = 0; i < ${n}; i++) {
-      float a = (float(i) + 0.5) / ${n}.0;
-      float ang = a * 6.2831853 * 3.0 + noise * 6.2831853;
+    float biasL = 0.012 + 0.0022 * z, biasS = 0.004 + 0.0009 * z;
+    float r2L = uRadius * uRadius, r2S = uContact * uContact, sumL = 0.0, sumS = 0.0;
+    float pairs = float(max(1, uTaps / 2));
+    for (int i = 0; i < ${MAX_TAPS}; i++) {
+      if (i >= uTaps) break;
+      bool near = (i - (i / 2) * 2) == 1;
+      float a = (float(i / 2) + 0.5) / pairs;
+      float ang = a * 6.2831853 * 3.0 + noise * 6.2831853 + (near ? 2.4 : 0.0);
+      float rad = near ? radS : radL, r2 = near ? r2S : r2L, bias = near ? biasS : biasL;
       vec2 o = vec2(cos(ang) * uAspectInv, sin(ang)) * a * rad;
       vec3 v = viewPos(vUv + o) - P;
       float vv = dot(v, v), vn = dot(v, nrm);
-      float f = max(r2 - vv, 0.0);
-      sum += f * f * f * max((vn - bias) / (vv + 0.012), 0.0);
+      float f = max(r2 - vv, 0.0) / r2;
+      // f^3 falloff, cosine-weighted; scaled by the reach so the two scales are comparable
+      float c = f * f * f * max((vn - bias) / (vv + 0.06 * r2), 0.0) * sqrt(r2);
+      // the broad term counts an occluder only as deep as things in a store are: a contestant (or a cart) a metre in
+      // front of a wall shades the wall at its feet, not in a halo around its silhouette
+      if (near) sumS += c; else sumL += c * (1.0 - smoothstep(uThick, 2.0 * uThick + 1e-3, v.z));
     }
-    float ao = max(0.0, 1.0 - sum * uIntensity * 5.0 / (r2 * r2 * r2 * ${n}.0));
+    float k = uIntensity * 10.0 / float(max(1, uTaps));
+    // a side face keeps at least uVertMin of its light from the broad term: what crowds a kick plate or a deck's
+    // underside is mostly the lit floor, whose bounce the probe's lower half already holds (the contact term is kept)
+    float aoL = max(max(0.0, 1.0 - sumL * k), uVertMin * (1.0 - abs(dot(nrm, uUpV))));
+    float ao = aoL * max(0.0, 1.0 - sumS * k);
     // the estimate gets noisy where a pixel covers a lot of ground: fade it out with distance
-    ao = mix(ao, 1.0, smoothstep(45.0, 80.0, -P.z));
+    ao = mix(ao, 1.0, smoothstep(45.0, 80.0, z));
     gl_FragColor = vec4(ao, -P.z / uFar, 0.0, 1.0);
   }`;
 
@@ -65,7 +84,7 @@ const COMP_FRAG = `
       float d = texture2D(tDepth, vUv).x;
       vec4 c = uProjInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
       float z = -(c.z / c.w) / uFar;
-      // depth-aware upsample from the half-resolution estimate
+      // depth-aware upsample from the AO buffer
       vec2 f = vUv * uAoRes - 0.5, base = (floor(f) + 0.5) / uAoRes, fr = fract(f);
       float sum = 0.0, wsum = 0.0;
       for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
@@ -75,6 +94,9 @@ const COMP_FRAG = `
         sum += t.r * w; wsum += w;
       }
       float ao = mix(1.0, sum / wsum, uStrength);
+      // light sources do not occlude themselves: lamp lenses and lit panels keep their edges
+      float l = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
+      ao = mix(ao, 1.0, smoothstep(2.5, 8.0, l));
       col.rgb *= mix(uTint, vec3(1.0), ao);
       #ifdef DEBUG_AO
         col.rgb = vec3(ao);
@@ -91,12 +113,25 @@ export class ScenePass extends Pass {
   private blurMat: THREE.ShaderMaterial | null = null;
   private compMat: THREE.ShaderMaterial;
   private fsq = new FullScreenQuad();
-  /** world-space reach of the occlusion, metres */
-  radius = 0.85;
-  intensity = 0.72;
-  strength = 0.92;
+  /** world-space reach of the broad occlusion, metres */
+  radius = 1.3;
+  /** world-space reach of the contact occlusion, metres */
+  contact = 0.28;
+  // with the fixture light (lighting.ts) the open floor and the stock facing the aisle keep their light, and what
+  // the AO darkens is what a sky of lamps cannot reach: shelf undersides, cubbies, the toe of every fixture
+  intensity = 0.8;
+  /** how deep an occluder of the broad term is taken to be, metres (view depth in front of the shaded point) */
+  thickness = 0.45;
+  /**
+   * the least light the broad term leaves a vertical face (scaled down to 0 as the face turns up or down): at 0 the
+   * kick plates and the backs of the cubbies went to black (pixels at or under 6/255: shelf view 3.1%, studio 0.47%
+   * on high; 1.2% and 0.20% at 0.5, where the old even light had 3.0% and 0.10%)
+   */
+  vertMin = 0.5;
+  strength = 0.95;
 
-  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, w: number, h: number, msaa: number, private taps: number) {
+  /** `aoScale`: the AO buffer's size relative to the frame (0.5 or 1). */
+  constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, w: number, h: number, msaa: number, private taps: number, private aoScale = 0.5) {
     super();
     this.needsSwap = true;
     this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: msaa });
@@ -105,25 +140,30 @@ export class ScenePass extends Pass {
     const ao = taps > 0;
     this.compMat = new THREE.ShaderMaterial({
       defines: ao ? { USE_AO: 1 } : {},
-      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 1 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.16, 0.18, 0.28) } },
+      // occlusion darkens toward a neutral, slightly cool shade: what is left in a crevice is sky- and floor-bounce
+      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 1 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.1, 0.105, 0.12) } },
       vertexShader: VERT, fragmentShader: COMP_FRAG, depthTest: false, depthWrite: false,
     });
     if (ao) {
-      const hw = Math.max(2, w >> 1), hh = Math.max(2, h >> 1);
-      const mk = () => new THREE.WebGLRenderTarget(hw, hh, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      const [aw, ah] = this.aoSize(w, h);
+      const mk = () => new THREE.WebGLRenderTarget(aw, ah, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       this.aoA = mk(); this.aoB = mk();
       this.aoMat = new THREE.ShaderMaterial({
-        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uIntensity: { value: 1 }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 } },
-        vertexShader: VERT, fragmentShader: AO_FRAG(taps), depthTest: false, depthWrite: false,
+        uniforms: { tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1 }, uContact: { value: 0.3 }, uIntensity: { value: 1 }, uThick: { value: 0.45 }, uVertMin: { value: 0 }, uUpV: { value: new THREE.Vector3(0, 1, 0) }, uProjScale: { value: 1 }, uAspectInv: { value: 1 }, uFar: { value: 1 }, uTaps: { value: Math.min(taps, MAX_TAPS) } },
+        vertexShader: VERT, fragmentShader: AO_FRAG, depthTest: false, depthWrite: false,
       });
       this.blurMat = new THREE.ShaderMaterial({ uniforms: { tAo: { value: null }, uDir: { value: new THREE.Vector2() } }, vertexShader: VERT, fragmentShader: BLUR_FRAG, depthTest: false, depthWrite: false });
     }
   }
 
+  private aoSize(w: number, h: number): [number, number] {
+    return this.aoScale >= 1 ? [w, h] : [Math.max(2, w >> 1), Math.max(2, h >> 1)];
+  }
+
   setSize(w: number, h: number) {
     this.rt.setSize(w, h);
-    const hw = Math.max(2, w >> 1), hh = Math.max(2, h >> 1);
-    this.aoA?.setSize(hw, hh); this.aoB?.setSize(hw, hh);
+    const [aw, ah] = this.aoSize(w, h);
+    this.aoA?.setSize(aw, ah); this.aoB?.setSize(aw, ah);
   }
 
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget) {
@@ -136,7 +176,8 @@ export class ScenePass extends Pass {
       const u = this.aoMat.uniforms;
       u.uProjInv.value.copy(cam.projectionMatrixInverse);
       u.uTexel.value.set(1 / this.rt.width, 1 / this.rt.height);
-      u.uRadius.value = this.radius; u.uIntensity.value = this.intensity;
+      u.uRadius.value = this.radius; u.uContact.value = this.contact; u.uIntensity.value = this.intensity; u.uThick.value = this.thickness;
+      u.uVertMin.value = this.vertMin; u.uUpV.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
       u.uProjScale.value = 0.5 * cam.projectionMatrix.elements[5];
       u.uAspectInv.value = this.rt.height / this.rt.width;
       u.uFar.value = cam.far;
@@ -155,6 +196,9 @@ export class ScenePass extends Pass {
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.fsq.render(renderer);
   }
+
+  /** Frees the GPU buffers now; the materials (whose programs a replacement pass may share) go with dispose(). */
+  releaseTargets() { this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose(); }
 
   dispose() {
     this.rt.depthTexture?.dispose(); this.rt.dispose(); this.aoA?.dispose(); this.aoB?.dispose();

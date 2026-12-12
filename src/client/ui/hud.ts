@@ -13,6 +13,7 @@ import { ordinal } from '../settings';
 import { div, span, el, Txt, Flag, Sty, Vis, clamp, mmss, mmssFloor } from './dom';
 import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
+import { capBus, type VoCaption } from '../vo/captions';
 
 export const chipCss = (id: number) => { const c = CONTESTANTS[id % CONTESTANTS.length]; return `hsl(${c.hue} ${c.sat}% ${c.lit}%)`; };
 const up = (s: string) => s.toUpperCase();
@@ -44,6 +45,8 @@ const wearMeta = (n: number) => (n <= 0 ? 'WORN OUT' : n === 1 ? 'LAST HIT' : n 
 // compass geometry: em per degree, window half-width in degrees
 const CMP_EM = 0.2, CMP_HALF = 66;
 const HOT = 5; // hands, gadget, three kit slots
+/** seconds our own knockout owns the top of the screen (the plate's run): tips wait it out */
+const KO_CALL = 2.2;
 
 interface Alert { key: string; text: string; tone: number; icon: string; val: string; meter: number; until: number; pri: number; }
 interface AlertEl { root: HTMLElement; vis: Vis; ic: HTMLElement; icName: string; text: Txt; val: Txt; valVis: Vis; meter: Vis; segs: Flag[]; }
@@ -104,6 +107,12 @@ export class Hud {
   private hot: HotSlot[] = []; private hotState: HotState[] = []; private hotKinds: (ItemKind | null)[] = [null, null, null];
   private hotName: Txt; private hotMeta: Txt; private hotMore: Txt; private hotMoreVis: Vis; private gearKey: Txt; private hotAcc = 1;
   private stolenBy = -1; private stolenAt = -99; private elimAt = -99;
+  // juice: score roll-up, grab fly-in, clock pulse, knockout banners
+  private toteRow!: HTMLElement; private cartRow!: HTMLElement; private flyers: HTMLElement[] = []; private flyQ: SimEvent[] = [];
+  private clockSec = -1; private koWas = false; private koBox!: HTMLElement;
+  private elim!: Vis; private elimEl!: HTMLElement; private elimT!: Txt; private elimN!: Txt; private elimChip!: Sty; private elimAnim: Animation | null = null;
+  /** until when our latest knockout is being called out; the feed line a showing plate holds back; a tip held for later */
+  private koCallUntil = -99; private elimLine = ''; private tipLater = '';
   // markers
   private mCart: Marker; private mBin: Marker; private mThief: Marker;
   private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
@@ -251,8 +260,12 @@ export class Hud {
 
     // ---- big numerals, KO, spectate ----
     this.big = div('big', r); this.bigTxt = new Txt(div('big-n', this.big)); this.bigSub = new Txt(div('big-s', this.big));
-    const ko = div('ko off', r); this.ko = new Vis(ko);
+    const ko = this.koBox = div('ko off', r); this.ko = new Vis(ko);
     this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko));
+    // our own knockouts: a plate that slams in above the action and slides away
+    const el2 = this.elimEl = div('elim off', r); this.elim = new Vis(el2);
+    this.elimT = new Txt(span('elim-t', el2, 'K.O.!'));
+    const en = span('elim-n', el2); this.elimChip = new Sty(span('chip', en), 'background'); this.elimN = new Txt(span('elim-nn', en));
     const sp2 = div('spec off', r); this.spec = new Vis(sp2); this.specFlag = new Flag(r, 'spectating');
     ico('eye', '', sp2); span('lab', sp2, 'SPECTATING'); const sc = span('chip', sp2); this.specChip = new Sty(sc, 'background'); this.specName = new Txt(span('spec-n', sp2));
 
@@ -278,9 +291,9 @@ export class Hud {
     const cnt = div('cnt', br);
     const pw = div('cnt-row off', cnt); this.pieceWrap = new Vis(pw); ico('wall', '', pw); span('cnt-l', pw, 'BUILT'); this.pieceCount = new Txt(span('cnt-n', pw, '0/6'));
     const bw = div('cnt-row off', cnt); this.binWrap = new Vis(bw); ico('bin', '', bw); span('cnt-l', bw, 'BIN'); this.binCount = new Txt(span('cnt-n', bw, '0/8'));
-    const cw = div('cnt-row', cnt); this.cartFull = new Flag(cw, 'full'); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
+    const cw = this.cartRow = div('cnt-row', cnt); this.cartFull = new Flag(cw, 'full'); ico('cart', '', cw); span('cnt-l', cw, 'CART'); this.cartCount = new Txt(span('cnt-n', cw, '0/16'));
     const cst2 = span('cnt-s', cw); this.cartStatus = new Txt(cst2); this.cartBad = new Flag(cst2, 'bad');
-    const tw = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
+    const tw = this.toteRow = div('cnt-row', cnt); ico('tote', '', tw); span('cnt-l', tw, 'TOTE'); const tcn = span('cnt-n', tw, '0/4'); this.toteCount = new Txt(tcn); this.toteFull = new Flag(tw, 'full');
     const tc = span('tote-cells', tw);
     for (let i = 0; i < T.toteCap; i++) { const e = span('tcell off', tc); const ic = ico('game', '', e); this.toteCells.push({ root: e, vis: new Vis(e), ic, kind: '' }); }
     const hb = div('hot', br);
@@ -334,7 +347,9 @@ export class Hud {
   reset(w: World, me: number) {
     this.w = w; this.me = me; this.now = 0;
     this.shown = -1; this.target = 0; this.timed.length = 0; this.feed.length = 0; this.feedDirty = true;
-    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
+    this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = '';
+    this.clockSec = -1; this.koWas = false; this.elimAnim?.cancel(); this.elimAnim = null; this.elim.set(false); this.flyQ.length = 0;
+    this.koCallUntil = -99; this.elimLine = ''; this.tipLater = ''; (this.koTitle.el as HTMLElement).classList.remove('slam'); this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
     this.comboUntil = -9; this.tipAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
@@ -352,6 +367,8 @@ export class Hud {
   // a move tip shows once per profile, never more than one every few seconds
   private tip(id: string) {
     if (this.tipSeen.has(id) || this.now - this.tipAt < 9 || !MOVE_TIPS[id]) return;
+    // our own knockout is being called out at the top of the screen: the tip waits for it (frame() shows it after)
+    if (this.now < this.koCallUntil) { this.tipLater = id; return; }
     this.tipSeen.add(id); this.tipAt = this.now;
     const p = this.host.profile;
     if (!p.seenHints.includes('mv-' + id)) { p.seenHints.push('mv-' + id); this.host.saveProfile(); }
@@ -395,6 +412,10 @@ export class Hud {
       case 'score':
         if (ev.a === me && ev.b) this.flyout(ev.b);
         break;
+      case 'grab': case 'pickup':
+        // flown once the counters have caught up this frame, so the slot it lands in is already showing
+        if (ev.a === me && f.watch === me && this.flyQ.length < 6) this.flyQ.push(ev);
+        break;
       case 'retagDone': {
         const prev = Number(ev.k);
         if (prev === me) {
@@ -423,15 +444,26 @@ export class Hud {
       case 'ko': {
         const by = ev.a ?? -1, v = ev.b!;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
-        if (w.mode !== 'lss') this.pushFeed(by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`);
-        if (by === me && v !== me) this.tip('taunt');
+        const line = by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`;
+        const ours = by === me && v !== me;
+        if (ours) this.koCall();
+        // our own knockout is called once: by the K.O.! sticker over them (fx.ts) when that is on screen, else by
+        // the plate, which holds its feed line back until it goes
+        if (w.mode !== 'lss') { if (ours && !this.koSticker(ev.x ?? w.shoppers[v].x, ev.y ?? w.shoppers[v].y, f)) this.elimShow('K.O.!', v, '', line); else this.pushFeed(line); }
+        if (ours) this.tip('taunt');
         break;
       }
       case 'eliminated': {
         const v = ev.b!, by = ev.a ?? -1;
-        if (v === me) this.elimAt = this.now;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
-        this.pushFeed(by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`);
+        const line = by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`;
+        if (v === me) this.elimAt = this.now;
+        else if (by === me && ev.k !== 'closing time') {
+          // (the K.O.! sticker of the same tick is on screen when the victim is: the feed line carries the count then)
+          this.koCall();
+          if (!this.koSticker(w.shoppers[v].x, w.shoppers[v].y, f)) { const left = w.aliveCount(); this.elimShow('ELIMINATED', v, left > 1 ? `${left} LEFT` : '', line); break; }
+        }
+        this.pushFeed(line);
         break;
       }
       case 'buildDone':
@@ -510,8 +542,82 @@ export class Hud {
     fl.textContent = (d > 0 ? '+' : '−') + Math.abs(d);
     fl.classList.toggle('neg', d < 0);
     const rm = this.host.settings.reduceMotion;
-    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em)' }, { opacity: 1, transform: 'translateY(0)', offset: 0.15 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
-    if (!rm) this.totNumEl.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'ease-out' });
+    fl.animate(rm ? [{ opacity: 1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }] : [{ opacity: 0, transform: 'translateY(0.5em) scale(0.6)' }, { opacity: 1, transform: 'translateY(0) scale(1.15)', offset: 0.12 }, { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.22 }, { opacity: 1, transform: 'translateY(0)', offset: 0.75 }, { opacity: 0, transform: 'translateY(-0.4em)' }], { duration: 1300, fill: 'forwards' });
+  }
+  /** A grabbed box flies from where it was picked up into its slot on the counter, which pops when it lands. */
+  private grabFly(ev: SimEvent, f: FrameInfo) {
+    const w = f.w, it = ev.b !== undefined ? w.items[ev.b] : null, s = w.shoppers[f.me];
+    if (!it || !s) return;
+    const slot = s.tote.indexOf(it.id);
+    const cell = slot >= 0 && slot < this.toteCells.length ? this.toteCells[slot].root : null;
+    const dest = cell ?? (s.state === 'cart' ? this.cartRow : this.toteRow);
+    const land = () => {
+      dest.animate([{ transform: 'scale(1.7)', filter: 'brightness(1.8)' }, { transform: 'scale(0.9)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 300, easing: 'ease-out' });
+      if (cell) this.toteRow.animate([{ transform: 'translateX(-0.12em)' }, { transform: 'translateX(0)' }], { duration: 160, easing: 'ease-out' });
+    };
+    if (this.host.settings.reduceMotion || !f.view.project(ev.x ?? it.x, ev.y ?? it.y, (ev.z ?? it.z) + 0.25, this.prj)) { land(); return; }
+    const root = this.root.getBoundingClientRect(), to = dest.getBoundingClientRect();
+    if (!to.width) { land(); return; }
+    const fl = this.flyers.pop() ?? (() => { const e = div('grab-fly off', this.root); ico('game', '', e); return e; })();
+    setIco(fl.firstElementChild as HTMLElement, it.kind);
+    fl.classList.remove('off');
+    const em = parseFloat(getComputedStyle(this.root).fontSize) || 16, half = fl.offsetWidth / 2 || em;
+    const x0 = this.prj.x - half, y0 = this.prj.y - half; // projected points share the HUD layer's origin
+    const x1 = to.left - root.left + to.width / 2 - half, y1 = to.top - root.top + to.height / 2 - half;
+    // a short hop up out of the shelf, then a quick swoop to the slot
+    const mx = x0 + (x1 - x0) * 0.35, my = Math.min(y0, y1) - em * 2.2;
+    const a = fl.animate([
+      { transform: `translate(${x0}px, ${y0}px) scale(0.6)`, opacity: 0 },
+      { transform: `translate(${x0}px, ${y0 - em * 0.8}px) scale(1.35)`, opacity: 1, offset: 0.16 },
+      { transform: `translate(${mx}px, ${my}px) scale(1.1)`, opacity: 1, offset: 0.5 },
+      { transform: `translate(${x1}px, ${y1}px) scale(0.55)`, opacity: 1 },
+    ], { duration: 470, easing: 'cubic-bezier(.45,0,.75,.6)', fill: 'forwards' });
+    a.onfinish = () => { fl.classList.add('off'); a.cancel(); this.flyers.push(fl); land(); };
+  }
+  /** Our knockout takes the top of the screen for a moment: a showing tip steps aside until it is over. */
+  private koCall() {
+    const was = Math.max(this.koCallUntil, this.now), until = this.now + KO_CALL;
+    if (until <= was) return;
+    // the tip comes back with the time it lost still to run
+    const t = this.timed.find(a => a.key === 'tip');
+    if (t && t.until > this.now) t.until += until - was;
+    this.koCallUntil = until;
+    this.alertAcc = 1;
+  }
+  /** Is fx's K.O.! sticker over a knockout at (x, y) on screen? It is drawn over everything, 2.05 m up, within 19 m
+   *  of the lens (fx.ts word()); this asks for a clear margin inside the frame and a victim near the one we watch. */
+  private koSticker(x: number, y: number, f: FrameInfo): boolean {
+    const s = f.w.shoppers[f.watch];
+    if (!s || Math.hypot(x - s.x, y - s.y) > 15 || !f.view.project(x, y, 2.05, this.prj)) return false;
+    const W = f.view.width, H = f.view.height;
+    return this.prj.x > W * 0.08 && this.prj.x < W * 0.92 && this.prj.y > H * 0.12 && this.prj.y < H * 0.9;
+  }
+  /** "K.O.! · NAME" when we knock someone out where the sticker cannot be seen: slams in, holds, slides off. Its
+   *  feed line (`line`) is held back until it has gone, so the name is not on screen twice. */
+  private elimShow(word: string, v: number, extra: string, line = '') {
+    const w = this.w; if (!w || !w.shoppers[v]) { if (line) this.pushFeed(line); return; }
+    if (this.elimLine) this.pushFeed(this.elimLine); // a plate cut short files its line now
+    this.elimLine = line;
+    this.elimT.set(word);
+    this.elimN.set(up(w.shoppers[v].name) + (extra ? ' · ' + extra : ''));
+    this.elimChip.set(chipCss(v));
+    this.elim.set(true);
+    this.elimAnim?.cancel();
+    const rm = this.host.settings.reduceMotion;
+    // easing per segment (an easing on the whole run would squeeze the hold): slam in, settle, hold, whip out
+    this.elimAnim = this.elimEl.animate(rm ? [{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 1, offset: 0.85 }, { opacity: 0 }] : [
+      { opacity: 0, transform: 'translateX(-50%) translateX(-2.5em) scale(1.6) skewX(-14deg)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+      { opacity: 1, transform: 'translateX(-50%) scale(0.94) skewX(0deg)', offset: 0.07, easing: 'ease-out' },
+      { opacity: 1, transform: 'translateX(-50%) scale(1.03)', offset: 0.11, easing: 'ease-in-out' },
+      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.15 },
+      { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.88, easing: 'cubic-bezier(.5,0,.9,.4)' },
+      { opacity: 0, transform: 'translateX(-50%) translateX(2em) skewX(-10deg)' },
+    ], { duration: 2200, fill: 'forwards' }); // held at its last frame (gone) even if the finish event comes late
+    const a = this.elimAnim;
+    a.onfinish = () => {
+      this.elim.set(false); a.cancel();
+      if (this.elimAnim === a) { this.elimAnim = null; if (this.elimLine) { this.pushFeed(this.elimLine); this.elimLine = ''; } }
+    };
   }
   private hitFrom(ev: SimEvent, f: FrameInfo) {
     const w = f.w, me = w.shoppers[f.me];
@@ -535,6 +641,7 @@ export class Hud {
     this.now += f.dt;
     const now = this.now;
     this.device = f.device; this.glyph = f.glyph;
+    if (this.tipLater && now >= this.koCallUntil) { const id = this.tipLater; this.tipLater = ''; this.tip(id); }
     this.scale.set(set.hudScale + 'em');
     this.paused.set(f.paused);
     const me = w.shoppers[f.me], sub = w.shoppers[f.watch] ?? me, ms = w.ms;
@@ -563,6 +670,19 @@ export class Hud {
     this.clockShort.set((this.clockTime.el.textContent || '').length < 5);
     if (clockIc !== this.clockIcName) { this.clockIcName = clockIc; setIco(this.clockIc, clockIc); }
     if (this.clockEl.dataset.u !== String(urgency)) this.clockEl.dataset.u = String(urgency);
+    // last minute: the clock beats once every five seconds, then every second for the last ten
+    {
+      const left = live && w.mode === 'toyrun' ? ms.duration - w.time : live && lss && ms.nextClose >= 0 ? ms.nextClose : -1;
+      const sec = left > 0 ? Math.ceil(left) : -1;
+      if (sec !== this.clockSec) {
+        const prev = this.clockSec; this.clockSec = sec;
+        const lim = w.mode === 'toyrun' ? 10 : 5;
+        if (prev > 0 && sec > 0 && sec < prev && !set.reduceMotion && (sec <= lim || (urgency >= 1 && sec % 5 === 0))) {
+          const big = sec <= lim, base = urgency >= 2 ? 1.1 : 1;
+          this.clockEl.animate([{ transform: `scale(${base * (big ? 1.32 : 1.14)})`, filter: 'brightness(1.6)' }, { transform: `scale(${base})`, filter: 'brightness(1)' }], { duration: big ? 380 : 300, easing: 'cubic-bezier(.2,.9,.3,1)' });
+        }
+      }
+    }
     const alive = lss ? w.aliveCount() : w.shoppers.length;
     this.left.set(alive); this.leftLab.set(lss ? 'LEFT' : '');
 
@@ -571,9 +691,20 @@ export class Hud {
     this.target = me.score;
     if (this.shown < 0) this.shown = this.target;
     if (this.shown !== this.target) {
+      const gap = Math.abs(this.target - this.shown), step = clamp(0.3 / gap, 0.03, 0.075);
       this.stepAcc += f.dt;
-      if (this.stepAcc > 0.05) { this.stepAcc = 0; this.shown += Math.sign(this.target - this.shown); }
-    }
+      if (this.stepAcc >= step) {
+        this.stepAcc = 0;
+        const up1 = this.target > this.shown;
+        this.shown += up1 ? 1 : -1;
+        if (!set.reduceMotion) {
+          const done = this.shown === this.target;
+          this.totNumEl.animate(done
+            ? [{ transform: 'scale(1.5)', color: up1 ? '#ffffff' : '#ff6b72' }, { transform: 'scale(0.93)', offset: 0.45 }, { transform: 'scale(1)' }]
+            : [{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: done ? 340 : 120, easing: 'ease-out' });
+        }
+      }
+    } else this.stepAcc = 0;
     this.totNum.set(this.shown); this.totUnit.set(lss ? (this.shown === 1 ? 'BOX HELD' : 'BOXES HELD') : this.shown === 1 ? 'BOX' : 'BOXES');
     this.splitRow.set(!lss);
     this.sTote.set(me.sTote); this.sCart.set(me.sCart); this.sBin.set(me.sBin);
@@ -606,6 +737,18 @@ export class Hud {
       this.koTitle.set('ELIMINATED');
       this.koSub.set(`${ordinal(me.place || w.aliveCount() + 1).toUpperCase()} OF ${w.shoppers.length}${me.cause ? ' · ' + (CAUSE[me.cause] ?? up(me.cause)) : ''}`);
     } else this.ko.set(false);
+    {
+      const on = !this.koBox.classList.contains('off');
+      const kt = this.koTitle.el as HTMLElement;
+      // the slam ends on the tilt the .slam class holds (ui.css) for as long as the box is up: no fill outlives it
+      if (!on && this.koWas) kt.classList.remove('slam');
+      if (on && !this.koWas && !set.reduceMotion) {
+        kt.classList.add('slam');
+        kt.animate([{ transform: 'scale(2.4) rotate(-6deg)', opacity: 0 }, { transform: 'scale(0.92) rotate(-1deg)', opacity: 1, offset: 0.5 }, { transform: 'scale(1.04) rotate(-2deg)', offset: 0.75 }, { transform: 'scale(1) rotate(-1.5deg)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1)' });
+        (this.koSub.el as HTMLElement).animate([{ transform: 'translateY(0.8em)', opacity: 0 }, { transform: 'translateY(0.8em)', opacity: 0, offset: 0.4, easing: 'ease-out' }, { transform: 'translateY(0)', opacity: 1 }], { duration: 520 });
+      }
+      this.koWas = on;
+    }
     this.spec.set(spectating && ms.phase !== 'ended'); this.specFlag.set(spectating);
     if (spectating) { this.specName.set(up(sub.name)); this.specChip.set(chipCss(sub.id)); }
 
@@ -654,6 +797,7 @@ export class Hud {
 
     // ---- counts + hotbar ----
     this.updateMeters(w, sub, f.me === sub.id);
+    if (this.flyQ.length) { for (const ev of this.flyQ) this.grabFly(ev, f); this.flyQ.length = 0; }
     this.hotAcc += f.dt;
     if (this.hotAcc >= 0.1) { this.hotAcc = 0; this.buildHot(w, sub); }
     this.paintHot(w, sub, f);
@@ -943,7 +1087,8 @@ export class Hud {
       if (ms.restockIn >= 0) list.push({ key: 'restock-in', text: 'RESTOCK INCOMING · DEMO COURT', tone: 1, icon: 'rocket', val: mmss(ms.restockIn), meter: -1, until: 0, pri: 3 });
       if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6) list.push({ key: 'nocart', text: 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
     }
-    for (const a of this.timed) list.push(a);
+    // (a move tip steps aside while our own knockout is being called out: see koCall)
+    for (const a of this.timed) if (a.key !== 'tip' || now >= this.koCallUntil) list.push(a);
     list.sort((x, y) => x.pri - y.pri);
     for (let i = 0; i < this.alertEls.length; i++) {
       const e = this.alertEls[i], a = list[i];
@@ -1241,41 +1386,64 @@ export class Hud {
 }
 
 // ---------- PA captions + toasts (live on every screen) ----------
+// Two sources. Spoken lines come from the voice director (vo/captions.ts): shown when the voice starts, each word
+// revealed as it is spoken (audio clock), held a moment after the voice ends. Unvoiced lines (the coach, the PA
+// while its bank loads, the host with the voices off) come through push() and queue as before.
+const who = (kind: string) => (kind === 'tutorial' ? 'COACH' : kind === 'color' ? 'HOST' : kind === 'closure' ? 'PA · CLOSING' : kind === 'alert' ? 'PA · FLOOR' : 'PA');
+const VO_HOLD = 0.9; // seconds a spoken caption stays after the voice (a line cut short: a quarter second)
+const hold = (c: VoCaption) => (c.cut ? 0.25 : VO_HOLD);
 export class Captions {
   private wrap: HTMLElement; private box: HTMLElement; private who: Txt; private text: Txt; private vis: Vis;
   private queue: { text: string; kind: string }[] = [];
   private until = 0; private now = 0;
   private toastEl: HTMLElement; private toastVis: Vis; private toastTxt: Txt; private toastUntil = 0;
+  // spoken captions, in start order; `vo` is the one on the strip (null: the strip shows push() lines)
+  private voList: VoCaption[] = [];
+  private vo: VoCaption | null = null;
+  private voWords: HTMLElement[] = [];
+  private voShown = -1;
   constructor(parent: HTMLElement, private host: UiHost) {
     this.wrap = div('caps', parent);
     this.box = div('cap off', this.wrap); this.vis = new Vis(this.box);
     const w = span('cap-who', this.box); ico('speaker', '', w); this.who = new Txt(span('', w, 'PA'));
     this.text = new Txt(span('cap-text', this.box));
     this.toastEl = div('toast off', this.wrap); this.toastVis = new Vis(this.toastEl); this.toastTxt = new Txt(this.toastEl);
+    capBus.attach({
+      post: c => { this.voList.push(c); this.voList.sort((a, b) => a.start - b.start); if (this.voList.length > 4) this.voList.shift(); },
+      cancel: (id, at) => {
+        for (const c of this.voList) if (c.id === id) { c.end = Math.min(c.end, at ?? c.clock()); c.cut = true; }
+        if (this.vo && this.vo.id === id) { this.vo.end = Math.min(this.vo.end, at ?? this.vo.clock()); this.vo.cut = true; }
+      },
+      // a scene change (restart, quit) stops the voice at once: its caption goes with it, not on the next HUD tick
+      clear: () => { this.voList.length = 0; if (this.vo) { this.vo = null; this.until = 0; this.voWords.length = 0; this.text.set(''); this.vis.set(false); } },
+    });
   }
   private showing = '';
   // Host colour commentary (kind 'color') is filler: a real announcement cuts it off and clears any that are waiting.
   push(text: string, kind: string) {
     if (!text) return;
+    if (capBus.claimed(text)) return; // the director speaks this PA line and shows it itself
     if (kind === 'color') { if (this.queue.length > 1 || this.queue.some(q => q.kind !== 'color')) return; }
     else {
       this.queue = this.queue.filter(q => q.kind !== 'color');
       if (this.showing === 'color') this.until = 0;
+      if (this.vo && this.vo.kind === 'color') { this.vo = null; } // an unvoiced announcement still beats host colour on the strip
     }
     if (this.queue.length > 3) this.queue.shift();
     this.queue.push({ text, kind });
   }
   toast(text: string) { this.toastTxt.set(text); this.toastVis.set(true); this.toastUntil = this.now + 3.2; }
-  clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); }
+  clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); this.voList.length = 0; this.vo = null; }
   tick(dt: number) {
     this.now += dt;
     const set = this.host.settings;
     if (this.box.dataset.size !== String(set.captionSize)) this.box.dataset.size = String(set.captionSize);
+    if (this.voTick(set.captions)) { if (this.toastVis.on && this.now > this.toastUntil) this.toastVis.set(false); return; }
     if (this.now >= this.until) {
       const n = this.queue.shift();
       if (n && set.captions) {
         this.showing = n.kind;
-        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'color' ? 'HOST' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
+        this.who.set(who(n.kind));
         if (this.box.dataset.kind !== n.kind) this.box.dataset.kind = n.kind;
         this.text.set(n.text);
         const dur = clamp(1.6 + n.text.length * 0.055, 2.4, 6.5);
@@ -1284,6 +1452,47 @@ export class Captions {
       } else if (this.vis.on) this.vis.set(false);
     }
     if (this.toastVis.on && this.now > this.toastUntil) this.toastVis.set(false);
+  }
+  /** Spoken captions: true while one owns the strip. */
+  private voTick(on: boolean): boolean {
+    if (!this.voList.length && !this.vo) return false;
+    const t = (this.voList[0] ?? this.vo)!.clock();
+    // the newest caption whose voice has started takes the strip; finished ones go after their hold
+    let cur: VoCaption | null = null;
+    for (const c of this.voList) if (c.start <= t + 0.03 && t < c.end + hold(c)) cur = c;
+    this.voList = this.voList.filter(c => t < c.end + hold(c));
+    if (cur && cur !== this.vo) {
+      // a newer spoken line replaces an older one still holding
+      this.vo = cur;
+      this.showing = cur.kind; this.until = 0;
+      this.who.set(who(cur.kind));
+      if (this.box.dataset.kind !== cur.kind) this.box.dataset.kind = cur.kind;
+      this.voLay(cur);
+    }
+    if (this.vo && !cur) { this.vo = null; this.voWords.length = 0; this.text.set(''); this.vis.set(false); return false; }
+    if (!this.vo) return false;
+    if (!on) { if (this.vis.on) this.vis.set(false); return true; }
+    // reveal the words spoken so far
+    const ws = this.vo.words;
+    let n = ws ? 0 : this.voWords.length;
+    if (ws) while (n < ws.length && ws[n][1] <= t + 0.02) n++;
+    if (t >= this.vo.end && !this.vo.cut) n = this.voWords.length;
+    if (n !== this.voShown) {
+      for (let i = 0; i < this.voWords.length; i++) this.voWords[i].classList.toggle('cw-off', i >= n);
+      this.voShown = n;
+    }
+    this.vis.set(true);
+    return true;
+  }
+  /** Lay the whole line out (so the box does not grow word by word), every word hidden until it is spoken. */
+  private voLay(c: VoCaption) {
+    const box = this.text.el;
+    // Txt skips a set() equal to its last value: leave it a value no plain line has, so the next set() always lands
+    this.text.set('\u0000');
+    box.textContent = '';
+    const words = c.words ? c.words.map(w => w[0]) : c.text.split(/\s+/);
+    this.voWords = words.map((w, i) => { const e = span('cw', box, w); if (i < words.length - 1) box.appendChild(document.createTextNode(' ')); return e; });
+    this.voShown = -1;
   }
 }
 void el;

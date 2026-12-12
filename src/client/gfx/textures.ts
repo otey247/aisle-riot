@@ -2,14 +2,25 @@
 import * as THREE from 'three';
 import { ITEMS, ItemKind, DEPT_HUE, DEPT_NAMES, DEPT_SHORT, CONTESTANTS, STORE, D } from '../../sim/defs';
 import type { StoreMap } from '../../sim/map';
+import { assets } from '../assets';
+import { addPatch, inject } from './patch';
 
 export const DISPLAY_FONT = 'Anton, "Arial Narrow", Impact, sans-serif';
 export const UI_FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
-function canvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function canvas(w: number, h: number, read = false): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  return [c, c.getContext('2d')!];
+  return [c, c.getContext('2d', read ? { willReadFrequently: true } : undefined)!];
+}
+// The canvas's linear mean luminance, kept on the texture (userData.mean): a scanned set that replaces this map takes
+// it into the material colour (materials.ts mapMean). Read where the canvas is drawn, on the CPU, not at swap time.
+function withMean(t: THREE.Texture, g: CanvasRenderingContext2D, w: number, h: number): THREE.Texture {
+  const d = g.getImageData(0, 0, w, h).data, lin = (v: number) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  let s = 0;
+  for (let i = 0; i < d.length; i += 4) s += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+  t.userData.mean = s / (w * h);
+  return t;
 }
 function tex(c: HTMLCanvasElement, srgb = true, aniso = 8): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
@@ -345,7 +356,16 @@ function packFace(g: Ctx, x: number, y: number, w: number, h: number, hue: numbe
     g.closePath(); g.fill();
     illus(g, kind, x + w / 2, y + h * 0.42, s * 0.8, pal);
   }
-  // title plate
+  g.restore();
+  void ty; void th;
+  packPlate(g, x, y, w, h, hue, style, title, dim);
+}
+// The title plate, pop stripe and border every pack face shares (drawn over procedural art or a printed front).
+function packPlate(g: Ctx, x: number, y: number, w: number, h: number, hue: number, style: number, title: string, dim = 1) {
+  const L = (l: number) => l * dim;
+  const main = hsl(hue, 78, L(46)), pop = hsl((hue + 180) % 360, 92, L(58));
+  const s = Math.min(w, h * 0.74), ty = y + h * 0.8, th = h * 0.2;
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
   g.fillStyle = style === 3 ? main : hsl(hue, 40, L(11)); g.fillRect(x, ty, w, th);
   g.fillStyle = pop; g.fillRect(x, ty, w, Math.max(2, h * 0.018));
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -358,21 +378,41 @@ function packFace(g: Ctx, x: number, y: number, w: number, h: number, hue: numbe
 
 // ---------- box art ----------
 export interface BoxTex { front: THREE.Texture; side: THREE.Texture; top: THREE.Texture; }
-export function boxArt(kind: ItemKind): BoxTex {
+// Printed box fronts (assets/packaging/fronts/<kind>.webp, made for this game): art only, 512 px tall at the face's
+// aspect, with the bottom fifth left plain for the title plate. Decoded once and shared by every match.
+const frontPath = (k: ItemKind) => `packaging/fronts/${k}.webp`;
+const fronts = new Map<ItemKind, ImageBitmap>();
+const frontWait = new Map<ItemKind, Promise<ImageBitmap | null>>();
+function frontFor(k: ItemKind): Promise<ImageBitmap | null> {
+  let p = frontWait.get(k);
+  if (!p) { p = assets.image(frontPath(k)).then(b => { if (b) fronts.set(k, b); return b; }, () => null); frontWait.set(k, p); }
+  return p;
+}
+/** Decode every box front ahead of the first match (safe without assets: nothing is fetched or drawn). */
+export function preloadFronts(): Promise<void> {
+  return assets.init().then(() => assets.when('title')).then(() => Promise.all(ITEM_ORDER.filter(k => assets.has(frontPath(k))).map(frontFor))).then(() => undefined, () => undefined);
+}
+/** The faces of a product box. `H` is the front's height in pixels: 512 on high and ultra, 320 below (a third of the memory). */
+export function boxArt(kind: ItemKind, H = 512): BoxTex {
   const def = ITEMS[kind];
   const [w, h] = [def.size[0], def.size[1]];
   const ar = w / h;
-  const H = 320, Wd = Math.max(112, Math.round(H * ar / 16) * 16);
+  const Wd = Math.max(112, Math.round(H * ar / 16) * 16), u = H / 320;
   const [c, g] = canvas(Wd, H);
   const hue = def.hue;
   const dark = hsl(hue, 78, 22), main = hsl(hue, 84, 50), light = hsl(hue, 96, 66), pop = hsl((hue + 180) % 360, 96, 58);
-  const idx = ITEM_ORDER.indexOf(kind);
-  packFace(g, 0, 0, Wd, H, hue, kind, [1, 0, 1, 1, 2, 0, 2, 0, 1, 2, 0, 1, 1][idx % 13], def.name.toUpperCase());
-  // bulk badge: how much room it takes in a tote or cart
-  g.fillStyle = pop; g.beginPath();
-  for (let k = 0; k < 20; k++) { const a = (k / 20) * Math.PI * 2, r = k & 1 ? 30 : 24; g.lineTo(Wd - 32 + Math.cos(a) * r, 32 + Math.sin(a) * r); }
-  g.closePath(); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3; g.stroke();
-  g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `30px ${DISPLAY_FONT}`; g.fillText(String(def.bulk), Wd - 32, 35);
+  const idx = ITEM_ORDER.indexOf(kind), style = [1, 0, 1, 1, 2, 0, 2, 0, 1, 2, 0, 1, 1][idx % 13], title = def.name.toUpperCase();
+  const paint = (art: ImageBitmap | null | undefined) => {
+    if (art) { g.drawImage(art, 0, 0, Wd, H); packPlate(g, 0, 0, Wd, H, hue, style, title); } else packFace(g, 0, 0, Wd, H, hue, kind, style, title);
+    // bulk badge: how much room it takes in a tote or cart
+    g.fillStyle = pop; g.beginPath();
+    for (let k = 0; k < 20; k++) { const a = (k / 20) * Math.PI * 2, r = (k & 1 ? 30 : 24) * u; g.lineTo(Wd - 32 * u + Math.cos(a) * r, 32 * u + Math.sin(a) * r); }
+    g.closePath(); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 3 * u; g.stroke();
+    g.fillStyle = '#111'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `${30 * u}px ${DISPLAY_FONT}`; g.fillText(String(def.bulk), Wd - 32 * u, 35 * u);
+  };
+  paint(fronts.get(kind));
+  const frontTex = tex(c);
+  if (!fronts.has(kind) && assets.has(frontPath(kind))) void frontFor(kind).then(b => { if (b) { paint(b); frontTex.needsUpdate = true; } });
 
   const [sc, sg] = canvas(64, 128);
   sg.fillStyle = dark; sg.fillRect(0, 0, 64, 128);
@@ -384,7 +424,29 @@ export function boxArt(kind: ItemKind): BoxTex {
   tg.fillStyle = main; tg.fillRect(0, 0, 64, 64); tg.fillStyle = light; tg.fillRect(0, 24, 64, 16);
   tg.fillStyle = 'rgba(255,255,255,0.35)'; tg.fillRect(0, 30, 64, 4);
   tg.strokeStyle = 'rgba(0,0,0,0.35)'; tg.lineWidth = 3; tg.strokeRect(1.5, 1.5, 61, 61);
-  return { front: tex(c), side: tex(sc), top: tex(tc) };
+  return { front: frontTex, side: tex(sc), top: tex(tc) };
+}
+
+// Sponsor posters (assets/packaging/posters, made for this game) packed into one atlas: one material, one draw.
+export const POSTERS = ['pocket-blip', 'turbo-laces', 'kapow-discs', 'glorp', 'sugar-orbits', 'foam-fury'];
+/** The posters in a 3 × 2 atlas of 480 × 640 cells (the size they ship at) times `scale`. */
+export async function posterAtlas(scale = 1): Promise<{ tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } | null> {
+  await assets.init().then(() => assets.when('boot')).catch(() => null);
+  const paths = POSTERS.map(p => `packaging/posters/${p}.webp`).filter(p => assets.has(p));
+  const got = (await Promise.all(paths.map(p => assets.image(p)))).filter((b): b is ImageBitmap => !!b);
+  if (!got.length) return null;
+  const CW = Math.round(480 * scale), CH = Math.round(640 * scale), cols = 3, rows = 2;
+  const [c, g] = canvas(CW * cols, CH * rows);
+  got.forEach((b, j) => g.drawImage(b, (j % cols) * CW, Math.floor(j / cols) * CH, CW, CH));
+  // the atlas holds what is needed: the files and their decoded copies go (a later atlas fetches them again)
+  for (const p of paths) assets.release(p);
+  for (const b of got) b.close();
+  const e = 2, n = got.length;
+  const uv = (i: number): [number, number, number, number] => {
+    const j = i % n, cx = j % cols, cy = Math.floor(j / cols);
+    return [(cx * CW + e) / c.width, 1 - ((cy + 1) * CH - e) / c.height, ((cx + 1) * CW - e) / c.width, 1 - (cy * CH + e) / c.height];
+  };
+  return { tex: tex(c, true, 8), uv };
 }
 const ITEM_ORDER = Object.keys(ITEMS) as ItemKind[];
 
@@ -417,6 +479,39 @@ export function cardboardTex(): THREE.Texture {
 }
 
 // ---------- floor ----------
+/** the sales floor's slabs: 14/3 m, so the column bays and the court's edges fall on joints */
+const SLAB = 14 / 3, SLABS = Math.round(STORE / SLAB);
+const hash2 = (i: number, j: number) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+// Saw-cut control joints between the slabs, worked out in the floor's shader rather than painted into the 2.4 cm
+// texels of its map (where filtering smeared a 1-texel line into a soft 2-3 cm band up close): a 1 cm kerf, its
+// far lip worn light, both box-filtered over the pixel's footprint, so they stay crisp at the player's feet and fade
+// to the same faint line as the painted ones did at a distance. Over the sales floor, not the court (its 2 m tile
+// joints are painted). The kerf is dusty: rougher than the polish, so a lamp's streak breaks at each joint.
+const JOINT_V = /* glsl */`
+varying vec2 vSlabXZ;
+`;
+const JOINT_F = /* glsl */`
+varying vec2 vSlabXZ;
+// share of the pixel's footprint [d - w/2, d + w/2] that lies in the band [a, b], per axis
+vec2 slabBand( vec2 d, vec2 w, float a, float b ) { return max( min( d + 0.5 * w, vec2( b ) ) - max( d - 0.5 * w, vec2( a ) ), 0.0 ) / w; }
+// x: in the kerf, y: on its lip, z: in the kerf's rough band
+vec3 slabJoint() {
+  vec2 p = vSlabXZ, d = ( fract( p / ${SLAB.toFixed(6)} + 0.5 ) - 0.5 ) * ${SLAB.toFixed(6)}, w = max( fwidth( p ), vec2( 1e-4 ) );
+  float on = step( 0.0, min( min( p.x, p.y ), ${STORE.toFixed(1)} - max( p.x, p.y ) ) )
+    * ( 1.0 - step( 28.0, min( p.x, p.y ) ) * step( max( p.x, p.y ), 56.0 ) );
+  vec2 k = slabBand( d, w, -0.005, 0.005 ), l = slabBand( d, w, 0.005, 0.02 ), r = slabBand( d, w, -0.01, 0.01 );
+  return on * ( 1.0 - vec3( ( 1.0 - k.x ) * ( 1.0 - k.y ), ( 1.0 - l.x ) * ( 1.0 - l.y ), ( 1.0 - r.x ) * ( 1.0 - r.y ) ) );
+}
+`;
+/** Draw the slabs' saw-cut joints on the floor's material (see JOINT_F). */
+export function floorJoints(mat: THREE.MeshStandardMaterial) {
+  addPatch(mat, 'slab-joints', (sh) => {
+    sh.vertexShader = inject(inject(sh.vertexShader, '#include <common>', JOINT_V), '#include <project_vertex>', 'vSlabXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
+    sh.fragmentShader = inject(inject(inject(sh.fragmentShader, '#include <common>', JOINT_F),
+      '#include <map_fragment>', 'vec3 slabJ = slabJoint();\ndiffuseColor.rgb *= ( 1.0 - 0.75 * slabJ.x ) * ( 1.0 + 0.1 * slabJ.y );'),
+      '#include <roughnessmap_fragment>', 'roughnessFactor = mix( roughnessFactor, 0.6, slabJ.z );');
+  });
+}
 export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; rough: THREE.Texture } {
   const WORLD = 100, ORG = -8;
   const [c, g] = canvas(size, size);
@@ -425,11 +520,15 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   // back-of-house concrete outside, sales floor inside
   g.fillStyle = '#6b6d71'; g.fillRect(ORG, ORG, WORLD, WORLD);
   g.fillStyle = '#b9b6b0'; g.fillRect(0, 0, STORE, STORE);
-  // large tiles with a faint tone shift
-  for (let y = 0; y < STORE; y += 2) for (let x = 0; x < STORE; x += 2) {
-    const v = ((x * 7 + y * 13) % 5) / 5;
-    g.fillStyle = `rgba(${v > 0.5 ? '255,255,255' : '120,110,90'},${0.035 + v * 0.03})`;
-    g.fillRect(x, y, 2, 2);
+  // polished slab, poured a bay at a time: three slabs to a 14 m column bay, each a shade off its neighbours, with a
+  // cloud of the grinder's polish somewhere in it (the 2 m tile grid belongs to the court alone)
+  for (let j = 0; j < SLABS; j++) for (let i = 0; i < SLABS; i++) {
+    const v = hash2(i, j), w = hash2(j + 31, i + 17);
+    g.fillStyle = v > 0.5 ? `rgba(255,252,245,${(0.02 + 0.06 * (v - 0.5)).toFixed(3)})` : `rgba(96,88,74,${(0.02 + 0.08 * (0.5 - v)).toFixed(3)})`;
+    g.fillRect(i * SLAB, j * SLAB, SLAB, SLAB);
+    const gx = (i + 0.2 + 0.6 * w) * SLAB, gy = (j + 0.2 + 0.6 * v) * SLAB, gr = g.createRadialGradient(gx, gy, 0.2, gx, gy, SLAB * 0.8);
+    gr.addColorStop(0, `rgba(255,255,255,${(0.035 * w).toFixed(3)})`); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(i * SLAB, j * SLAB, SLAB, SLAB);
   }
   // department fields
   for (let d = 0; d < 9; d++) {
@@ -451,9 +550,9 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.setLineDash([0.9, 0.9]); g.lineWidth = 0.1; rr(g, 59.6, 12.4, 12.8, 9.2, 4); g.stroke(); g.setLineDash([]);
   for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) { g.fillStyle = (i + j) % 2 ? '#fff' : '#111'; g.fillRect(65.2 + j * 0.4, 10.6 + i * 0.47, 0.4, 0.47); }
   g.restore();
-  // grout
+  // the slabs' saw-cut joints are drawn by the floor's shader (floorJoints); the court's tiles keep their 2 m joints
   g.strokeStyle = 'rgba(70,62,50,0.16)'; g.lineWidth = 0.035;
-  g.beginPath(); for (let v = 0; v <= STORE; v += 2) { g.moveTo(v, 0); g.lineTo(v, STORE); g.moveTo(0, v); g.lineTo(STORE, v); } g.stroke();
+  g.beginPath(); for (let v = 28; v <= 56; v += 2) { g.moveTo(v, 28); g.lineTo(v, 56); g.moveTo(28, v); g.lineTo(56, v); } g.stroke();
   // main aisles: polished lane with edge lines
   const lane = (x0: number, y0: number, x1: number, y1: number) => {
     g.fillStyle = 'rgba(52,62,80,0.11)'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
@@ -487,15 +586,6 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.lineWidth = 0.08; g.beginPath(); g.arc(42, 42, 9.2, 0, 7); g.stroke();
   icon(g, 'star', 42, 42, 5.2, 'rgba(217,173,28,0.9)', '#000');
   icon(g, 'rocket', 42, 42, 2.6, '#5a0c18', '#d9ad1c');
-  // contact shadows: fixtures and walls ground themselves on the floor
-  g.save();
-  g.shadowColor = 'rgba(20,14,6,0.55)'; g.shadowBlur = 0.55 * k; g.fillStyle = 'rgba(30,24,16,0.22)';
-  for (const s of map.solids) {
-    if (s.base > 0.01) continue;
-    if (s.kind === 'outer') { g.fillRect(s.x0 - 0.05, s.y0 - 0.05, s.x1 - s.x0 + 0.1, s.y1 - s.y0 + 0.1); continue; }
-    g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
-  }
-  g.restore();
   // door thresholds + names
   for (const d of map.doors) {
     g.fillStyle = '#4a515c'; g.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
@@ -531,22 +621,65 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
     icon(g, 'cart', p.x, p.y, 1.3, 'rgba(20,22,26,0.6)', '#000');
   }
   g.restore();
+  // contact occlusion: everything standing on the floor grounds itself, over the paint as well as the concrete.
+  // Two layers per footprint: a soft one that reaches further and darker the taller the fixture (the floor beside a
+  // 2.4 m gondola sees half the room), and a tight dark line where the kick plate meets the floor. Each is drawn as
+  // the blurred shadow of the footprint alone (the shape lands off the canvas), into a mask at half size where
+  // overlapping shadows join (coverage 1 - (1 - a)(1 - b)) instead of stacking into dark seams; the mask then
+  // darkens the floor.
+  {
+    const ms = Math.min(2048, size >> 1), mk = ms / WORLD, OFF = 300;
+    const [mc, mg] = canvas(ms, ms);
+    mg.save(); mg.scale(mk, mk); mg.translate(-ORG, -ORG);
+    mg.shadowOffsetX = -OFF * mk; mg.fillStyle = '#000';
+    for (const layer of [0, 1]) for (const s of map.solids) {
+      if (s.base > 0.01) continue;
+      const tall = Math.min(1, s.top / 2.4), e = s.kind === 'outer' ? 0.05 : 0;
+      if (layer === 0) { mg.shadowColor = `rgba(18,13,6,${(0.24 + 0.2 * tall).toFixed(3)})`; mg.shadowBlur = (0.35 + 0.75 * tall) * mk; }
+      else { mg.shadowColor = 'rgba(14,10,5,0.5)'; mg.shadowBlur = Math.max(1.5, 0.09 * mk); }
+      mg.fillRect(s.x0 - e + OFF, s.y0 - e, s.x1 - s.x0 + 2 * e, s.y1 - s.y0 + 2 * e);
+    }
+    mg.restore();
+    g.imageSmoothingQuality = 'high'; g.drawImage(mc, 0, 0, size, size);
+  }
   // speckle (terrazzo)
   const sp = size * size / 900;
   for (let i = 0; i < sp; i++) { const v = Math.random(); g.fillStyle = `rgba(${v < 0.5 ? '255,255,255' : '40,30,20'},${0.05 + Math.random() * 0.08})`; g.fillRect(Math.random() * size, Math.random() * size, 1.5, 1.5); }
 
-  // roughness: glossy tiles, duller paint and grout
+  // roughness: glossy tiles, duller paint and grout. Roughness lives in G (three reads G); R and B mark the floor
+  // zones for the detail pass in materials.ts: R 1 = carpet, R 0.5 = VCT (the court), B 1 = rubber (track, mats).
   const rs = Math.min(1024, size);
   const [rc, rg] = canvas(rs, rs);
   const rk = rs / WORLD;
-  rg.fillStyle = '#b0b0b0'; rg.fillRect(0, 0, rs, rs);
+  rg.fillStyle = '#00b000'; rg.fillRect(0, 0, rs, rs);
   rg.save(); rg.scale(rk, rk); rg.translate(-ORG, -ORG);
-  rg.fillStyle = '#3c3c3c'; rg.fillRect(0, 0, STORE, STORE);
-  rg.fillStyle = '#262626'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
-  rg.fillStyle = '#c8c8c8'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
-  rg.fillStyle = '#8a8a8a'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
-  rg.strokeStyle = '#8a8a8a'; rg.lineWidth = 0.06; rg.beginPath(); for (let v = 0; v <= STORE; v += 2) { rg.moveTo(v, 0); rg.lineTo(v, STORE); rg.moveTo(0, v); rg.lineTo(STORE, v); } rg.stroke();
+  rg.fillStyle = '#003c00'; rg.fillRect(0, 0, STORE, STORE);
+  rg.fillStyle = '#002600'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
+  rg.fillStyle = '#00c800'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
+  rg.fillStyle = '#008a00'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
+  rg.strokeStyle = '#008a00'; rg.lineWidth = 0.06;
+  rg.beginPath(); for (let v = 28; v <= 56; v += 2) { rg.moveTo(v, 28); rg.lineTo(v, 56); rg.moveTo(28, v); rg.lineTo(56, v); } rg.stroke();
+  rg.globalCompositeOperation = 'lighter';
+  rg.fillStyle = '#800000'; rg.fillRect(28, 28, 28, 28);
+  rg.fillStyle = '#7f0000'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
+  rg.fillStyle = '#0000ff'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
+  for (const p of map.pads) rg.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
+  for (const d of map.doors) rg.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+  rg.globalCompositeOperation = 'source-over';
   rg.restore();
+  // B below 0.35: grime against the fixtures and walls (materials.ts floorDetail; the base material reads G only).
+  // Each footprint is drawn as its blurred shadow alone (the shape itself lands off the canvas), so where two
+  // overlap the coverage saturates instead of adding up into the rubber range; rubber's B = 1 stays 1.
+  const [hc, hg] = canvas(rs, rs), OFF = 300;
+  hg.save(); hg.scale(rk, rk); hg.translate(-ORG, -ORG);
+  hg.shadowColor = 'rgb(0,0,89)'; hg.shadowBlur = 0.6 * rk; hg.shadowOffsetX = -OFF * rk;
+  for (const s of map.solids) {
+    if (s.base > 0.01) continue;
+    const e = 0.12; // the dirt line sits a hand's width out from the kick plate
+    hg.fillRect(s.x0 - e + OFF, s.y0 - e, s.x1 - s.x0 + 2 * e, s.y1 - s.y0 + 2 * e);
+  }
+  hg.restore();
+  rg.globalCompositeOperation = 'lighter'; rg.drawImage(hc, 0, 0); rg.globalCompositeOperation = 'source-over';
   const rt = tex(rc, false, 4);
   return { color: tex(c, true, 16), rough: rt };
 }
@@ -754,27 +887,27 @@ export function contestantCss(i: number) { const c = CONTESTANTS[i % CONTESTANTS
 function tile(c: HTMLCanvasElement, aniso = 8) { const t = tex(c, true, aniso); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
 // ribbed wall cladding, 2 m per tile, near-white so the vertex colour carries the paint
 export function claddingTex(): THREE.Texture {
-  const [c, g] = canvas(256, 256);
+  const [c, g] = canvas(256, 256, true);
   g.fillStyle = '#f1f1f1'; g.fillRect(0, 0, 256, 256);
   for (let x = 0; x < 256; x += 32) { g.fillStyle = 'rgba(0,0,0,0.13)'; g.fillRect(x, 0, 3, 256); g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x + 3, 0, 3, 256); g.fillStyle = 'rgba(0,0,0,0.04)'; g.fillRect(x + 14, 0, 10, 256); }
   g.fillStyle = 'rgba(0,0,0,0.10)'; g.fillRect(0, 0, 256, 2);
   for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.03})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 10 + Math.random() * 40); }
-  return tile(c);
+  return withMean(tile(c), g, 256, 256);
 }
 // corrugated roof deck seen from below
 export function deckTex(): THREE.Texture {
-  const [c, g] = canvas(128, 128);
+  const [c, g] = canvas(128, 128, true);
   g.fillStyle = '#c9c9c9'; g.fillRect(0, 0, 128, 128);
   for (let x = 0; x < 128; x += 16) { const gr = g.createLinearGradient(x, 0, x + 16, 0); gr.addColorStop(0, 'rgba(0,0,0,0.42)'); gr.addColorStop(0.35, 'rgba(0,0,0,0)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.3)'); gr.addColorStop(1, 'rgba(0,0,0,0.28)'); g.fillStyle = gr; g.fillRect(x, 0, 16, 128); }
   g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, 128, 2);
-  return tile(c, 4);
+  return withMean(tile(c, 4), g, 128, 128);
 }
 // pegboard, 0.32 m per tile
 export function pegTex(): THREE.Texture {
-  const [c, g] = canvas(128, 128);
+  const [c, g] = canvas(128, 128, true);
   g.fillStyle = '#eef0f3'; g.fillRect(0, 0, 128, 128);
   for (let y = 8; y < 128; y += 16) for (let x = 8; x < 128; x += 16) { g.fillStyle = 'rgba(20,28,44,0.55)'; g.beginPath(); g.arc(x, y, 2.4, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.arc(x + 0.8, y + 1.2, 2.4, 0.4, 2.4); g.fill(); }
-  return tile(c);
+  return withMean(tile(c), g, 128, 128);
 }
 // numbered checkout lane lights: six cells in a row
 export function laneTex(): THREE.Texture {
