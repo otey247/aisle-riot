@@ -22,16 +22,9 @@
    "loopEnd": 91.875,
    "stems": [
     {
-     "name": "drums",
-     "file": "music_match_drums.mp3",
-     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
-     "layer": 0,
-     "enableAboveIntensity": 0.0
-    },
-    {
-     "name": "bass",
-     "file": "music_match_bass.mp3",
-     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
+     "name": "base",
+     "file": "music_match_base.mp3",
+     "contents": "drum kit (sampled snare with gated reverb, hats, toms, cymbals over a tuned synth kick), claps, hand percussion, and the bass (sampled electric bass, fingered, staccato and ghost notes, and synth bass)",
      "layer": 0,
      "enableAboveIntensity": 0.0
     },
@@ -62,16 +55,9 @@
    "loopEnd": 91.875,
    "stems": [
     {
-     "name": "drums",
-     "file": "music_matchb_drums.mp3",
-     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
-     "layer": 0,
-     "enableAboveIntensity": 0.0
-    },
-    {
-     "name": "bass",
-     "file": "music_matchb_bass.mp3",
-     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
+     "name": "base",
+     "file": "music_matchb_base.mp3",
+     "contents": "drum kit (sampled snare with gated reverb, hats, toms, cymbals over a tuned synth kick), claps, hand percussion, and the bass (sampled electric bass, fingered, staccato and ghost notes, and synth bass)",
      "layer": 0,
      "enableAboveIntensity": 0.0
     },
@@ -100,38 +86,9 @@
    "key": "E minor",
    "loopStart": 1.739,
    "loopEnd": 57.387,
-   "stems": [
-    {
-     "name": "drums",
-     "file": "music_final_drums.mp3",
-     "contents": "drum kit (sampled snare, hats, toms, cymbals over a tuned synth kick), claps, hand percussion (and the final-minute clock)",
-     "layer": 0,
-     "enableAboveIntensity": 0.0
-    },
-    {
-     "name": "bass",
-     "file": "music_final_bass.mp3",
-     "contents": "sampled electric bass (fingered, staccato and ghost notes) and synth bass",
-     "layer": 0,
-     "enableAboveIntensity": 0.0
-    },
-    {
-     "name": "harm",
-     "file": "music_final_harm.mp3",
-     "contents": "brass stabs, FM electric piano and clav, guitar, pads, strings, orchestra hits, timpani, mallets",
-     "layer": 1,
-     "enableAboveIntensity": 0.12
-    },
-    {
-     "name": "lead",
-     "file": "music_final_lead.mp3",
-     "contents": "brass-section hook (trumpets, horns, trombones), alto and tenor sax, muted trumpet, horn harmonies",
-     "layer": 2,
-     "enableAboveIntensity": 0.45
-    }
-   ],
+   "stems": [],
    "lufs": -19.0,
-   "file": null
+   "file": "music_final.mp3"
   },
   {
    "track": "music_results",
@@ -149,26 +106,26 @@
   {
    "track": "stinger_show_intro",
    "file": "stinger_show_intro.mp3",
-   "duration": 5.3139,
-   "hitAt": 3.009,
+   "duration": 5.4501,
+   "hitAt": 3.008,
    "tailStart": 3.95,
-   "lufs": -17.01
+   "lufs": -17.0
   },
   {
    "track": "stinger_score",
    "file": "stinger_score.mp3",
-   "duration": 2.7338,
+   "duration": 2.0539,
    "hitAt": 0.429,
-   "tailStart": 1.2,
-   "lufs": -17.0
+   "tailStart": 1.1,
+   "lufs": -16.99
   },
   {
    "track": "stinger_big_hit",
    "file": "stinger_big_hit.mp3",
-   "duration": 3.0448,
-   "hitAt": 0,
-   "tailStart": 0.8,
-   "lufs": -16.99
+   "duration": 2.0901,
+   "hitAt": 0.0,
+   "tailStart": 0.6,
+   "lufs": -17.24
   },
   {
    "track": "stinger_knockout",
@@ -181,23 +138,23 @@
   {
    "track": "stinger_last_minute",
    "file": "stinger_last_minute.mp3",
-   "duration": 3.8991,
+   "duration": 3.9441,
    "hitAt": 1.714,
    "tailStart": 2.35,
-   "lufs": -17.01
+   "lufs": -17.0
   },
   {
    "track": "stinger_final_buzzer",
    "file": "stinger_final_buzzer.mp3",
-   "duration": 3.007,
+   "duration": 3.0445,
    "hitAt": 1.0,
-   "tailStart": 1.55,
-   "lufs": -17.03
+   "tailStart": 1.6,
+   "lufs": -17.01
   },
   {
    "track": "stinger_winner",
    "file": "stinger_winner.mp3",
-   "duration": 5.7945,
+   "duration": 5.8414,
    "hitAt": 2.143,
    "tailStart": 4.25,
    "lufs": -17.0
@@ -213,50 +170,42 @@
   {
    "track": "stinger_restock",
    "file": "stinger_restock.mp3",
-   "duration": 3.01,
+   "duration": 2.3594,
    "hitAt": 0.682,
-   "tailStart": 1.55,
-   "lufs": -16.99
+   "tailStart": 1.35,
+   "lufs": -17.0
   },
   {
    "track": "stinger_leader_change",
    "file": "stinger_leader_change.mp3",
-   "duration": 2.5462,
+   "duration": 2.6638,
    "hitAt": 0.455,
    "tailStart": 1.2,
-   "lufs": -17.0
+   "lufs": -17.01
   },
   {
    "track": "stinger_round_start",
    "file": "stinger_round_start.mp3",
-   "duration": 4.3107,
+   "duration": 5.195,
    "hitAt": 1.875,
-   "tailStart": 2.75,
-   "lufs": -16.99
+   "tailStart": 2.8,
+   "lufs": -17.0
   },
   {
    "track": "stinger_score_b",
    "file": "stinger_score_b.mp3",
-   "duration": 2.9253,
+   "duration": 2.1971,
    "hitAt": 0.429,
-   "tailStart": 1.25,
-   "lufs": -16.98
+   "tailStart": 1.15,
+   "lufs": -17.02
   },
   {
    "track": "stinger_big_hit_b",
    "file": "stinger_big_hit_b.mp3",
-   "duration": 2.0529,
+   "duration": 2.0537,
    "hitAt": 0.0,
-   "tailStart": 0.55,
+   "tailStart": 0.5,
    "lufs": -16.99
-  },
-  {
-   "track": "stinger_knockout_b",
-   "file": "stinger_knockout_b.mp3",
-   "duration": 3.254,
-   "hitAt": 0.818,
-   "tailStart": 1.85,
-   "lufs": -17.01
   },
   {
    "track": "stinger_leader_change_b",
@@ -269,18 +218,18 @@
   {
    "track": "stinger_restock_b",
    "file": "stinger_restock_b.mp3",
-   "duration": 2.8718,
+   "duration": 2.2437,
    "hitAt": 0.682,
-   "tailStart": 1.5,
-   "lufs": -17.01
+   "tailStart": 1.35,
+   "lufs": -17.0
   }
  ],
  "transitions": {
   "note": "Times are AudioContext times; T = when the stinger starts. hitAt is the stinger downbeat (button) and tailStart the start of its decay tail, both in seconds from its start.",
   "start_match": "stinger_round_start.start(T); start every music_match stem with src.start(T + 1.875, 1.875) (offset = loopStart, so the first loop downbeat lands on the stinger's hit; both are 128 bpm).",
   "match_passes": "music_match (bed A) and music_matchb (bed B) share tempo (128 bpm), key (E minor), length (48 bars) and loop points; a match alternates them one 48-bar pass at a time. At a pass boundary T (the playing bed reaching loopEnd), the next bed starts with src.start(T - 0.03, loopStart - 0.03) on its own pre-roll while the playing bed fades out over the same 30 ms (linear gain ramps), so the downbeat at T is the next bed's own. The *_b stinger variants are bed B's versions of the reactive stingers.",
-  "match_to_final": "stinger_last_minute.start(T); ramp the match stem gains to 0 between T + 1.464 and T + 1.714; start every music_final stem with src.start(T + 1.714, 1.739) (offset = loopStart). Without the stinger: start the final at the match's next bar line with a 50-100 ms crossfade.",
+  "match_to_final": "stinger_last_minute.start(T); ramp the match stem gains to 0 between T + 1.464 and T + 1.714; start music_final (one pre-mixed file) with src.start(T + 1.714, 1.739) (offset = loopStart). Without the stinger: start the final at the match's next bar line with a 50-100 ms crossfade.",
   "to_results": "Win: stinger_winner.start(T), then start music_results with offset = loopStart (5.0, skipping its own fanfare) at T + 4.250 (the stinger's tailStart), fading it in over 0.5 s. Loss: stinger_loser.start(T), then music_results from loopStart at T + 4.250. Without a stinger, start music_results at offset 0 to hear its fanfare.",
-  "menu": "Optional: stinger_show_intro.start(T), then music_menu.start(T + 3.009, 4.615396) (offset = loopStart) or from offset 0 for the menu's own intro."
+  "menu": "Optional: stinger_show_intro.start(T), then music_menu.start(T + 3.008, 4.615396) (offset = loopStart) or from offset 0 for the menu's own intro."
  }
 }

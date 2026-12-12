@@ -23,8 +23,10 @@
 // happens. So both modes alternate to the final minute (the bed loops on for at most FINAL_LEAD, unless play stops
 // with too little of the final countdown left for another switch).
 //
-// Memory (decoded float32, 48 kHz stereo is 384 KB a second): stems that switch together are summed at decode time
-// (match drums+bass, and the four final stems, which always play together), the menu is released during a match,
+// Memory (decoded float32, 48 kHz stereo is 384 KB a second): what always plays together ships pre-summed (each match
+// bed's drums and bass are one base stem, and the final minute is one pre-mixed file), so at full memory every layer
+// is one decode and nothing is summed (stems a manifest gives the same threshold are still summed as they arrive);
+// the menu is released during a match,
 // the bed not playing as soon as the final minute is asked for, the match bed after the final minute starts, the
 // final after the results begin. Only the two stingers that open a match decode on the title; the rest decode when a
 // match starts, the bed-B versions with bed B.
@@ -32,8 +34,8 @@
 //   again without a download. So a match keeps one bed decoded (106 MB at 48 kHz): the next one decodes PRE_DECODE
 //   before its switch and the bed it takes over from goes after it.
 // lean (low quality, touch devices, 4 GB or less; see audio.ts): cues and stingers decode at 32 kHz (the MP3s stop
-//   near 16 kHz), the four stems of each match bed are summed into one layer (no intensity layering) and folded to
-//   mono, so beds A and B together take the memory one stereo bed took (the beds' side signal is 9.5 dB under the
+//   near 16 kHz), the three stems of each match bed are folded into one mono layer (no intensity layering) as they
+//   arrive, so beds A and B together take the memory one stereo bed took (the beds' side signal is 9.5 dB under the
 //   mid, L/R correlation 0.8), and the raw bytes are let go (a cue decoded again comes from the HTTP cache). Bed B
 //   decodes 10 s into the first pass, and both beds stay.
 import { assets } from './assets';
@@ -112,7 +114,7 @@ const HYST = 0.06, HOLD = 8; // intensity hysteresis and the shortest time a lay
  *  further forward than the first score did, so the layers a match spends most of its time on (drums and bass, or
  *  with the harmony) sit lower in the -19 LUFS file; 1.12 (+1 dB) puts them back where the bed was measured. */
 export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1.12, final: 1, results: 1.6 };
-// Lean summed match stems: all four play all the time (-19.0 LUFS as files) where the layered bed spends most of a
+// Lean summed match stems: all three play all the time (-19.0 LUFS as files) where the layered bed spends most of a
 // match on drums and bass or with the harmony. LEAN_MATCH_TRIM puts the lean bed at the layered bed's time-weighted
 // level over a match (the mean of its 3 s loudness from the first pass to the final minute: -20.1 LUFS on the bed bus
 // in a 10-minute Toy Run, tools/music-passes.cjs; the lean bed at 0.63 measured -22.4).
@@ -349,7 +351,7 @@ export class Music {
     this.gen.set(b, (this.gen.get(b) ?? 0) + 1);
     this.cues.delete(b); this.pending.delete(b);
   }
-  /** Decode stingers, one at a time in the order given (all eleven: 18 MB at 48 kHz, 12 MB lean). */
+  /** Decode stingers, one at a time in the order given (all eleven: 16 MB at 48 kHz, 11 MB lean). */
   async loadStingers(names: (Sting | `${Sting}_b`)[] = STINGS): Promise<void> {
     for (const name of names) {
       let p = this.stingP.get(name);
