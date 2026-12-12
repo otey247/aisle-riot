@@ -180,9 +180,13 @@ function horizonJob(occ: Occluder[], X0: number, C: number, N: number, K: number
 }
 
 // The horizon worker: one a page, made at the first bake from horizonJob's own text through a blob URL (the build
-// is one file). Where none can be made or it fails (a policy without blob: workers), or it has not answered in 4 s,
-// the bake runs on the main thread instead, a few ms at a time between frames. done gets the texture's bytes.
+// is one file). Where none can be made or it fails (a policy without blob: workers), or it has not answered in 4 s
+// of the page's own time, the bake runs on the main thread instead, a few ms at a time between frames. Those 4 s
+// are counted in quarter-second ticks, each for no more than it asked: while the page is stopped (a driver finishing
+// programs for seconds at boot, where it does not compile in parallel) the worker's answer waits in the queue behind
+// that, and a wall-clock timer would fire first and throw a finished bake away. done gets the texture's bytes.
 let hzWorker: Worker | null | undefined;
+const HZ_PATIENCE = 4000, HZ_TICK = 250;
 function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
   const P = { occ, x0: HORIZON.x0, cell: HORIZON.cell, n: HORIZON.n, dirs: HORIZON.dirs, lensY: LENS_Y };
   const sliced = () => {
@@ -203,7 +207,7 @@ function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
   }
   const w = hzWorker;
   if (!w) { sliced(); return; }
-  let settled = false;
+  let settled = false, waited = 0, last = performance.now(), timer = 0;
   const finish = (data: Uint8Array | null) => {
     if (settled) return;
     settled = true; clearTimeout(timer);
@@ -214,7 +218,12 @@ function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
   };
   const onMsg = (e: MessageEvent) => finish(e.data instanceof Uint8Array ? e.data : null);
   const onErr = (e: Event) => { e.preventDefault(); finish(null); };
-  const timer = setTimeout(() => finish(null), 4000);
+  const tick = () => {
+    const now = performance.now();
+    waited += Math.min(now - last, HZ_TICK * 1.2); last = now;
+    if (waited >= HZ_PATIENCE) finish(null); else timer = setTimeout(tick, HZ_TICK) as unknown as number;
+  };
+  timer = setTimeout(tick, HZ_TICK) as unknown as number;
   w.addEventListener('message', onMsg); w.addEventListener('error', onErr);
   w.postMessage(P);
 }
