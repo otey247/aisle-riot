@@ -165,6 +165,7 @@ export class View implements ViewApi {
   private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  private fightK = 0; // in a scrap at arm's length: a little more boom and lens so both fighters stay in the picture
   /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
   private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
   private flash = 0;
@@ -507,7 +508,11 @@ export class View implements ViewApi {
       }
     }
     // over the shoulder: close enough that the shopper is a character, not a token
-    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0);
+    let near = 99;
+    if (s.state === 'foot' && this.time - this.lastHit < 2.5) for (const o of w.shoppers) if (o.id !== watch && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - s.x, o.y - s.y));
+    const fightT = near < 3.8 ? 1 : 0;
+    this.fightK += (fightT - this.fightK) * Math.min(1, dt * (fightT > this.fightK ? 2.5 : 1.2));
+    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55;
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
     let so = (driving ? 0.62 : aiming ? 0.8 : 0.72) * this.shoulderK;
     // keep the shoulder pivot out of walls
@@ -623,7 +628,7 @@ export class View implements ViewApi {
     this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
     // (8 degrees of sprint lens on foot; vehicles keep the original 7, the blur already sells their speed)
     const lens = this.settings.reduceMotion ? 3 : driving || riding ? 7 : 8;
-    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
+    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov + this.fightK * 4;
   }
 
   /** The lens side of tiered hits (fx draws the flash, sparks and squash from the same list). */
