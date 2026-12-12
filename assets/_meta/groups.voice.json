@@ -2,7 +2,7 @@
   "boot": [],
   "title": [
     "voice/vo-index.json",
-    "voice/vo-host-lines.mp3"
+    "voice/vo-open.mp3"
   ],
   "lazy": [
     "voice/**"

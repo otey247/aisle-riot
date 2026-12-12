@@ -126,7 +126,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     await page.waitForFunction(() => window.__game && window.__game.state === 'title', null, { timeout: 120000 });
     await page.evaluate(() => window.__game.audio.unlock());
     await page.waitForFunction(() => { const t = window.__game.audio.__tap && window.__game.audio.__tap(); return !!t && t.ctx.state === 'running'; }, null, { timeout: 20000 });
-    await page.waitForFunction(() => window.__vo && window.__vo.stats().banks['vo-host-lines.mp3'] === 'ready', null, { timeout: 60000 });
+    await page.waitForFunction(() => window.__vo && window.__vo.bank && window.__vo.bank.bankNames().every(b => window.__vo.stats().banks[b] === 'ready'), null, { timeout: 60000 });
     const sr = await page.evaluate(async (code) => {
       const g = window.__game, tap = g.audio.__tap(), ctx = tap.ctx;
       await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
