@@ -7,7 +7,12 @@ import { deptAt } from '../../sim/map';
 import { DEPT_HUE, STORE, D, ITEMS } from '../../sim/defs';
 import type { World } from '../../sim/world';
 import * as TX from './textures';
-import type { FloorMirror } from './mirror';
+import type { FloorMirror, Occluder } from './mirror';
+import * as MT from './materials';
+import { copyPatches } from './patch';
+import { setFixtureBars, alcoveBars } from './lighting';
+import { PropsGfx, type RackSpot } from './props';
+import { prewarmPackaging } from './items';
 
 export const CEIL = 13;
 // Objects the blurred floor reflection skips. The store fills it; later set dressing (the studio rig) may add to it.
@@ -44,17 +49,67 @@ export interface StoreGfx {
   update(w: World | null, time: number, dt: number): void;
   setShadows(on: boolean): void;
   mirrorHide: THREE.Object3D[];
+  /** resolves when the texture sets and props for the current tier have arrived and been swapped in (or failed) */
+  ready(): Promise<void>;
   dispose(): void;
 }
 
 const STANDEE_GEO = new THREE.PlaneGeometry(1.1, 2.2);
 const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
 const TRUSS = 1.7; // truss depth below the deck
+const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
+
+/**
+ * What stands on the sales floor as the floor's worked-out lamp reflections see it (FloorMirror.setOccluders): each
+ * fixture a box from the floor to the top of what buildStore puts on it, in world x, z. Loose things count at a
+ * typical height: the overstock cartons on a gondola (up to 0.85 m over 60% of its top) as 0.45 m, the pallets in the
+ * perimeter racking as 5.3 m, a cardboard standee (cut out, with gaps between) as 1.7 m. Things that hang (signs, the
+ * doorway headers) are left out: a box from the floor would close the doorway under them.
+ */
+export function storeOccluders(map: StoreMap): Occluder[] {
+  const out: Occluder[] = [];
+  const box = (x0: number, y0: number, x1: number, y1: number, top: number) => { if (x1 > x0 && y1 > y0) out.push({ x0, z0: y0, x1, z1: y1, top }); };
+  for (const s of map.solids) {
+    const t = s.top, cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
+    switch (s.kind) {
+      case 'outer': box(s.x0, s.y0, s.x1, s.y1, CEIL); break;
+      case 'partition': box(s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.9); break;
+      case 'gondola': case 'endcap': box(s.x0, s.y0, s.x1, s.y1, t + 0.45); break;
+      case 'wallshelf': box(s.x0, s.y0, s.x1, s.y1, onPerimeter(s) ? 5.3 : t + 0.45); break;
+      case 'tower':
+        box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 0.25, s.y0 + 0.25, s.x1 - 0.25, s.y1 - 0.25, t + 0.5);
+        box(cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3, CEIL);
+        break;
+      case 'house': box(s.x0, s.y0, s.x1, s.y1, t + 0.3); break; // the gable, on average
+      case 'season':
+        box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 1.1, s.y0 + 0.9, s.x1 - 1.1, s.y1 - 0.9, t + 0.35);
+        box(s.x0 + 1.6, s.y0 + 1.15, s.x1 - 1.6, s.y1 - 1.15, t + 1.0);
+        break;
+      case 'table': box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 0.95, s.y0 + 0.95, s.x1 - 0.95, s.y1 - 0.95, t + 0.56); break;
+      case 'softbin': box(cx - 0.89, cy - 0.89, cx + 0.89, cy + 0.89, t); break; // the square of the bin's area
+      case 'standee': box(s.x0, s.y0, s.x1, s.y1, 1.7); break;
+      case 'rack': box(s.x0, s.y0, s.x1, s.y1, 1.0); break; // the corral's rails are open above the bed
+      case 'kiosk': box(s.x0, s.y0, s.x1, s.y1, t + 0.2); break; // register and pole display
+      case 'island': box(s.x0, s.y0, s.x1, s.y1, t + 0.15); break;
+      default: box(s.x0, s.y0, s.x1, s.y1, t); // lowrack, counter, platform, pedestal, belt
+    }
+  }
+  // a contestant alcove's mouth: the wall carries on over it (buildStore), and nothing in the alcove is a lamp
+  for (const p of map.pads) {
+    if (p.y0 < -0.5) box(p.x0, -1, p.x1, 0, CEIL);
+    else if (p.y1 > STORE + 0.5) box(p.x0, STORE, p.x1, STORE + 1, CEIL);
+    else if (p.x0 < -0.5) box(-1, p.y0, 0, p.y1, CEIL);
+    else box(STORE, p.y0, STORE + 1, p.y1, CEIL);
+  }
+  return out;
+}
 
 export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, mirror: FloorMirror | null): StoreGfx {
   const group = new THREE.Group();
-  const fix = new Batch(); // fixtures (cut-out when between camera and player)
-  const wall = new Batch(); // shell, structure
+  const fix = new Batch(1); // fixtures (cut-out when between camera and player); UVs in metres for the powder-coat detail
+  const wall = new Batch(1); // painted steel structure (UVs in metres)
+  const cmu = new Batch(1); // painted block: outer walls and partitions
+  const fur = new Batch(1); // the plush landmark's fur
   const clad = new Batch(); // ribbed upper walls
   const dress = new Batch(); // plain cartons
   const glow = new Batch(); // emissive panels
@@ -66,10 +121,16 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const signB = new Map<number, Batch>();
   const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
+  const posterSpots: { x: number; y: number; nx: number; ny: number; w: number; top: number }[] = [];
+  const rackSpots: RackSpot[] = [];
+  const ownExtra: { dispose(): void }[] = []; // upgrades made here (posters, printed decor), freed with the store
   const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
 
-  const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.12 }));
-  const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 });
+  // powder-coated and painted steel is a dielectric: metalness 0 (the old 0.12 only greyed the colour)
+  const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }));
+  const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0 });
+  const cmuMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
+  const furMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 });
   const cladT = TX.claddingTex(); cladT.anisotropy = Math.min(8, maxAniso);
   const cladMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: cladT, roughness: 0.78, metalness: 0.08 });
   const kraft = makeKraft();
@@ -87,41 +148,49 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const ft = TX.floorTex(map, floorSize);
   ft.color.anisotropy = maxAniso; ft.rough.anisotropy = Math.min(4, maxAniso);
   const floorMat = new THREE.MeshStandardMaterial({ map: ft.color, roughnessMap: ft.rough, roughness: 1, metalness: 0, envMapIntensity: 0.5 });
+  TX.floorJoints(floorMat);
   if (mirror) mirror.patch(floorMat);
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(100, 100), floorMat);
   floor.rotation.x = -Math.PI / 2; floor.position.set(42, 0, 42); floor.receiveShadow = true;
   floor.matrixAutoUpdate = false; floor.updateMatrix();
   group.add(floor);
+  MT.setMaxAnisotropy(maxAniso);
+  const owner = {}; // this store's swap jobs (dispose cancels them, and only them)
+  const slots: MT.Slot[] = [];
+  // polished concrete under the paint, with grime and scuffs: 1K on medium and high; ultra adds the 2K scan and the
+  // carpet, VCT and rubber zones
+  slots.push(MT.slot([floor], floorMat, lvl => (lvl >= 3 ? ['concrete', 'carpet', 'vct', 'rubber', 'wear'] : ['concrete', 'wear']),
+    (lvl, s) => MT.floorDetail(floorMat, lvl, s, to => { copyPatches(floorMat, to); mirror?.follow(to); }), { owner }));
 
   // ---------- shell ----------
   const splitAt = (a: number, b: number) => { const cuts = [a]; for (const c of [0, D, 2 * D, STORE]) if (c > a + 0.01 && c < b - 0.01) cuts.push(c); cuts.push(b); return cuts; };
   for (const s of map.solids) {
     if (s.kind === 'outer') {
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0, 0.32, INK);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.32, 4.3, WALL_LO);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 4.3, 5.0, ROYAL_DK);
+      bx(cmu, s.x0, s.y0, s.x1, s.y1, 0, 0.32, INK);
+      bx(cmu, s.x0, s.y0, s.x1, s.y1, 0.32, 4.3, WALL_LO);
+      bx(cmu, s.x0, s.y0, s.x1, s.y1, 4.3, 5.0, ROYAL_DK);
       bx(clad, s.x0, s.y0, s.x1, s.y1, 5.0, CEIL, WALL_HI, { uvScale: 0.5 });
     } else if (s.kind === 'partition') {
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0, 0.26, INK);
-      bx(wall, s.x0, s.y0, s.x1, s.y1, 0.26, 2.82, 0xcbd2dc);
-      bx(wall, s.x0 - 0.02, s.y0 - 0.02, s.x1 + 0.02, s.y1 + 0.02, 2.9, 3.8, ROYAL_DK);
+      bx(cmu, s.x0, s.y0, s.x1, s.y1, 0, 0.26, INK);
+      bx(cmu, s.x0, s.y0, s.x1, s.y1, 0.26, 2.82, 0xcbd2dc);
+      bx(cmu, s.x0 - 0.02, s.y0 - 0.02, s.x1 + 0.02, s.y1 + 0.02, 2.9, 3.8, ROYAL_DK);
       // a slim strip under the band takes the colour of the department each face looks into
       if (s.axis === 1) { // runs along y, faces ±x
         const xm = (s.x0 + s.x1) / 2, runs = splitAt(s.y0, s.y1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const ym = (runs[i] + runs[i + 1]) / 2;
-          bx(wall, s.x0 - 0.03, runs[i], xm, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x0 - 1, ym), 50));
-          bx(wall, xm, runs[i], s.x1 + 0.03, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x1 + 1, ym), 50));
+          bx(cmu, s.x0 - 0.03, runs[i], xm, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x0 - 1, ym), 50));
+          bx(cmu, xm, runs[i], s.x1 + 0.03, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x1 + 1, ym), 50));
         }
       } else {
         const ym = (s.y0 + s.y1) / 2, runs = splitAt(s.x0, s.x1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const xm = (runs[i] + runs[i + 1]) / 2;
-          bx(wall, runs[i], s.y0 - 0.03, runs[i + 1], ym, 2.82, 2.9, deptColor(deptAt(xm, s.y0 - 1), 50));
-          bx(wall, runs[i], ym, runs[i + 1], s.y1 + 0.03, 2.82, 2.9, deptColor(deptAt(xm, s.y1 + 1), 50));
+          bx(cmu, runs[i], s.y0 - 0.03, runs[i + 1], ym, 2.82, 2.9, deptColor(deptAt(xm, s.y0 - 1), 50));
+          bx(cmu, runs[i], ym, runs[i + 1], s.y1 + 0.03, 2.82, 2.9, deptColor(deptAt(xm, s.y1 + 1), 50));
         }
       }
-      bx(wall, s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.8, 3.9, STEEL);
+      bx(cmu, s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.8, 3.9, STEEL);
     }
   }
   // the wall carries on above each contestant alcove
@@ -209,7 +278,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // ---------- roof: corrugated deck, trusses, skylights, high-bay lamps ----------
   const overOculus = (x: number, y: number, r = OCULUS + 0.5) => Math.abs(x - 42) < r && Math.abs(y - 42) < r;
   let shaftMesh: THREE.Mesh | null = null;
-  const roofB = new Batch();
+  const roofB = new Batch(1);
+  let deckMesh: THREE.Mesh | null = null;
   {
     const wall = roofB; // roof steel is its own mesh so the floor mirror can skip it
     const shape = new THREE.Shape();
@@ -218,6 +288,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     const dt = TX.deckTex(); dt.repeat.set(0.5, 0.5);
     const deck = new THREE.Mesh(new THREE.ShapeGeometry(shape, 48), new THREE.MeshStandardMaterial({ color: 0x66717f, map: dt, roughness: 0.85, metalness: 0.1 }));
     deck.rotation.x = Math.PI / 2; deck.position.set(42, CEIL, 42); deck.matrixAutoUpdate = false; deck.updateMatrix();
+    deckMesh = deck;
     group.add(deck);
     // skylight drum over the court: a lit well with a glazed top
     const drum = new THREE.Mesh(new THREE.CylinderGeometry(OCULUS, OCULUS, 2.8, 48, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9d3df, emissive: 0x8fa6c6, emissiveIntensity: 0.55, roughness: 0.9, side: THREE.BackSide }));
@@ -280,17 +351,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(wall, x - 1.8, y - 0.24, x + 1.8, y + 0.24, LZ, LZ + 0.14, 0x59626f);
       for (const o of [-1.3, 1.3]) bx(wall, x + o - 0.015, y - 0.015, x + o + 0.015, y + 0.015, LZ + 0.14, CEIL - TRUSS, 0x7f8a98);
     }
-    // contestant alcoves: light bar and bay plates
+    // contestant alcoves: bay plates, and a light bar over each rack whose downward diffuser lights the alcove
     map.spawns.forEach((sp, i) => {
       const fx = Math.cos(sp.yaw), fy = Math.sin(sp.yaw);
       const px = sp.rackX - fx * 0.33, py = sp.rackY - fy * 0.33; // just proud of the back wall
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), new THREE.MeshStandardMaterial({ map: TX.numberTex(i + 1, 48, 100, 50), roughness: 0.6 }));
       m.position.set(px, 2.5, py); m.rotation.y = Math.atan2(fx, fy); m.matrixAutoUpdate = false; m.updateMatrix();
       texPlanes.push(m);
-      const ex = Math.abs(fy) * 1.3 + Math.abs(fx) * 0.05, ey = Math.abs(fx) * 1.3 + Math.abs(fy) * 0.05;
-      const qx = px + fx * 0.06, qy = py + fy * 0.06;
-      glow.box(qx - ex, 4.0, qy - ey, qx + ex, 4.12, qy + ey, new THREE.Color(1.9, 1.7, 1.1), { bottom: true, shade: 1 });
     });
+    const bars = alcoveBars(map.spawns);
+    for (const b of bars) glow.box(b.x0, b.y, b.z0, b.x1, b.y + 0.12, b.z1, new THREE.Color(1.9, 1.7, 1.1), { bottom: true, shade: 1 });
+    setFixtureBars(bars); // and the fixture field is baked
   }
 
   // ---------- fixtures ----------
@@ -333,8 +404,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(fix, s.x0, s.y0, s.x1, s.y1, capTop - 0.06, capTop, STEEL_LT, { bottom: true });
       if (o.header !== undefined) { const hh = o.headerH ?? 0.2; bx(fix, s.x0 - 0.025, s.y0 - 0.025, s.x1 + 0.025, s.y1 + 0.025, capTop - hh, capTop + 0.02, o.header, { bottom: true }); }
     } else if (openTop && o.header !== undefined) bx(fix, cx0 - 0.02, cy0 - 0.02, cx1 + 0.02, cy1 + 0.02, capTop - 0.16, capTop + 0.02, o.header);
-    // end panels on faces without shelves
+    // end panels on faces without shelves (gondola and endcap ends also take sponsor posters)
     const upTop = openTop ? zTop + 0.42 : capTop - 0.06;
+    if (s.kind === 'gondola' || s.kind === 'endcap') {
+      const cxm = (s.x0 + s.x1) / 2, cym = (s.y0 + s.y1) / 2;
+      if (!depth[0] && (depth[1] || depth[3])) posterSpots.push({ x: s.x1 + 0.006, y: cym, nx: 1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[2] && (depth[1] || depth[3])) posterSpots.push({ x: s.x0 - 0.006, y: cym, nx: -1, ny: 0, w: s.y1 - s.y0, top: upTop });
+      if (!depth[1] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y1 + 0.006, nx: 0, ny: 1, w: s.x1 - s.x0, top: upTop });
+      if (!depth[3] && (depth[0] || depth[2])) posterSpots.push({ x: cxm, y: s.y0 - 0.006, nx: 0, ny: -1, w: s.x1 - s.x0, top: upTop });
+    }
     if (!depth[0] && (depth[1] || depth[3])) bx(fix, s.x1 - 0.04, s.y0, s.x1, s.y1, 0, upTop, STEEL);
     if (!depth[2] && (depth[1] || depth[3])) bx(fix, s.x0, s.y0, s.x0 + 0.04, s.y1, 0, upTop, STEEL);
     if (!depth[1] && (depth[0] || depth[2])) bx(fix, s.x0, s.y1 - 0.04, s.x1, s.y1, 0, upTop, STEEL);
@@ -443,7 +521,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       const r = rnd(s.id * 131 + i * 17 + 5);
       for (const z of [s.top + 0.02, Z2]) {
         for (let k = 0; k < 2; k++) {
-          if (r() < 0.22) continue;
+          if (r() < 0.22) {
+            // an empty bay: props.ts may park crates, a hand truck or a ladder here (out of reach above the shelf)
+            const cc = u0 + step * (0.27 + k * 0.46), inX = onX ? 0 : (s.x0 < 1 ? 1 : -1), inY = onX ? (s.y0 < 1 ? 1 : -1) : 0;
+            rackSpots.push({ x: onX ? cc : (lo + hi) / 2, y: onX ? (lo + hi) / 2 : cc, z, w: Math.min(1.15, step / 2 - 0.12), d: hi - lo - 0.08, h: (z > 3 ? TOP + 0.5 : Z2 - 0.14) - z, nx: inX, ny: inY });
+            continue;
+          }
           const pw = Math.min(1.15, step / 2 - 0.12), c = u0 + step * (0.27 + k * 0.46);
           const p0 = c - pw / 2, p1 = c + pw / 2, v0 = lo + 0.03, v1 = hi - 0.03;
           // pallet: deck boards on three bearers
@@ -457,7 +540,6 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       }
     }
   }
-  const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
   let standeeN = 0;
   const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
@@ -488,10 +570,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         lane.plane([cx - hw, L0, cy - hw], [cx - hw, L0, cy + hw], [cx - hw, L1, cy + hw], [cx - hw, L1, cy - hw], 0xffffff, UV);
         lane.plane([cx - hw, L1, cy + hw], [cx + hw, L1, cy + hw], [cx + hw, L1, cy - hw], [cx - hw, L1, cy - hw], 0xffffff, BLU);
         lane.plane([cx - hw, L0, cy - hw], [cx + hw, L0, cy - hw], [cx + hw, L0, cy + hw], [cx - hw, L0, cy + hw], 0xffffff, BLU);
-        // screen facing the belt, card reader
-        bx(fix, cx - 0.3, s.y0 - 0.03, cx + 0.3, s.y0 + 0.02, s.top + 0.06, s.top + 0.48, 0x2a2f38);
-        glow.box(cx - 0.26, s.top + 0.1, s.y0 - 0.036, cx + 0.26, s.top + 0.44, s.y0 - 0.03, new THREE.Color(0.25, 0.42, 0.75), { shade: 1 });
-        bx(fix, cx - 0.5, s.y0 + 0.2, cx - 0.36, s.y0 + 0.34, s.top, s.top + 0.22, 0x39424f);
+        // early-90s checkout: a pole display facing the belt, a putty cash register (each lane's set down a little
+        // differently) and a card terminal
+        const r = (k: number) => { const v = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+        bx(prop, cx - 0.018, s.y0 + 0.02, cx + 0.018, s.y0 + 0.056, s.top, s.top + 0.34, POS_DARK);
+        bx(prop, cx - 0.17, s.y0 - 0.01, cx + 0.17, s.y0 + 0.08, s.top + 0.33, s.top + 0.45, POS_DARK);
+        glow.box(cx - 0.15, s.top + 0.355, s.y0 - 0.016, cx + 0.15, s.top + 0.425, s.y0 - 0.01, VFD, { shade: 1 });
+        cashRegister(prop, glow, cx + 0.2 + (r(1) - 0.5) * 0.12, s.y0 + 0.66 + (r(2) - 0.5) * 0.08, s.top, (r(3) - 0.5) * 0.35);
+        bx(prop, cx - 0.5, s.y0 + 0.2, cx - 0.36, s.y0 + 0.34, s.top, s.top + 0.06, PUTTY);
+        bx(prop, cx - 0.48, s.y0 + 0.215, cx - 0.38, s.y0 + 0.262, s.top + 0.06, s.top + 0.066, POS_DARK);
         break;
       }
       case 'house': {
@@ -778,7 +865,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // ---------- landmarks: one big toy per court-side department, on the far wall above the shelving ----------
   {
     const S = (r: number, w = 16, h = 10) => new THREE.SphereGeometry(r, w, h);
-    const ell = (x: number, y: number, z: number, sx: number, sy: number, sz: number, c: THREE.ColorRepresentation, rot?: THREE.Matrix4) => { mA.makeTranslation(x, y, z); if (rot) mA.multiply(rot); mA.multiply(mB.makeScale(sx, sy, sz)); prop.add(S(1), mA, c); };
+    const ell = (x: number, y: number, z: number, sx: number, sy: number, sz: number, c: THREE.ColorRepresentation, rot?: THREE.Matrix4, b: Batch = prop) => { mA.makeTranslation(x, y, z); if (rot) mA.multiply(rot); mA.multiply(mB.makeScale(sx, sy, sz)); b.add(S(1), mA, c); };
     const plinth = (x0: number, y0: number, x1: number, y1: number, z: number) => {
       bx(wall, x0, y0, x1, y1, z - 0.3, z, ROYAL, { bottom: true });
       bx(wall, x0 - 0.03, y0 - 0.03, x1 + 0.03, y1 + 0.03, z - 0.06, z + 0.02, YELLOW, { bottom: true });
@@ -788,17 +875,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       const X = 42, Z = 2.95, Y = 1.35; // render: x, height of the seat, distance out from the wall
       plinth(X - 2.5, 0.0, X + 2.5, 2.6, Z);
       for (const o of [-2.2, 2.2]) beam(wall, X + o, Z - 0.3, 2.5, X + o, Z - 1.6, 0.3, 0.1, ROYAL_DK);
-      const fur = 0xc98a3c, cream = 0xf0dcb4, dark = 0x3a2a1e, pad = 0xe7b98a;
-      ell(X, Z + 1.2, Y, 1.3, 1.25, 1.12, fur); ell(X, Z + 1.1, Y + 0.62, 0.86, 0.9, 0.62, cream);
-      ell(X, Z + 3.0, Y + 0.1, 1.02, 0.95, 0.95, fur);
+      const furC = 0xc98a3c, cream = 0xf0dcb4, dark = 0x3a2a1e, pad = 0xe7b98a;
+      ell(X, Z + 1.2, Y, 1.3, 1.25, 1.12, furC, undefined, fur); ell(X, Z + 1.1, Y + 0.62, 0.86, 0.9, 0.62, cream, undefined, fur);
+      ell(X, Z + 3.0, Y + 0.1, 1.02, 0.95, 0.95, furC, undefined, fur);
       for (const o of [-1, 1]) {
-        ell(X + o * 0.78, Z + 3.82, Y, 0.36, 0.36, 0.2, fur); ell(X + o * 0.78, Z + 3.82, Y + 0.1, 0.2, 0.2, 0.14, cream);
+        ell(X + o * 0.78, Z + 3.82, Y, 0.36, 0.36, 0.2, furC, undefined, fur); ell(X + o * 0.78, Z + 3.82, Y + 0.1, 0.2, 0.2, 0.14, cream, undefined, fur);
         ell(X + o * 0.36, Z + 3.18, Y + 0.98, 0.1, 0.12, 0.06, dark); // eyes
-        ell(X + o * 1.38, Z + 1.5, Y + 0.3, 0.42, 0.78, 0.44, fur, new THREE.Matrix4().makeRotationZ(o * 0.5)); // arms
-        ell(X + o * 0.72, Z + 0.36, Y + 1.15, 0.46, 0.42, 0.78, fur, new THREE.Matrix4().makeRotationY(o * 0.22)); // legs
-        ell(X + o * 0.86, Z + 0.4, Y + 1.86, 0.32, 0.32, 0.1, pad);
+        ell(X + o * 1.38, Z + 1.5, Y + 0.3, 0.42, 0.78, 0.44, furC, new THREE.Matrix4().makeRotationZ(o * 0.5), fur); // arms
+        ell(X + o * 0.72, Z + 0.36, Y + 1.15, 0.46, 0.42, 0.78, furC, new THREE.Matrix4().makeRotationY(o * 0.22), fur); // legs
+        ell(X + o * 0.86, Z + 0.4, Y + 1.86, 0.32, 0.32, 0.1, pad, undefined, fur);
       }
-      ell(X, Z + 2.82, Y + 0.9, 0.44, 0.34, 0.36, cream); ell(X, Z + 2.96, Y + 1.2, 0.14, 0.1, 0.1, dark);
+      ell(X, Z + 2.82, Y + 0.9, 0.44, 0.34, 0.36, cream, undefined, fur); ell(X, Z + 2.96, Y + 1.2, 0.14, 0.1, 0.1, dark);
       // scarf
       prop.add(new THREE.TorusGeometry(0.78, 0.2, 10, 28).rotateX(Math.PI / 2), mA.makeTranslation(X, Z + 2.22, Y + 0.08), ROYAL);
       prop.add(new THREE.BoxGeometry(0.4, 0.9, 0.12), mA.makeTranslation(X + 0.5, Z + 1.75, Y + 0.95).multiply(mB.makeRotationZ(-0.12)), ROYAL);
@@ -892,6 +979,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
+  const cmuMesh = cmu.mesh(cmuMat, false); group.add(cmuMesh);
+  const furMesh = fur.mesh(furMat); group.add(furMesh);
   const cladMesh = clad.mesh(cladMat, false); group.add(cladMesh);
   const roofMesh = roofB.mesh(wallMat, false); group.add(roofMesh);
   const dressMesh = dress.mesh(dressMat, false); group.add(dressMesh);
@@ -912,10 +1001,145 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const shaftG = new THREE.Group(); if (shaftMesh) shaftG.add(shaftMesh); group.add(shaftG);
   for (const m of texPlanes) group.add(m);
 
+  // ---------- physical materials: texture sets swap in by tier (materials.ts); the procedural look stays for low ----------
+  const baseTint = new Map<THREE.Material, THREE.Color>();
+  type Extra = (m: THREE.MeshStandardMaterial, s: Partial<Record<MT.SetName, MT.SetMaps>>, lvl: MT.Level) => THREE.Texture[] | void;
+  const up = (meshes: THREE.Mesh[], baseM: THREE.MeshStandardMaterial, set: MT.SetName, o: Parameters<typeof MT.applySet>[2] = {}, more?: Extra, also: MT.SetName[] = []) =>
+    slots.push(MT.slot(meshes, baseM, () => [set, ...also], (lvl, s) => {
+      const sm = s[set];
+      if (!sm) return null;
+      const m = baseM.clone(); copyPatches(baseM, m);
+      // keep the procedural colour on average: the base colour times what its canvas map contributed
+      const tint = baseTint.get(baseM) ?? baseTint.set(baseM, baseM.color.clone().multiplyScalar(MT.mapMean(baseM.map))).get(baseM)!;
+      const own = MT.applySet(m, sm, { tint, ...o });
+      const extra = more?.(m, s, lvl); if (extra) own.push(...extra);
+      return { mat: m, own };
+    }, { owner, freeBase: baseM.map ? [baseM.map] : [] }));
+  // grime and scuffs on the toe kicks and the base course
+  const kick: Extra = (m, s) => { const w = s.wear?.albedo; if (!w) return; const own: THREE.Texture[] = []; MT.kickWear(m, w, own); return own; };
+  up([fixMesh], fixMat, 'steel', { rough: 0.5 }, kick, ['wear']); // powder-coated gondolas, uprights, decks and rails
+  up([wallMesh, roofMesh], wallMat, 'steel', { rough: 0.7 }); // painted structural steel
+  // painted block walls and partitions: soft tooled joints, a tone per block, a scuffed base course
+  up([cmuMesh], cmuMat, 'cmu', { rough: 0.82, ao: 0.45, normal: 0.6 }, (m, s, lvl) => { MT.blockTone(m); return kick(m, s, lvl); }, ['wear']);
+  up([cladMesh], cladMat, 'insul', { uvMetres: 2, rough: 0.78, normal: 0.8 }); // vinyl-faced insulation on the upper walls
+  up([pegMesh], pegMat, 'peg', { uvMetres: 0.32, rough: 0.6 }); // perforated board behind the stock
+  if (deckMesh) {
+    const dm = deckMesh.material as THREE.MeshStandardMaterial;
+    // the painted deck seen from 13 m: ribs span between the purlins, so they run along x
+    up([deckMesh], dm, 'deck', { rough: 0.62, normal: 0.9 }, m => { for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) { t.center.set(0.5, 0.5); t.rotation = Math.PI / 2; } });
+  }
+  // cartons: the kraft print (tape, stencils) redrawn over the cardboard scan, with its relief and roughness
+  slots.push(MT.slot([dressMesh], dressMat, () => ['card'], (lvl, s) => {
+    const sm = s.card;
+    if (!sm || !sm.albedo) return null;
+    const m = dressMat.clone(); copyPatches(dressMat, m);
+    const own = MT.applySet(m, sm, { uvMetres: sm.spec.tile[0], rough: 0.82, albedo: false });
+    const k = kraftOver(sm.albedo.image as CanvasImageSource); m.map = k; own.push(k);
+    return { mat: m, own };
+  }, { owner }));
+  // the bear's fur: the fur scan on medium and up, physical sheen on ultra
+  slots.push(MT.slot([furMesh], furMat, () => ['fur'], (lvl, s) => {
+    const sm = s.fur;
+    if (!sm) return null;
+    const m = lvl >= 3
+      ? new THREE.MeshPhysicalMaterial({ vertexColors: true, sheen: 1, sheenRoughness: 0.5, sheenColor: new THREE.Color(0xe8c99a) })
+      : new THREE.MeshStandardMaterial({ vertexColors: true });
+    return { mat: m, own: MT.applySet(m, sm, { rough: 0.86 }) };
+  }, { owner, key: lvl => (lvl >= 3 ? 'sheen' : '') }));
+
+  // ---------- packaging art: the printed decor atlas replaces the procedural one on medium and up ----------
+  // (low keeps the procedural atlas; the printed one's GPU copy replaces it rather than adding to it)
+  void TX.preloadFronts();
+  slots.push(MT.slot([decorMesh], decorMat, () => ['decor'], (_lvl, s) => {
+    const sm = s.decor;
+    if (!sm?.albedo) return null;
+    const m = decorMat.clone(); copyPatches(decorMat, m);
+    const t = MT.tiled(sm.albedo, 1); // its own handle on the shared upload
+    m.map = t; m.roughness = 0.42;
+    return { mat: m, own: [t] };
+  }, { owner, freeBase: [decorT] }));
+
+  // ---------- sponsor posters: gondola ends and bare partition faces, 3:4 prints (medium and up) ----------
+  let gone = false;
+  const posterMesh = new THREE.Mesh(undefined, undefined);
+  let unPosters = () => {};
+  {
+    const pb = new Batch();
+    type Spot = { x: number; y: number; nx: number; ny: number; pw: number; z0: number };
+    const spots: Spot[] = [], walls: Spot[] = [];
+    const nearCourt = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - 42, a.y - 42) - Math.hypot(b.x - 42, b.y - 42);
+    // gondola and endcap ends, nearest the court first (the ends that face the main lanes)
+    for (const sp of [...posterSpots].sort(nearCourt)) {
+      if (sp.w < 0.95 || sp.top < 1.9) continue;
+      const pw = Math.min(1.05, sp.w - 0.16);
+      spots.push({ x: sp.x, y: sp.y, nx: sp.nx, ny: sp.ny, pw, z0: Math.max(0.5, Math.min(0.62, sp.top - 0.1 - pw * 4 / 3)) });
+    }
+    // partition faces halfway between the supergraphics, where nothing stands in front
+    const clear = (x: number, y: number) => {
+      for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.base > 0.5) continue; if (x > o.x0 - 1.1 && x < o.x1 + 1.1 && y > o.y0 - 1.1 && y < o.y1 + 1.1) return false; }
+      for (const d of map.doors) if (x > d.x0 - 2.0 && x < d.x1 + 2.0 && y > d.y0 - 2.0 && y < d.y1 + 2.0) return false;
+      return x > 1 && y > 1 && x < STORE - 1 && y < STORE - 1;
+    };
+    for (const s of map.solids) {
+      if (s.kind !== 'partition') continue;
+      const alongY = s.axis === 1, a0 = alongY ? s.y0 : s.x0, a1 = alongY ? s.y1 : s.x1;
+      for (let a = a0 + 5.2; a <= a1 - 2.6; a += 5.2) for (const f of [-1, 1]) {
+        const off = f < 0 ? (alongY ? s.x0 : s.y0) - 0.014 : (alongY ? s.x1 : s.y1) + 0.014;
+        const x = alongY ? off : a, y = alongY ? a : off;
+        if (!clear(alongY ? off + f * 0.6 : a, alongY ? a : off + f * 0.6)) continue;
+        // hung high on the block, clear of the base course scuffs and the eye line of the shelves
+        walls.push({ x, y, nx: alongY ? f : 0, ny: alongY ? 0 : f, pw: 1.05, z0: 1.3 });
+      }
+    }
+    // ten on fixture ends, eight on department walls: each of the six prints shows three times
+    const onWalls: Spot[] = [];
+    for (const w of walls.sort(nearCourt)) if (onWalls.length < 8 && onWalls.every(o => Math.hypot(o.x - w.x, o.y - w.y) > 9)) onWalls.push(w);
+    const use = [...spots.slice(0, 10), ...onWalls];
+    let n = 0;
+    const place = (uv: (i: number) => [number, number, number, number]) => {
+      for (const sp of use) {
+        const ph = sp.pw * 4 / 3, rx = sp.ny * sp.pw / 2, rz = -sp.nx * sp.pw / 2; // render right = (ny, 0, -nx)
+        const z0 = sp.z0, z1 = sp.z0 + ph;
+        pb.plane([sp.x - rx, z0, sp.y - rz], [sp.x + rx, z0, sp.y + rz], [sp.x + rx, z1, sp.y + rz], [sp.x - rx, z1, sp.y - rz], 0xffffff, uv(n++));
+      }
+    };
+    // printed when the tier first allows it, at that tier's size (medium: half), and again at full size if the tier
+    // goes up; low hides them and frees the upload (three uploads it again if they come back)
+    let tex: THREE.Texture | null = null, built = 0, busy = false;
+    posterMesh.matrixAutoUpdate = false; posterMesh.name = 'posters'; posterMesh.receiveShadow = true;
+    unPosters = MT.onTier(q => {
+      const lvl = MT.levelOf(q), want = lvl >= 2 ? 1 : lvl >= 1 ? 0.5 : 0;
+      posterMesh.visible = want > 0;
+      if (!want) { tex?.dispose(); return; }
+      if (want <= built || busy || !use.length) return;
+      busy = true;
+      void TX.posterAtlas(want).then(atl => {
+        busy = false;
+        if (!atl || gone) { atl?.tex.dispose(); return; }
+        if (!built) { place(atl.uv); posterMesh.geometry = pb.geometry(); ownExtra.push(posterMesh.geometry); }
+        built = want;
+        const m = applyCutout(new THREE.MeshStandardMaterial({ map: atl.tex, roughness: 0.36, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+        ownExtra.push(m, atl.tex);
+        MT.swapWhenReady([posterMesh], m, [atl.tex], { owner }).promise.then(ok => {
+          if (!ok || gone) return;
+          if (tex && tex !== atl.tex) tex.dispose();
+          tex = atl.tex;
+          if (!posterMesh.parent) group.add(posterMesh);
+        });
+      });
+    });
+  }
+
+  // ---------- props: CC0 models on fixtures, walls and the studio rig, out of anyone's way (props.ts) ----------
+  const props = new PropsGfx(map, rackSpots);
+  group.add(props.group);
+  const unwarm = prewarmPackaging();
+
   const _col = new THREE.Color();
   return {
     group,
     update(w, time) {
+      props.update();
       rocket.rotation.y = time * 0.25;
       rocket.position.y = ROCKET_Y + Math.sin(time * 0.8) * 0.08;
       const fl = rocket.getObjectByName('flame')!; fl.scale.set(1 + Math.sin(time * 31) * 0.12, 1 + Math.sin(time * 23) * 0.2, 1 + Math.sin(time * 31) * 0.12);
@@ -951,11 +1175,39 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       if (showCarpet) { carpet.scale.setScalar(cr); carpetOut.scale.setScalar(cr); (carpet.material as THREE.MeshBasicMaterial).opacity = 0.75 + 0.25 * pulse; }
     },
     // the blurred floor reflection does not need roof steel, pegboard, cartons, props or shafts
-    mirrorHide: (MIRROR_HIDE.length = 0, MIRROR_HIDE.push(floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, ...(shaftMesh ? [shaftMesh] : [])), MIRROR_HIDE),
+    mirrorHide: (MIRROR_HIDE.length = 0, MIRROR_HIDE.push(floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, furMesh, props.group, ...(shaftMesh ? [shaftMesh] : [])), MIRROR_HIDE),
     // shadows are off on the low tier: the light shafts go with them
-    setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; shaftG.visible = on; },
-    dispose() { group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
+    setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; furMesh.castShadow = on; props.setShadows(on); shaftG.visible = on; },
+    ready: () => MT.settledAll().then(() => props.ready()),
+    dispose() { gone = true; unwarm(); unPosters(); for (const s of slots) s.dispose(); props.dispose(); MT.cancelSwaps(owner); for (const o of ownExtra) o.dispose(); group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
   };
+}
+
+// ---------- checkout hardware ----------
+const PUTTY = 0xcdc3a9, POS_DARK = 0x2c2f35, VFD = new THREE.Color(0.14, 0.62, 0.46);
+const _box = new THREE.BoxGeometry(1, 1, 1), _pm = new THREE.Matrix4(), _pr = new THREE.Matrix4(), _ps = new THREE.Matrix4(), _pq = new THREE.Matrix4();
+/**
+ * An electronic cash register of the period, at sim (x, y) on a counter at height z, front (keyboard) toward
+ * sim -y turned by yaw: cash drawer, keyboard sloping to the front, printer housing with the operator readout.
+ */
+function cashRegister(b: Batch, glow: Batch, x: number, y: number, z: number, yaw: number) {
+  _pr.makeRotationY(yaw).setPosition(x, z, y);
+  // part: a box of size (w, h, d) centred at (px, py, pz) in the register's frame (render axes, front -z), tilted by tilt about x
+  const part = (bb: Batch, w: number, h: number, d: number, px: number, py: number, pz: number, tilt: number, color: THREE.ColorRepresentation) => {
+    _pm.copy(_pr).multiply(_pq.makeTranslation(px, py, pz)).multiply(_pq.makeRotationX(tilt)).multiply(_ps.makeScale(w, h, d));
+    bb.add(_box, _pm, color);
+  };
+  // the keyboard deck slopes down to the front: a point v along it and lift above it, as (y, z)
+  const t = -0.3, on = (v: number, lift: number): [number, number] => [0.14 - v * Math.sin(t) + lift * Math.cos(t), -0.06 + v * Math.cos(t) + lift * Math.sin(t)];
+  part(b, 0.42, 0.11, 0.44, 0, 0.055, 0, 0, PUTTY); // drawer
+  part(b, 0.38, 0.012, 0.004, 0, 0.07, -0.221, 0, POS_DARK); // drawer seam
+  part(b, 0.4, 0.05, 0.27, 0, 0.14, -0.06, t, 0xc4baa0); // keyboard deck
+  part(b, 0.33, 0.012, 0.2, 0, ...on(0, 0.03), t, POS_DARK); // keys
+  part(b, 0.06, 0.014, 0.05, 0.12, ...on(-0.07, 0.037), t, 0x9c2a22); // total key
+  part(b, 0.42, 0.12, 0.16, 0, 0.17, 0.14, 0, PUTTY); // printer housing
+  part(b, 0.2, 0.07, 0.05, -0.06, 0.265, 0.12, 0, POS_DARK); // readout
+  part(b, 0.07, 0.05, 0.004, 0.13, 0.255, 0.16, 0, 0xf1efe6); // receipt
+  part(glow, 0.17, 0.035, 0.004, -0.06, 0.268, 0.0935, 0, VFD);
 }
 
 function stairs(b: Batch, s: Slope) {
@@ -982,6 +1234,21 @@ function makeKraft(): THREE.Texture {
   g.fillStyle = 'rgba(255,255,255,0.75)'; g.fillRect(0, 54, 128, 18); // tape
   g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 3; g.strokeRect(1.5, 1.5, 125, 125);
   g.fillStyle = 'rgba(0,0,0,0.42)'; g.fillRect(12, 92, 30, 5); g.fillRect(12, 102, 48, 5); g.fillRect(92, 14, 22, 22);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+// The carton print over the corrugated-board scan: the scan becomes a near-white neutral detail (the carton
+// tones are vertex colours), then the tape and stencils go on top as in makeKraft.
+function kraftOver(scan: CanvasImageSource): THREE.Texture {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#efefef'; g.fillRect(0, 0, 256, 256);
+  g.filter = 'grayscale(1) brightness(1.7) contrast(0.7)';
+  try { g.drawImage(scan, 0, 0, 256, 256); } catch { /* a stand-in map (materials.ts compiles ahead with 1x1 data) */ }
+  g.filter = 'none';
+  g.fillStyle = 'rgba(255,255,255,0.72)'; g.fillRect(0, 108, 256, 36); // tape
+  g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 6; g.strokeRect(3, 3, 250, 250);
+  g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(24, 184, 60, 10); g.fillRect(24, 204, 96, 10); g.fillRect(184, 28, 44, 44);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }

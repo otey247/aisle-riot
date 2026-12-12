@@ -1,6 +1,7 @@
 // Controller vibration: one short pattern per kind of event, strongest wins (see Input.rumble).
 import type { World } from '../sim/world';
 import type { SimEvent } from '../sim/state';
+import { TIERS, hurtTier } from './gfx/impact';
 
 type Buzz = (strong: number, weak: number, ms: number) => void;
 
@@ -30,7 +31,12 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     case 'gunked': if (a) buzz(0.5, 0.5, 350); else if (b) buzz(0.1, 0.45, 80); break;
     case 'slip': if (a) buzz(0.4, 0.9, 300); else if (b) buzz(0.1, 0.4, 80); break;
     // --- being hit ---
-    case 'hurt': if (b) buzz(0.7, 0.4, 160); break;
+    // every hit lands with its tier's rumble (gfx/impact.ts), full on the one who took it, a little less on the hitter
+    case 'hurt': {
+      const r = TIERS[hurtTier(ev.k ?? '', ev.n ?? 0)].rumble;
+      if (b) buzz(r[0], r[1], r[2]); else if (a) buzz(r[0] * 0.75, r[1] * 0.8, r[2] * 0.8);
+      break;
+    }
     case 'ko': if (b) buzz(1, 1, 420); else if (a) buzz(0.7, 0.6, 220); break;
     case 'eliminated': if (b) buzz(1, 1, 600); break;
     // --- carts ---

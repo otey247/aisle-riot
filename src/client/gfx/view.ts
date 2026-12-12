@@ -1,39 +1,45 @@
 // Renderer, lighting, post chain and the camera rig.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import type { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { World } from '../../sim/world';
 import type { SimEvent } from '../../sim/state';
 import { buildMap, StoreMap } from '../../sim/map';
 import { clamp, wrapAngle, segAabb } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import type { ViewApi } from '../api';
-import { buildStore, StoreGfx, CEIL } from './store';
+import { buildStore, storeOccluders, StoreGfx, CEIL } from './store';
+import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
+import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
+import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
-import { ScenePass } from './ao';
-import { StudioGfx } from './studio';
+import { PostChain, warmFxaa } from './post';
+import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight, markActor } from './lighting';
+import { tierRender } from './quality';
+import { StudioGfx, studioOccluders } from './studio';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
+
+declare const DEV: boolean;
 export type CamMode = 'chase' | 'orbit' | 'still';
 
 const FxShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 },
+    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 }, uCon: { value: 1.0 },
     uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uTube: { value: 0 }, uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
     varying vec2 vUv;
+    ${GRADE_GLSL}
     void main(){
       vec2 uv = vUv;
       vec2 c = uv - 0.5; float r2 = dot(c, c);
@@ -45,9 +51,13 @@ const FxShader = {
         for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, uv - c * uBlur * t * r2 * 3.2).rgb; }
         col = acc / 8.0;
       } else col = texture2D(tDiffuse, uv).rgb;
-      float ca = uCA * r2;
-      col.r = mix(col.r, texture2D(tDiffuse, uv + c * ca).r, 0.6);
-      col.b = mix(col.b, texture2D(tDiffuse, uv - c * ca).b, 0.6);
+      // lateral colour: a broadcast zoom shows a pixel or two at the corners, not a smear
+      float ca = uCA * r2 * 0.35;
+      // fringes are mixed in a compressed range, so a lamp 50x brighter than the floor does not throw a 50x fringe
+      vec3 cc = col / (1.0 + col);
+      float fr = texture2D(tDiffuse, uv + c * ca).r, fb = texture2D(tDiffuse, uv - c * ca).b;
+      cc.r = mix(cc.r, fr / (1.0 + fr), 0.6); cc.b = mix(cc.b, fb / (1.0 + fb), 0.6);
+      col = cc / max(vec3(1e-3), 1.0 - cc);
       if (uTube > 0.5) {
         // colour smears sideways the way a composite signal does; brightness stays sharp so type remains readable
         float px = 1.0 / uRes.x;
@@ -59,9 +69,9 @@ const FxShader = {
         col = max(vec3(0.0), vec3(y0) + chroma * 1.06);
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, uSat);
-      // grade: cool shadows, warm highlights, a gentle shoulder
-      col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.05, 1.0, 0.94), smoothstep(0.05, 0.9, l));
+      // the grade (gfx/lighting.ts GRADE_GLSL): saturation, contrast about a mid grey eased off in the deep shadows,
+      // cool shadows and warm highlights; low runs the same in its tone curve
+      col = lookGrade(col, uSat, uCon);
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -84,29 +94,54 @@ const FxShader = {
     }`,
 };
 
-const HAZE = 0x9db0cc;
+// Low has no post chain and so no grade: its tone curve runs the grade (gfx/lighting.ts installLowToneCurve).
+installLowToneCurve(FxShader.uniforms.uSat.value);
+
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3(), _q = new THREE.Vector3();
+// chase follow stiffness (rad/s) for the critically damped pivot: horizontal, vertical; and the most the height may lag
+// (m, at the usual 2.9 m boom: less when a wall has pulled the lens in close, where the same lag is a bigger angle)
+const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
+const _cs = { x: 0, v: 0 };
+/** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
+function crit(x: number, v: number, goal: number, omega: number, dt: number) {
+  const e = Math.exp(-omega * dt), d = x - goal, t = (v + omega * d) * dt;
+  _cs.v = (v - omega * t) * e; _cs.x = goal + (d + t) * e;
+  return _cs;
+}
 
 export class View implements ViewApi {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(72, 1, 0.12, 260);
   private composer: EffectComposer | null = null;
-  private bloom: UnrealBloomPass | null = null;
-  private scenePass: ScenePass | null = null;
-  private rim: THREE.DirectionalLight;
+  private post: PostChain | null = null;
+  /** the chain a tier change replaced: its materials live until the new chain has drawn once (see setQuality) */
+  private retired: PostChain | null = null;
+  /** holds the FXAA program compiled ahead for the watchdog's step down to medium (post.ts warmFxaa) */
+  private warmAA: THREE.Material | null = null;
+  /** a tier change altered the light set: issue the probe's programs for it after the next frame (see render()) */
+  private issueProbe = false;
   private fxPass: ShaderPass | null = null;
-  private key: THREE.DirectionalLight;
-  private hemi: THREE.HemisphereLight;
+  /** key light, the Demo Court's show lights and the store probe (gfx/lighting.ts) */
+  rig: LightRig;
   map: StoreMap;
   store: StoreGfx;
   studio!: StudioGfx;
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
+  /** the cast whose materials liftActors has marked, and how many children its group had then */
+  private litActors: ActorsGfx | null = null;
+  private litCount = 0;
   fx: FxGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
-  private heldT = 0; // animation time lost to hit-stops, so poses resume where they froze
+  private heldT = 0; // animation time lost to hit-stops and slow motion, so poses resume where they froze
+  /** tiered hits, hit-stop requests and the knockout slow-motion beat (see impact.ts) */
+  impact = new Impacts(() => this.settings.reduceMotion);
+  /** camera feel on top of the rig: shake, kicks, FOV punches, landing dips, idle drift, speed lines (see camfeel.ts) */
+  feel = new CamFeel(() => this.settings);
+  /** real time → sim time, for the shell's fixed-step loop */
+  get timeScale() { return this.impact.timeScale; }
   interp = new Interp();
   private mirror = new FloorMirror(4, 4);
   quality: Quality = 'high';
@@ -126,7 +161,12 @@ export class View implements ViewApi {
   private pitchBoost = 0;
   private tgt = new THREE.Vector3(42, 1.5, 42);
   private fovK = 0;
-  private trauma = 0;
+  private tgtV = new THREE.Vector3(); // pivot velocity (critically damped follow)
+  private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
+  private speedK = 0; // 0..1 for the speed lines
+  private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
+  private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
   private flash = 0;
   private danger = 0;
   private sat = 1.08;
@@ -157,98 +197,149 @@ export class View implements ViewApi {
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.info.autoReset = false; // counted per frame across every pass, see render()
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 0.9;
+    // photometric scene units and a camera exposed for the floor: see gfx/lighting.ts
+    r.toneMapping = LOOK.toneMapping;
+    r.toneMappingExposure = LOOK.exposure;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+    // release builds skip three's per-program status and log reads at first use: each one waits for the driver to
+    // finish compiling, a stall in the middle of a frame. Dev builds keep them, so shader errors are reported.
+    r.debug.checkShaderErrors = typeof DEV !== 'undefined' && DEV;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     this.gpu = probeGpu(r.getContext());
     host.appendChild(r.domElement);
-    // a tall room full of air: distance fades into a cool haze
-    this.scene.background = new THREE.Color(HAZE);
-    this.scene.fog = new THREE.FogExp2(HAZE, 0.0105);
-
-    this.hemi = new THREE.HemisphereLight(0xe6eeff, 0xa39a8c, 1.05);
-    this.scene.add(this.hemi);
-    const key = this.key = new THREE.DirectionalLight(0xfff0d8, 2.1);
-    key.castShadow = true;
-    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.035; key.shadow.radius = 2.6;
-    this.scene.add(key, key.target);
-    // cool back light: separates shoppers and fixtures from the floor
-    const rim = this.rim = new THREE.DirectionalLight(0xb7cdff, 0.7);
-    this.scene.add(rim, rim.target);
+    // an 84 m hall holds a little air: a faint neutral veil over distance, not an outdoor haze
+    this.scene.background = new THREE.Color(LOOK.fogColor);
+    this.scene.fog = new THREE.FogExp2(LOOK.fogColor, LOOK.fogDensity);
+    this.rig = new LightRig(this.scene);
 
     this.map = buildMap();
     const aniso = r.capabilities.getMaxAnisotropy();
     const maxTex = r.capabilities.maxTextureSize;
     this.store = buildStore(this.map, aniso, maxTex >= 4096 ? 4096 : 2048, this.mirror);
     this.scene.add(this.store.group);
+    MT.attach(r, this.scene, this.camera, () => !!(this.composer && this.fxPass)); // env: texture upgrades compile for the main pass
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
+    // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
+    this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
 
-    // image-based light from the store itself: the polished floor picks up the ceiling panels
-    try {
-      const pm = new THREE.PMREMGenerator(r);
-      const env = pm.fromScene(this.scene, 0.03, 0.3, 200, { position: new THREE.Vector3(42, 2.2, 20) } as any);
-      this.scene.environment = env.texture;
-      this.scene.environmentIntensity = 0.55;
-      pm.dispose();
-    } catch { /* direct light only */ }
+    // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
+    this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
+    this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
+    // every lit surface takes the light of the fixtures over it: buildStore baked the field (gfx/lighting.ts)
+    // look development (tools/looktune.cjs): the tunables, live
+    if (typeof DEV !== 'undefined' && DEV) (window as unknown as { __look: unknown }).__look = { LOOK, fixture: updateFixtureLight, view: this };
 
     this.setQuality(settings.quality === 'auto' ? autoStartQuality(this.gpu) : settings.quality);
+    // the store lights itself (gfx/lighting.ts), with the tier's lights in place, so no material compiles twice
+    this.bootProbe();
     this.resize();
   }
 
+  /**
+   * First light, behind the boot splash: a seed environment the size of the probe, then every material's program
+   * issued in one go (the driver compiles them side by side instead of one at each first draw), then the store
+   * probe: two passes, one on low. The probe is retaken whenever the store or the studio changes (see render()).
+   */
+  private bootProbe() {
+    const post = tierRender(this.quality).post;
+    if (this.rig.seedEnvironment(this.renderer)) this.issuePrograms(!post);
+    this.mirror.bakeIfDue(); // the floor's horizon (medium and up), while the driver compiles
+    this.captureProbe(post ? 2 : 1);
+    this.rig.watch(this.store.group, this.studio.group);
+  }
+
+  /**
+   * Issue the programs of every material under `roots`, lit by the scene's lights, without waiting for them: for
+   * drawing into a target (the probe's passes, and the main pass on medium and up) and, with `canvas`, straight to
+   * the canvas (low). The driver compiles them side by side in the background; nothing stalls unless a program is
+   * used before it is ready.
+   */
+  private issuePrograms(canvas: boolean, roots: THREE.Object3D[] = [this.scene]) {
+    const r = this.renderer, prev = r.getRenderTarget(), rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    try {
+      r.setRenderTarget(rt); for (const o of roots) r.compile(o, this.camera, this.scene);
+      if (canvas) { r.setRenderTarget(null); for (const o of roots) r.compile(o, this.camera, this.scene); }
+    } catch { /* compiled at first draw instead */ }
+    r.setRenderTarget(prev); rt.dispose();
+  }
+
+  /** Capture the store probe without the shoppers, carts and effects in it. */
+  private captureProbe(passes: number) {
+    const hide = [this.items?.group, this.actors?.group, this.fx?.group].filter((g): g is THREE.Group => !!g);
+    if (this.rig.captureProbe(this.renderer, hide, passes)) this.mirror.setProbe(LOOK.probePos, LOOK.boxMin, LOOK.boxMax);
+  }
+
+  /**
+   * The contestants, their carts and rides are lit no darker than LOOK.fixture.actorFloor of the store's mean
+   * (gfx/lighting.ts markActor): their rigid meshes' materials are marked before anything draws them - the cast's as
+   * it is built (setWorld), a cart's trim and flag as the cart joins (each frame, after the cast's update, if its
+   * group has grown). Skinned meshes need no mark (the shader knows them by USE_SKINNING), so a skinned kid's
+   * material is left alone.
+   */
+  private liftActors() {
+    const a = this.actors;
+    if (a === this.litActors && (!a || a.group.children.length === this.litCount)) return;
+    this.litActors = a; this.litCount = a ? a.group.children.length : 0;
+    a?.group.traverse(o => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || (o as THREE.SkinnedMesh).isSkinnedMesh) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) markActor(m, this.renderer);
+    });
+  }
+
+  /** The store's look changed in a way the probe watch cannot see (it watches the store and studio groups): retake it. */
+  invalidateProbe() { this.rig.invalidateProbe(this.time); }
+
   setQuality(q: Quality) {
+    const was = tierRender(this.quality);
     this.studio.setQuality(q);
+    MT.setTier(q); // env: store materials, props and packaging follow the tier
     this.quality = q;
-    this.actors?.setQuality(q);
-    const r = this.renderer;
-    const shadows = q !== 'low';
-    r.shadowMap.enabled = shadows;
-    this.key.castShadow = shadows;
-    const sz = atLeast(q, 'high') ? 2048 : 1024;
-    if (this.key.shadow.mapSize.x !== sz) { this.key.shadow.mapSize.set(sz, sz); this.key.shadow.map?.dispose(); (this.key.shadow as any).map = null; }
-    const range = atLeast(q, 'high') ? 30 : 24;
-    const sc = this.key.shadow.camera; sc.left = -range; sc.right = range; sc.top = range; sc.bottom = -range; sc.near = 1; sc.far = 60; sc.updateProjectionMatrix();
-    this.store.setShadows(shadows);
-    this.mirror.enabled = atLeast(q, 'high');
-    this.composer?.dispose(); this.scenePass?.dispose(); this.composer = null; this.bloom = null; this.fxPass = null; this.scenePass = null;
+    this.actors?.setQuality(q); // chars: skinned kids' LOD and pose rate follow the tier
+    const t = tierRender(q);
+    this.renderer.shadowMap.enabled = t.shadows;
+    this.rig.setQuality(q);
+    this.store.setShadows(t.shadows);
+    this.mirror.enabled = t.mirror > 0;
+    this.mirror.setLamps(t.floorLamps);
+    // post tiers tone-map in OutputPass (scene programs render to a target, untone-mapped); low's own curve, above
+    this.renderer.toneMapping = t.post ? LOOK.toneMapping : THREE.CustomToneMapping;
+    // the probe saw the store with the old tier's shadows and show lights: retake it on the next broadcast shot.
+    // Its programs for the new light set are issued after this tier's first frame, so they are ready by then.
+    if (was.shadows !== t.shadows || was.showLights !== t.showLights) { this.rig.invalidateProbe(this.time); this.issueProbe = true; }
+    // the old chain's buffers go now, its materials after the new chain's first frame (end of render()): the
+    // programs both chains use are then shared, and only what the tier really changes compiles
+    if (this.post) { this.post.releaseTargets(); this.retired?.dispose(); this.retired = this.post; }
+    this.post = null; this.composer = null; this.fxPass = null;
     this.resize();
+    if (t.post && t.aa !== 'fxaa' && !this.warmAA) this.warmAA = warmFxaa(this.renderer);
   }
 
   private buildComposer() {
-    const r = this.renderer;
     const w = Math.max(2, Math.round(this.width * this.dpr)), h = Math.max(2, Math.round(this.height * this.dpr));
-    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
-    const c = this.composer = new EffectComposer(r, rt);
-    c.setPixelRatio(1); c.setSize(w, h);
-    const high = atLeast(this.quality, 'high');
-    this.scenePass = new ScenePass(this.scene, this.camera, w, h, high ? 4 : 2, high ? 14 : 8);
-    c.addPass(this.scenePass);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.24, 0.6, 1.5);
-    c.addPass(this.bloom);
-    this.fxPass = new ShaderPass(FxShader);
-    c.addPass(this.fxPass);
-    c.addPass(new OutputPass());
+    const post = this.post = new PostChain(this.renderer, this.scene, this.camera, this.quality, w, h, FxShader);
+    post.fx.uniforms.uVig.value = LOOK.vignette; post.fx.uniforms.uCon.value = LOOK.contrast;
+    this.composer = post.composer; this.fxPass = post.fx;
   }
 
   resize() {
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
     this.width = w; this.height = h;
-    const cap = atLeast(this.quality, 'high') ? 2 : this.quality === 'medium' ? 1.25 : 1;
-    let dpr = Math.min(window.devicePixelRatio || 1, cap);
-    const maxPx = atLeast(this.quality, 'high') ? 2560 * 1440 : 1920 * 1080;
-    if (w * h * dpr * dpr > maxPx) dpr = Math.sqrt(maxPx / (w * h));
+    const t = tierRender(this.quality);
+    let dpr = Math.min(window.devicePixelRatio || 1, t.dprCap);
+    if (w * h * dpr * dpr > t.maxPixels) dpr = Math.sqrt(t.maxPixels / (w * h));
     this.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
-    this.mirror.setSize(Math.round(w * dpr * 0.5), Math.round(h * dpr * 0.5));
-    if (this.quality !== 'low') {
-      if (!this.composer) this.buildComposer();
-      else this.composer.setSize(Math.round(w * dpr), Math.round(h * dpr));
+    const ms = t.mirror || 0.5;
+    this.mirror.setSize(Math.round(w * dpr * ms), Math.round(h * dpr * ms));
+    if (t.post) {
+      if (!this.post) this.buildComposer();
+      else this.post.setSize(Math.round(w * dpr), Math.round(h * dpr));
     }
   }
 
@@ -263,10 +354,29 @@ export class View implements ViewApi {
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
-    this.trauma = 0; this.flash = 0; this.danger = 0; this.sat = 1.08;
+    this.flash = 0; this.danger = 0; this.sat = 1.08;
+    this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
+    this.liftActors();
   }
 
   event(ev: SimEvent, w: World, me: number) {
+    this.impact.note(ev, w, me);
+    // landings: the lens drops with the shopper (or the cart they ride) and springs back
+    if (me >= 0 && this.mode === 'chase') {
+      if (ev.type === 'land' && ev.a === me) this.feel.dip(ev.n ?? 0);
+      else if (ev.type === 'cartLand' && w.shoppers[me] && w.shoppers[me].state === 'cart' && w.shoppers[me].cartId === ev.a) this.feel.dip(7.5);
+      else if (ev.type === 'cartCrash' && (ev.n ?? 0) > 4 && w.shoppers[me]) {
+        // our own cart or ride hitting something hard: the lens lurches on into it and springs back
+        const s = w.shoppers[me];
+        const ours = (s.state === 'cart' && s.cartId === ev.a) || (s.state === 'ride' && ev.a === -1 && Math.hypot(s.x - (ev.x ?? 1e9), s.y - (ev.y ?? 1e9)) < 2.5);
+        if (ours) {
+          const k = clamp(((ev.n ?? 0) - 4) / 6, 0, 1), yaw = s.state === 'cart' && w.carts[s.cartId] ? w.carts[s.cartId].yaw : s.yaw;
+          this.feel.kick(Math.cos(yaw), Math.sin(yaw), 0.7 + 1.5 * k, this.camera);
+          this.feel.punch(-(1 + 2.5 * k));
+          this.impact.crash(ev.n ?? 0);
+        }
+      }
+    }
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
     this.studio.event(ev, w, me);
@@ -278,7 +388,7 @@ export class View implements ViewApi {
     this.camPitch = clamp(this.camPitch + dy, -0.42, 1.25);
     if (dx || dy) this.idleLook = 0;
   }
-  shake(amount: number) { this.trauma = Math.min(1, this.trauma + amount * this.settings.shake * (this.settings.reduceMotion ? 0 : 1)); }
+  shake(amount: number) { this.feel.addTrauma(amount); }
   hitFlash(amount: number) { if (!this.settings.reduceMotion) this.flash = Math.max(this.flash, amount); }
   setMode(m: CamMode, blend = 0) {
     if (blend > 0) { this.fromPos.copy(this.lastPos); this.fromLook.copy(this.lastLook); this.fromFov = this.lastFov; this.blendT = 0; this.blendDur = blend; } else this.blendDur = 0;
@@ -299,14 +409,41 @@ export class View implements ViewApi {
     const s = w.shoppers[watch], p = this.interp.shoppers[watch];
     const driving = s.state === 'cart', riding = s.state === 'ride';
     const aiming = s.aiming || !!s.preview;
-    const speed = s.speed;
-    const sprintK = clamp((speed - 5.6) / 5, 0, 1);
-    this.fovK += (sprintK - this.fovK) * Math.min(1, dt * 4);
+    // real ground speed over two ticks or more, never above what the sim says (so a teleport cannot spike it)
+    const rs = this.real;
+    if (rs.id !== watch || w.time < rs.t || w.time - rs.t > 0.5) { rs.id = watch; rs.t = w.time; rs.x = s.x; rs.y = s.y; rs.v = s.speed; }
+    else if (w.time - rs.t >= 1 / 30 - 1e-6) { rs.v = Math.hypot(s.x - rs.x, s.y - rs.y) / (w.time - rs.t); rs.t = w.time; rs.x = s.x; rs.y = s.y; }
+    const speed = Math.min(s.speed, rs.v);
+    // a sprint on foot is only 7 m/s, so the sprint itself counts for half the lens and the lines; real speed
+    // (dodges, tackles, carts, rides) takes them the rest of the way
+    const sprinting = s.state === 'foot' && s.cmd.sprint && speed > 6.2 ? 0.5 : 0;
+    const sprintK = Math.max(sprinting, clamp((speed - 5.6) / 5, 0, 1));
+    // sprint lens: widens over a third of a second, snaps back twice as fast
+    this.fovK += (sprintK - this.fovK) * Math.min(1, dt * (sprintK > this.fovK ? 3.2 : 6.5));
+    const down = s.state === 'ko' || s.state === 'out';
+    // speed lines are an on-foot cue (sprints, tackles, dodges). In a cart or on a ride the post chain's radial blur
+    // and colour fringe already carry the speed, and lines on top of them were clutter.
+    this.speedK = down || driving || riding ? 0 : Math.max(sprinting * 0.9, clamp((speed - 5.8) / 5, 0, 1));
     const head = riding ? 1.1 : 1.52;
-    // follow target: tight horizontally, softer vertically so vaults and stairs do not jolt
-    const k = 1 - Math.exp(-dt * 22), kz = 1 - Math.exp(-dt * 9);
-    if (Math.abs(this.tgt.x - p.x) + Math.abs(this.tgt.z - p.y) > 6) this.tgt.set(p.x, p.z + head, p.y);
-    this.tgt.x += (p.x - this.tgt.x) * k; this.tgt.z += (p.y - this.tgt.z) * k; this.tgt.y += (p.z + head - this.tgt.y) * kz;
+    // follow target: a critically damped spring on the shopper, so starts, stops and turns ease in and out, led a
+    // little into the direction of travel (mostly sideways: leading straight ahead would only shorten the boom).
+    // Softer vertically so vaults and stairs do not jolt.
+    const leadT = down ? 0 : driving || riding ? 0.1 : 0.09, leadMax = driving || riding ? 0.9 : 0.6;
+    const leadK = s.speed > 0.1 ? speed / s.speed : 0;
+    let lx = s.vx * leadT * leadK, ly = s.vy * leadT * leadK;
+    const ll = Math.hypot(lx, ly); if (ll > leadMax) { lx *= leadMax / ll; ly *= leadMax / ll; }
+    const cfx = Math.cos(this.camYaw), cfy = Math.sin(this.camYaw), along = lx * cfx + ly * cfy;
+    lx -= cfx * along * 0.7; ly -= cfy * along * 0.7;
+    const kl = 1 - Math.exp(-dt * 4);
+    const ld = this.lead; ld.x += (lx - ld.x) * kl; ld.y += (ly - ld.y) * kl;
+    const gx = p.x + ld.x, gy = p.y + ld.y, gz = p.z + head;
+    if (Math.abs(this.tgt.x - gx) + Math.abs(this.tgt.z - gy) > 6) { this.tgt.set(gx, gz, gy); this.tgtV.set(0, 0, 0); }
+    let c = crit(this.tgt.x, this.tgtV.x, gx, FOLLOW_H, dt); this.tgt.x = c.x; this.tgtV.x = c.v;
+    c = crit(this.tgt.z, this.tgtV.z, gy, FOLLOW_H, dt); this.tgt.z = c.x; this.tgtV.z = c.v;
+    c = crit(this.tgt.y, this.tgtV.y, gz, FOLLOW_V, dt); this.tgt.y = c.x; this.tgtV.y = c.v;
+    // a long drop (or a launch) must not carry the shopper out of frame: the height lag is capped
+    const vmax = FOLLOW_VMAX * clamp(this.dist / 2.9, 0.35, 1.2);
+    if (Math.abs(this.tgt.y - gz) > vmax) { this.tgt.y = gz + Math.sign(this.tgt.y - gz) * vmax; this.tgtV.y = s.vz; }
     this.shoulderK += (this.shoulder - this.shoulderK) * Math.min(1, dt * 9);
     // lock-on: the camera turns to keep the rival on the reticle; the right stick only switches targets
     const lt = this.lockId >= 0 && this.lockId !== watch ? w.shoppers[this.lockId] : null;
@@ -417,11 +554,69 @@ export class View implements ViewApi {
       }
     }
 
+    // knockout beat (impact.ts): push in on the one we knocked out, or turn a little toward whoever got us.
+    // Only the picture moves: the aim above is already solved.
+    let beatFov = 0;
+    const bk = this.impact.beatK();
+    if (bk > 0.001) {
+      const b = this.impact.beat, dealt = b.kind === 'dealt', drained = b.kind === 'drained';
+      if (dealt) { const push = Math.max(0, Math.min(0.45, this.dist - 1.2)) * bk; pos.set(pos.x + fx * push, pos.y + fy * push, pos.z + fz * push); }
+      beatFov = (dealt ? -6 : drained ? -2 : -3) * bk;
+      // (drained: nobody did it, so there is nobody to turn toward)
+      const fid = dealt ? b.id : drained ? -1 : b.by;
+      if (fid >= 0 && fid !== watch && w.shoppers[fid]) {
+        const q = this.interp.shoppers[fid];
+        _v.set(q.x - pos.x, q.z + 0.9 - pos.y, q.y - pos.z);
+        const dd = _v.length();
+        if (dd > 0.6 && dd < 14) {
+          _v.multiplyScalar(1 / dd);
+          if (_v.x * fx + _v.y * fy + _v.z * fz > 0.25) {
+            const kk = (dealt ? 0.4 : 0.45) * bk;
+            look.set(pos.x + (fx + (_v.x - fx) * kk) * 10, pos.y + (fy + (_v.y - fy) * kk) * 10, pos.z + (fz + (_v.z - fz) * kk) * 10);
+          }
+        }
+      }
+    }
+
     cutUniforms.uCutR.value = driving ? 1.55 : 1.2;
     // squeezed against a wall the lens widens a little, so the shopper stays a figure rather than a back
     const sq = clamp(1 - this.dist / wantDist, 0, 1);
     this.squeeze += (sq - this.squeeze) * Math.min(1, dt * 5);
-    return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0) + this.squeeze * 10;
+    // (8 degrees of sprint lens on foot; vehicles keep the original 7, the blur already sells their speed)
+    const lens = this.settings.reduceMotion ? 3 : driving || riding ? 7 : 8;
+    return this.settings.fov + this.fovK * lens - (aiming ? 8 : 0) + this.squeeze * 10 + beatFov;
+  }
+
+  /** The lens side of tiered hits (fx draws the flash, sparks and squash from the same list). */
+  private hitCam(hits: Hit[], w: World, watch: number, cam: THREE.Camera) {
+    if (this.mode !== 'chase') return;
+    const s = w.shoppers[watch];
+    for (const h of hits) {
+      const f = TIERS[h.tier];
+      if (!f || !h.tier) continue;
+      if (!h.contact) {
+        // nothing struck them (closing time, a hazard): the lens settles with the fall, softly, and only for them
+        if (h.b === watch) { this.lastHit = this.time; this.feel.addTrauma(f.trauma * NO_CONTACT.trauma); this.feel.dip(NO_CONTACT.dip + f.kick); this.feel.punch(f.fov * NO_CONTACT.fov); }
+        continue;
+      }
+      let ux = h.ux, uy = h.uy;
+      if (!ux && !uy && h.a >= 0 && h.a !== h.b) { const a = w.shoppers[h.a], b = w.shoppers[h.b], d = Math.hypot(b.x - a.x, b.y - a.y) || 1; ux = (b.x - a.x) / d; uy = (b.y - a.y) / d; }
+      if (h.b === watch) {
+        this.lastHit = this.time;
+        this.feel.addTrauma(f.trauma);
+        if (ux || uy) this.feel.kick(ux, uy, f.kick, cam); else this.feel.dip(5 + f.kick * 2);
+        this.feel.punch(f.fov);
+      } else if (h.a === watch) {
+        this.lastHit = this.time;
+        this.feel.addTrauma(f.trauma * ATTACKER.trauma);
+        if (ux || uy) this.feel.kick(ux, uy, f.kick * ATTACKER.kick, cam);
+        this.feel.punch(f.fov * ATTACKER.fov);
+      } else if (h.tier >= HEAVY && s) {
+        // a big hit close by still rattles the lens a little
+        const v = w.shoppers[h.b], d = Math.hypot(v.x - s.x, v.y - s.y);
+        if (d < 10) this.feel.addTrauma(f.trauma * 0.3 * (1 - d / 10));
+      }
+    }
   }
 
   // ---------- frame ----------
@@ -455,16 +650,20 @@ export class View implements ViewApi {
     }
     this.lastPos.copy(pos); this.lastLook.copy(look); this.lastFov = fov;
     const cam = this.camera;
-    cam.position.copy(pos); cam.lookAt(look);
+    cam.position.copy(pos); cam.lookAt(look); cam.updateMatrixWorld();
+    // feel (camfeel.ts): tiered hits kick and punch the lens; trauma shake, landing dips, idle drift and speed lines
+    const hits = this.impact.drain();
+    if (hits.length && w && w.shoppers[watch]) this.hitCam(hits, w, watch, cam);
+    // (paused, the knockout beat waits behind the menu: its slow motion and push-in resume with the game)
+    this.impact.update(paused ? 0 : dt, this.hold);
+    const subj = w ? w.shoppers[watch] : null;
+    const still = !!subj && subj.state === 'foot' && subj.speed < 0.4 && this.lockId < 0 && time - this.lastHit > 3;
+    this.feel.attach(this.scene, cam);
+    this.feel.linesAllowed = this.quality !== 'low';
+    this.feel.update(dt, this.mode === 'chase' && !!subj, this.idleLook, still, this.mode === 'chase' ? this.speedK : 0);
+    fov += this.feel.fov;
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
-    // shake
-    this.trauma = Math.max(0, this.trauma - dt * 1.6);
-    if (this.trauma > 0.001) {
-      const tr = this.trauma * this.trauma;
-      cam.rotation.x += Math.sin(time * 71.3) * 0.018 * tr; cam.rotation.y += Math.sin(time * 59.1 + 2) * 0.018 * tr; cam.rotation.z += Math.sin(time * 83.7 + 4) * 0.03 * tr;
-      cam.position.y += Math.sin(time * 97) * 0.05 * tr;
-    }
-    cam.updateMatrixWorld();
+    this.feel.apply(cam, time);
 
     // cut-out towards the watched shopper
     const local = w ? w.shoppers[watch] : null;
@@ -474,24 +673,25 @@ export class View implements ViewApi {
       cutUniforms.uCutView.value.copy(_v); cutUniforms.uCutOn.value = 1;
     } else cutUniforms.uCutOn.value = 0;
 
-    // key light follows the action; snapped to shadow texels so edges do not crawl
-    const cx = cut ? this.tgt.x : look.x, cz = cut ? this.tgt.z : look.z;
-    const range = atLeast(this.quality, 'high') ? 30 : 24, texel = (range * 2) / this.key.shadow.mapSize.x;
-    const sx = Math.round(cx / texel) * texel, sz = Math.round(cz / texel) * texel;
-    this.key.target.position.set(sx, 0, sz); this.key.position.set(sx - 9, 30, sz - 6.5);
-    this.key.target.updateMatrixWorld();
-    this.rim.target.position.set(cx, 1, cz); this.rim.position.set(cx + 14, 9, cz + 11); this.rim.target.updateMatrixWorld();
+    // key light follows the action; snapped to shadow texels in light space so edges do not crawl
+    this.rig.follow(cut ? this.tgt.x : look.x, cut ? this.tgt.z : look.z);
+    // the store probe is retaken when the store has changed (texture sets arriving, a tier's material set) and
+    // settled, on a broadcast shot where one longer frame goes unseen
+    if (this.rig.probeDue(time, this.mode !== 'chase')) this.captureProbe(1);
 
     this.store.update(w, time, dt);
     this.studio.update(w, time, paused ? 0 : dt, cam);
     if (w) {
-      const still = paused || this.hold;
-      if (this.hold && !paused) this.heldT += dt;
-      const at = time - this.heldT, adt = still ? 0 : dt;
+      // hit-stop holds poses and effects; slow motion runs them at the sim's pace. heldT is the animation time
+      // lost to both, so poses resume where they left off.
+      const frozen = paused || this.hold, ts = this.impact.timeScale;
+      if (!paused) this.heldT += this.hold ? dt : dt * (1 - ts);
+      const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
-      this.fx?.update(w, this.interp, at, adt, cam, me);
+      if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
     }
+    this.liftActors(); // a cart that joined this frame
 
     // screen feedback
     const calm = this.settings.reduceMotion;
@@ -513,6 +713,9 @@ export class View implements ViewApi {
       u.uTube.value = this.settings.tube ? 1 : 0; (u.uRes.value as THREE.Vector2).set(this.width * this.dpr, this.height * this.dpr);
       this.composer.render(dt);
     } else this.renderer.render(this.scene, cam);
+    if (this.retired) { this.retired.dispose(); this.retired = null; }
+    // the probe draws only the store and the studio (captureProbe hides the rest)
+    if (this.issueProbe) { this.issueProbe = false; this.issuePrograms(false, [this.store.group, this.studio.group]); }
     // the low tier has no post chain: the tube look falls back to a flat overlay of scanlines and soft corners
     const flat = this.settings.tube && !(this.composer && this.fxPass);
     if (flat && !this.tubeEl) {

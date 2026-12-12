@@ -9,6 +9,12 @@ const _nm = new THREE.Matrix3();
 
 export class Batch {
   pos: number[] = []; nor: number[] = []; col: number[] = []; uv: number[] = []; idx: number[] = [];
+  /**
+   * World-planar UVs: with planar > 0, box() faces get UVs in world units × planar (unless a call passes its own
+   * uvScale) and add() projects each triangle onto the plane its normal faces most, so tiling detail textures
+   * keep one scale across every part. 0 (default) keeps 0..1 per face and the geometry's own UVs.
+   */
+  constructor(public planar = 0) {}
 
   private quad(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number, nx: number, ny: number, nz: number, r: number, g: number, b: number, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
     const i = this.pos.length / 3;
@@ -24,7 +30,7 @@ export class Batch {
     _c.set(color);
     const r = _c.r, g = _c.g, b = _c.b;
     const sh = o.shade ?? 0.86; // fake AO: sides slightly darker than the top
-    const us = o.uvScale ?? 0;
+    const us = o.uvScale ?? this.planar;
     const U = (a: number, c: number) => (us ? [a * us, c * us] : [0, 1]);
     const [ux0, ux1] = us ? [x0 * us, x1 * us] : [0, 1], [uy0, uy1] = us ? [y0 * us, y1 * us] : [0, 1], [uz0, uz1] = us ? [z0 * us, z1 * us] : [0, 1];
     void U;
@@ -83,8 +89,23 @@ export class Batch {
       _n.fromBufferAttribute(n, i).applyMatrix3(_nm).normalize();
       this.nor.push(_n.x, _n.y, _n.z);
       this.col.push(_c.r, _c.g, _c.b);
-      if (u) this.uv.push(u.getX(i), u.getY(i)); else this.uv.push(0, 0);
+      if (this.planar <= 0) { if (u) this.uv.push(u.getX(i), u.getY(i)); else this.uv.push(0, 0); }
       this.idx.push(base + i);
+    }
+    if (this.planar > 0) {
+      // per triangle, so a face never mixes two projections
+      const P = this.pos, k = this.planar;
+      for (let t = base; t + 2 < base + p.count; t += 3) {
+        const ax = P[t * 3], ay = P[t * 3 + 1], az = P[t * 3 + 2];
+        _v.set(P[t * 3 + 3] - ax, P[t * 3 + 4] - ay, P[t * 3 + 5] - az);
+        _n.set(P[t * 3 + 6] - ax, P[t * 3 + 7] - ay, P[t * 3 + 8] - az);
+        _v.cross(_n);
+        const nx = Math.abs(_v.x), ny = Math.abs(_v.y), nz = Math.abs(_v.z);
+        for (let j = 0; j < 3; j++) {
+          const x = P[(t + j) * 3], y = P[(t + j) * 3 + 1], z = P[(t + j) * 3 + 2];
+          if (ny >= nx && ny >= nz) this.uv.push(x * k, z * k); else if (nx >= nz) this.uv.push(z * k, y * k); else this.uv.push(x * k, y * k);
+        }
+      }
     }
     if (g !== geo) g.dispose();
   }

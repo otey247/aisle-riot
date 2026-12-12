@@ -1,0 +1,16 @@
+{
+  "boot": [],
+  "title": [
+    "audio/sfx/*.json",
+    "audio/sfx/ui.mp3",
+    "audio/sfx/foley.mp3",
+    "audio/sfx/impacts.mp3",
+    "audio/sfx/carts.mp3",
+    "audio/music/music_manifest.json",
+    "audio/music/music_menu.mp3"
+  ],
+  "lazy": [
+    "audio/sfx/**",
+    "audio/music/**"
+  ]
+}
