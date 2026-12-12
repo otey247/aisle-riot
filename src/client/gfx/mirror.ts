@@ -469,7 +469,7 @@ export class FloorMirror {
   }
 
   /**
-   * Bake the occluders' horizon if it is wanted and stale (50-90 ms at boot, once). render() calls it; the view's
+   * Bake the occluders' horizon if it is wanted and stale (50-110 ms at boot, once). render() calls it; the view's
    * boot calls it first, while the driver compiles the programs it has just issued, so the two overlap.
    */
   bakeIfDue() {
