@@ -188,7 +188,15 @@ export class View implements ViewApi {
    * True while the picture is held (holdFor). The shell stops the match's clock with it (main.ts), so a tier change
    * in play costs the player a pause, not the seconds they could not see.
    */
-  get busy() { return this.holding; }
+  get busy() {
+    // a hold can never outlive HOLD_MAX_MS by more than a moment, whatever became of the work it waited on (a lost
+    // context, a rejected compile): the shell reads this every frame, and the match's clock stands still with it
+    if (this.holding && performance.now() - this.holdAt > HOLD_MAX_MS + 1000) this.dropHold();
+    return this.holding;
+  }
+  private holdAt = 0;
+  /** let go of a hold whose work failed or never came back (and supersede it, so a late answer changes nothing) */
+  private dropHold() { this.holdId++; this.holding = false; this.holdK = 1; }
   /** how far the current hold's programs have got, 0..1 (the boot splash shows it) */
   holdK = 1;
   /**
@@ -393,19 +401,24 @@ export class View implements ViewApi {
   private holdFor(canvas: boolean, issue = true, drawn = false): Promise<void> {
     const id = ++this.holdId, live = () => this.holdId === id;
     this.holding = true; this.holdK = 0;
-    const B = this.bootInfo, t0 = performance.now();
+    const B = this.bootInfo, t0 = this.holdAt = performance.now();
+    // whatever fails on the way (a lost context makes the driver throw), the hold is let go: held for good, the
+    // picture stayed black and the match's clock stopped
+    const done = () => { if (live()) { this.holding = false; this.holdK = 1; } };
     let compiled: Promise<void>;
-    if (this.parallel) {
-      if (issue) this.issuePrograms(canvas, [this.scene], drawn);
-      this.post?.issuePrograms(this.renderer);
-      for (const t of this.newTextures()) { try { this.renderer.initTexture(t); } catch { /* at its first draw instead */ } }
-      B.issued = performance.now() - t0; B.programs = programsOf(this.renderer).length;
-      compiled = programsReady(this.renderer, (k) => { if (live()) this.holdK = k; });
-    } else compiled = this.compileInTurns(canvas, issue, drawn, live);
+    try {
+      if (this.parallel) {
+        if (issue) this.issuePrograms(canvas, [this.scene], drawn);
+        this.post?.issuePrograms(this.renderer);
+        for (const t of this.newTextures()) { try { this.renderer.initTexture(t); } catch { /* at its first draw instead */ } }
+        B.issued = performance.now() - t0; B.programs = programsOf(this.renderer).length;
+        compiled = programsReady(this.renderer, (k) => { if (live()) this.holdK = k; });
+      } else compiled = this.compileInTurns(canvas, issue, drawn, live);
+    } catch (e) { done(); throw e; }
     return this.holdP = Promise.all([
       compiled.then(() => { B.compiled = performance.now() - t0; }),
       this.mirror.horizonReady().then(() => { B.horizon = performance.now() - t0; }),
-    ]).then(() => { if (live()) { this.holding = false; this.holdK = 1; } });
+    ]).then(done, done);
   }
 
   /**
@@ -561,10 +574,16 @@ export class View implements ViewApi {
     // stays up: on the canvas at the size it has, whatever size the tier wants (a canvas given a new size goes blank,
     // so resize() leaves that to the frame that draws again; the new chain's buffers are their new size at once)
     const hold = !!this.prepared;
-    if (hold) this.holding = true;
-    this.resize();
-    if (t.post && t.aa !== 'fxaa' && !this.warmAA) this.warmAA = warmFxaa(this.renderer);
-    if (hold) void this.holdFor(!t.post, true, true);
+    if (hold) { this.holding = true; this.holdAt = performance.now(); }
+    try {
+      this.resize();
+      if (t.post && t.aa !== 'fxaa' && !this.warmAA) this.warmAA = warmFxaa(this.renderer);
+      if (hold) void this.holdFor(!t.post, true, true);
+    } catch (e) {
+      // (a throw here, as a lost context gives, must not leave the picture held: see holdFor)
+      if (hold) this.dropHold();
+      throw e;
+    }
   }
 
   private buildComposer() {
