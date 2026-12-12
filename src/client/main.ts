@@ -22,7 +22,10 @@ declare const DEV: boolean;
 const SKILL = [0.3, 0.62, 0.95];
 type State = 'title' | 'play' | 'ending' | 'results';
 
-function boot(): Promise<void> {
+/** The game, started: prepared resolves once the view can draw the title (View.prepare); progress is how far that has got, 0..1. */
+interface Booted { prepared: Promise<void>; progress(): number }
+
+function boot(): Booted {
   const app = document.getElementById('app')!;
   const stage = document.createElement('div'); stage.style.cssText = 'position:absolute;inset:0;';
   const uiRoot = document.createElement('div'); uiRoot.style.cssText = 'position:absolute;inset:0;';
@@ -37,7 +40,7 @@ function boot(): Promise<void> {
   try { view = new View(stage, settings); }
   catch (e) {
     app.innerHTML = '<div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:600 20px \'Barlow Condensed\',sans-serif;letter-spacing:.04em"><div><div style="font:400 64px Anton,sans-serif">AISLE RIOT</div><p>This device could not start WebGL, which the game needs to draw the store.</p></div></div>';
-    return Promise.resolve();
+    return { prepared: Promise.resolve(), progress: () => 1 };
   }
   const input = new Input(view.renderer.domElement, settings);
   const audio: AudioCtl = createAudio(settings);
@@ -369,10 +372,13 @@ function boot(): Promise<void> {
     last = now;
     input.frame(dt);
     stepped = false;
+    // the picture is held while a tier's programs compile (View.holdFor: behind the splash, and after a change of
+    // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
+    const held = view.busy;
 
     if (state === 'title') {
       // attract: a live bot match under a broadcast camera
-      acc += dt;
+      if (!held) acc += dt;
       let n = 0;
       while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, -1); acc -= TICK; n++; }
       if (n === 3) acc = 0;
@@ -395,7 +401,7 @@ function boot(): Promise<void> {
           const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;
-          else {
+          else if (!held) {
             // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
             acc += dt * view.timeScale;
             let n = 0;
@@ -418,7 +424,7 @@ function boot(): Promise<void> {
         }
       } else if (state === 'ending' || state === 'results') {
         // keep the floor alive for the celebration (a final knockout's slow motion plays out into it)
-        acc += dt * view.timeScale;
+        if (!held) acc += dt * view.timeScale;
         let n = 0;
         while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
         if (n === 3) acc = 0;
@@ -457,11 +463,13 @@ function boot(): Promise<void> {
       const lp = view.interp.shoppers[Math.max(0, watch)];
       audio.setListener(lp.x, lp.y, view.camYaw);
       audio.frame(w, me, dt, paused || state !== 'play');
-      if (state === 'play' && !paused) commentary.frame(w, me, dt);
+      if (state === 'play' && !paused && !held) commentary.frame(w, me, dt);
     } else ui.frame(frameInfo);
 
-    // automatic quality: step down when frames run long
-    if (settings.quality === 'auto' && !paused && !document.hidden) {
+    // automatic quality: step down when frames run long (not while the picture is held: nothing is drawn then, and
+    // where the driver compiles in turns the frames between are long for a reason a lower tier would not cure)
+    if (held) { warm = 0; slow = 0; }
+    else if (settings.quality === 'auto' && !paused && !document.hidden) {
       warm += dt;
       if (warm > 4) {
         if (dt > 1 / 34) slow += dt; else slow = Math.max(0, slow - dt * 0.5);
@@ -495,7 +503,7 @@ function boot(): Promise<void> {
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
-  return prepared;
+  return { prepared, progress: () => view.holdK };
 }
 
 // fonts first: every texture and sign is drawn with them
@@ -518,14 +526,17 @@ function boot(): Promise<void> {
   // two frames so the splash paints before the store is built
   await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   try {
-    const prepared = boot();
+    const { prepared, progress } = boot();
     // the title screen is built: what it shows comes first, then everything else trickles in unless data is scarce
     const saveData = !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
     void assets.load('title').then(() => { if (!saveData) void assets.load('lazy'); });
-    // the splash stays up while the title's programs compile side by side and the lamps' horizon bakes (View.prepare:
-    // the page stays free), then for two frames drawn behind it, which compile what no scene walk finds (the shadow
-    // pass's own programs); never more than 15 s
-    await Promise.race([prepared, new Promise<void>(r => setTimeout(r, 15000))]);
+    // the splash stays up while the title's programs compile and the lamps' horizon bakes (View.prepare: the page
+    // stays free, and its note counts the programs in), then for two frames drawn behind it, which compile what no
+    // scene walk finds (the shadow pass's own programs). The view gives up on a driver that stops answering (3 s
+    // without a program finishing, 20 s in all); the 25 s here is only a backstop behind that.
+    const count = setInterval(() => { if (note && progress() < 1) note.textContent = `WARMING UP THE LIGHTS ${Math.floor(100 * progress())}%`; }, 100);
+    await Promise.race([prepared, new Promise<void>(r => setTimeout(r, 25000))]);
+    clearInterval(count);
     await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     if (splash) { splash.classList.add('gone'); setTimeout(() => splash.remove(), 600); }
   } catch (e) {
