@@ -511,6 +511,15 @@ class Director {
     this.chimeEnd = -1;
     if (!c) return;
     if (c.capOnly) { if (c.capId !== undefined) capBus.cancel(c.capId); this.cur = null; return; }
+    if (c.src === 'pa' && c.start > now - 0.1) {
+      // a PA line paused in its chime (or on its first breath): it goes back to the head of the queue and comes up
+      // with its chime again after the pause
+      this.cut(now, 0.05, 'paused-chime');
+      Object.assign(c, { chimed: false, at: 0, start: 0, end: 0, h: undefined, capId: undefined, from: undefined, born: this.live, wait: this.live });
+      this.queue.unshift(c);
+      this.cur = null;
+      return;
+    }
     const from = resumePoint(c.plan, Math.max(0, now - (c.end - c.plan.dur)));
     const keep = (c.src === 'pa' || c.pri >= 3) && c.end > now + 0.3 && !!from;
     if (keep) { this.paused = c; c.from = from!; }
