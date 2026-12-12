@@ -239,11 +239,13 @@ function bakeAsync(occ: Occluder[], done: (data: Uint8Array) => void) {
 // 0.5 and 1.5 cells, so the sum stays continuous as the nearest fixture changes, and a footprint wider than the grid
 // comes out as the mean. The ones over the oculus (the gap) are taken out as the product of their rows.
 const L = FIX_LAMP, S = FIX_SKY, O = FIX_OCULUS, G = FIX_SIGNS, f1 = (v: number) => v.toFixed(2), f3 = (v: number) => v.toFixed(3);
+/** how many doorway headers the floor tests a lamp's ray against (FloorMirror.setHeaders; the store has twelve) */
+export const HEADS = 12;
 // a row: pitch, first centre, count, half-size
 const row = (d: number, c0: number, n: number, h: number) => `vec4( ${f1(d)}, ${f1(c0)}, ${f1(n)}, ${f1(h)} )`;
 const LAMP_FN = /* glsl */`
 #ifdef FLOOR_LAMPS
-  uniform vec3 uLampL, uSkyL; uniform float uLampOn;
+  uniform vec3 uLampL, uSkyL; uniform float uLampOn; uniform vec4 uHeads[ ${HEADS} ]; uniform vec2 uHeadY;
   float lampErf( float x ) { return tanh( clamp( 1.2025 * x, -9.0, 9.0 ) ); }
   // a row along one axis (g: pitch, first centre, count, half-size; gap: the gap's first and last index), the
   // footprint centred at h with deviation s. x: the whole row, y: the gap's fixtures alone
@@ -355,6 +357,24 @@ const LAMP_FN = /* glsl */`
     }
     return clear;
   }
+  // the share of a lobe from p along d that passes the doorway headers (uHeads: each slab's plan, x0 z0 x1 z1; uHeadY
+  // its foot and top; store.ts storeHeaders). They hang over the lanes, so the horizon leaves them out, and a lamp
+  // beyond a doorway showed in the floor where the planar mirror shows the header. The ray is over a slab's plan
+  // between two heights; it is hidden where the middle of those lies between the slab's foot and top (softened like
+  // the signs) and its run over the plan is more than a cell's width
+  float headsClear( vec3 p, vec3 d, float hw ) {
+    vec2 dh = d.xz / max( d.y, 0.02 ), dir = vec2( dh.x < 0.0 ? -1.0 : 1.0, dh.y < 0.0 ? -1.0 : 1.0 );
+    vec2 inv = dir / max( abs( dh ), 1e-4 );
+    float run = length( dh ), y0 = uHeadY.x - p.y, y1 = uHeadY.y - p.y, clear = 1.0;
+    float sw = clamp( 0.5 * ( uHeadY.x + uHeadY.y ) * hw * ( run + 1.0 / max( run, 0.05 ) ) * 0.25, 0.06, 0.6 );
+    for ( int i = 0; i < ${HEADS}; i++ ) {
+      vec2 t0 = ( uHeads[ i ].xy - p.xz ) * inv, t1 = ( uHeads[ i ].zw - p.xz ) * inv;
+      vec2 lo = min( t0, t1 ), hi = max( t0, t1 );
+      float yin = max( lo.x, lo.y ), yout = min( hi.x, hi.y ), ym = 0.5 * ( yin + yout );
+      clear *= 1.0 - smoothstep( - 0.25, 0.25, ( yout - yin ) * run ) * smoothstep( y0 - sw, y0 + sw, ym ) * ( 1.0 - smoothstep( y1 - sw, y1 + sw, ym ) );
+    }
+    return clear;
+  }
 #endif
 `;
 
@@ -432,7 +452,7 @@ ${LAMP_FN}
         // The sharp lamps are swapped in for the probe's copy by that share: where they are hidden the probe's soft
         // copy stays, so a hidden streak fades to the lamps-off floor instead of a hole darker than it (HORIZON_LOOKUP)
         float clr = lampClear( vFloorWorld, rf, 1.14 * a + 0.03, 2.0 * a * rf.y )
-          * signsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
+          * signsClear( vFloorWorld, rf, 1.14 * a + 0.03 ) * headsClear( vFloorWorld, rf, 1.14 * a + 0.03 );
         // polished floor only (carpet and grime keep the probe's), and none outside the walls: they are in the way
         vec2 q = min( vFloorWorld.xz, ${f1(L.x0 + L.dx * (L.nx - 0.5))} - vFloorWorld.xz );
         float k = smoothstep( -0.3, 0.3, min( q.x, q.y ) ) * ( 1.0 - smoothstep( 0.35, 0.6, roughness ) );
@@ -517,6 +537,8 @@ export class FloorMirror {
     uProbePos: { value: new THREE.Vector3(42, 3, 19) }, uBoxMin: { value: new THREE.Vector3(0, 0, 0) }, uBoxMax: { value: new THREE.Vector3(84, 10, 84) }, uBoxOn: { value: 0 },
     /** the fixtures' worked-out reflection (no mirror): on (setLamps), and the high bays' and skylights' lens radiance */
     uLampOn: { value: 0 }, uLampL: { value: new THREE.Vector3() }, uSkyL: { value: new THREE.Vector3() },
+    // the doorway headers (setHeaders); a slab that is not there lies far off, where no ray up from the floor meets it
+    uHeads: { value: Array.from({ length: HEADS }, () => new THREE.Vector4(1e5, 1e5, 1e5, 1e5)) }, uHeadY: { value: new THREE.Vector2(3, 4.8) },
   };
   enabled = false;
   /** the materials carrying the floor's patch, and the copies made of them (follow) */
@@ -571,6 +593,17 @@ export class FloorMirror {
    */
   setOccluders(occ: Occluder[]) {
     this.occluders = occ; this.horizonDue = true;
+  }
+
+  /**
+   * The doorway headers (store.ts storeHeaders), in plan, with their foot and top: slabs that hang over the lanes,
+   * so the horizon cannot hold them; the floor tests a lamp's ray against each (headsClear). At most HEADS of them.
+   */
+  setHeaders(boxes: { x0: number; z0: number; x1: number; z1: number }[], y0: number, y1: number) {
+    const u = this.uniforms.uHeads.value;
+    if (boxes.length > HEADS) console.warn(`floor: ${boxes.length} doorway headers, ${HEADS} tested`);
+    for (let i = 0; i < HEADS; i++) { const b = boxes[i]; if (b) u[i].set(b.x0, b.z0, b.x1, b.z1); else u[i].set(1e5, 1e5, 1e5, 1e5); }
+    this.uniforms.uHeadY.value.set(y0, y1);
   }
 
   /**
@@ -639,7 +672,7 @@ export class FloorMirror {
     const boxMaps = maps.includes(call) ? maps.replace(call, 'floorIBLRadiance( geometryViewDir, geometryNormal, material.roughness )') : maps;
     addPatch(mat, 'floor-mirror', (sh) => {
       const u = this.uniforms;
-      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn, uLampOn: u.uLampOn, uLampL: u.uLampL, uSkyL: u.uSkyL });
+      Object.assign(sh.uniforms, { tMirror: u.tMirror, tMirrorLogD: u.tMirrorLogD, uMirrorMatrix: u.uMirrorMatrix, uMirrorK: u.uMirrorK, uMirrorProj: u.uMirrorProj, uProbePos: u.uProbePos, uBoxMin: u.uBoxMin, uBoxMax: u.uBoxMax, uBoxOn: u.uBoxOn, uLampOn: u.uLampOn, uLampL: u.uLampL, uSkyL: u.uSkyL, uHeads: u.uHeads, uHeadY: u.uHeadY });
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nuniform mat4 uMirrorMatrix; varying vec4 vMirrorUv; varying vec3 vFloorWorld;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 floorW = modelMatrix * vec4(transformed, 1.0); vFloorWorld = floorW.xyz; vMirrorUv = uMirrorMatrix * floorW;');

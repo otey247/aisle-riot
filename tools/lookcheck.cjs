@@ -23,14 +23,14 @@ const ENTRY = `
 import { origBegin } from 'lookcheck:orig';
 import * as THREE from 'three';
 import { CHUNKS, installLowToneCurve, setFixtureBars, alcoveBars, fixtureE, fixtureStats, FIELD, LOOK } from './src/client/gfx/lighting';
-import { bakeHorizon, HORIZON, HORIZON_LOOKUP } from './src/client/gfx/mirror';
-import { storeOccluders } from './src/client/gfx/store';
+import { bakeHorizon, HORIZON, HORIZON_LOOKUP, HEADS } from './src/client/gfx/mirror';
+import { storeOccluders, storeHeaders, HEADER } from './src/client/gfx/store';
 import { studioOccluders } from './src/client/gfx/studio';
 import { buildMap } from './src/sim/map';
 const map = buildMap();
 setFixtureBars(alcoveBars(map.spawns));
 const occluders = [...storeOccluders(map), ...studioOccluders()];
-module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns), bakeHorizon, HORIZON, HORIZON_LOOKUP, occluders };
+module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixtureStats, FIELD, LOOK, map, bars: alcoveBars(map.spawns), bakeHorizon, HORIZON, HORIZON_LOOKUP, occluders, HEADS, heads: storeHeaders(map), HEADER };
 `;
 
 (async () => {
@@ -361,6 +361,12 @@ module.exports = { origBegin, THREE, CHUNKS, installLowToneCurve, fixtureE, fixt
     const src = fs.readFileSync(path.join(root, 'src/client/gfx/mirror.ts'), 'utf8');
     const body = (src.match(/float lampClear\([\s\S]*?\n  }/) || [''])[0];
     check(/o - r \* c0/.test(body) && /clearOf\( q0 \+ s0/.test(body) && /clearOf\( q1 - s1/.test(body) && /0\.5 \* clearOf\( q0, i0/.test(body) && /0\.5 \* clearOf\( q1, i1/.test(body), 'horizon: the shader reads each direction on parallel rays, three taps across (the lookup tested above)');
+    // the doorway headers hang over the lanes: the horizon leaves them out and the floor tests each slab itself
+    const heads = L.heads, hy = L.HEADER;
+    check(heads.length > 0 && heads.length <= L.HEADS && heads.every(b => b.x1 > b.x0 && b.z1 > b.z0) && hy.y0 > 2.5 && hy.y1 > hy.y0
+      && !occ.some(o => o.top > hy.y0 && heads.some(b => o.x0 < b.x1 - 0.2 && o.x1 > b.x0 + 0.2 && o.z0 < b.z1 - 0.6 && o.z1 > b.z0 + 0.6)),
+      `horizon: ${heads.length} doorway headers for the floor to test (it holds ${L.HEADS}), none of them standing in the horizon`);
+    check(/\* headsClear\( vFloorWorld, rf/.test(src) && new RegExp('uHeads\\[ \\$\\{HEADS\\} \\]').test(src), 'horizon: the floor tests a lamp against the doorway headers');
     // the shipped read fades one way: no light from further under the horizon than the lobe reaches, a softer rise
     // over it. Against this sharp exact share that gives up light along the streaks' edges on purpose (the lab judges
     // the fade against the planar mirror, where it still misses less than one tap did) and must add next to none:

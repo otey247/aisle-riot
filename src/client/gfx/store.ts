@@ -59,12 +59,23 @@ const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
 const TRUSS = 1.7; // truss depth below the deck
 const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
+/** the doorway headers: slabs over the partitions' openings, from HEADER.y0 to HEADER.y1 above the floor, `lip` proud of the wall */
+export const HEADER = { y0: 3.0, y1: 4.8, lip: 0.08 };
+/**
+ * The doorway headers in plan (world x, z), for the floor's worked-out lamp reflections (FloorMirror.setHeaders):
+ * storeOccluders leaves them out, so the floor tests a lamp's ray against each slab itself.
+ */
+export function storeHeaders(map: StoreMap): { x0: number; z0: number; x1: number; z1: number }[] {
+  return map.doors.map(d => d.axis === 0
+    ? { x0: d.x0 - HEADER.lip, z0: d.y0, x1: d.x1 + HEADER.lip, z1: d.y1 }
+    : { x0: d.x0, z0: d.y0 - HEADER.lip, x1: d.x1, z1: d.y1 + HEADER.lip });
+}
 /**
  * What stands on the sales floor as the floor's worked-out lamp reflections see it (FloorMirror.setOccluders): each
  * fixture a box from the floor to the top of what buildStore puts on it, in world x, z. Loose things count at a
  * typical height: the overstock cartons on a gondola (up to 0.85 m over 60% of its top) as 0.45 m, the pallets in the
  * perimeter racking as 5.3 m, a cardboard standee (cut out, with gaps between) as 1.7 m. Things that hang (signs, the
- * doorway headers) are left out: a box from the floor would close the doorway under them.
+ * doorway headers) are left out: a box from the floor would close the doorway under them (storeHeaders).
  */
 export function storeOccluders(map: StoreMap): Occluder[] {
   const out: Occluder[] = [];
@@ -765,8 +776,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   for (const d of map.doors) {
     const alongY = d.axis === 0; // partition runs along y; the door spans y
     const len = alongY ? d.y1 - d.y0 : d.x1 - d.x0;
-    bx(wall, d.x0 - (alongY ? 0.08 : 0), d.y0 - (alongY ? 0 : 0.08), d.x1 + (alongY ? 0.08 : 0), d.y1 + (alongY ? 0 : 0.08), 3.0, 4.7, ROYAL_DK, { bottom: true });
-    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), 4.7, 4.8, STEEL);
+    bx(wall, d.x0 - (alongY ? HEADER.lip : 0), d.y0 - (alongY ? 0 : HEADER.lip), d.x1 + (alongY ? HEADER.lip : 0), d.y1 + (alongY ? 0 : HEADER.lip), HEADER.y0, HEADER.y1 - 0.1, ROYAL_DK, { bottom: true });
+    bx(wall, d.x0 - (alongY ? 0.1 : 0), d.y0 - (alongY ? 0 : 0.1), d.x1 + (alongY ? 0.1 : 0), d.y1 + (alongY ? 0 : 0.1), HEADER.y1 - 0.1, HEADER.y1, STEEL);
     for (const o of [-1, 1]) {
       if (alongY) bx(wall, d.cx + o * 0.59 - 0.02, d.y0, d.cx + o * 0.59 + 0.02, d.y1, 2.98, 3.06, YELLOW, { bottom: true });
       else bx(wall, d.x0, d.cy + o * 0.59 - 0.02, d.x1, d.cy + o * 0.59 + 0.02, 2.98, 3.06, YELLOW, { bottom: true });
