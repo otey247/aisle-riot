@@ -1,9 +1,9 @@
 // Mix and master. Every sound in the game ends in one of these buses; the bus levels below are the broadcast mix
 // (about -17 LUFS integrated in a busy match, true peak under -1 dBTP), the player's sliders scale them.
 //
-//   sfx ───┐                                      gameplay one-shots, cart loops, footsteps
+//   sfx ───┐ voFx (PA duck)                       gameplay one-shots, cart loops, footsteps
 //   crowd ─┤ voCrowd (host/PA duck)               studio audience reactions and the crowd bed
-//   amb ───┤                                      store ambience, air handling
+//   amb ───┤ voFx                                 store ambience, air handling
 //   hall ──┘→ kill (stopAll gate) → fx (EFFECTS slider) ─┐
 //   ui ─────────────────────────────→ fx                 │
 //   music → gameDuck → stingDuck → voMusic ─┐            │
@@ -60,8 +60,9 @@ export const SYNTH_LIFT = { game: 1.33, crowd: 1.8 }; // see synthOnly(); audio.
 const CEIL = 1; // output trim after the limiter: 1 leaves the limiter's threshold as the ceiling
 
 export type VoiceKind = 'host' | 'pa';
-// host lines: music -4 dB, crowd -3 dB; PA announcements: music -7 dB, crowd -4 dB (code-audio-show §16.3)
-const VO_DEPTH: Record<VoiceKind, { music: number; crowd: number }> = { host: { music: 0.63, crowd: 0.71 }, pa: { music: 0.45, crowd: 0.63 } };
+// host lines: music -4 dB, crowd -3 dB; PA announcements: music -7 dB, crowd -4 dB (code-audio-show §16.3), and the
+// gameplay effects and store ambience -4 dB: in a busy brawl they are what masks the PA (1-4 kHz, 9 frames in 10)
+const VO_DEPTH: Record<VoiceKind, { music: number; crowd: number; fx: number }> = { host: { music: 0.63, crowd: 0.71, fx: 1 }, pa: { music: 0.45, crowd: 0.63, fx: 0.63 } };
 const VO_ATTACK = 0.02, VO_RELEASE = 0.12; // setTargetAtTime constants: ~60 ms in, ~350 ms out
 
 export class Mixer {
@@ -74,7 +75,7 @@ export class Mixer {
   readonly out: AudioNode;
   // stages
   readonly kill: GainNode; readonly fx: GainNode; readonly mus: GainNode; readonly vox: GainNode; readonly master: GainNode;
-  readonly gameDuck: GainNode; readonly stingDuck: GainNode; readonly voMusic: GainNode; readonly voSting: GainNode; readonly voCrowd: GainNode;
+  readonly gameDuck: GainNode; readonly stingDuck: GainNode; readonly voMusic: GainNode; readonly voSting: GainNode; readonly voCrowd: GainNode; readonly voFx: GainNode;
   readonly glue: DynamicsCompressorNode; readonly limiter: DynamicsCompressorNode;
   private voEnd = 0; private voHeld = 0; private voKind: VoiceKind = 'host';
 
@@ -99,10 +100,11 @@ export class Mixer {
     // effects family
     this.fx = g(MIX.sfx); this.fx.connect(this.master);
     this.kill = g(1); this.kill.connect(this.fx);
-    this.sfx = g(MIX.game / MIX.sfx); this.sfx.connect(this.kill);
+    this.voFx = g(1); this.voFx.connect(this.kill);
+    this.sfx = g(MIX.game / MIX.sfx); this.sfx.connect(this.voFx);
     this.voCrowd = g(1); this.voCrowd.connect(this.kill);
     this.crowd = g(MIX.crowd / MIX.sfx); this.crowd.connect(this.voCrowd);
-    this.amb = g(MIX.amb / MIX.sfx); this.amb.connect(this.kill);
+    this.amb = g(MIX.amb / MIX.sfx); this.amb.connect(this.voFx);
     this.hallIn = g(1);
     this.ui = g(MIX.ui / MIX.sfx); this.ui.connect(this.fx);
     // music family
@@ -118,7 +120,7 @@ export class Mixer {
     // from the old value when the music returns (the next track would swell up from the duck depth)
     if (typeof ctx.createConstantSource === 'function') {
       const keep = ctx.createConstantSource(); keep.offset.value = 0;
-      keep.connect(this.voMusic); keep.connect(this.voSting); keep.connect(this.voCrowd); keep.start();
+      keep.connect(this.voMusic); keep.connect(this.voSting); keep.connect(this.voCrowd); keep.connect(this.voFx); keep.start();
     }
     // voice
     this.vox = g(MIX.voice); this.vox.connect(this.master);
@@ -162,8 +164,9 @@ export class Mixer {
   }
 
   /**
-   * Voice-over ducking, sidechain style: music and crowd dip while a line plays (start..end, AudioContext time).
-   * Overlapping or back-to-back lines merge into one duck; the deeper kind wins.
+   * Voice-over ducking, sidechain style: music and crowd dip while a line plays (start..end, AudioContext time), and
+   * for the PA the gameplay effects and ambience too. Overlapping or back-to-back lines merge into one duck; the
+   * deeper kind wins.
    */
   voDuck(kind: VoiceKind, start: number, end: number) {
     const now = this.ctx.currentTime;
@@ -186,13 +189,13 @@ export class Mixer {
     const now = this.ctx.currentTime;
     if (this.voHeld > 0 || this.voEnd <= now) return;
     this.voEnd = Math.min(this.voEnd, Math.max(now, at));
-    for (const node of [this.voMusic, this.voSting, this.voCrowd]) {
+    for (const node of [this.voMusic, this.voSting, this.voCrowd, this.voFx]) {
       node.gain.cancelScheduledValues(now); node.gain.setTargetAtTime(1, this.voEnd, VO_RELEASE);
     }
   }
   private schedule(start: number, end: number) {
     const d = VO_DEPTH[this.voKind];
-    for (const [node, v] of [[this.voMusic, d.music], [this.voSting, d.music], [this.voCrowd, d.crowd]] as [GainNode, number][]) {
+    for (const [node, v] of [[this.voMusic, d.music], [this.voSting, d.music], [this.voCrowd, d.crowd], [this.voFx, d.fx]] as [GainNode, number][]) {
       const p = node.gain;
       p.cancelScheduledValues(start); p.setTargetAtTime(v, start, VO_ATTACK);
       if (end !== Infinity) p.setTargetAtTime(1, end, VO_RELEASE);
@@ -202,7 +205,7 @@ export class Mixer {
   resetDucks() {
     const now = this.ctx.currentTime;
     this.voHeld = 0; this.voEnd = 0;
-    for (const n of [this.gameDuck, this.stingDuck, this.voMusic, this.voSting, this.voCrowd]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(1, now, 0.15); }
+    for (const n of [this.gameDuck, this.stingDuck, this.voMusic, this.voSting, this.voCrowd, this.voFx]) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(1, now, 0.15); }
   }
   /** Gate the gameplay families for `hold` seconds (swallows scheduled synth tails on a scene change). */
   gate(hold: number) {
@@ -214,7 +217,7 @@ export class Mixer {
     return { glue: this.glue.reduction, limiter: this.limiter.reduction };
   }
   /** Current duck gains (1 = not ducked), for tests and the debug overlay. */
-  ducks(): { game: number; sting: number; voMusic: number; voCrowd: number } {
-    return { game: this.gameDuck.gain.value, sting: this.stingDuck.gain.value, voMusic: this.voMusic.gain.value, voCrowd: this.voCrowd.gain.value };
+  ducks(): { game: number; sting: number; voMusic: number; voCrowd: number; voFx: number } {
+    return { game: this.gameDuck.gain.value, sting: this.stingDuck.gain.value, voMusic: this.voMusic.gain.value, voCrowd: this.voCrowd.gain.value, voFx: this.voFx.gain.value };
   }
 }

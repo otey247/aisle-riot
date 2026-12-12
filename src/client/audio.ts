@@ -25,10 +25,13 @@ const MAX_CHAINS = 40; // simultaneous positional chains (synth and sampled)
 const COURT = 42, COURT_HALF = 13.5; // the Demo Court: the studio, its audience galleries on all four walls
 // The voice chains behind VoiceOut, calibrated for lines delivered at -18 LUFS-I mono with a speech-like test line
 // (tools/audio-qa.cjs, the "voice line" rows): a host line sits at about -17 LUFS on the voice bus, level with the
-// gameplay effects, with the music 4 dB and the crowd 3 dB under it; a PA line about 1 dB lower.
+// gameplay effects, with the music 4 dB and the crowd 3 dB under it; a PA line 2.5-3 dB louder than a host line in live
+// brawls (it sat 0.5-1 dB under the host before fix round 1).
 const HOST_COMP = { threshold: -14, knee: 6, ratio: 2.5, attack: 0.005, release: 0.15 }; // 2-4 dB on a line, more on shouts
 const HOST_MAKEUP = 1.594; // the compressor's automatic make-up gain, measured (tools/audio-qa.cjs) and divided out
-const HOST_GAIN = 1.12, PA_GAIN = 0.49; // the PA's drive and 1.6 kHz honk add about 6 dB
+// the PA's drive and 1.6 kHz honk add about 6 dB; the PA then sits 3.5 dB over that (0.49 before fix round 1): a store
+// PA carries over the floor, and in busy brawls it has to (with the effects dip in mixer.ts and the 2.8 kHz lift)
+const HOST_GAIN = 1.12, PA_GAIN = 0.73;
 // When the recorded PA voice comes in after each store chime (seconds at rate 1): pa1 swells to a stop at 1.1 s,
 // pa2's second note is 12 dB down by 1.05 s, pa3 rings its third note at 1.97 s. Measured from the recordings.
 const CHIME_VOICE: Record<string, number> = { 'show/chime.pa1': 1.14, 'show/chime.pa2': 1.0, 'show/chime.pa3': 2.3 };
@@ -1726,7 +1729,7 @@ class Engine {
     hp.connect(comp); comp.connect(trim); trim.connect(air); air.connect(this.voice);
     this.hostIn = hp;
     // the store PA: two high-passes, a low-pass, the horn's honk, a little drive (oversampled, then the horn's own
-    // roll-off), two slap echoes off the ceiling
+    // roll-off), a presence lift for the consonants (the direct sound only), two slap echoes off the ceiling
     const h1 = c.createBiquadFilter(); h1.type = 'highpass'; h1.frequency.value = 300;
     const h2 = c.createBiquadFilter(); h2.type = 'highpass'; h2.frequency.value = 300;
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
@@ -1737,9 +1740,10 @@ class Engine {
     // the horn rolls off above about 6 kHz: the drive's harmonics stop there (no ticks up to Nyquist on plosives)
     const horn = c.createBiquadFilter(); horn.type = 'lowpass'; horn.frequency.value = 6000; horn.Q.value = 0.6;
     sh.connect(horn);
+    const pres = c.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 2800; pres.Q.value = 1; pres.gain.value = 3;
     const dry = c.createGain(); dry.gain.value = 0.8;
     const paOut = c.createGain(); paOut.gain.value = PA_GAIN; paOut.connect(this.voice);
-    h1.connect(h2); h2.connect(lp); lp.connect(pk); pk.connect(sh); horn.connect(dry); dry.connect(paOut);
+    h1.connect(h2); h2.connect(lp); lp.connect(pk); pk.connect(sh); horn.connect(pres); pres.connect(dry); dry.connect(paOut);
     for (const [ms, g, p] of [[0.031, 0.35, -0.4], [0.057, 0.22, 0.5]] as [number, number, number][]) {
       const dl = c.createDelay(0.2); dl.delayTime.value = ms; const dg = c.createGain(); dg.gain.value = g;
       horn.connect(dl); dl.connect(dg);
