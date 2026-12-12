@@ -51,9 +51,10 @@ export const STINGS_B: Sting[] = ['score', 'big_hit', 'knockout', 'leader_change
  * bed's passes take its plans in turn, so no two passes in a row are arranged alike: `bias` moves the harmony and lead
  * thresholds (negative: that layer comes in at a lower intensity), `rest` lists bars of the pass where a layer (by its
  * threshold) sits out whatever the intensity. Both beds run drive 0-7, hook 8-15, climb (A) / scramble (B) 16-23,
- * hook 2 (A) / shout (B) 24-31, breakdown 32-39, drive 40-47. A 10-minute Toy Run plays six passes before its final
- * minute, three on each bed; a 5-minute one A, B and 60 s of A. Lean memory plays one summed layer, so only the beds
- * and stingers alternate there.
+ * hook 2 (A) / shout (B) 24-31, breakdown 32-39, drive 40-47. The game's theme opens bed A's hook (8-11) and hook 2
+ * (24-27); bed B's hook (8-15) is its own tune, and its shout states the theme (24-27) before hook B answers (28-31),
+ * so every pass carries the theme. A 10-minute Toy Run plays six passes before its final minute, three on each bed;
+ * a 5-minute one A, B and 60 s of A. Lean memory plays one summed layer, so only the beds and stingers alternate there.
  */
 export interface Rest { thr: number; from: number; to: number; }
 export interface PassPlan { bias: number; rest: Rest[]; }
@@ -112,8 +113,9 @@ const MONO_FOLD = 0.527;
 // Summing or folding a stem is a loop over every sample (a 92 s stereo stem at 48 kHz is 8.9 M adds: 8-14 ms on a
 // desktop, 40 ms with a 4x CPU throttle), and beds decode during play. So the loops run in slices of SLICE_MS on the
 // main thread, each slice its own task (a MessageChannel message: no timer clamping, and not throttled in a background
-// tab the way timers are), and a frame never waits on more than one slice.
-const SLICE_MS = 2, BLOCK = 16384;
+// tab the way timers are), and a frame never waits on more than one slice. The clock is read every BLOCK samples,
+// small enough that a block stays well under a millisecond even before the loop is optimised.
+const SLICE_MS = 2, BLOCK = 4096;
 let chan: MessageChannel | null = null;
 const waiting: (() => void)[] = [];
 function nextTask(): Promise<void> {
