@@ -12,14 +12,21 @@
 //             a full cart passes over the push lesson
 //   rebind    the lesson card's key chips follow a rebound key
 //   skip      the Last Shopper skip: a hold carried through the knockout does nothing, nor one pressed as it lands;
-//             a fresh hold skips; a press stops it; HOLDS LATCH arms on a press and a second press cancels; results
-//             match an unskipped run
+//             a fresh hold skips, paced to a few seconds with the floor counted down on the pill; a press stops it;
+//             HOLDS LATCH arms on a press and a second press cancels; results match an unskipped run
 //   tie       the one-minute call (FINAL MINUTE line and alert) on a tie, a sole lead, a small and a large gap
 //   spectate  no interact prompt for the shopper being watched
 //   lineup    the practice receipt's FIRST EPISODE, by keyboard and by a scripted pad: tonight's contestants with
 //             ROLL TAPE focused, then the episode; BACK from the sheet leaves the title on START TOY RUN
 //   leadcalls (5+ minutes) a Toy Run on autopilot: every lead call on the alert line with the player's place and gap
 //             (FUN_MINUTES=10 for a ten-minute episode, FUN_SEED for another seed; default 8080)
+//   veteran   three episodes make a veteran of the show they were in: a first Last Shopper after three Toy Runs
+//             still gets its cards (and the other way round), each at most once; a seasoned profile gets none
+//   leadwindow  a lead change that goes unsaid does not restart the 25 s between rival lead calls
+//   buzzerstamp the practice aisle's STEP CLEAR stamp shows for a cleared step, but not across the BUZZER! banner
+//   finalcard the lesson card steps aside while FINAL MINUTE is up and comes back after it
+//   endcut    the ending camera: a far winner is cut to, a near one moved to, and a skipped Last Shopper cuts
+//             straight to the winner
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -332,11 +339,25 @@ async function skip() {
   ok(!pr, 'no interact prompt for the watched shopper');
   // the pill's text every frame: the run itself is over in well under a second
   await page.evaluate(() => { const R = window.__pill = []; const f = () => { const e = document.querySelector('.spec-h'); const t = e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; if (R[R.length - 1] !== t) R.push(t); if (R.length < 50) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  // and the run itself: how long it takes, and the count on the pill
+  await page.evaluate(() => {
+    const R = window.__ff = { t0: 0, t1: 0, sim0: 0, sim1: 0, left: [] };
+    const f = () => {
+      const g = window.__game, e = document.querySelector('.spec-h'), t = e ? e.innerText.replace(/\s+/g, ' ').trim() : '', on = /FAST FORWARD/.test(t);
+      if (on && !R.t0) { R.t0 = performance.now(); R.sim0 = g.w.time; }
+      if (on) { const m = /(\d+) LEFT/.exec(t); if (m && R.left[R.left.length - 1] !== +m[1]) R.left.push(+m[1]); }
+      if (R.t0 && g.w.ms.phase !== 'play') { R.t1 = performance.now(); R.sim1 = g.w.time; return; }
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
   let t0 = Date.now();
   await page.keyboard.down('KeyE'); await sleep(450);
   const arm = await pill(page); await shot(page, 'skip-2b-arming');
   await sleep(390); await shot(page, 'skip-2c-fast-forward');
   await page.keyboard.up('KeyE');
+  await sleep(900); await shot(page, 'skip-2c-fast-forward-1s');
+  await sleep(900); await shot(page, 'skip-2c-fast-forward-2s');
   await page.waitForFunction(() => window.__game.w.ms.phase !== 'play', null, { timeout: 120000 }).catch(() => {});
   const seq = await page.evaluate(() => window.__pill.slice());
   const ff = seq.find((t) => /FAST FORWARD/.test(t));
@@ -347,6 +368,10 @@ async function skip() {
   ok(arm && arm.arming && /SKIPPING/.test(arm.text), 'holding fills the pill while it arms', arm && `${arm.text} (${arm.fill})`);
   ok(ff && /STOP/.test(ff), 'then FAST FORWARD, with the key to stop it', ff || 'not seen');
   ok(real2 < 20, 'the rest of the episode runs ahead to the buzzer', `${real2.toFixed(1)} s real for ${(res.hold.time - o.t).toFixed(0)} s of sim`);
+  const ffr = await page.evaluate(() => window.__ff), ffs = (ffr.t1 - ffr.t0) / 1000;
+  note(`the fast-forward: ${(ffr.sim1 - ffr.sim0).toFixed(0)} sim s in ${ffs.toFixed(2)} s; the pill counted ${ffr.left.join(', ')} LEFT`);
+  ok(ffs >= 2 && ffs <= 6, 'the fast-forward lasts long enough to follow and to stop (2 to 6 s)', `${ffs.toFixed(2)} s for ${(ffr.sim1 - ffr.sim0).toFixed(0)} sim s`);
+  ok(ffr.left.length >= 3 && ffr.left.every((v, i) => !i || v < ffr.left[i - 1]), 'its pill counts the floor down', ffr.left.join(' → ') || 'no count');
   await page.close();
   // 3. a press while it runs stops it
   page = await open();
@@ -508,7 +533,7 @@ async function lineup() {
 
 // ---------------------------------------------------------------------------------------------------------------
 async function leadcalls() {
-  const page = await open({ profile: { ...NEW, matches: 3 } });
+  const page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 14 } });
   await start(page, 'toyrun', +(process.env.FUN_SEED || 8080), { minutes: +(process.env.FUN_MINUTES || 5), auto: true });
   const calls = []; const seen = new Set();
   while (true) {
@@ -531,10 +556,273 @@ async function leadcalls() {
   await page.close();
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// (fix round 2, R2-1) three episodes make a veteran of the show they were in, not of the other one
+async function veteran() {
+  const TOYDONE = ['ob-sweep', 'ob-load', 'ob-push', 'ob-steal'];
+  // 1. three Toy Runs, then a first Last Shopper Standing: its cards are still owed
+  let page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 14, seenHints: TOYDONE } });
+  await start(page, 'lss', 777);
+  await sleep(1200);
+  let c = await card(page);
+  ok(c && /LAST ONE STANDING/.test(c.text), 'three Toy Runs in, the first Last Shopper Standing shows its rules card', c ? c.text.slice(0, 70) : 'no card');
+  await shot(page, 'veteran-1-first-lss-after-three-toyruns');
+  const pair = await page.evaluate(() => window.__game.w.ms.closures[0].depts.slice());
+  await stepTo(page, 152);
+  await teleport(page, await aislePoint(page, pair[0]));
+  await sleep(700);
+  c = await card(page);
+  ok(c && /GET OUT BEFORE IT SHUTS/.test(c.text), 'and GET OUT BEFORE IT SHUTS in a department under a closing warning', c ? c.text.slice(0, 70) : 'no card');
+  await shot(page, 'veteran-2-closing-card');
+  // the same profile back in a Toy Run: nothing left to teach there
+  await start(page, 'toyrun', 4242);
+  await sleep(1200);
+  c = await card(page);
+  ok(!c, 'the same profile gets no scoring cards in a Toy Run', c ? c.text.slice(0, 70) : 'no card');
+  await page.close();
+  // 2. a veteran of the Toy Run whose scoring lessons were never recorded (a profile from before the hints)
+  page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 14, seenHints: [] } });
+  await start(page, 'toyrun', 4242);
+  await sleep(1200);
+  c = await card(page);
+  ok(!c, 'three episodes and a Toy Run total past the tote: no scoring cards', c ? c.text.slice(0, 70) : 'no card');
+  await page.close();
+  // 3. the other way round: three Last Shoppers, then a first Toy Run
+  page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 0, seenHints: ['ob-last', 'ob-close'] } });
+  await start(page, 'toyrun', 4242);
+  await sleep(1200);
+  c = await card(page);
+  ok(c && /SWEEP A SHELF/.test(c.text), 'three Last Shoppers in, the first Toy Run shows how to score', c ? c.text.slice(0, 70) : 'no card');
+  await shot(page, 'veteran-3-first-toyrun-after-three-lss');
+  await page.close();
+  // 4. a seasoned profile from before the hints that has won both shows: no cards anywhere
+  page = await open({ profile: { ...NEW, xp: 9000, matches: 40, wins: 6, bestToyRun: 27, bestPlace: 1, stamps: ['graduate', 'first-win', 'last-standing', 'podium'], seenHints: [] } });
+  await start(page, 'lss', 777);
+  await sleep(1200);
+  const c4a = await card(page);
+  await shot(page, 'veteran-4-seasoned-lss');
+  await start(page, 'toyrun', 4242);
+  await sleep(1200);
+  const c4b = await card(page);
+  ok(!c4a && !c4b, 'forty episodes with a win in each show: no cards in either', `${c4a ? c4a.text.slice(0, 40) : 'no card'} | ${c4b ? c4b.text.slice(0, 40) : 'no card'}`);
+  await page.close();
+  // 5. a veteran's card nobody acts on runs out its 45 s once, and that is the end of it
+  page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 14, seenHints: TOYDONE } });
+  await start(page, 'lss', 780);
+  const t0 = Date.now(); let on = 0, prev = t0, gone = -1;
+  while (Date.now() - t0 < 52000) {
+    // test-only: the idle player is kept standing
+    await page.evaluate(() => { const g = window.__game, s = g.w.shoppers[g.me]; if (s.comp < 70) s.comp = 100; });
+    const k = await card(page), now = Date.now();
+    if (k && /LAST ONE STANDING/.test(k.text)) on += (now - prev) / 1000; else if (on > 0 && gone < 0) gone = (now - t0) / 1000;
+    prev = now;
+    await sleep(250);
+  }
+  const h5 = await hints(page);
+  await start(page, 'lss', 781);
+  await sleep(1200);
+  const c5 = await card(page);
+  await shot(page, 'veteran-5-next-lss-no-card');
+  ok(on >= 40 && on <= 50 && h5.includes('ob-last~1') && !c5, 'left alone, a veteran\'s rules card steps away after about 45 s and does not come back', `${on.toFixed(1)} s on screen, gone at ${gone.toFixed(1)} s; seenHints ${JSON.stringify(h5)}; next episode: ${c5 ? c5.text.slice(0, 40) : 'no card'}`);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// (fix round 2, R2-2) a lead change that goes unsaid does not restart the 25 s between rival calls
+async function leadwindow() {
+  const page = await open({ profile: { ...NEW, matches: 3, bestToyRun: 14 } });
+  await start(page, 'toyrun', 2468);
+  // test-only: thirty seconds in the world holds still (the HUD keeps running) and the standings are staged
+  const stage = (sc) => page.evaluate((sc) => {
+    const g = window.__game, w = g.w, S = w.shoppers, rivals = S.filter((s) => s.id !== g.me).map((s) => s.id);
+    if (!window.__frozen) { let n = 0; while (w.time < 30 && n++ < 60 * 60) w.step(); w.step = () => { w.events.length = 0; }; window.__frozen = 1; g.view.interp.reset(w); }
+    S.forEach((s, i) => { s.score = 3 + (i % 4); });
+    for (const [k, v] of Object.entries(sc)) S[k === 'me' ? g.me : rivals[+k.slice(1) - 1]].score = v;
+    return rivals.slice(0, 3).map((id) => S[id].name.toUpperCase());
+  }, sc);
+  const lead = () => page.evaluate(() => [...document.querySelectorAll('.alert:not(.off) .alert-t')].map((e) => e.textContent).filter((t) => /LEAD/.test(t)).join(' | '));
+  // A. a rival takes the lead while the player is nowhere near it: unsaid
+  const names = await stage({ r1: 14, me: 2 });
+  await sleep(1500);
+  const a = await lead();
+  ok(!a, `A. ${names[0]} leads with the player last and twelve back: no call`, a || 'none');
+  // B. two seconds on the player is third and three off, and another rival takes the lead: this one is theirs to hear
+  await sleep(500);
+  await stage({ r1: 14, r2: 15, me: 12 });
+  const tB = Date.now();
+  await sleep(900);
+  const b = await lead();
+  await shot(page, 'leadwindow-B-called');
+  ok(new RegExp(names[1] + ' TAKES THE LEAD · 15 BOXES').test(b), `B. two seconds later, in the race: ${names[1]} TAKES THE LEAD is called`, b || 'none');
+  // C. five seconds after a call that was made, the next rival change waits
+  await sleep(5000 - (Date.now() - tB));
+  await stage({ r1: 17, r2: 15, me: 12 });
+  await sleep(1200);
+  const c = await lead();
+  ok(!new RegExp(names[0] + ' TAKES').test(c), `C. five seconds after that call ${names[0]} takes it back: not called (one rival call in 25 s)`, c || 'none');
+  // D. past the 25 s the next one is called again
+  await sleep(Math.max(0, 26500 - (Date.now() - tB)));
+  await stage({ r1: 17, r2: 18, me: 14 });
+  await sleep(900);
+  const d = await lead();
+  await shot(page, 'leadwindow-D-called-again');
+  ok(new RegExp(names[1] + ' TAKES THE LEAD · 18 BOXES').test(d), `D. ${((Date.now() - tB) / 1000).toFixed(0)} s after the call, the next change is called`, d || 'none');
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// (fix round 2, R2-3) the practice aisle: STEP CLEAR stamps a cleared step, but not across the BUZZER! banner
+async function buzzerstamp() {
+  const page = await open({ profile: { ...NEW, practiceDone: false, stamps: [], xp: 0 } });
+  await page.evaluate(() => { const g = window.__game; g.startMatch({ mode: 'practice', minutes: 10, difficulty: 1 }); g.input.requestLock = () => {}; let i = 0; while (g.w.ms.phase !== 'play' && i++ < 3000) g.w.step(); g.view.interp.reset(g.w); });
+  await sleep(1500);
+  // every frame: the stamp and the banner, how strong each is and whether their boxes overlap
+  await page.evaluate(() => {
+    const R = window.__st = [];
+    const f = () => {
+      requestAnimationFrame(f);
+      const s = document.querySelector('.coach-stamp'), b = document.querySelector('.big'), n = b.querySelector('.big-n'), tut = window.__game.w.ms.tut;
+      if (!tut) return;
+      const so = s.classList.contains('off') ? 0 : +getComputedStyle(s).opacity, bo = +getComputedStyle(b).opacity;
+      const a = s.getBoundingClientRect(), c = n.getBoundingClientRect();
+      R.push({ t: performance.now(), step: tut.step, so, bo, big: n.textContent, stamp: s.textContent, hit: so > 0.3 && bo > 0.3 && a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top });
+    };
+    requestAnimationFrame(f);
+  });
+  // test-only: the knockdown step runs out its clock, as it does when the rival stays out of reach (step 3 -> 4)
+  await page.evaluate(() => { const tut = window.__game.w.ms.tut; tut.step = 3; tut.t = 39.6; });
+  await page.waitForFunction(() => window.__game.w.ms.tut.step === 4, null, { timeout: 20000, polling: 'raf' });
+  await sleep(450); await shot(page, 'buzzerstamp-1-step-clear');
+  await sleep(1800);
+  // then the taunt step does (step 4 -> 5): the buzzer sounds
+  await page.evaluate(() => { window.__game.w.ms.tut.t = 24.6; });
+  await page.waitForFunction(() => window.__game.w.ms.tut.step === 5, null, { timeout: 20000, polling: 'raf' });
+  await sleep(300); await shot(page, 'buzzerstamp-2-buzzer');
+  await sleep(1500);
+  const rc = await page.evaluate(() => { const r = document.querySelector('.coach-rcpt'); return !!r && !r.classList.contains('off'); });
+  const R = await page.evaluate(() => window.__st);
+  const s4 = R.filter((x) => x.step === 4), s5 = R.filter((x) => x.step === 5);
+  const up4 = s4.filter((x) => x.so > 0.9).length, up5 = s5.filter((x) => x.so > 0.3).length, hit5 = s5.filter((x) => x.hit).length;
+  const bz = s5.filter((x) => x.big === 'BUZZER!' && x.bo > 0.9).length;
+  note(`step 4: stamp "${(s4.find((x) => x.so > 0.9) || {}).stamp || ''}" at full strength for ${up4} frames; step 5: BUZZER! at full strength for ${bz} frames, stamp showing for ${up5}, overlapping the banner for ${hit5}`);
+  ok(up4 > 20, 'a cleared step gets its STEP CLEAR stamp', `${up4} frames at full strength`);
+  ok(bz > 10 && rc, 'the buzzer step shows BUZZER! and the receipt', `${bz} frames, receipt ${rc ? 'up' : 'missing'}`);
+  ok(hit5 === 0, 'no stamp across the BUZZER! banner', `${hit5} frames overlapped`);
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// (fix round 2, R2-5) the lesson card steps aside while FINAL MINUTE has the screen, then comes back
+async function finalcard() {
+  const page = await open();
+  await start(page, 'toyrun', 2468);
+  await sleep(1000);
+  const dur = await page.evaluate(() => window.__game.w.ms.duration);
+  await stepTo(page, dur - 62, false);
+  await page.evaluate(() => {
+    const R = window.__fc = [];
+    const f = () => { requestAnimationFrame(f); const g = window.__game, c = document.querySelector('.tut.coach'), b = document.querySelector('.big'); R.push({ t: performance.now(), card: !!c && !c.classList.contains('off'), bo: +getComputedStyle(b).opacity, big: b.querySelector('.big-n').textContent, left: g.w.ms.duration - g.w.time }); };
+    requestAnimationFrame(f);
+  });
+  await sleep(700);
+  const c0 = await card(page);
+  await shot(page, 'finalcard-0-before-the-call');
+  await page.waitForFunction(() => window.__game.w.ms.duration - window.__game.w.time <= 60, null, { timeout: 30000, polling: 'raf' });
+  const t0 = Date.now();
+  for (const ms of [200, 1000, 1800, 2700, 3600]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `finalcard-${ms}ms`); }
+  const c1 = await card(page);
+  const R = await page.evaluate(() => window.__fc);
+  const call = R.filter((x) => x.left <= 60), tCall = call.length ? call[0].t : 0;
+  const up = call.filter((x) => x.big === 'FINAL MINUTE' && x.bo >= 0.5);
+  const both = up.filter((x) => x.card).length;
+  const back = call.find((x) => x.t - tCall > 300 && x.card);
+  note(`card before the call: ${c0 ? c0.text.slice(0, 50) : 'none'}; FINAL MINUTE above half strength for ${up.length} frames, the card up in ${both} of them; card back ${back ? ((back.t - tCall) / 1000).toFixed(2) + ' s' : 'never'} after the call`);
+  ok(c0 && up.length > 30, 'a lesson card is up before the call, and FINAL MINUTE shows', `${c0 ? c0.text.slice(22, 50) : 'no card'}; ${up.length} frames`);
+  ok(both === 0, 'the card is off screen while FINAL MINUTE is up', `${both}/${up.length} frames had both`);
+  ok(back && back.t - tCall < 3200 && c1, 'and comes back once the banner has gone', back ? `${((back.t - tCall) / 1000).toFixed(2)} s after the call` : 'not back');
+  await page.close();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// (fix round 2, R2-6) the ending: a far winner is cut to (no travel over the floor), a near one is still moved to,
+// and a fast-forward that ran to the buzzer cuts straight to the winner
+async function endcut() {
+  const sampler = (page) => page.evaluate(() => {
+    const R = window.__ec = [];
+    const f = () => {
+      requestAnimationFrame(f);
+      const g = window.__game, w = g.w, p = g.view.camera.position;
+      let near = 1e9; for (const s of w.shoppers) if (s.state !== 'out') near = Math.min(near, Math.hypot(p.x - s.x, p.z - s.y, p.y - (s.z + 1.2)));
+      R.push({ t: performance.now(), x: p.x, y: p.y, z: p.z, mode: g.view.mode, blend: g.view.blendDur > 0, phase: w.ms.phase, state: g.state, near });
+    };
+    requestAnimationFrame(f);
+  });
+  // frames after the buzzer in which the lens moves faster than 8 m/s (an orbit turns at 2.7 m/s; a cut is one frame)
+  const travel = (R) => {
+    const i0 = R.findIndex((x) => x.phase === 'ended'); if (i0 < 0) return null;
+    const t0 = R[i0].t, E = R.slice(i0).filter((x) => x.t - t0 < 4500), res = R.find((x) => x.state === 'results');
+    let fast = 0, ms = 0, path = 0;
+    for (let i = 1; i < E.length; i++) { const d = Math.hypot(E[i].x - E[i - 1].x, E[i].y - E[i - 1].y, E[i].z - E[i - 1].z), dt = (E[i].t - E[i - 1].t) / 1000; if (dt > 0 && d / dt > 8) { fast++; ms += dt * 1000; path += d; } }
+    const orbit = E.find((x) => x.mode === 'orbit'), blendMs = E.filter((x) => x.mode === 'orbit' && x.blend).length ? E.filter((x) => x.mode === 'orbit' && x.blend).slice(-1)[0].t - orbit.t : 0;
+    return { fast, ms: Math.round(ms), path: +path.toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
+  };
+  const vet = { ...NEW, matches: 3, bestToyRun: 14 };
+  // 1. a Toy Run the bots play while the player stands at the start: the winner is across the store
+  let page = await open({ profile: vet });
+  await start(page, 'toyrun', 2468);
+  let dur = await page.evaluate(() => window.__game.w.ms.duration);
+  await stepTo(page, dur - 2.5, false);
+  await sampler(page);
+  await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' });
+  let t0 = Date.now();
+  // (a screenshot stalls the page: each label is the earliest its frame can be from)
+  for (const ms of [1350, 1650, 1950, 2300, 2800, 4000]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-far-${ms}ms`); }
+  await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 20000, polling: 'raf' }).catch(() => {});
+  await sleep(300);
+  let far = await page.evaluate(() => { const g = window.__game, w = g.w, a = w.shoppers[g.me], b = w.shoppers[w.ms.winners[0]]; return { winner: b.name, d: Math.hypot(a.x - b.x, a.y - b.y) }; });
+  const tf = travel(await page.evaluate(() => window.__ec));
+  note(`far: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tf.orbitAt} ms, blending for ${tf.blendMs} ms; the lens moved faster than 8 m/s in ${tf.fast} frames (${tf.ms} ms, ${tf.path} m); results ${tf.resultsAt} s after the buzzer`);
+  ok(far.d > 15 && tf.fast <= 2 && tf.blendMs === 0, 'a winner across the store is cut to: no travel over the floor', `${far.d.toFixed(1)} m away; ${tf.fast} fast frames (${tf.ms} ms, ${tf.path} m), blend ${tf.blendMs} ms`);
+  await page.close();
+  // 2. the same buzzer with the player standing by the leader (test-only teleport): the move is still a move
+  page = await open({ profile: vet });
+  await start(page, 'toyrun', 2468);
+  await stepTo(page, dur - 2.5, false);
+  await page.evaluate(() => { const g = window.__game, w = g.w, me = w.shoppers[g.me]; const top = w.shoppers.filter((s) => s.id !== g.me).sort((a, b) => b.score - a.score)[0]; me.x = top.x + 2.5; me.y = top.y + 1.5; me.vx = me.vy = 0; w.step(); g.view.interp.reset(w); g.view.snapBehind(me.yaw); });
+  await sampler(page);
+  await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' });
+  t0 = Date.now();
+  for (const ms of [1350, 1950, 2800]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-near-${ms}ms`); }
+  await sleep(1800);
+  far = await page.evaluate(() => { const g = window.__game, w = g.w, a = w.shoppers[g.me], b = w.shoppers[w.ms.winners[0]]; return { winner: b.name, d: Math.hypot(a.x - b.x, a.y - b.y) }; });
+  const tn = travel(await page.evaluate(() => window.__ec));
+  note(`near: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tn.orbitAt} ms, blending for ${tn.blendMs} ms`);
+  ok(far.d < 12 && tn.blendMs > 1000, 'a winner close by is still moved to over 1.4 s', `${far.d.toFixed(1)} m away; blend ${tn.blendMs} ms`);
+  await page.close();
+  // 3. Last Shopper Standing, out, skipped to the buzzer: straight to the winner
+  for (const seed of [4321, 777]) {
+    page = await open();
+    await start(page, 'lss', seed, { auto: true });
+    await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); });
+    await sleep(1900);
+    await sampler(page);
+    await page.keyboard.down('KeyE'); await sleep(1000); await page.keyboard.up('KeyE');
+    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 60000, polling: 'raf' });
+    t0 = Date.now();
+    for (const ms of [60, 250, 500, 900, 1500, 2500]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-skip-${seed}-${ms}ms`); }
+    await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 20000, polling: 'raf' }).catch(() => {});
+    await sleep(300);
+    const ts = travel(await page.evaluate(() => window.__ec));
+    note(`skip, seed ${seed}: orbit from ${ts.orbitAt} ms after the buzzer, blending for ${ts.blendMs} ms; nearest the lens came to a shopper's head in the first 1.3 s: ${ts.near} m; results ${ts.resultsAt} s after the buzzer`);
+    ok(ts.orbitAt >= 0 && ts.orbitAt <= 120 && ts.blendMs === 0, `seed ${seed}: the skip's buzzer cuts straight to the winner`, `orbit from ${ts.orbitAt} ms; nearest head ${ts.near} m`);
+    await page.close();
+  }
+}
+
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   browser = await chromium.launch({ headless: true, args: ARGS });
-  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls }[check];
+  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut }[check];
   if (!fn) { console.log('unknown check ' + check); process.exit(1); }
   try { await fn(); } catch (e) { ok(false, 'driver error', String(e && e.stack || e).slice(0, 400)); }
   const errs = out.console.filter((l) => /\[(error|pageerror)\]/.test(l));

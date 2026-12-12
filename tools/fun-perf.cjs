@@ -3,8 +3,8 @@
 //   cond  idle  the player stands at the start (nothing they do changes from run to run)
 //         auto  the sim autopilot drives the player (more of the HUD moves; the bots answer to it)
 //   env   FUN_SEED     the episode's seed (default 424242; Math.random is stubbed around startMatch)
-//         FUN_PROFILE  'new' (practice done, no episodes: the coach's lesson cards are up), 'veteran' (no cards), or
-//                      a saved profile JSON; default 'new'
+//         FUN_PROFILE  'new' (practice done, no episodes: the coach's lesson cards are up), 'veteran' (five episodes,
+//                      a win in each show: no cards), or a saved profile JSON; default 'new'
 // Runs A B B A, A B B A ... (interleaved: the machine is shared and timings drift), each in a fresh page with the
 // same seed and profile: starts the episode, steps it to the horn in place, waits two seconds, then times every
 // ui.frame / ui.event call with performance.now(). Prints mean / p50 / p95 / max per run in microseconds, the page's
@@ -16,7 +16,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const SEED = +(process.env.FUN_SEED || 424242);
 const PROFILES = {
   new: { version: 1, xp: 300, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: ['graduate'], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: true, seenHints: [] },
-  veteran: { version: 1, xp: 1500, matches: 5, wins: 1, bestToyRun: 20, bestPlace: 1, stamps: ['graduate'], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: true, seenHints: [] },
+  veteran: { version: 1, xp: 1500, matches: 5, wins: 2, bestToyRun: 20, bestPlace: 1, stamps: ['graduate', 'first-win', 'last-standing'], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: true, seenHints: [] },
 };
 const PROFILE = JSON.stringify(PROFILES[process.env.FUN_PROFILE || 'new'] ?? JSON.parse(process.env.FUN_PROFILE));
 
