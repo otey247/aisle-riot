@@ -12,8 +12,10 @@
 // <outDir>/<mode>-<scenario>-<tier>.log and its report and picture in <outDir>/<mode>-<scenario>-<tier>/.
 // Prints one line per job (its exit code and how many checks passed) and writes <outDir>/summary.json.
 // Exit code: 0 when every job exited 0, otherwise 1. About an hour at 4 in parallel; timings on a loaded machine are
-// noisy, and the clock checks in music-passes.cjs are sample-exact, so a failure is worth one re-run alone
-// (--only toyrun-normal-full) before it is believed.
+// noisy, and the clock checks in music-passes.cjs are sample-exact, so a failed check is worth one re-run alone
+// (--only toyrun-normal-full) before it is believed. A failed check is never re-run here. A job that ends without
+// reaching its checks (its server or browser did not come up, or the run threw) is run once more: its first log is
+// kept as <job>.attempt1.log, its line says "second attempt", and summary.json counts its attempts.
 //
 //   NODE_PATH=./node_modules node tools/music-passes-all.cjs [html=out/dev.html] [outDir=out/music-passes-all]
 //       [--parallel 3] [--port 8863] [--tiers full,lean] [--only <job or scenario>,...]
@@ -45,8 +47,10 @@ if (!fs.existsSync(html)) { console.error('no such file: ' + html); process.exit
 fs.mkdirSync(outDir, { recursive: true });
 
 const stamp = () => new Date().toTimeString().slice(0, 8);
-const run = (job, port) => new Promise((resolve) => {
-  const log = path.join(outDir, job.name + '.log'), fd = fs.openSync(log, 'w'), t0 = Date.now();
+const run = (job, port, attempt) => new Promise((resolve) => {
+  const log = path.join(outDir, job.name + '.log');
+  if (attempt > 1) fs.renameSync(log, path.join(outDir, `${job.name}.attempt${attempt - 1}.log`));
+  const fd = fs.openSync(log, 'w'), t0 = Date.now();
   const args = [path.join(__dirname, 'music-passes.cjs'), html, path.join(outDir, job.name), '--mode', job.mode, '--scenario', job.scenario,
     '--port', String(port), '--label', job.name, '--settings', job.tier === 'lean' ? '{"quality":"low"}' : '{}'];
   if (job.mode === 'toyrun') args.push('--minutes', String(job.minutes));
@@ -55,8 +59,8 @@ const run = (job, port) => new Promise((resolve) => {
     fs.closeSync(fd);
     const text = fs.readFileSync(log, 'utf8'), m = text.match(/checks: (\d+) of (\d+) passed/);
     const failed = text.split(/\r?\n/).filter(l => /^\s*FAIL /.test(l)).map(l => l.trim().slice(0, 200));
-    const r = { ...job, port, exit: code, passed: m ? +m[1] : null, checks: m ? +m[2] : null, failed, minutesTaken: +((Date.now() - t0) / 60000).toFixed(1), log };
-    console.log(`${stamp()} ${job.name}: exit ${code}, ${m ? `${m[1]} of ${m[2]} checks passed` : 'no check line (it did not finish)'}, ${r.minutesTaken} min${failed.length ? '\n    ' + failed.join('\n    ') : ''}`);
+    const r = { ...job, port, attempts: attempt, exit: code, passed: m ? +m[1] : null, checks: m ? +m[2] : null, failed, minutesTaken: +((Date.now() - t0) / 60000).toFixed(1), log };
+    console.log(`${stamp()} ${job.name}${attempt > 1 ? ' (second attempt)' : ''}: exit ${code}, ${m ? `${m[1]} of ${m[2]} checks passed` : 'no check line (it did not finish)'}, ${r.minutesTaken} min${failed.length ? '\n    ' + failed.join('\n    ') : ''}`);
     resolve(r);
   };
   p.on('error', () => done(1));
@@ -67,12 +71,16 @@ const run = (job, port) => new Promise((resolve) => {
   console.log(`${stamp()} ${jobs.length} runs of music-passes.cjs on ${path.basename(html)}, ${parallel} at a time, ports ${port0} to ${port0 + parallel - 1}`);
   const queue = jobs.slice(), results = [];
   await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, async (_, slot) => {
-    for (let job = queue.shift(); job; job = queue.shift()) results.push(await run(job, port0 + slot));
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      let r = await run(job, port0 + slot, 1);
+      if (r.checks === null && r.exit !== 2) r = await run(job, port0 + slot, 2); // it never reached its checks
+      results.push(r);
+    }
   }));
   results.sort((a, b) => jobs.findIndex(j => j.name === a.name) - jobs.findIndex(j => j.name === b.name));
-  const bad = results.filter(r => r.exit !== 0);
-  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ html: path.basename(html), jobs: results.length, failedJobs: bad.map(r => r.name), results }, null, 1) + '\n');
-  console.log(`${stamp()} ${results.length - bad.length} of ${results.length} runs passed${bad.length ? '; failed: ' + bad.map(r => r.name).join(', ') : ''}; checks ${results.reduce((s, r) => s + (r.passed ?? 0), 0)} of ${results.reduce((s, r) => s + (r.checks ?? 0), 0)}`);
+  const bad = results.filter(r => r.exit !== 0), again = results.filter(r => r.attempts > 1);
+  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ html: path.basename(html), jobs: results.length, failedJobs: bad.map(r => r.name), secondAttempts: again.map(r => r.name), results }, null, 1) + '\n');
+  console.log(`${stamp()} ${results.length - bad.length} of ${results.length} runs passed${bad.length ? '; failed: ' + bad.map(r => r.name).join(', ') : ''}; checks ${results.reduce((s, r) => s + (r.passed ?? 0), 0)} of ${results.reduce((s, r) => s + (r.checks ?? 0), 0)}${again.length ? '; needed a second attempt: ' + again.map(r => r.name).join(', ') : ''}`);
   console.log('  wrote', path.join(outDir, 'summary.json'));
   process.exit(bad.length ? 1 : 0);
 })();

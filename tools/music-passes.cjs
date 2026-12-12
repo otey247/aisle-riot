@@ -54,12 +54,13 @@
 //                                    hidden-hold|pause-final|hidden-final]
 //       [--port 8862] [--label run]
 //       [--settings '{"quality":"low"}']
-// Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs.
+// Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs (started and checked by
+// tools/music-serve.cjs: a server that cannot start on --port ends the run with the reason, exit code 1).
 const { chromium } = require('playwright');
-const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
+const { startServer } = require('./music-serve.cjs');
 
 const argv = process.argv.slice(2);
 const flag = (name, def) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : def; };
@@ -146,12 +147,12 @@ const f32 = (b64) => { const u = Buffer.from(b64, 'base64'); return new Float32A
 // interpolated: what an AudioBufferSourceNode plays there at any context rate
 const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f = x - k, d = w.ch[c]; return (d[k] ?? 0) * (1 - f) + (d[k + 1] ?? 0) * f; };
 
+let srvGone = () => null; // set once the static server is up: why it is gone, if it is
 (async () => {
   const htmlRel = path.relative(path.dirname(html), html).replace(/\\/g, '/');
-  const srv = spawn(process.execPath, [path.join(__dirname, 'serve.mjs'), path.dirname(html), String(port)], { stdio: 'ignore' });
-  const killSrv = () => { try { srv.kill(); } catch { /* gone */ } };
-  process.on('exit', killSrv);
-  for (let i = 0; i < 50; i++) { const ok = await new Promise(r => http.get(`http://127.0.0.1:${port}/${htmlRel}`, res => { res.resume(); r(res.statusCode === 200); }).on('error', () => r(false))); if (ok) break; await sleep(100); }
+  const srv = await startServer(path.dirname(html), port);
+  const killSrv = srv.kill; srvGone = srv.gone;
+  if (!await new Promise(r => http.get(`http://127.0.0.1:${port}/${htmlRel}`, res => { res.resume(); r(res.statusCode === 200); }).on('error', () => r(false)))) throw new Error(`the static server on port ${port} does not serve ${htmlRel}`);
 
   const browser = await chromium.launch({ headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -591,4 +592,4 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   console.log(`  exit ${code}`);
   process.exitCode = code;
   process.stdout.write('', () => process.exit(code)); // once the log is flushed: nothing left running can change it
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); if (srvGone()) console.error(srvGone()); process.exit(1); });

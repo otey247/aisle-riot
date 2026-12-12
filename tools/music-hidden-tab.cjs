@@ -32,6 +32,7 @@
 // output folder unless --profile names one; it is deleted at the end.
 const { chromium } = require('playwright'); // only for the path of its Chromium
 const { spawn } = require('child_process');
+const { startServer } = require('./music-serve.cjs');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -58,16 +59,17 @@ fs.mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const get = (method, p) => new Promise((res, rej) => { const r = http.request({ host: '127.0.0.1', port: dbg, path: p, method }, (m) => { let b = ''; m.on('data', d => { b += d; }); m.on('end', () => res(b)); }); r.on('error', rej); r.end(); });
 
+let srvGone = () => null; // set once the static server is up: why it is gone, if it is
 (async () => {
   const rel = path.basename(html), url = `http://127.0.0.1:${port}/${rel}`;
-  const srv = spawn(process.execPath, [path.join(__dirname, 'serve.mjs'), path.dirname(html), String(port)], { stdio: 'ignore' });
+  const srv = await startServer(path.dirname(html), port); srvGone = srv.gone;
   fs.rmSync(profile, { recursive: true, force: true });
   const chrome = spawn(chromium.executablePath(), [`--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--window-size=700,520', '--window-position=20,20',
     '--disable-features=CalculateNativeWinOcclusion', '--disable-extensions', '--disable-component-update', '--disable-sync', ...(mute ? ['--mute-audio'] : []), 'about:blank'], { stdio: 'ignore' });
   const stopAll = () => { try { chrome.kill(); } catch { /* gone */ } try { srv.kill(); } catch { /* gone */ } };
   process.on('exit', stopAll);
-  for (let i = 0; i < 50; i++) { const ok = await new Promise(r => http.get(url, res => { res.resume(); r(res.statusCode === 200); }).on('error', () => r(false))); if (ok) break; await sleep(100); }
+  if (!await new Promise(r => http.get(url, res => { res.resume(); r(res.statusCode === 200); }).on('error', () => r(false)))) throw new Error(`the static server on port ${port} does not serve ${rel}`);
   let list = null;
   for (let i = 0; i < 100 && !list; i++) { await sleep(200); try { list = JSON.parse(await get('GET', '/json/list')); } catch { /* not up yet */ } }
   if (!list) throw new Error('the browser did not open its DevTools port');
@@ -181,4 +183,4 @@ const get = (method, p) => new Promise((res, rej) => { const r = http.request({ 
   console.log(`  checks: ${checks.filter(c => c.ok).length} of ${checks.length} passed${failed ? `, ${failed} failed` : ''}`);
   console.log('  wrote', path.join(outDir, label + '.json'));
   process.exit(failed ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); if (srvGone()) console.error(srvGone()); process.exit(1); });
