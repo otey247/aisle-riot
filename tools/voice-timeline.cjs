@@ -6,14 +6,15 @@
 //   - the game's audio output through an AudioWorklet tap: master (stereo), the voice bus and the music bus
 // Scenes: the cold open (open line, a contestant card, the horn PA); every commentary category (synthetic sim events
 // through __game.dispatch, with chance() forced so each fires); a KO call; pause and resume mid set piece and mid
-// play-by-play; the announcer setting off and on mid-line; the store PA (closures, cleanups, counts, a "You" line,
-// the PA cutting in on the host); the final-minute call; the winner call into the results; a restart mid-line and a
+// play-by-play, and a PA line in its chime (it chimes again after the pause); the announcer setting off and on
+// mid-line; the store PA (closures, cleanups, counts, a "You" line, the PA cutting in on the host, a set piece queued
+// behind a PA line); the final-minute call; the winner call into the results; a restart mid-line and a
 // quit to the title mid-line.
 // Writes <out>/timeline.json (everything), <out>/<scene>.wav (master, 32-bit float) and <out>/<scene>-vox.wav (voice
 // bus) per scene, and prints the checks: sync (caption up with the voice, each word revealed as it is spoken), no
 // overlaps (one line at a time), no orphans (nothing plays or shows after a restart / quit), the results waiting for
 // the winner call (6 s from the buzzer at most: a longer call reads on under the results, and nothing new starts
-// there), join gaps and level steps inside spliced lines, loudness and ducking per scene.
+// there), a host line that starts inside a PA line's duck hold at the host's depth (music 0.63, effects 1), join gaps and level steps inside spliced lines, loudness and ducking per scene.
 //   node tools/voice-timeline.cjs [out/dev.html] [--port 8840] [--out J:/aisle-riot-work/voice/qa/timeline]
 //        [--only coldopen,ko,...] [--settings '{"announcer":true}']
 const { chromium } = require('playwright');
@@ -143,7 +144,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       };
       // the caption strip as shown, every animation frame
       const caps = []; window.__caps = caps;
-      const ducks = []; window.__ducks = ducks; // the mixer's voice ducks (music, crowd gain), as they move
+      const ducks = []; window.__ducks = ducks; // the mixer's voice ducks (music, crowd, effects, stingers), as they move
       let last = '', lastD = '';
       const look = () => {
         const box = document.querySelector('.caps .cap'), txt = box && box.querySelector('.cap-text');
@@ -154,8 +155,8 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
           const k = JSON.stringify(r);
           if (k !== last) { last = k; caps.push({ t: +ctx.currentTime.toFixed(4), ...r }); }
         }
-        const d = g.audio.stats().ducks, kd = d.voMusic.toFixed(3) + ' ' + d.voCrowd.toFixed(3);
-        if (kd !== lastD) { lastD = kd; ducks.push([+ctx.currentTime.toFixed(4), +d.voMusic.toFixed(3), +d.voCrowd.toFixed(3)]); }
+        const d = g.audio.stats().ducks, row = [+d.voMusic.toFixed(3), +d.voCrowd.toFixed(3), +(d.voFx ?? 1).toFixed(3), +(d.voSting ?? d.voMusic).toFixed(3)], kd = row.join(' ');
+        if (kd !== lastD) { lastD = kd; ducks.push([+ctx.currentTime.toFixed(4), ...row]); }
         requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
@@ -279,7 +280,25 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
         await page.evaluate(() => window.__game.resume());
         await sleep(2000);
       }
-      return { set: s.line, resumed: !!r, pbp: p ? p.line : null };
+      // a PA line paused while its chime rings: after the pause it chimes again, then speaks
+      await idle(20, 1.0);
+      n0 = (await log()).length;
+      await dispatch([{ type: 'pa', s: 'Cleanup in Wheels. One display bin, slightly used. Gary, we are sorry.', k: 'host' }]);
+      const ch = await waitLog((e, i) => i >= n0 && e.ev === 'chime' && e.line && e.line.startsWith('pa.'), 4);
+      let paChime = null;
+      if (ch) {
+        while ((await T()) < ch.start + 0.35) await sleep(20);
+        await page.evaluate(() => window.__game.pause());
+        await sleep(2000);
+        const tr = await T();
+        await page.evaluate(() => window.__game.resume());
+        const ch2 = await waitLog((e, i) => i >= n0 && e.ev === 'chime' && e.line === ch.line && e.t >= tr - 0.05, 4);
+        const sp = await waitLog((e, i) => i >= n0 && e.ev === 'scheduled' && e.line === ch.line && e.t >= tr - 0.05, 6);
+        if (sp) while ((await T()) < sp.end + 0.8) await sleep(100);
+        paChime = { line: ch.line, paused: !!(await waitLog((e, i) => i >= n0 && e.ev === 'paused-chime', 1)), chimedAgain: !!ch2, voiceAfterChime: ch2 && sp ? +(sp.start - ch2.end).toFixed(3) : null };
+        if (!ch2 || !sp || sp.start < ch2.end - 0.01) out.errors.push('pause scene: a PA line paused in its chime did not chime again before speaking: ' + JSON.stringify(paChime));
+      }
+      return { set: s.line, resumed: !!r, pbp: p ? p.line : null, paChime };
     });
     await scene('setting', async () => {
       await idle(20, 1.5);
@@ -319,7 +338,19 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
         const e = await waitLog(x => x.t >= tp - 0.01 && x.ev === 'scheduled' && x.line && x.line.startsWith('pa.'), 6);
         if (e) while ((await T()) < e.end + 0.8) await sleep(100);
       }
-      return h ? h.line : null;
+      // a set piece queued behind a PA line starts inside the PA's duck hold: the host's depth from its first word
+      await idle(20, 1.0);
+      const n1 = (await log()).length;
+      await dispatch([{ type: 'pa', s: 'Cleanup in Party. One dollhouse, slightly used. No refunds.', k: 'host' }]);
+      const pe = await waitLog((x, i) => i >= n1 && x.ev === 'scheduled' && x.line && x.line.startsWith('pa.'), 6);
+      let after = null;
+      if (pe) {
+        while ((await T()) < pe.end - 1.2) await sleep(30); // (a set piece waits 5 s at most)
+        await dispatch([{ type: 'ko', a: me, b: 6, k: 'haymaker' }]);
+        const he = await waitLog((x, i) => i >= n1 && x.ev === 'scheduled' && x.src === 'host' && x.start >= pe.end, 10);
+        if (he) { while ((await T()) < he.end + 0.8) await sleep(100); after = he.line; }
+      }
+      return { cutIn: h ? h.line : null, afterPa: after };
     });
     await scene('finalminute', async () => {
       await idle(20, 1.0);
@@ -431,6 +462,18 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       const capUp = caps.filter(c => c.t > st.t + 0.5 && c.t < t1 && c.vis && c.n > 0).length;
       orph.push({ at: st.state, voxDb: +v.toFixed(1), captionsAfter: capUp });
     }
+    // a host line that starts inside a PA line's duck hold (0.45 s): the host's depth (music 0.63, effects 1) from its
+    // first word, not the PA's (0.45 / 0.63)
+    const hostAfterPa = [];
+    for (const s of sched) {
+      if (s.src !== 'host' || s.end - s.start < 1.0) continue;
+      const pa = sched.filter(x => x.src === 'pa' && x.end <= s.start + 0.01 && s.start - x.end <= 0.45 && x.end > x.start).pop();
+      if (!pa) continue;
+      const d = out.ducks.filter(x => x[0] >= s.start + 0.5 && x[0] <= s.end);
+      const before = out.ducks.filter(x => x[0] < s.start + 0.5).pop();
+      const rows = before ? [before, ...d] : d;
+      hostAfterPa.push({ line: s.line, after: pa.line, gap: +(s.start - pa.end).toFixed(3), musicMin: rows.length ? Math.min(...rows.map(x => x[1])) : null, fxMin: rows.length ? Math.min(...rows.map(x => x[3])) : null });
+    }
     // the winner call and the results
     const win = sched.find(s => /^pa\.end\./.test(s.line));
     const res = out.states.find(s => s.state === 'results');
@@ -463,14 +506,14 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
       sc.duck = lines.map(s => {
         const d = out.ducks.filter(x => x[0] >= s.start && x[0] <= s.end), lo = (k) => d.length ? Math.min(...d.map(x => x[k])) : null;
         const db = (g) => (g === null ? null : +(20 * Math.log10(Math.max(1e-6, g))).toFixed(1));
-        return { line: s.line, musicDuckDb: db(lo(1)), crowdDuckDb: db(lo(2)), voxRmsDb: +rms(s.start, s.end, 2).toFixed(1), musicBusDb: +rms(s.start, s.end, 3).toFixed(1) };
+        return { line: s.line, musicDuckDb: db(lo(1)), crowdDuckDb: db(lo(2)), fxDuckDb: db(lo(3)), stingDuckDb: db(lo(4)), voxRmsDb: +rms(s.start, s.end, 2).toFixed(1), musicBusDb: +rms(s.start, s.end, 3).toFixed(1) };
       });
     }
     out.checks = {
       scheduled: sched.length, overlaps,
       captionAppearLag: { median: q(capLag, 0.5), p95: q(capLag, 0.95), max: q(capLag, 1), n: capLag.length }, linesWithoutCaption: noCap, unspoken, shownUnspoken,
       wordRevealLag: { median: q(wordLag, 0.5), p95: q(wordLag, 0.95), max: q(wordLag, 1), min: q(wordLag, 0), n: wordLag.length },
-      orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null,
+      hostAfterPa, orphans: orph, winner: win ? { line: win.line, end: win.end, results: res ? res.t : null, gapToResults: res ? +(res.t - win.end).toFixed(2) : null,
         resultsAfterBuzzer: res && cue ? +(res.t - cue.start).toFixed(2) : null, underResults: res ? +Math.max(0, win.end - res.t).toFixed(2) : null, startedAfterResults: afterResults } : null,
       joins: { n: joins.length, gapMedian: q(joins.map(j => j.gap), 0.5), gapMax: q(joins.map(j => j.gap), 1), levelStepAbsMedianDb: q(joins.map(j => Math.abs(j.levelStepDb)), 0.5), levelStepAbsP90Db: q(joins.map(j => Math.abs(j.levelStepDb)), 0.9) },
       categories: { n: out.cats.length, voiced: out.cats.filter(c => c.result === 'scheduled').length, missing: out.cats.filter(c => c.result !== 'scheduled').map(c => `${c.key}:${c.result}`) },
@@ -483,6 +526,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     console.log(JSON.stringify(out.stats));
     const w = out.checks.winner;
     if (overlaps.length || noCap.length || shownUnspoken.length || out.errors.length || orph.some(o => o.voxDb > -60 || o.captionsAfter)) code = 1;
+    if (hostAfterPa.some(h => h.musicMin !== null && (h.musicMin < 0.6 || h.fxMin < 0.97))) code = 1;
     if (w && ((w.resultsAfterBuzzer !== null && w.resultsAfterBuzzer > 6.5) || w.startedAfterResults.length)) code = 1;
   } catch (e) { console.error(e); code = 1; } finally {
     await browser.close();
