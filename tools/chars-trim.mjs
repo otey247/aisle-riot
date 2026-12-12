@@ -9,20 +9,23 @@
 //    of shorts: seated they sit on the lap as a band (Faye's is white and read as underwear at the groin), lying
 //    down they stand up round the ribs and cover nothing, standing they read as a pool float. The rings' triangles
 //    leave the index buffer; the shorts and the tee under them are complete garments and stay as they are.
-// 2. A tail (the item 'dino_tail': Mika) is a rigid island on the pelvis, 35 cm long and drooping: from a low
-//    camera in front it showed as a dark shape hanging between the legs. It becomes 40 % shorter and turns up
-//    about its root at the sacrum, so it points back and a little up and stays well above the crotch line.
+// 2. A tail (the item 'dino_tail': Mika) is CUT. It is a rigid island on the pelvis, 35 cm long and drooping: from
+//    a low camera in front it showed as a dark shape hanging between the legs. Shortened to 21 cm and turned up it
+//    was clear of the crotch line standing, and still hung under the pelvis between the raised legs for the whole
+//    of a backward fall (it is rigid on the pelvis, so it points wherever the pelvis does). The rule is absolute,
+//    so it goes, with the row of spikes that stood on it: the dinosaur is the hood, its spikes and the green suit.
 // Both are found by shape, not by name: islands of the cloth primitive skinned to the pelvis alone, a ring round
-// the waist for a skirt, a narrow shape reaching back behind the pelvis box for a tail; at both LODs. The glTF
+// the waist for a skirt, a narrow shape reaching back behind the pelvis box for a tail (and the few-triangle
+// islands on the centre line behind the back for its spikes); at both LODs. The glTF
 // is marked (asset.extras.aisleRiot.trim) and a marked file is left alone. tools/chars-safety.mjs checks what
-// shipped (rule 8: no skirt ring left on a kid that came with one; rule 9: a tail stays 5 cm or more above the
-// crotch line, is no longer than 25 cm and does not point down).
+// shipped (rule 8: no skirt ring left on a kid that came with one; rule 9: no tail left on a kid that came with
+// one).
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { accessor, openBuf } from './chars-seat.mjs';
 
-export const TRIM = { version: 1, tailLen: 0.6, tailUpDeg: 12, tailClear: 0.05, tailMax: 0.25 };
+export const TRIM = { version: 2 };
 
 /** Islands (triangles joined by shared positions) of every cloth primitive. */
 function islands(j, buf, S) {
@@ -63,6 +66,9 @@ const isSkirt = (S, m) => !m.leg && m.pel >= 0.9 && m.tris.length >= 20 && m.lo[
 /** A narrow rigid island reaching back behind the pelvis box: a tail. */
 const isTail = (S, m) => !m.leg && m.pel >= 0.99 && m.tris.length >= 20 && m.lo[0] > -0.09 && m.hi[0] < 0.09 && m.lo[2] < S.min[2] - 0.05 && m.hi[1] < (S.navel_y ?? S.max[1]) + 0.06;
 
+/** A few triangles on the centre line behind the back, rigid on the pelvis: a spike of a tail's ridge. */
+const isSpike = (S, m) => !m.leg && m.pel >= 0.99 && m.tris.length <= 12 && m.lo[0] > -0.03 && m.hi[0] < 0.03 && m.hi[2] < S.min[2] + 0.06 && m.lo[1] > S.crotch_y && m.hi[1] < (S.navel_y ?? S.max[1]) + 0.1;
+
 /** Root and tip of a tail island (centroids of its 3 cm nearest the body and furthest from it), its axis and length. */
 function tailAxis(P, m) {
   const R = [0, 0, 0], T = [0, 0, 0]; let nr = 0, nt = 0;
@@ -86,36 +92,26 @@ export function patchTrim(j, meta) {
   const buf = openBuf(j);
   let skirtTris = 0, tailInfo = null;
   for (const { pr, P, Nn, I, tri, comps } of islands(j, buf, S)) {
-    if (skirt) {
-      const drop = new Set();
-      for (const m of comps) if (isSkirt(S, m)) for (const t of m.tris) drop.add(t);
-      if (drop.size) {
-        let o = 0;
-        tri.forEach((abc, t) => { if (!drop.has(t)) for (const v of abc) I.set(o++, 0, v); });
-        for (let k = o; k < I.count; k++) I.set(k, 0, 0); // (the slack of the index view: unused)
-        j.accessors[pr.indices].count = o;
-        skirtTris += drop.size;
+    // the triangles of a skirt's rings and of a tail leave the index buffer; their vertices stay, unused
+    const drop = new Set(); let nSkirt = 0, nTail = 0;
+    for (const m of comps) {
+      if (skirt && isSkirt(S, m)) { for (const t of m.tris) drop.add(t); nSkirt += m.tris.length; }
+      else if (tail && isTail(S, m)) {
+        const { len, elevDeg } = tailAxis(P, m);
+        for (const t of m.tris) drop.add(t); nTail += m.tris.length;
+        tailInfo = { ...(tailInfo ?? {}), wasLenM: +len.toFixed(3), wasElevDeg: +elevDeg.toFixed(1), tris: (tailInfo?.tris ?? 0) + m.tris.length };
+      }
+      else if (tail && isSpike(S, m)) {
+        for (const t of m.tris) drop.add(t); nTail += m.tris.length;
+        tailInfo = { ...(tailInfo ?? {}), tris: (tailInfo?.tris ?? 0) + m.tris.length };
       }
     }
-    if (tail) for (const m of comps) {
-      if (!isTail(S, m)) continue;
-      const { R, a, len, elevDeg } = tailAxis(P, m);
-      const th = (TRIM.tailUpDeg - elevDeg) * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
-      // every vertex at the island's positions (a seam doubles some)
-      for (const v of m.verts) {
-        let y = P.get(v, 1) - R[1], z = P.get(v, 2) - R[2];
-        const along = y * a[1] + z * a[2], k = along > 0 ? TRIM.tailLen : 1; // the root, inside the suit, keeps its size
-        y += along * (k - 1) * a[1]; z += along * (k - 1) * a[2];
-        P.set(v, 1, R[1] + y * c - z * s); P.set(v, 2, R[2] + y * s + z * c);
-        let ny = Nn.get(v, 1), nz = Nn.get(v, 2); const nx = Nn.get(v, 0);
-        const na = ny * a[1] + nz * a[2]; ny += na * (1 / k - 1) * a[1]; nz += na * (1 / k - 1) * a[2];
-        const ry = ny * c - nz * s, rz = ny * s + nz * c, l = Math.hypot(nx, ry, rz) || 1;
-        Nn.set(v, 0, nx / l); Nn.set(v, 1, ry / l); Nn.set(v, 2, rz / l);
-      }
-      const acc = j.accessors[pr.attributes.POSITION], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-      for (let k = 0; k < P.count; k++) for (let q = 0; q < 3; q++) { const x = Math.fround(P.get(k, q)); lo[q] = Math.min(lo[q], x); hi[q] = Math.max(hi[q], x); }
-      acc.min = lo; acc.max = hi;
-      tailInfo = { wasLenM: +len.toFixed(3), wasElevDeg: +elevDeg.toFixed(1) };
+    if (drop.size) {
+      let o = 0;
+      tri.forEach((abc, t) => { if (!drop.has(t)) for (const v of abc) I.set(o++, 0, v); });
+      for (let k = o; k < I.count; k++) I.set(k, 0, 0); // (the slack of the index view: unused)
+      j.accessors[pr.indices].count = o;
+      skirtTris += nSkirt;
     }
   }
   if (!skirtTris && !tailInfo) return null;
@@ -134,7 +130,8 @@ export function trimReport(j, meta) {
     const r = { mesh, skirtTris: 0, tail: null, trimmed: !!j.asset?.extras?.aisleRiot?.trim };
     for (const m of comps) {
       if (isSkirt(S, m)) r.skirtTris += m.tris.length;
-      if (isTail(S, m)) { const t = tailAxis(P, m); r.tail = { lenM: +t.len.toFixed(3), elevDeg: +t.elevDeg.toFixed(1), overCrotchMm: Math.round((m.lo[1] - S.crotch_y) * 1000), tris: m.tris.length }; }
+      if (isTail(S, m)) { const t = tailAxis(P, m); r.tail = { lenM: +t.len.toFixed(3), elevDeg: +t.elevDeg.toFixed(1), overCrotchMm: Math.round((m.lo[1] - S.crotch_y) * 1000), tris: m.tris.length + (r.tail?.tris ?? 0) }; }
+      else if (hasItem(meta, 'dino_tail') && isSpike(S, m)) r.tail = { ...(r.tail ?? {}), tris: m.tris.length + (r.tail?.tris ?? 0) };
     }
     out.push(r);
   }

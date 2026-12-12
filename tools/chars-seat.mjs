@@ -22,6 +22,9 @@
 // side of the centre from the crotch line down (back to their own shape 10 cm under it), and the seam's back end
 // goes 2.5 cm down and out to the seat's own depth, so the seat carries on between the legs' backs instead of ending
 // on a ledge. The front keeps its depth. A dropped, flat rise: loose trousers.
+// That web looks down between the legs, which is toward the feet of a kid lying face down: lit as the under side it
+// is, it shows from behind as a dark slot at the base of the seat. So from the middle of the rise to its back end
+// its normals turn to the seat's own (straight back, a little down): it is shaded as the seat it carries on from.
 // Only vertices of the leg garment change (the UV rectangle the pack's meta.json names first under
 // safety.inside_uv) plus any cloth vertex that shares a position with one (lining rims), at both LODs. UVs and
 // triangles are untouched, normals are rebuilt where a vertex moved, weights stay four normalised bytes. The glTF
@@ -33,7 +36,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const SEAT = { strength: 0.92, backFull: 0.02, backEnd: 0.08, frontFull: 0, frontEnd: 0.05, frontX0: 0.05, frontX1: 0.085, sideKeep: 0.5, sideX: 0.035, maxThigh: 0.15,
-  gusset: 0.016, dropBack: 0.025, dropMid: 0.012, insetBack: 0.005, version: 2 };
+  gusset: 0.016, dropBack: 0.025, dropMid: 0.012, insetBack: 0.005, webNz: -0.5, webFull: 0.3, version: 4 };
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** How rigid on the pelvis a leg-garment vertex at bind position (x, y, z) is to be, 0..1. S is meta.safety. */
@@ -113,9 +116,11 @@ function recutRise(j, S, { pr, P, Nn, I, leg }) {
       // the seam: down a little all along (the cloth hangs between the legs instead of tucking up), and its back
       // end further down and out to the seat's own depth (a web that carries the seat on between the legs' backs).
       // The front end keeps its depth: nothing may stand out at the front of the rise.
-      const back = z < mid, t = Math.min(1, Math.abs(z - mid) / Math.max(1e-4, Math.abs((back ? sb : sf) - mid)));
-      const zt = back ? mid + t * (zb + SEAT.insetBack - mid) : z;
-      const yt = S.crotch_y - (back ? SEAT.dropMid + (SEAT.dropBack - SEAT.dropMid) * t * t : SEAT.dropMid);
+      // (the back third and more of the seam goes all the way: what was a pocket 7 cm deep between the legs' backs,
+      // dark from behind whatever lights it, is a flat web at the seat's depth)
+      const back = z < mid, t = Math.min(1, Math.abs(z - mid) / Math.max(1e-4, Math.abs((back ? sb : sf) - mid))), tb = sstep(0, SEAT.webFull, t);
+      const zt = back ? mid + tb * (zb + SEAT.insetBack - mid) : z;
+      const yt = S.crotch_y - (back ? SEAT.dropMid + (SEAT.dropBack - SEAT.dropMid) * tb : SEAT.dropMid);
       P.set(k, 1, y + Math.min(0, yt - y) * w);
       P.set(k, 2, z + (zt - z) * w);
     } else {
@@ -123,6 +128,11 @@ function recutRise(j, S, { pr, P, Nn, I, leg }) {
       // and the wall's back corner at the crotch line, behind the seam's old end: out to the seat's own depth, so
       // the seat runs flush from one leg's back to the other's (no valley between two round tubes)
       if (z < sb - 0.01 && y > S.crotch_y - 0.015) P.set(k, 2, z + (zb + SEAT.insetBack - z) * w);
+      // and the rest of the wall's top row behind the middle of the rise: out with the seam beside it
+      else if (z < mid && y > S.crotch_y - 0.015) {
+        const u = sstep(0, SEAT.webFull, Math.min(1, (mid - z) / Math.max(1e-4, mid - sb)));
+        P.set(k, 2, z + (mid + u * (zb + SEAT.insetBack - mid) - z) * w);
+      }
     }
     moved[k] = 1; n++;
   }
@@ -146,6 +156,17 @@ function recutRise(j, S, { pr, P, Nn, I, leg }) {
     if (!touch[k]) continue;
     const s = want.get(keys[k]), l = Math.hypot(s[0], s[1], s[2]);
     if (l > 1e-12) { Nn.set(k, 0, s[0] / l); Nn.set(k, 1, s[1] / l); Nn.set(k, 2, s[2] / l); }
+  }
+  // the web's back half is shaded as the seat (see the top of the file): by position alone, so vertices at one
+  // position keep one normal
+  for (let k = 0; k < P.count; k++) {
+    if (leg[k] !== 1 || !touch[k]) continue;
+    const x = P.get(k, 0), y = P.get(k, 1), z = P.get(k, 2);
+    if (z >= mid || Math.abs(x) > g + 0.012 || y < S.crotch_y - 0.05 || y > S.crotch_y + 0.03) continue;
+    const t = sstep(0.15, 0.7, (mid - z) / Math.max(1e-4, mid - zb));
+    if (t <= 0.001) continue;
+    const nx = Nn.get(k, 0) * (1 - t), ny = Nn.get(k, 1) * (1 - t) - 0.2425 * t, nz = Nn.get(k, 2) * (1 - t) - 0.9701 * t, l = Math.hypot(nx, ny, nz);
+    if (l > 1e-6) { Nn.set(k, 0, nx / l); Nn.set(k, 1, ny / l); Nn.set(k, 2, nz / l); }
   }
   // the accessor's bounds
   const a = j.accessors[pr.attributes.POSITION], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
@@ -216,10 +237,12 @@ export function seatReport(j, meta) {
     let zb = 1e9, zf = -1e9;
     for (let k = 0; k < P.count; k++) if (leg[k] === 1 && Math.abs(P.get(k, 0)) < 0.01 && P.get(k, 1) > S.crotch_y + 0.05 && P.get(k, 1) < S.crotch_y + 0.12) { zb = Math.min(zb, P.get(k, 2)); zf = Math.max(zf, P.get(k, 2)); }
     const mid = (zb + zf) / 2, half = (zf - zb) / 2;
-    let wall = 1, seamY = -1e9, wallY = 0, walls = 0;
+    let wall = 1, seamY = -1e9, wallY = 0, walls = 0, webNz = -1;
     for (let k = 0; k < P.count; k++) {
       if (leg[k] !== 1) continue;
       const x = Math.abs(P.get(k, 0)), y = P.get(k, 1), z = P.get(k, 2);
+      // the back end of the web between the legs: which way it is shaded (-1 straight back, as the seat is)
+      if (x < 0.02 && y > S.crotch_y - 0.045 && y < S.crotch_y + 0.005 && z < mid - 0.75 * half) webNz = Math.max(webNz, Nn.get(k, 2));
       if (Math.abs(z - mid) > half * 0.6 || y < S.crotch_y - 0.045 || y > S.crotch_y + 0.07) continue;
       if (x < 0.002) seamY = Math.max(seamY, y);
       else if (x < 0.06 && y > S.crotch_y - 0.015) { wall = Math.min(wall, x); wallY += y; walls++; }
@@ -249,7 +272,7 @@ export function seatReport(j, meta) {
       }
     }
     out.push({ mesh, inPanel, maxThigh: +maxThigh.toFixed(3), cleftMm: +(cleft * 1000).toFixed(1),
-      gussetMm: +(wall * 1000).toFixed(1), ridgeMm: seamY > -1e8 && walls ? +((seamY - wallY / walls) * 1000).toFixed(1) : 0, patched: !!j.asset?.extras?.aisleRiot?.seatPanel });
+      gussetMm: +(wall * 1000).toFixed(1), webNz: +webNz.toFixed(2), ridgeMm: seamY > -1e8 && walls ? +((seamY - wallY / walls) * 1000).toFixed(1) : 0, patched: !!j.asset?.extras?.aisleRiot?.seatPanel });
   }
   return out;
 }

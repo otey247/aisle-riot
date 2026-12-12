@@ -10,7 +10,7 @@
 //   4. procedural: hips toward the direction of travel, chest and head toward the aim (never twisted further than
 //      a kid can turn), two-bone IK onto the cart handle and off the floor, the gunk trudge, a short stun's
 //      wobble, the boost kick, the marbles bowl, the KO's pedalling legs; spin and squash at the holder (never
-//      inside the skeleton).
+//      inside the skeleton). Last of all, a kid that is off its feet keeps its legs together (legsTogether).
 //   5. secondary motion (dyn.ts): skirt chains, spring bones, the propeller; then the face (the art track's
 //      setFace: absolute ARKit weights over a rest level).
 // Every posed frame starts again from the mixer's clean output. three's PropertyMixer writes a bone only when its
@@ -49,6 +49,10 @@ export interface KidFrame {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+// legsTogether: how upright the pelvis is (its own up against the world's: 1 standing, 0 lying) where the rule
+// starts and where it is in full; how far from the body's centre plane a knee is to sit (m, for the reference
+// body: a trouser leg's half width there), and how much either side of that is left alone (as a sine)
+const LEGS_UP0 = 0.82, LEGS_UP1 = 0.5, LEGS_KNEE = 0.058, LEGS_SIDE = 0.02;
 const SPIN = 19; // procedural channel (actors.ts)
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion();
@@ -950,6 +954,44 @@ export class SkinnedKid {
       }
       t = clamp(t, -1.4, 1.4);
       this.turn(B.neck_01, t * 0.4); this.turn(B.head, t * 0.6);
+    }
+
+    // 6. off its feet, a kid keeps its legs together
+    this.legsTogether();
+  }
+
+  /** A kid lying down, thrown onto its back, diving or tumbling keeps its legs together (child safety: no camera,
+   *  however low, gets a view between the legs). How far the pelvis leans from upright sets how much: nothing while
+   *  it stands, runs, sits or pushes a cart, all of it from 60 degrees. Each thigh keeps its swing and loses its
+   *  spread: seen from the pelvis, its direction turns until the knee sits beside the other one (the hips are
+   *  wider apart than two knees side by side, so the thighs close a little toward the knees, as legs laid
+   *  together do). Whatever clip, blend or procedural layer set the pose, this comes after it. */
+  private legsTogether() {
+    const B = this.B, p = B.pelvis, f = p && this.fwdL.get(p), l = p && this.leftL.get(p);
+    if (!p || !f || !l) return;
+    p.getWorldQuaternion(_q);
+    const upY = _v4.copy(f).cross(l).applyQuaternion(_q).normalize().y; // the pelvis's own up, against the world's
+    const x = clamp((upY - LEGS_UP1) / (LEGS_UP0 - LEGS_UP1), 0, 1), w = 1 - x * x * (3 - 2 * x);
+    if (w < 0.002) return;
+    const left = _v3.copy(l).applyQuaternion(_q).normalize();
+    if (!B.thigh_l || !B.thigh_r) return;
+    const half = 0.5 * Math.abs(B.thigh_l.getWorldPosition(_v).sub(B.thigh_r.getWorldPosition(_v2)).dot(left)); // hip joint to centre plane
+    for (const sd of ['l', 'r'] as const) {
+      const th = B['thigh_' + sd], ca = B['calf_' + sd];
+      if (!th || !ca) continue;
+      th.getWorldPosition(_v); ca.getWorldPosition(_v2);
+      const len = _v2.sub(_v).length();
+      if (len < 1e-4) continue;
+      const d = _v2.divideScalar(len); // hip to knee
+      // sideways part of that direction, counted outward for either leg, and where it is to be
+      const out = sd === 'l' ? 1 : -1, s = d.dot(left) * out;
+      const s0 = clamp((LEGS_KNEE * this.pack.legScale - half) / len, -0.35, 0.05), t = clamp(s, s0 - LEGS_SIDE, s0 + LEGS_SIDE);
+      if (s === t) continue;
+      // the same direction with less of its sideways part: the thigh turns onto it about the axis square to both
+      _v.copy(d).addScaledVector(left, (t - s) * w * out).normalize();
+      const axis = _v4.copy(d).cross(_v), sin = axis.length();
+      if (sin < 1e-5) continue;
+      rotateWorld(th, axis.divideScalar(sin), Math.asin(Math.min(1, sin)));
     }
   }
 

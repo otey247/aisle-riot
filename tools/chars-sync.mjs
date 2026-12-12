@@ -23,8 +23,7 @@
 //   so no shipped file carries body detail beyond a clothed child's face, neck, arms and legs (ffmpeg needed).
 // - the seat and rise panel of every leg garment is re-weighted onto the pelvis (tools/chars-seat.mjs), so no
 //   garment follows the thighs at the seat or the groin in any pose.
-// - costume trims (tools/chars-trim.mjs): the ruffle skirts are cut (the shorts under them stay), a tail is
-//   shortened and turned up so it cannot hang between the legs.
+// - costume trims (tools/chars-trim.mjs): the ruffle skirts are cut (the shorts under them stay) and so is a tail.
 // - tools/chars-safety.mjs then checks every mirrored pack (no skin geometry round the pelvis, garments all round
 //   it); a pack that fails makes the sync exit 4, and must not be committed.
 // The copy is a mirror: assets/characters/ is cleared first, so files the art track removed go too. What changed
@@ -105,9 +104,9 @@ for (const k of kids) {
   if (!existsSync(mf)) continue;
   const j = JSON.parse(readFileSync(gf, 'utf8')), meta = JSON.parse(readFileSync(mf, 'utf8')), r = patchSeat(j, meta);
   if (r) seated.push(`${k} ${r.verts}`);
-  // costume trims: ruffle skirts cut, a tail shortened and turned up (tools/chars-trim.mjs says why)
+  // costume trims: ruffle skirts and a tail cut (tools/chars-trim.mjs says why)
   const t = patchTrim(j, meta);
-  if (t) trimmed.push(`${k}${t.skirtTris ? ` skirt cut (${t.skirtTris} triangles)` : ''}${t.tail ? ` tail ${t.tail.wasLenM} m at ${t.tail.wasElevDeg} deg shortened and turned up` : ''}`);
+  if (t) trimmed.push(`${k}${t.skirtTris ? ` skirt cut (${t.skirtTris} triangles)` : ''}${t.tail ? ` tail and its spikes cut (${t.tail.tris} triangles, was ${t.tail.wasLenM} m)` : ''}`);
   if (r || t) writeFileSync(gf, JSON.stringify(j));
 }
 const blanked = blankHiddenSkin();

@@ -1,5 +1,5 @@
 // Final fix round: the costume trims (tools/chars-trim.mjs). Lux and Faye without the ruffle skirt, Mika with the
-// short tail: standing, sitting, face down, and for Mika knocked back, each from the front, the front quarter, the
+// tail (cut): standing, sitting, face down, and for Mika knocked back, each from the front, the front quarter, the
 // side and behind at 3 m, then Mika's fall from a camera on the floor in front (the view that showed the old tail).
 //   node tools/chars-capture.cjs "http://localhost:8806/chars.html?q=high" <out> tools/chars-checks/s_trim.js
 module.exports = async (h) => {

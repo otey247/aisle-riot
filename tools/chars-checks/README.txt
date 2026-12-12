@@ -4,9 +4,9 @@ Checks for the cast of sixteen, run in the game itself. Repeat them after every 
   node tools/chars-sync.mjs --check    exit 1 if assets/characters differs from the ship folder
   node tools/chars-safety.mjs          the mechanical child-safety gate on the shipped packs
   node tools/chars-seat.mjs DIR --check   seat and rise panel of every leg garment: thigh weight, cleft, gusset, ridge
-  node tools/chars-trim.mjs DIR --check   costume trims: ruffle-skirt rings left, a tail's length, angle and clearance
+  node tools/chars-trim.mjs DIR --check   costume trims: ruffle-skirt rings or a tail left
 The sync changes the packs on the way in (seat panel rigid on the pelvis, rise re-cut as a gusset, ruffle skirts cut,
-Mika's tail shortened and turned up, hidden skin texels blanked). So the gate passes on assets/characters and FAILS
+Mika's tail cut, hidden skin texels blanked). So the gate passes on assets/characters and FAILS
 on the raw ship folder, by design: never copy packs in by hand.
   npx tsc -p . && npm run build && npm run selftest
 
@@ -24,7 +24,7 @@ Harness scripts (s_*) take  http://localhost:8806/chars.html?q=high  (or q=low):
               (SEAT_POSES=prone,sprint limits the list; SEAT_LOD=1 looks at the far mesh)
   s_fix       the poses the final review changed: guard, charge, build, shelf sweep, marbles, the scramble up, out
               cold (four views each at 3 m), then a cart at speed and a shelf sweep found in a bot match
-  s_trim      Lux and Faye without the ruffle skirt, Mika with the short tail: stand, sit, face down, sprint, and
+  s_trim      Lux and Faye without the ruffle skirt, Mika without the tail: stand, sit, face down, sprint, and
               Mika's fall from a camera on the floor in front
 In play only the six nearest kids show the full mesh (actors.ts LOD0_MAX); the title orbit and the results are
 exempt. s_safety, s_safety2 and s_seat force the full mesh on every staged kid (CHECK_LOD=1 or SEAT_LOD=1: the far one).

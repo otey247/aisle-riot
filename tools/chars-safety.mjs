@@ -19,17 +19,18 @@
 //      keeps more than 15 % thigh weight, at either LOD, so no pose can pull the seat into two halves.
 //   6. the bind-pose seat has no cleft: no back vertex sits more than 2 mm inside the convex outline of its ring.
 //   7. the rise is a gusset: at the crotch line the legs' inner walls stay at least 12 mm from the centre plane
-//      (no crease where two tubes touch) and the seam does not stand more than 3 mm over them (not tucked up).
+//      (no crease where two tubes touch), the seam does not stand more than 3 mm over them (not tucked up), and the
+//      back end of the web between the legs is shaded as the seat it carries on from, not as a dark under side.
 //   8. no ruffle skirt: a kid whose items name a 'tutu' has no rigid ring left round the waist (tools/chars-trim.mjs
 //      cuts it; the shorts under it stay).
-//   9. a tail stays behind: it is found, it is 25 cm long at most, it does not point down, and its lowest vertex
-//      is at least 5 cm above the crotch line in the bind pose (it is rigid on the pelvis).
+//   9. no tail: a kid whose items name a 'dino_tail' has no tail island left (tools/chars-trim.mjs cuts it: rigid on
+//      the pelvis, it hung under it between the raised legs in every backward fall, whatever its length).
 // It prints one line per kid. Poses are looked at in the game as well (notes/chars-integrate-report.md).
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { seatReport, SEAT } from './chars-seat.mjs';
-import { trimReport, TRIM } from './chars-trim.mjs';
+import { trimReport } from './chars-trim.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dir = resolve(process.argv[2] || resolve(root, 'assets/characters/kids'));
@@ -101,22 +102,19 @@ for (const kid of readdirSync(dir).sort()) {
     if (r.cleftMm > 2) fail.push(`${lod}: the bind-pose seat has a ${r.cleftMm} mm cleft`);
     if (r.gussetMm < 12) fail.push(`${lod}: the legs' inner walls come within ${r.gussetMm} mm of the centre at the crotch (a crease)`);
     if (r.ridgeMm > 3) fail.push(`${lod}: the rise seam stands ${r.ridgeMm} mm over the inner walls (tucked up)`);
+    if (r.webNz > SEAT.webNz) fail.push(`${lod}: the back of the web between the legs is shaded as an under side (normal z ${r.webNz}): a dark slot at the base of the seat`);
   }
   note.push('seat ' + seat.map(r => `${r.mesh.replace(/^.*_/, '')} thigh<=${r.maxThigh} cleft ${r.cleftMm} gusset ${r.gussetMm > 500 ? 'n/a' : r.gussetMm} ridge ${r.ridgeMm}`).join(', '));
-  // rules 8 and 9: no ruffle-skirt ring left on a kid that came with one; a tail stays clear of the crotch line
+  // rules 8 and 9: no ruffle-skirt ring and no tail left on a kid that came with one
   const items = (meta.items ?? []).map(i => i.name);
   for (const r of trimReport(j, meta)) {
     const lod = r.mesh.replace(/^.*_/, '');
     if (r.skirtTris) fail.push(`${lod}: ${r.skirtTris} triangles of a ruffle skirt are still on the pelvis (run tools/chars-sync.mjs)`);
-    if (items.includes('dino_tail') && !r.tail) fail.push(`${lod}: the tail was not found`);
-    if (r.tail) {
-      if (r.tail.overCrotchMm < TRIM.tailClear * 1000) fail.push(`${lod}: the tail comes within ${r.tail.overCrotchMm} mm of the crotch line`);
-      if (r.tail.lenM > TRIM.tailMax) fail.push(`${lod}: the tail is ${r.tail.lenM} m long (limit ${TRIM.tailMax})`);
-      if (r.tail.elevDeg < 0) fail.push(`${lod}: the tail points ${-r.tail.elevDeg} deg down`);
-      note.push(`${lod} tail ${r.tail.lenM} m, ${r.tail.elevDeg} deg up, ${r.tail.overCrotchMm} mm over the crotch line`);
-    }
+    if (r.tail) fail.push(`${lod}: ${r.tail.tris} triangles of a tail are still on the pelvis (run tools/chars-sync.mjs)`);
+    if (items.includes('dino_tail') && !r.trimmed) fail.push(`${lod}: the pack came with a tail and is not marked as trimmed (run tools/chars-sync.mjs)`);
   }
   if (items.includes('tutu') && !fail.some(f => /ruffle/.test(f))) note.push('ruffle skirt cut');
+  if (items.includes('dino_tail') && !fail.some(f => /tail/.test(f))) note.push('tail cut');
   console.log(`${kid.padEnd(7)} ${fail.length ? 'FAIL' : 'ok  '}  ${S.legs ?? '?'}; skin-free y ${y0.toFixed(3)}-${y1}; ${note.join('; ')}${fail.length ? '\n        ' + fail.join('\n        ') : ''}`);
   if (fail.length) bad++;
 }
