@@ -141,7 +141,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return best;
   }, kind);
 
-  async function waitFor(fn, arg, ms = 60000) { await page.waitForFunction(fn, arg, { timeout: ms, polling: 100 }); }
+  async function waitFor(fn, arg, ms = 60000) { return page.waitForFunction(fn, arg, { timeout: ms, polling: 100 }); }
   async function waitPhase(phase, ms = 30000) { await waitFor((p) => window.__game.w && window.__game.w.ms.phase === p, phase, ms); }
 
   // ---------- event-driven captures while a match runs ----------
@@ -428,7 +428,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         else if (Date.now() - outSince > 9000) {
           skipped = true;
           await shot(`${label}-spectate-hint`);
-          await page.keyboard.down('KeyE'); await sleep(1200); await page.keyboard.up('KeyE');
+          await page.keyboard.down('KeyE'); await sleep(450); await shot(`${label}-skip-arming`); await sleep(750); await page.keyboard.up('KeyE');
           await sleep(300); await shot(`${label}-fast-forward`);
           timeline.push({ note: `skip requested at sim ${st.time}` });
         }
@@ -474,11 +474,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       timeline.push({ note: `activations to start practice: ${clicks}` });
       await practice();
       if (QUICK && scenario === 'newplayer') {
-        // the receipt's focused primary button goes straight into the first episode
+        // the receipt's focused primary button: tonight's contestants on the title (ROLL TAPE focused), then the episode
+        // (builds before the line-up step started the episode on the first press)
+        let presses = 1;
         await tap('Enter');
-        let ok = await waitFor(() => window.__game.state === 'play', null, 6000).then(() => true).catch(() => false);
+        const lineup = () => { const sh = document.querySelector('.ar-ui .sheet'); return window.__game.state === 'play' ? 'play' : sh && !sh.classList.contains('off') && sh.dataset.sheet === 'lineup' ? 'lineup' : ''; };
+        let where = await waitFor(lineup, null, 8000).then(h => h.jsonValue()).catch(() => '');
+        if (where === 'lineup') { await sleep(1200); await shot('lineup-from-receipt'); await tap('Enter'); presses++; }
+        let ok = await waitFor(() => window.__game.state === 'play', null, 8000).then(() => true).catch(() => false);
         if (!ok) { await page.locator('.ar-ui .btn-primary').first().click().catch(() => {}); ok = await waitFor(() => window.__game.state === 'play', null, 6000).then(() => true).catch(() => false); timeline.push({ note: 'Enter did not start the episode; clicked the primary button' }); }
-        timeline.push({ note: `first episode from the practice receipt: ${ok ? 'started' : 'FAILED'}` });
+        timeline.push({ note: `first episode from the practice receipt: ${ok ? 'started' : 'FAILED'} after ${presses} press(es)${where === 'lineup' ? ', through the line-up' : ''}` });
         quickStarted = ok;
       } else {
         const menu = page.locator('.ar-ui .btn', { hasText: 'MAIN MENU' }).first();

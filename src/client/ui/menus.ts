@@ -246,6 +246,14 @@ export class Menus {
     const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
   }
+  /** the title with this mode picked and tonight's contestants up, ROLL TAPE focused (the practice receipt's way on) */
+  openLineup(mode: Mode) {
+    if (this.kind !== 'title') return;
+    if (this.mode !== mode) { this.mode = mode; this.buildTitle(); }
+    const start = this.colBody.querySelector<HTMLElement>('.start');
+    if (start) this.setFocus(start);
+    this.openSheet('lineup', start ?? this.colBody);
+  }
   private rollTape() {
     const set = this.host.settings;
     this.host.sound('start');
