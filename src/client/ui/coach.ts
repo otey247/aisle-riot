@@ -81,8 +81,8 @@ export class Coach {
     this.clearUntil = -1; this.spot = null; this.spotAt = -9; this.lastStep = -1; this.acc = 1;
     this.vis.set(false); this.rcptVis.set(false); this.stamp.classList.add('off');
     const seen = this.host.profile.seenHints;
-    // a seasoned profile has done all of this already, whatever the hints say
-    const veteran = this.host.profile.matches >= 6;
+    // a seasoned profile (three episodes or more, e.g. one saved before these hints existed) has done all of this
+    const veteran = this.host.profile.matches >= 3;
     const list = w.mode === 'toyrun' ? TOY : w.mode === 'lss' ? LSS : [];
     this.lessons = veteran ? [] : list.filter(l => !seen.includes(l.id));
   }
