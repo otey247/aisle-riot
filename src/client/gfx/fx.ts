@@ -807,12 +807,13 @@ export class FxGfx {
       const p = rs.shoppers[s.id];
       const flat = s.downT > 0 && s.state === 'foot';
       const dizzy = (s.stun > 0 || s.state === 'ko' || flat) && s.state !== 'out';
+      const hk = dizzy ? this.actors.headFx(s.id) : 1; // the ring and its stars, sized to the head they circle
       if (dizzy) this.actors.headPos(s.id, _hp);
       for (let k = 0; k < 3; k++) {
         if (dizzy) {
           // circling the head, wherever the head has ended up
           const a = time * 5 + k * 2.094 + s.id;
-          _p.set(_hp.x + Math.cos(a) * 0.32, _hp.y + 0.36 + Math.sin(a * 2) * 0.03, _hp.z + Math.sin(a) * 0.32); _s.set(1, 1, 1);
+          _p.set(_hp.x + Math.cos(a) * 0.32 * hk, _hp.y + 0.36 + Math.sin(a * 2) * 0.03, _hp.z + Math.sin(a) * 0.32 * hk); _s.set(hk, hk, hk);
           this.stars.setMatrixAt(si++, _m.compose(_p, camQ, _s));
         } else this.stars.setMatrixAt(si++, ZERO);
       }
@@ -825,7 +826,8 @@ export class FxGfx {
       }
       if (tick && s.state !== 'out' && (s.gunkT > 0 || this.actors.rigs[s.id].gunk > 0.35) && Math.random() < 0.55) {
         this.actors.headPos(s.id, _hp); _c.set(GUNK);
-        this.chip(_hp.x + (Math.random() - 0.5) * 0.4, _hp.y + 0.05, _hp.z + (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.5, 0.2, (Math.random() - 0.5) * 0.5, 0.06, _c, 0.55);
+        const hw = 0.4 * this.actors.headFx(s.id);
+        this.chip(_hp.x + (Math.random() - 0.5) * hw, _hp.y + 0.05, _hp.z + (Math.random() - 0.5) * hw, (Math.random() - 0.5) * 0.5, 0.2, (Math.random() - 0.5) * 0.5, 0.06, _c, 0.55);
       }
       if (this.boostFx[s.id] < 0.4) {
         this.boostFx[s.id] += dt;
