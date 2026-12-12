@@ -20,7 +20,10 @@
 // short-term level with the passes marked, and the waveform around each seam (recorded and reconstructed).
 // Scenarios poke the edges: pause-switch (a 3 s pause across a scheduled switch), restart-hold and quit-hold (5 s into
 // the final-minute hold, restart the match from the pause menu, or quit to the title, wait 8 s and start another),
-// quit-xf (the bed stopped 12 ms into the first switch's 30 ms crossfade, as a quit does it, then the quit itself).
+// quit-xf (the bed stopped 12 ms into the first switch's 30 ms crossfade, as a quit does it, then the quit itself),
+// pause-ask and pause-hold (a 40 s pause 40 s before the final minute is asked for, or across the first switch while
+// the final is held: the pause holds the sim, not the audio clock, so the passes run on and the final minute comes
+// 40 s later on the audio clock; in Last Shopper Standing either makes the hold span two switches).
 // It exits 1 when a check fails:
 //   alternate every pass before the final minute switches bed (a bed may loop on only into the final minute, at most
 //             FINAL_LEAD before it); the longest run on one bed is reported
@@ -35,7 +38,8 @@
 //             block) leaves nothing over -60 dB in any block (a gain step or a cut leaves -50 to -10 dB)
 //
 //   NODE_PATH=./node_modules node tools/music-passes.cjs [html=out/dev.html] [outDir=out/music-passes] [--minutes 10]
-//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf] [--port 8862] [--label run]
+//       [--mode toyrun|lss] [--scenario normal|pause-switch|restart-hold|quit-hold|quit-xf|pause-ask|pause-hold]
+//       [--port 8862] [--label run]
 //       [--settings '{"quality":"low"}']
 // Needs a --dev build (window.__game). Serves the build's folder itself with tools/serve.mjs.
 const { chromium } = require('playwright');
@@ -51,7 +55,7 @@ const html = path.resolve(pos[0] ?? 'out/dev.html');
 const outDir = path.resolve(pos[1] ?? 'out/music-passes');
 const minutes = +flag('minutes', 10), port = +flag('port', 8862), label = flag('label', 'run');
 const mode = flag('mode', 'toyrun'), scenario = flag('scenario', 'normal');
-if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold', 'quit-xf'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
+if (!['toyrun', 'lss'].includes(mode) || !['normal', 'pause-switch', 'restart-hold', 'quit-hold', 'quit-xf', 'pause-ask', 'pause-hold'].includes(scenario)) { console.error('bad --mode or --scenario'); process.exit(2); }
 const CARPET_AT = 540; // src/sim/modes.ts: Last Shopper Standing's final minute starts on the red carpet
 const FINAL_LEAD = 25; // music.ts: the most a bed loops on into the final minute
 const settings = { version: 5, announcer: false, ...JSON.parse(flag('settings', '{}')) };
@@ -209,7 +213,13 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
       await sleep(3000); await event('paused 3 s');
       await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
       stage = 'run';
-    } else if (stage === 'armed' && s.hold && scenario !== 'quit-xf') {
+    } else if (stage === 'armed' && ((scenario === 'pause-ask' && s.phase === 'play' && s.left <= 190) || (scenario === 'pause-hold' && s.hold && s.nxt && s.pt && s.pt[0] >= 0))) {
+      await event(scenario === 'pause-ask' ? 'pause 40 s before the ask' : 'pause across a switch in the final-minute hold'); await page.evaluate(() => window.__game.pause());
+      const pT = Date.now(); while (Date.now() - pT < 40000) { await sleep(250); polls.push(await snap()); }
+      await event('paused 40 s');
+      await page.evaluate(() => { window.__game.resume(); window.__game.autopilot(true); }); await event('resumed');
+      stage = 'run';
+    } else if (stage === 'armed' && s.hold && (scenario === 'restart-hold' || scenario === 'quit-hold')) {
       await event('final-minute hold'); await sleep(5000); await event('hold + 5 s');
       segments.push({ passLog: await passLogNow(), cutAt: (await snap()).t, finalAt: null });
       if (scenario === 'restart-hold') {
@@ -432,7 +442,7 @@ const readAt = (w, c, bt) => { const x = bt * w.rate - w.a, k = Math.floor(x), f
   if (scenario !== 'quit-xf' || seams.length) check('seams: fit residual under -60 dB and no click', seams.length > 0 && !seamBad.length, seamBad.map(r => ({ pass: r.pass, t: r.t, fitCrossfadeDb: r.fitCrossfadeDb, fitAfterDb: r.fitAfterDb, click: r.clickVsNoSeam })));
   const errs = consoleLog.filter(l => /^(error|pageerror)/.test(l));
   check('console: no errors', !errs.length, errs.slice(0, 5));
-  const trigger = { 'pause-switch': 'resumed', 'restart-hold': 'restart', 'quit-hold': 'new match', 'quit-xf': 'title + 6 s' }[scenario];
+  const trigger = { 'pause-switch': 'resumed', 'restart-hold': 'restart', 'quit-hold': 'new match', 'quit-xf': 'title + 6 s', 'pause-ask': 'resumed', 'pause-hold': 'resumed' }[scenario];
   if (scenario !== 'normal') check(`scenario ${scenario}: triggered`, !!ev(trigger), events.map(e => e.name));
   if (scenario === 'quit-xf') check('stop: inside the crossfade the beds only fade (5 ms fit residual under -60 dB)', !!stopFit && stopFit.stopMsIntoCrossfade >= 0 && stopFit.stopMsIntoCrossfade < XF * 1000 && stopFit.worstBlockDb <= -60,
     stopFit && { stopMsIntoCrossfade: stopFit.stopMsIntoCrossfade, worstBlockDb: stopFit.worstBlockDb, worstBlockMs: stopFit.worstBlockMs, totalDb: stopFit.totalDb });
