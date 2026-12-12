@@ -1,13 +1,14 @@
 // Dev harness for the skinned kids: stages contestants with hand-set state, renders stills, times frames.
 //   node tools/build.mjs tools/chars-harness.ts out/chars.html --dev   then serve out/ and drive it (tools/chars-capture.cjs)
-// URL: ?q=<tier>  ?kids=off|stress (see kids/pack.ts)
+// URL: ?q=<tier>  ?kids=off|stress|<pack>,<pack>,... (see kids/pack.ts)
 import { View } from '../src/client/gfx/view';
 import { World } from '../src/sim/world';
 import { defaultSettings, defaultProfile } from '../src/client/settings';
 import { assets } from '../src/client/assets';
 import { kidLib } from '../src/client/gfx/kids/pack';
-import { REST_PLAIN, REST_BAKED } from '../src/client/gfx/kids/kid';
+import { REST_PLAIN, FACE_PRESETS } from '../src/client/gfx/kids/kid';
 import { setSss, RECIPE } from '../src/client/gfx/kids/look';
+import { KidDyn } from '../src/client/gfx/kids/dyn';
 
 (async () => {
   await Promise.all([document.fonts.load('40px Anton'), document.fonts.load('600 40px "Barlow Condensed"'), document.fonts.load('40px "Inter Tight"')]);
@@ -21,7 +22,7 @@ import { setSss, RECIPE } from '../src/client/gfx/kids/look';
   let w = new World({ mode: 'toyrun', seed: 7, duration: 600, shoppers: 16, humans: [], skill: 0.6, skipIntro: true });
   view.setWorld(w, 0, defaultProfile());
   W.view = view; W.kidLib = kidLib;
-  W.kidLook = { REST_PLAIN, REST_BAKED, setSss, RECIPE }; // live look tuning
+  W.kidLook = { REST_PLAIN, FACE_PRESETS, setSss, RECIPE }; // live look tuning
   Object.defineProperty(W, 'world', { get: () => w });
   W.rig = (i: number) => V.actors.rigs[i];
   W.ev = (e: any) => view.event(e, w, 0);
@@ -327,6 +328,100 @@ import { setSss, RECIPE } from '../src/client/gfx/kids/look';
       for (const nm of names) { const b = k.bones.get(nm); const p = b.getWorldPosition(new (b.position.constructor)()); if (p.y < min) { min = p.y; at = i; bone = nm; } }
     }
     return { min: +min.toFixed(3), at, bone };
+  };
+  // ---------- second pass: secondary motion, rigid props, gunk, memory ----------
+  W.KidDyn = KidDyn;
+  W.dynInfo = () => V.actors.rigs.map((r: any) => (r.kid ? { id: r.id, pack: r.kid.pack.name, live: r.kid.live, ...r.kid.dyn.info } : null)).filter(Boolean);
+  // CPU cost of secondary motion: n frames of a bot match, ms per frame for all kids together (update calls a frame)
+  W.dynBench = (n = 600, watch = 0, dt = 1 / 60) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    view.setMode('chase');
+    KidDyn.profile = true; KidDyn.ms = 0; KidDyn.calls = 0;
+    let peak = 0;
+    for (let i = 0; i < n; i++) {
+      view.interp.pre(w); w.step();
+      for (const e of w.events) view.event(e, w, watch);
+      view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      const m0 = KidDyn.ms;
+      view.render(w, watch, watch, dt, false);
+      peak = Math.max(peak, KidDyn.ms - m0);
+    }
+    KidDyn.profile = false;
+    return { frames: n, msPerFrame: +(KidDyn.ms / n).toFixed(4), peakMs: +peak.toFixed(3), callsPerFrame: +(KidDyn.calls / n).toFixed(1) };
+  };
+  // Parts that must ride rigidly on their parent bone (hats, boxes, bags, rings): the largest angle (degrees) any
+  // of them turns away from its bind rotation relative to the parent over a bot match, per bone name. 0 = rigid.
+  const RIGID = /^(hat|robot_box|pack_bag|duck_ring(_\d+)?)$/;
+  W.rigidCheck = (secs = 20, watch = 0) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    view.setMode('chase');
+    const track: { b: any; q0: any; name: string; pack: string }[] = [];
+    for (const r of V.actors.rigs) if (r.kid?.live) for (const [name, b] of r.kid.bones) if (RIGID.test(name)) track.push({ b, q0: null, name, pack: r.kid.pack.name });
+    const worst: Record<string, number> = {};
+    for (let i = 0; i < secs * 60; i++) {
+      view.interp.pre(w); w.step();
+      for (const e of w.events) view.event(e, w, watch);
+      view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      view.render(w, watch, watch, 1 / 60, false);
+      for (const t of track) {
+        if (!t.q0) { t.q0 = t.b.quaternion.clone(); continue; }
+        const ang = t.b.quaternion.equals(t.q0) ? 0 : t.b.quaternion.angleTo(t.q0) * 180 / Math.PI;
+        const key = t.pack + ':' + t.name;
+        if (!(key in worst) || ang > worst[key]) worst[key] = +ang.toFixed(3);
+      }
+    }
+    return { tracked: track.length, worstDeg: worst };
+  };
+  // Spring chains over a bot match: the largest angle off the rest direction (must stay inside the cone), the
+  // largest tip offset (m), any NaN. dt is the frame step (1/60, or 1/10 for the low-frame-rate test).
+  W.springCheck = (secs = 20, watch = 0, dt = 1 / 60) => {
+    for (const sh of w.shoppers) sh.bot = true;
+    view.setMode('chase');
+    const kids = V.actors.rigs.map((r: any) => r.kid).filter((k: any) => k?.live && k.dyn.info.chains.length);
+    let maxAng = 0, maxTip = 0, nan = 0, samples = 0;
+    const stepN = Math.max(1, Math.round(dt * 60));
+    for (let i = 0; i < secs / dt; i++) {
+      for (let j = 0; j < stepN; j++) { view.interp.pre(w); w.step(); for (const e of w.events) view.event(e, w, watch); }
+      view.interp.blend(w, 1); view.camYaw = w.shoppers[watch].yaw; view.camPitch = 0.28;
+      view.render(w, watch, watch, dt, false);
+      for (const k of kids) for (const d of k.dyn.debug()) {
+        samples++;
+        if (!isFinite(d.ang) || !isFinite(d.tip)) { nan++; continue; }
+        maxAng = Math.max(maxAng, d.ang); maxTip = Math.max(maxTip, d.tip);
+      }
+      for (const k of kids) for (const b of k.bones.values()) if (!isFinite(b.quaternion.x + b.quaternion.w)) nan++;
+    }
+    return { kids: kids.length, samples, maxAngDeg: +maxAng.toFixed(1), maxTipM: +maxTip.toFixed(3), nan };
+  };
+  // Frame time and program count round an event: draws `before` frames, runs fn, draws `after` frames one by one
+  W.spike = (fn: () => void, before = 30, after = 30) => {
+    const R = V.renderer ?? view.renderer;
+    const one = () => { const t0 = performance.now(); view.interp.blend(w, 1); view.render(w, 0, 0, 1 / 60, false); R.getContext().finish(); return performance.now() - t0; };
+    const pre: number[] = []; for (let i = 0; i < before; i++) pre.push(one());
+    const p0 = R.info.programs.length;
+    fn();
+    const post: number[] = []; for (let i = 0; i < after; i++) post.push(one());
+    const med = (a: number[]) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    return { medBefore: +med(pre).toFixed(2), first: +post[0].toFixed(2), second: +post[1].toFixed(2), maxAfter: +Math.max(...post).toFixed(2), programsBefore: p0, programsAfter: R.info.programs.length };
+  };
+  // GPU memory: renderer counts, and the bytes of every texture the kids' materials hold (RGBA8, with mips)
+  W.mem = () => {
+    const R = V.renderer ?? view.renderer;
+    const seen = new Map<string, number>();
+    for (const r of V.actors.rigs) if (r.kid) r.kid.holder.traverse((o: any) => {
+      if (!o.isMesh) return;
+      for (const m of [o.material, ...(r.kid.swaps ?? []).filter((x: any) => x.mesh === o).flatMap((x: any) => [x.clean, x.own])]) {
+        for (const v of Object.values(m ?? {})) {
+          const t = v as any;
+          if (!t || !t.isTexture || !t.image) continue;
+          const wd = t.image.width ?? 0, ht = t.image.height ?? 0;
+          seen.set(t.source.uuid, wd * ht * 4 * (t.generateMipmaps === false ? 1 : 4 / 3));
+        }
+      }
+    });
+    let bytes = 0; for (const b of seen.values()) bytes += b;
+    const heap = (performance as any).memory?.usedJSHeapSize ?? 0;
+    return { kidTextures: seen.size, kidTextureMiB: +(bytes / 1048576).toFixed(1), geometries: R.info.memory.geometries, textures: R.info.memory.textures, programs: R.info.programs.length, heapMiB: +(heap / 1048576).toFixed(1) };
   };
   document.getElementById('boot')?.remove();
   W.ready = true;
