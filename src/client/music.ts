@@ -103,9 +103,10 @@ const HYST = 0.06, HOLD = 8; // intensity hysteresis and the shortest time a lay
  *  with the harmony) sit lower in the -19 LUFS file; 1.12 (+1 dB) puts them back where the bed was measured. */
 export const CUE_GAIN: Record<Cue, number> = { menu: 1.78, match: 1.12, final: 1, results: 1.6 };
 // Lean summed match stems: all four play all the time (-19.0 LUFS as files) where the layered bed spends most of a
-// match on drums and bass or with the harmony; LEAN_MATCH_TRIM x CUE_GAIN.match (-3 dB) puts the lean bed at the
-// layered bed's typical level.
-const LEAN_MATCH_TRIM = 0.63;
+// match on drums and bass or with the harmony. LEAN_MATCH_TRIM puts the lean bed at the layered bed's time-weighted
+// level over a match (the mean of its 3 s loudness from the first pass to the final minute: -20.1 LUFS on the bed bus
+// in a 10-minute Toy Run, tools/music-passes.cjs; the lean bed at 0.63 measured -22.4).
+const LEAN_MATCH_TRIM = 0.83;
 
 // Lean match beds fold to mono as their stems arrive: 0.5 x (L + R), +0.46 dB for the side signal's power (measured
 // on both beds' summed stems: -9.5 and -9.3 dB under the mid).
