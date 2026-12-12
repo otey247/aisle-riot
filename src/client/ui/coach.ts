@@ -114,14 +114,16 @@ export class Coach {
     const w = f.w, me = f.me;
     if (w !== this.w) return;
     const s = w.shoppers[me];
+    // a step the player cleared (the buzzer and the closing call move on by themselves)
+    if (ev.type === 'tutorial') { const n = ev.n ?? 0; if (n > 0 && n !== 6 && n < 7) this.celebrate('STEP CLEAR'); return; }
+    // the practice aisle teaches its own moves: the episode lessons are learned in episodes
+    if (w.ms.tut) return;
     switch (ev.type) {
       case 'grab': if (ev.a === me && s && s.state === 'cart') this.learn('ob-push'); break;
       case 'retagDone': { const prev = Number(ev.k); if (ev.a === me && prev >= 0 && prev !== me) this.learn('ob-steal'); break; }
       case 'jabHit': case 'chargeHit': case 'tackleHit': if (ev.a === me) this.learn('ob-last'); break;
       case 'tauntDone': if (ev.a === me) this.learn('ob-last'); break;
       case 'close': if (s && s.state !== 'out' && !w.closed[s.dept]) this.learn('ob-close'); break;
-      // a step the player cleared (the buzzer and the closing call move on by themselves)
-      case 'tutorial': { const n = ev.n ?? 0; if (n > 0 && n !== 6 && n < 7) this.celebrate('STEP CLEAR'); break; }
     }
   }
 
