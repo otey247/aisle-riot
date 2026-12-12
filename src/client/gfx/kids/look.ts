@@ -31,6 +31,8 @@ export const RECIPE = {
     sssWrap: 0.5,            // diffuse wraps this far past the terminator...
     sssColor: [0.55, 0.2, 0.12] as [number, number, number], // ...and the wrapped light is this red (linear)
     sssNormalBlend: 0.55,    // diffuse lighting uses a normal this far from the normal map toward the smooth one
+    fill: 0.15,              // camera fill: this much of the skin's own colour, facing the lens...
+    fillDeep: 2.8,           // ...times this for the deepest tones (eased back to 1 by mid tones)
   },
   eyes: { roughness: 0.07, envMapIntensity: 1.5, specularIntensity: 1.0 }, // wet cornea: a crisp catchlight
   lashes: { alphaTest: 0.3, envMapIntensity: 0.3 },
@@ -172,6 +174,16 @@ function skinPatch(shader: THREE.WebGLProgramParametersWithUniforms, u: SssUnifo
   shader.fragmentShader = inject(shader.fragmentShader, '#include <common>', 'uniform float kidSssWrap;\nuniform vec3 kidSssColor;\nuniform float kidSssBlend;\nvec3 kidVN;');
   shader.fragmentShader = inject(shader.fragmentShader, '#include <lights_physical_pars_fragment>', c, 'replace');
   shader.fragmentShader = inject(shader.fragmentShader, '#include <normal_fragment_begin>', 'kidVN = normal;');
+  // a soft fill from the camera, as a studio show lights its contestants: skin turned to the lens never falls to
+  // black under a cap or with the key light behind it. Deep skin tones take more of it (the same light leaves them
+  // two stops under a pale face, and their features went unread at 6 m).
+  shader.fragmentShader = inject(shader.fragmentShader, '#include <emissivemap_fragment>', [
+    '{',
+    '  float kidLum = dot( diffuseColor.rgb, vec3( 0.3, 0.59, 0.11 ) );',
+    `  float kidFill = ${RECIPE.skin.fill.toFixed(3)} * mix( ${RECIPE.skin.fillDeep.toFixed(3)}, 1.0, smoothstep( 0.05, 0.3, kidLum ) );`,
+    '  totalEmissiveRadiance += diffuseColor.rgb * kidFill * ( 0.3 + 0.7 * max( dot( kidVN, normalize( vViewPosition ) ), 0.0 ) );',
+    '}',
+  ].join('\n'));
 }
 /** Live retune hook (dev console): kids.sss(0.5, [0.55, 0.2, 0.12], 0.55) */
 export function setSss(wrap: number, color?: [number, number, number], blend?: number) {

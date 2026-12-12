@@ -53,6 +53,7 @@ const SPIN = 19; // procedural channel (actors.ts)
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3(), _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion();
 const _hl = new THREE.Vector3(), _hr = new THREE.Vector3();
+const _hg = new THREE.Vector3();
 const DEF_META: ClipMeta = { dur: 1, loop: true, speed: 0, stride: 0, phase0: 0, contact: 0.3, pelvisD: 0 };
 
 // limits for what the procedural layers add (radians)
@@ -99,6 +100,7 @@ export const FACE_PRESETS: Record<string, Face> = {
 };
 const F = Object.fromEntries(FACE.map((k, i) => [k, i])) as Record<FaceKey, number>;
 const JAW_SMILE = 0.2;
+const LIPS = FACE.map(k => k === 'jawOpen' || k === 'mouthUpperUpLeft' || k === 'mouthUpperUpRight' || k === 'mouthLowerDownLeft' || k === 'mouthLowerDownRight');
 const JAW_NO_MOUTH = 0.16; // a pack without a mouth material (no teeth, no mouth bag) keeps its lips nearly together
 
 // Clean kids of one pack draw with one shared material set (consecutive draws skip the uniform refresh); a kid
@@ -125,9 +127,13 @@ const ATTACK: Record<string, { clip: string; alt?: string; wind: number; rec: nu
   noodle: { clip: 'two-handed-horizontal-swing', alt: 'two-handed-overhead-slam', wind: T.noodleWind, rec: 0.24, end: T.noodleWind + 0.24 },
   homer: { clip: 'two-handed-horizontal-swing', wind: 0.1, rec: 0.5, end: 0.6 },
   lob: { clip: 'overhandthrow', wind: T.gunkWind, rec: 0.32, end: T.gunkWind + 0.32 },
-  // marbles are bowled underhand: the dip of a pick-up, the arm swung through by post()
-  scatter: { clip: 'pick-up', wind: T.marblesWind, rec: 0.3, end: T.marblesWind + 0.3 },
+  // marbles are bowled underhand: a standing lean (never the deep squat of 'pick-up', which turns the seat to the
+  // camera behind), the arm swung through by post()
+  scatter: { clip: 'pickup-table', wind: T.marblesWind, rec: 0.3, end: T.marblesWind + 0.3 },
 };
+// the swings whose marked strike frame is a few frames before the hand or the bat is furthest out: they run this
+// much ahead, so the sim's hit tick (and its hit-stop) lands on the stretched pose, not just before it
+const LEAD: Record<string, number> = { 'melee-hook': 0.05, 'two-handed-horizontal-swing': 0.05, 'two-handed-overhead-slam': 0.04 };
 // taunts are show-offs, never put-downs (no 'insult' or 'angry': this is a kids' show)
 const TAUNT = ['dance-arm-pump', 'dance-simple', 'victory-fist-pump', 'dab'];
 const TIPS = ['thumb_03', 'index_03', 'middle_03', 'ring_03', 'pinky_03'];
@@ -195,7 +201,8 @@ export class SkinnedKid {
   // procedural angles and layer weights
   private hip = new Spring(); private hipTgt = 0; private backMode = false;
   private lookS = new Spring(); private wChest = new Spring(); private wAim = new Spring(); private wFist = new Spring();
-  private wCart = new Spring(); private wTrudge = new Spring(); private wWobble = new Spring(); private wPedal = new Spring();
+  private idleW = 0; private idleSlot: Slot | null = null;
+  private wCart = new Spring(); private wGuard = new Spring(); private wReach = new Spring(); private wTrudge = new Spring(); private wWobble = new Spring(); private wPedal = new Spring();
   private wBack = new Spring(1); private wSwing = new Spring();
   private cartL = new THREE.Vector3(); private cartR = new THREE.Vector3(); private cartSeen = false; // handle points, rig frame
   private backScale = new THREE.Vector3(1, 1, 1);
@@ -547,7 +554,12 @@ export class SkinnedKid {
       const left = down ? s.downT : r.prone;
       this.fade = 14;
       if (left > 0.28) { this.lying = true; this.want('death-a', 1, this.meta('death-a').dur - 1e-3); }
-      else this.want('tired-hunched', 1);
+      else {
+        // up through the crouch of the get-up clip (feet under the kid, hips low, back to the camera covered by
+        // the basket); never 'tired-hunched', which is on all fours with the seat raised
+        const m = this.meta('laytoidle');
+        this.want('laytoidle', 1, Math.min(m.dur - 1e-3, (0.72 + 0.14 * (1 - left / 0.28)) * m.dur));
+      }
       return;
     }
     if (down) {
@@ -593,7 +605,7 @@ export class SkinnedKid {
       if (r.anim === 'hay' && a > atk.wind + 0.16 && this.pack.clips.has('melee-hook-rec')) {
         const mr = this.meta('melee-hook-rec');
         this.want('melee-hook-rec', 1, ((a - atk.wind - 0.16) / Math.max(0.1, atk.end - atk.wind - 0.16)) * mr.dur);
-      } else this.want(clip, 1, this.retime(clip, a, atk.wind, atk.rec));
+      } else this.want(clip, 1, this.retime(clip, a + (LEAD[clip] ?? 0), atk.wind, atk.rec));
       return;
     }
 
@@ -604,8 +616,11 @@ export class SkinnedKid {
         const m = this.meta('two-handed-horizontal-swing');
         this.want('two-handed-horizontal-swing', 1, m.contact * 0.55 + Math.sin(time * 9) * 0.03);
       } else {
-        const m = this.meta('power-up'), k = clamp(s.charge / T.chargeMax, 0, 1);
-        this.want('power-up', 1, m.contact * (0.35 + 0.65 * k));
+        // a braced stance that sinks a little as the charge builds: the fighting idle with a part of the power-up
+        // crouch mixed in (the clip alone is a wide, deep squat)
+        const m = this.meta('power-up'), k = clamp(s.charge / T.chargeMax, 0, 1), sink = 0.16 + 0.18 * k;
+        this.want('fighting-idle', 1 - sink);
+        this.want('power-up', sink, m.contact * (0.35 + 0.65 * k));
       }
       return;
     }
@@ -616,14 +631,17 @@ export class SkinnedKid {
       const k = act.kind;
       this.fade = 10;
       if (k === 'sweep' || k === 'load' || k === 'binload') { const m = this.meta('pickup-table'); this.want('pickup-table', 1, Math.min(m.dur - 1e-3, m.contact * 0.6 + r.grabT * 1.6)); }
-      else if (k === 'build' || k === 'dismantle') { const m = this.meta('pick-up'); this.want('pick-up', 1, clamp(m.contact + Math.sin(time * 15) * 0.12, 0, m.dur)); }
+      // building and taking apart: on the feet, leaning in, the right hand working at bench height (post() pumps
+      // it); not the held squat of 'pick-up'
+      else if (k === 'build' || k === 'dismantle') this.want('interact', 1, undefined, 1.5);
       else this.want('interact', 1);
       return;
     }
     if (s.dodgeT > 0) { this.fade = 30; this.want('shield-dash-rm', 1, 0.05 + (1 - s.dodgeT / T.dodgeTime) * 0.35); return; }
     if (s.vaultT > 0) { this.fade = 24; const m = this.meta('jump-start'); this.want('jump-start', 1, m.dur * (0.45 + 0.35 * (1 - s.vaultT / T.vaultTime))); return; }
     if (s.state === 'foot' && s.vz < -1.5) { this.fade = 10; this.want('freefall', 1); return; }
-    if (s.brace) { this.fade = 14; if (s.speed > 0.5) this.loco(s.speed, wrapAngle(s.moveYaw - s.yaw), dt); else this.want('defend', 1); return; }
+    // guarding: the fighting stance (or the walk, when moving); post() brings both forearms up in front of the face
+    if (s.brace) { this.fade = 14; if (s.speed > 0.5) this.loco(s.speed, wrapAngle(s.moveYaw - s.yaw), dt); else this.want('fighting-idle', 1); return; }
     // the end of a get-up, unless something above wants the kid (a kid can swing straight up off the floor)
     if (r.upT < 0.4 && s.speed < 1.2) { this.getUp(1, r.upT); return; }
 
@@ -669,13 +687,16 @@ export class SkinnedKid {
     this.hipTgt = cart ? 0 : clamp(back ? wrapAngle(rel - Math.PI) : rel, -HIP_MAX, HIP_MAX) * k;
     let ww = 0, wj = 0, ws = 0;
     if (v < 1.1) ww = 1; else if (v < 1.9) { wj = (v - 1.1) / 0.8; ww = 1 - wj; }
-    else if (v < 3.9) wj = 1; else if (v < 4.8) { ws = (v - 3.9) / 0.9; wj = 1 - ws; } else ws = 1;
+    else if (v < 3.9 || cart) wj = 1; else if (v < 4.8) { ws = (v - 3.9) / 0.9; wj = 1 - ws; } else ws = 1;
+    // (behind a cart a kid jogs however fast the cart rolls: the sprint's lean would put the chin on the bar)
     // one cadence for the whole blend: the blend's stride is the weighted mix of the clips' strides (ground covered
     // per cycle), so the planted foot keeps pace with the floor at any speed
     const L = (n: string, d: number) => { const m = this.meta(n); return m.stride || m.speed * m.dur || d; };
     // (the clips' strides are the reference body's: this kid's hips, and so its feet, travel legScale times as far)
     const stride = (ww * L('walk', 1.0) + wj * L('jog', 4.26) + ws * L('sprint', 4.33)) * this.pack.legScale;
-    const f = v / Math.max(0.2, stride);
+    let f = v / Math.max(0.2, stride);
+    // a cart at full tilt: the jog tops out at 1.4 times its own cadence, the cart carries the rest
+    if (cart) f = Math.min(f, 1.4 / this.meta('jog').dur);
     this.phase = (this.phase + (back ? -f : f) * dt + 4) % 1;
     const at = (n: string) => { const m = this.meta(n); return ((this.phase + m.phase0) % 1) * m.dur; };
     this.fade = 9;
@@ -687,6 +708,8 @@ export class SkinnedKid {
 
   private blend(dt: number) {
     const k = 1 - Math.exp(-this.fade * dt);
+    if (!this.idleSlot) this.idleSlot = this.slots.get('idle-a') ?? null;
+    this.idleW = 0;
     let sum = 0, top: Slot | null = null;
     for (const s of this.slots.values()) {
       if (s.free) s.t = s.meta.loop ? (s.t + dt * s.rate) % s.meta.dur : Math.min(s.meta.dur - 1e-3, s.t + dt * s.rate);
@@ -698,6 +721,7 @@ export class SkinnedKid {
     if (sum < 1e-4 && top) { top.w = 1; sum = 1; }
     for (const s of this.slots.values()) {
       const w = s.w / sum;
+      if (s === this.idleSlot) this.idleW = w;
       if (w > 0) {
         if (!s.playing) { s.act.play(); s.playing = true; }
         s.act.weight = w; s.act.time = s.t;
@@ -761,6 +785,27 @@ export class SkinnedKid {
       }
     }
 
+    // the standing idle, calmed: the clip stands braced, feet wide and fists out from the hips. Feet come in under
+    // the hips and the arms hang, as much as the idle clip is playing (a line-up of sixteen read as a stand-off)
+    const calm = upright && !cart && !armed ? this.idleW : 0;
+    if (calm > 0.01 && B.spine_03) {
+      const f = this.fwdL.get(B.spine_03);
+      if (f) {
+        B.spine_03.getWorldQuaternion(_q); _hg.copy(f).applyQuaternion(_q).normalize();
+        const leg = 0.085 * calm, arm = 0.13 * calm;
+        const y0 = B.foot_l ? B.foot_l.getWorldPosition(_v).y : 0;
+        if (B.thigh_l) rotateWorld(B.thigh_l, _hg, -leg); if (B.thigh_r) rotateWorld(B.thigh_r, _hg, leg);
+        if (B.foot_l) rotateWorld(B.foot_l, _hg, leg); if (B.foot_r) rotateWorld(B.foot_r, _hg, -leg); // soles stay flat
+        if (B.upperarm_l) rotateWorld(B.upperarm_l, _hg, -arm); if (B.upperarm_r) rotateWorld(B.upperarm_r, _hg, arm);
+        // straighter legs reach further down: the hips come up by as much, so the soles stay on the floor
+        if (B.foot_l && B.pelvis?.parent) {
+          const dy = y0 - B.foot_l.getWorldPosition(_v).y;
+          B.pelvis.parent.getWorldQuaternion(_q).invert();
+          B.pelvis.position.add(_v.set(0, dy, 0).applyQuaternion(_q));
+        }
+      }
+    }
+
     // 3. arm layers
     // a fist round whatever is held, and round the cart bar
     const fw = this.wFist.to((armed && armed !== 'blaster' && !down) || cart ? 1 : 0, LAYER, dt);
@@ -776,6 +821,36 @@ export class SkinnedKid {
     if (!s.act && r.grabT < 0.25 && s.state === 'foot' && !down) {
       const L = this.layers.get('pickup-table'), m = this.meta('pickup-table');
       L?.apply(m.contact, Math.sin((r.grabT / 0.25) * Math.PI) * 0.8);
+    }
+    // sweeping a shelf, loading the cart or a bin: every grab is a real reach, the right hand out to shelf height
+    // in front of the kid and back (the clip alone only dips the shoulders)
+    const act = s.act && s.state === 'foot' && !down ? s.act.kind : '';
+    // (building and taking apart: the same hand hammering away at bench height, twice a second)
+    const work = act === 'build' || act === 'dismantle';
+    const rw = this.wReach.to(work ? 0.6 + 0.4 * Math.sin(time * 12 + this.id) : (act === 'sweep' || act === 'load' || act === 'binload') && r.grabT < 0.34 ? Math.sin(Math.min(1, r.grabT / 0.34) * Math.PI) : 0, 26, dt);
+    if (rw > 0.01 && B.upperarm_r && B.lowerarm_r && B.hand_r && B.spine_03) {
+      this.scene.getWorldQuaternion(_q);
+      const k = this.pack.headTop / 1.4;
+      _hg.copy(this.pole('r')); // (pole() borrows _v, _v2 and _q)
+      B.spine_03.getWorldPosition(_v).add(_v3.set(-0.1 * k, (act === 'sweep' ? 0.02 : work ? -0.3 : -0.16) * k, (work ? 0.36 : 0.46) * k).applyQuaternion(_q));
+      twoBoneIK(B.upperarm_r, B.lowerarm_r, B.hand_r, _v, _hg, rw);
+    }
+    // guard: both forearms up in front of the face, chin tucked behind them, whatever the legs are doing
+    const gw = this.wGuard.to(s.brace && s.state === 'foot' && !down && !inAttack ? 1 : 0, 18, dt);
+    if (gw > 0.01 && B.head && B.spine_03) {
+      this.scene.getWorldQuaternion(_q);
+      const k = this.pack.headTop / 1.4;
+      if (B.spine_02) this.pitch(B.spine_02, 0.1 * gw);
+      this.pitch(B.head, 0.14 * gw);
+      B.head.getWorldPosition(_v2);
+      for (const sd of ['l', 'r'] as const) {
+        const up = B['upperarm_' + sd], fore = B['lowerarm_' + sd], hand = B['hand_' + sd];
+        if (!up || !fore || !hand) continue;
+        _v.copy(_v2).add(_v3.set((sd === 'l' ? 0.085 : -0.085) * k, -0.075 * k, 0.2 * k).applyQuaternion(_q));
+        up.getWorldPosition(_hg).add(_v3.set((sd === 'l' ? 0.16 : -0.16) * k, -0.3 * k, 0.1 * k).applyQuaternion(_q)); // elbows down and a little out
+        twoBoneIK(up, fore, hand, _v, _hg, gw);
+      }
+      this.layers.get('fist')?.apply(0, gw); this.layers.get('fistL')?.apply(0, gw);
     }
     // cart: arms forward, weight into the bar, both fists round the real handle; letting go is as smooth
     const root = this.holder.parent;
@@ -793,7 +868,17 @@ export class SkinnedKid {
       const lean = clamp(s.speed / 8, 0, 1), boost = r.boostT < 0.42 ? Math.sin(Math.min(1, r.boostT / 0.42) * Math.PI) : 0;
       this.layers.get('push')?.apply(0.4, kw);
       this.layers.get('fistL')?.apply(0, kw);
-      if (B.spine_02) this.pitch(B.spine_02, (0.1 + 0.16 * lean + 0.12 * boost + (r.lurchT < 0.34 ? 0.25 * (1 - r.lurchT / 0.34) : 0)) * kw);
+      // a little weight into the bar, the head staying up and well over it (it used to dip to the bar at speed)
+      const tip = (0.03 + 0.05 * lean + 0.07 * boost + (r.lurchT < 0.34 ? 0.16 * (1 - r.lurchT / 0.34) : 0)) * kw;
+      // (the bar is at 1.05 m and these are children: the jog's own lean comes off again wherever it would bring the
+      // chin down to the hands)
+      if (B.head && B.spine_01) {
+        const hk = this.pack.headTop / 1.4, need = (_hr.y + _hl.y) / 2 + 0.2 * hk - B.head.getWorldPosition(_v).y;
+        if (need > 0) this.pitch(B.spine_01, -Math.min(0.32, need / (0.42 * hk)) * kw);
+      }
+      if (B.spine_02) this.pitch(B.spine_02, tip);
+      if (B.neck_01) this.pitch(B.neck_01, -tip * 0.45);
+      if (B.head) this.pitch(B.head, -tip * 0.45);
       if (B.upperarm_r && B.lowerarm_r && B.hand_r) twoBoneIK(B.upperarm_r, B.lowerarm_r, B.hand_r, _hr, this.pole('r'), kw);
       if (B.upperarm_l && B.lowerarm_l && B.hand_l) twoBoneIK(B.upperarm_l, B.lowerarm_l, B.hand_l, _hl, this.pole('l'), kw);
     } else if (kw <= 0.001) this.cartSeen = false;
@@ -829,8 +914,10 @@ export class SkinnedKid {
     const pd = this.wPedal.to(this.koLying ? 1 : 0, 3, dt);
     if (pd > 0.001) {
       const a = time * 4.4 + this.id * 1.7, sn = Math.sin(a), cs = Math.cos(a), wa = Math.sin(time * 2.6 + this.id);
-      this.bend(B.thigh_l, -(1.05 + 0.32 * sn) * pd); this.bend(B.thigh_r, -(1.05 - 0.32 * sn) * pd);
-      this.bend(B.calf_l, (0.95 + 0.42 * cs) * pd); this.bend(B.calf_r, (0.95 - 0.42 * cs) * pd);
+      // (heels drumming just off the floor, knees low: legs held up in the air would show the camera at the feet
+      // the underside of the rise)
+      this.bend(B.thigh_l, -(0.34 + 0.2 * sn) * pd); this.bend(B.thigh_r, -(0.34 - 0.2 * sn) * pd);
+      this.bend(B.calf_l, (0.5 + 0.32 * cs) * pd); this.bend(B.calf_r, (0.5 - 0.32 * cs) * pd);
       this.bend(B.upperarm_l, -(0.45 + 0.3 * wa) * pd); this.bend(B.upperarm_r, -(0.45 - 0.3 * wa) * pd);
     }
     // the basket, haul and spares come off while the kid lies on its back, and are back the moment it sits up
@@ -950,7 +1037,10 @@ export class SkinnedKid {
       if (plain) a = Math.max(a, lv * (REST_PLAIN[FACE[i]] ?? 0));
       // with a restOff morph: restOff = 1 - rest, key = max(0, weight - rest * resting[key]). Without one (an
       // older pack that bakes its rest): the keys themselves take the rest out again
-      t[i] = off || plain ? Math.max(0, Math.min(1, a) - lv * R[i]) : Math.max(Math.min(1, a), lv * R[i]) - R[i];
+      // (the lips: the baked rest of most kids parts them on a strip of teeth. An expression that does not open
+      // the mouth takes that off again, so a resting kid's mouth is shut: these keys may go under the baked amount)
+      if (off && LIPS[i]) t[i] = Math.min(1, a) - lv * R[i];
+      else t[i] = off || plain ? Math.max(0, Math.min(1, a) - lv * R[i]) : Math.max(Math.min(1, a), lv * R[i]) - R[i];
     }
     t[n] = off ? 1 - lv : 0;
   }
@@ -990,7 +1080,7 @@ export class SkinnedKid {
     this.idleVar = ''; this.idleVarT = 0; this.happyT = 9; this.squash = 0; this.phase = 0; this.dtAcc = 0;
     this.cleanOk = false; this.cartSeen = false; this.backMode = false; this.hipTgt = 0;
     this.wasLying = false; this.koFromFloor = false;
-    for (const sp of [this.hip, this.lookS, this.wChest, this.wAim, this.wFist, this.wCart, this.wTrudge, this.wWobble, this.wPedal, this.wSwing]) sp.set(0);
+    for (const sp of [this.hip, this.lookS, this.wChest, this.wAim, this.wFist, this.wCart, this.wGuard, this.wReach, this.wTrudge, this.wWobble, this.wPedal, this.wSwing]) sp.set(0);
     this.wBack.set(1);
   }
 
