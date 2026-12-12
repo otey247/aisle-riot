@@ -169,6 +169,7 @@ const html = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Aisle Riot</title>
+<meta name="claude:search" content="Aisle Riot is a 3D slapstick party brawler set in a giant toy superstore dressed up as an early-1990s kids TV game show. Sixteen kid contestants race carts through the aisles, grab toys and shove each other around while a game-show host and the store PA call the action. Modes include Toy Run, Last Shopper Standing and a practice aisle, in a bright TV-lit store with music, a studio crowd and sound effects. A third-person arcade game in the spirit of supermarket-dash game shows.">
 <style>
 ${faces}
 html,body{margin:0;height:100%;background:#0b0c0f;overflow:hidden;overscroll-behavior:none}
