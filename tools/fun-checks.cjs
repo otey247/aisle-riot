@@ -853,8 +853,10 @@ async function endcut() {
     await page.close();
   }
   // 4. the same pick, swept (test-only: a shopper is put down around a winner on open floor, facing every way, and
-  //    reported out; then the ending's orbit is asked for as main.ts asks). The pour lands 0.95 m behind where the
-  //    one who fell was facing; it must not stand between the lens and the winner at any time in its 1.5 s
+  //    reported out; then the ending's orbit is asked for as main.ts asks). The pour lands on the head of the one
+  //    who fell: 0.95 m behind where they faced with this branch's rig, nearer their feet with a rig that falls
+  //    differently, so three points along that line are tried. None may stand between the lens and the winner at
+  //    any time in the pour's 1.5 s
   page = await open({ profile: vet });
   await start(page, 'lss', 777);
   const sweep = await page.evaluate(() => {
@@ -870,11 +872,15 @@ async function endcut() {
       o.x = win.x; o.y = win.y; o.z = 1.3; o.r = 5.4; o.h = 2.6; o.speed = 0.5; o.fov = 50; o.collide = true; o.sight = true; o.a = win.yaw + 0.4;
       const asked = o.a;
       v.setMode('orbit', 0);
-      const cx = los.x - Math.cos(yaw) * 0.95, cy = los.y - Math.sin(yaw) * 0.95;
       let ms = 0;
-      for (let t = 0.3; t < 1.8; t += 0.05) {
-        const a = o.a + o.speed * t, ux = Math.cos(a), uy = Math.sin(a), dx = cx - o.x, dy = cy - o.y, along = dx * ux + dy * uy;
-        if (along > 0.3 && along < o.r - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) ms += 50;
+      for (const back of [0.05, 0.4, 0.95]) {
+        const cx = los.x - Math.cos(yaw) * back, cy = los.y - Math.sin(yaw) * back;
+        let m = 0;
+        for (let t = 0.3; t < 1.8; t += 0.05) {
+          const a = o.a + o.speed * t, ux = Math.cos(a), uy = Math.sin(a), dx = cx - o.x, dy = cy - o.y, along = dx * ux + dy * uy;
+          if (along > 0.3 && along < o.r - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) m += 50;
+        }
+        ms = Math.max(ms, m);
       }
       let da = Math.abs(o.a - asked) % (Math.PI * 2); if (da > Math.PI) da = Math.PI * 2 - da;
       n++; turned += da; if (ms > 0) { bad++; worst = Math.max(worst, ms); if (fails.length < 4) fails.push({ d, th: +th.toFixed(2), yaw: +yaw.toFixed(2), ms }); }
@@ -882,7 +888,7 @@ async function endcut() {
     v.setMode('chase', 0);
     return { n, bad, worst, turned: +(turned / n * 180 / Math.PI).toFixed(0), fails };
   });
-  note(`pick sweep: ${sweep.n} set-ups (3 places, 4 distances, 12 bearings, 8 facings, winner facing them or not); the pour in the way in ${sweep.bad}, worst ${sweep.worst} ms; the start angle moved ${sweep.turned} degrees from the one asked for on average${sweep.fails.length ? '; e.g. ' + JSON.stringify(sweep.fails) : ''}`);
+  note(`pick sweep: ${sweep.n} set-ups (3 places, 4 distances, 12 bearings, 8 facings, winner facing them or not; the pour tried at 0.05, 0.4 and 0.95 m behind the one who fell); the pour in the way in ${sweep.bad}, worst ${sweep.worst} ms; the start angle moved ${sweep.turned} degrees from the one asked for on average${sweep.fails.length ? '; e.g. ' + JSON.stringify(sweep.fails) : ''}`);
   ok(sweep.bad === 0, 'wherever the last one out fell and faced, the orbit starts clear of their pour', `${sweep.bad} of ${sweep.n} set-ups had it in the way (worst ${sweep.worst} ms)`);
   await page.close();
 }
