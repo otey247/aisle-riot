@@ -1,0 +1,53 @@
+# Troubleshooting
+
+## The game looks plain and plays synthesized sound
+
+**Symptoms:** boxes and characters look simpler than in the screenshots, and the host's lines are not voiced.
+
+**Check:** the address bar. A page opened from `file://` cannot read the asset files beside it.
+
+**Resolution:** serve the folder over HTTP. Run `npm run serve` and open http://localhost:8787/, or upload `dist/` to a static host with `assets/` next to `index.html`.
+
+## The picture is low detail or the frame rate is poor
+
+**Symptoms:** the game starts on the low tier, or drops a tier during play.
+
+**Check:** Settings, Graphics. Quality `auto` starts on low when the browser reports a software renderer, and steps down when frames run long.
+
+**Resolution:** enable hardware acceleration in the browser and restart it. Then choose a tier by hand in Settings if you want to override `auto`.
+
+## The controller does nothing
+
+**Symptoms:** keyboard and mouse work, but a gamepad is ignored, and Settings says controllers are blocked.
+
+**Check:** whether the game is running inside an embedded viewer or frame. Some block the browser Gamepad API.
+
+**Resolution:** open the game in its own browser tab. Press a button on the controller after the page has focus: browsers report a gamepad only after its first input.
+
+## There is no sound
+
+**Symptoms:** silence on the title screen.
+
+**Check:** browsers allow audio only after a user gesture.
+
+**Resolution:** click or press a key on the page. Then check the volume sliders in Settings.
+
+## `npm run selftest` fails with "Cannot find module 'playwright'"
+
+**Symptoms:** the self-test stops before running.
+
+**Check:** Playwright is not listed in `package.json`; the test scripts expect it to be installed separately.
+
+**Resolution:** install Playwright and its Chromium build (`npm install --no-save playwright`, then `npx playwright install chromium`), then rerun the self-test.
+
+## The build fails on an asset
+
+**Symptoms:** `npm run build` stops with a message about a file format, size or licence.
+
+**Check:** the message names the file. Only the formats listed in [Architecture](architecture.md#asset-pipeline) ship, each file must be at most 32 MiB, and every third-party file needs a credits entry with an allowed licence.
+
+**Resolution:** convert the file to a shipping format, or add or correct its entry in `assets/_meta/credits.<area>.json`.
+
+## Getting support
+
+Open an issue at https://github.com/otey247/aisle-riot/issues. For security problems, follow [SECURITY.md](../SECURITY.md) instead.

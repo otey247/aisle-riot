@@ -1,0 +1,36 @@
+# Contributing
+
+## Before you contribute
+
+Bug reports, playtest notes and pull requests are welcome. For anything larger than a fix, open an issue first so the change can be discussed. Keep the show original: no real brands, products, people or shows.
+
+## Local setup
+
+Follow the root [README quick start](README.md#quick-start). The self-test and the scripts in `tools/` also need Playwright with Chromium; see [Troubleshooting](docs/troubleshooting.md#npm-run-selftest-fails-with-cannot-find-module-playwright).
+
+## Changes and review
+
+1. Create a focused branch and keep unrelated changes out of the pull request.
+2. Write TypeScript that passes `npm run typecheck` with the strict settings in `tsconfig.json`. Match the style of the file you are editing; source files use CRLF line endings.
+3. Keep `src/sim` deterministic and free of rendering, audio and DOM code. Presentation reads the simulation; it never writes to it.
+4. Run the checks before opening the pull request:
+
+   ```bash
+   npm run typecheck
+   npm run selftest
+   npm run soak
+   npm run build
+   python3 scripts/validate_readme.py README.md --check-linked-docs
+   ```
+
+5. For rendering changes, compare frames before and after with `node tools/capture.cjs <url> <dir> parity` and `node tools/capture.cjs compare <dirA> <dirB>`.
+6. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes.
+7. Describe the reason for the change, the checks you ran with their results, and anything you could not verify.
+
+## Assets
+
+New asset files must be in a shipping format, at most 32 MiB each, and credited in `assets/_meta/credits.<area>.json` with an allowed licence (CC0, MIT, Apache-2.0 or CC-BY). See [Architecture](docs/architecture.md#asset-pipeline). Changes to the kid characters must pass `node tools/chars-sync.mjs`, which runs the character safety checks.
+
+## Security issues
+
+Follow [SECURITY.md](SECURITY.md) instead of publishing details about suspected vulnerabilities in a public issue.
