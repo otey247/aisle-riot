@@ -1,0 +1,54 @@
+# How to play
+
+Aisle Riot is one episode of a toy-store game show. You are contestant 01, the yellow jersey, against fifteen bots.
+
+## Modes
+
+| Mode | Goal | Notes |
+| --- | --- | --- |
+| Toy Run | Hold the most sealed boxes at the buzzer, counting your tote, your tagged cart and your display bin. | Knocked-out shoppers return. The match length is set in Settings (10 minutes by default). |
+| Last Shopper Standing | Be the last contestant with composure left. | One life. Departments close in pairs until the final shrinking red carpet. |
+| Practice Aisle | Learn every verb against one rival. | About three minutes, no clock pressure. Recommended first. |
+
+New players see short coaching cards during their first episodes of each show. They stop once the lessons are learned.
+
+## Controls
+
+The camera sits over the shoulder. Number keys 1 to 5 pick hotbar slots (hands, the gadget in hand, kits within reach); the gear wheel still works. The compass at the top carries markers for your cart and bin.
+
+| Action | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Move / camera | Left stick / right stick | WASD / mouse |
+| Sprint | Click left stick (latches) | Shift |
+| Jab: tap for jab, jab, haymaker; hold to charge through a guard | RT | Left mouse |
+| Flying tackle | RT while sprinting | Left mouse while sprinting |
+| Guard; lock on to a rival; aim a ranged gadget | LT | Right mouse (no lock-on) |
+| Dodge; brake in a cart | A | Space |
+| Kick-off boost in a cart | RT | Left mouse |
+| Grab, sweep, load, tag | X | E |
+| Let go of the handle / exit a ride | B | F |
+| Reload | Y | R |
+| Gear wheel (hold) / rotate a build piece | LB / RB | Q / R |
+| Bare hands / dismantle / cycle hotbar / taunt | D-pad up / down / left / right | H / X / 1 to 5 / T |
+| Map with standings / pause | View / Menu | M (Tab for totals) / Esc |
+
+Every binding can be changed in Settings. Touch play uses on-screen controls; tap a hotbar slot to select it.
+
+Controllers use the browser Gamepad API. Some embedded viewers block it; if the Settings screen says controllers are blocked, open the game in its own browser tab.
+
+## Weapons and items
+
+Weapons come out of boxes on the shelves:
+
+- **Foam Bat:** hold for a home-run swing. Wears out.
+- **Mega Noodle:** long reach. Wears out.
+- **Foam Blaster:** ranged; reload with R or Y.
+- **Dodgeballs:** thrown.
+- **Gunk Balloons:** leave a slippery puddle.
+- **Bag of Marbles:** trips runners and spins carts.
+
+Finish a taunt without getting hit and the audience gives you composure back.
+
+## Settings worth knowing
+
+Controller aim assist, rumble strength, a 1994 tube-television picture, caption size, reduced motion and colour assist are all in Settings. See [Configuration](configuration.md) for the full list.
