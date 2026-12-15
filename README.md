@@ -118,4 +118,4 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for
 
 ## License
 
-No license has been chosen for this repository yet, so the code is not licensed for reuse. (The `license` field in `package.json` reads `ISC`, the npm default, and is not a grant.) Third-party works bundled with the game keep their own licenses: three.js under MIT, the Anton, Barlow Condensed and Inter Tight fonts under the SIL Open Font License 1.1, and the asset files listed with their licenses in `assets/credits.json` (CC0, MIT, Apache-2.0 and CC-BY only). The in-game Credits panel shows the same list.
+The game code is released under the [MIT License](LICENSE). Third-party works bundled with the game keep their own licenses: three.js under MIT, the Anton, Barlow Condensed and Inter Tight fonts under the SIL Open Font License 1.1, and the asset files listed with their licenses in `assets/credits.json` (CC0, MIT, Apache-2.0 and CC-BY only). The in-game Credits panel shows the same list.
