@@ -12,7 +12,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "@fontsource-variable/inter-tight": "^5.3.1",
     "@fontsource/anton": "^5.3.1",
