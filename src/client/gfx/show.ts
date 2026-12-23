@@ -110,6 +110,8 @@ export class ShowGfx {
     }
   }
 
+  /** Beams add to the canvas after its tone curve on the low tier, where they need far less to read. */
+  beam = 1;
   // Runs after the shoppers are posed, so anything carried sits in the hands of this frame, not the last one.
   update(rs: Interp, time: number, dt: number, me: number, calm: boolean, cam: THREE.Camera) {
     const w = this.w, seg = w.ms.seg, live = !!seg && seg.phase === 'live', warn = !!seg && seg.phase === 'warn';
@@ -157,7 +159,8 @@ export class ShowGfx {
       if (live && seg!.holder >= 0) { this.actors.handsPos(seg!.holder, _a); _p.set(_a.x, _a.y + 0.16, _a.z); }
       if (dt > 0) this.hp.lerp(_p, 1 - Math.exp(-dt * 16));
       this.handle.position.copy(this.hp);
-      this.handle.rotation.y = time * 0.5 * (live && seg!.holder >= 0 ? 0 : 1);
+      // it turns on the rope until somebody grabs it, then it faces them
+      this.handle.rotation.y = live && seg!.holder >= 0 ? Math.PI / 2 - rs.shoppers[seg!.holder].yaw : time * 0.5;
       _a.set(42, CORD_TOP, 42); _d.subVectors(_a, this.hp); const L = Math.max(0.05, _d.length());
       this.rope.position.copy(this.hp); this.rope.quaternion.setFromUnitVectors(UP, _d.divideScalar(L)); this.rope.scale.set(1, L, 1);
     } else this.hp.set(42, CORD_TOP, 42);
@@ -180,10 +183,10 @@ export class ShowGfx {
       if (!on) continue;
       _a.set(this.spotAt.x + s.ox, CEIL - 0.3, this.spotAt.z + s.oz); _d.subVectors(_a, this.spotAt); const L = _d.length();
       s.cone.position.copy(_a); s.cone.quaternion.setFromUnitVectors(UP, _d.divideScalar(L)); s.cone.scale.set(1, L / (CEIL - 0.4), 1);
-      s.mat.uniforms.uK.value = 0.3 * this.spotK * inside;
+      s.mat.uniforms.uK.value = 0.3 * this.spotK * inside * this.beam;
     }
     this.pool.visible = on;
-    if (on) { this.pool.position.set(this.spotAt.x, w.groundAt(this.spotAt.x, this.spotAt.z, this.spotAt.y + 0.3, false) + 0.045, this.spotAt.z); (this.pool.material as THREE.MeshBasicMaterial).opacity = 0.34 * this.spotK; }
+    if (on) { this.pool.position.set(this.spotAt.x, w.groundAt(this.spotAt.x, this.spotAt.z, this.spotAt.y + 0.3, false) + 0.045, this.spotAt.z); (this.pool.material as THREE.MeshBasicMaterial).opacity = 0.34 * this.spotK * this.beam; }
   }
 
   private updateDark(rs: Interp, time: number, dt: number, me: number, calm: boolean) {

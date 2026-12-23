@@ -1,8 +1,9 @@
 // node tools/segments.cjs <html(dev build)> <outPrefix> <shots, comma separated> [w] [h] [scale]
 // Stages each show segment in a real match and photographs it. Shots: golden-warn golden-loose golden-held golden-mine
 // bounty-warn bounty bounty-me lights-warn lights lights-mine lights-out cord-warn cord cord-pull dump grudge lss table map end.
-// PHONE=1 photographs them on an emulated phone; QUALITY=low|medium|high forces a tier.
-// BURST=n takes n pictures in a row.
+// STILL=1 leaves the local contestant standing where the shot was staged. PHONE=1 photographs them on an emulated phone; QUALITY=low|medium|high forces a tier.
+// BURST=n takes n pictures in a row. Give an http URL (node tools/serve.mjs out 8787) to see the real kids, textures
+// and voices; from a file the game falls back to its procedural cast.
 const { chromium } = require('playwright');
 const [html, prefix, list, W = '1280', H = '720', S = '1'] = process.argv.slice(2);
 const LIB = `
@@ -23,6 +24,8 @@ const SHOTS = {
   'golden-loose': ['golden', `const g=w.ms.seg; w.shoppers.forEach(s=>{if(s.id&&s.id<20)s.state==='foot'&&(s.downT=0)}); Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.holder>=0); const h=w.ms.seg.holder; Z.until(w=>w.ms.seg.holder<0||w.ms.seg.phase!=='live'); Z.look(w.ms.seg.x,w.ms.seg.y,4.5);`],
   'golden-held': ['golden', `Z.until(w=>w.ms.seg.phase==='live'&&w.ms.seg.holder>0); Z.ff(60); const h=w.shoppers[Math.max(1,w.ms.seg.holder)]; Z.look(h.x,h.y,4);`],
   'golden-mine': ['golden', `Z.until(w=>w.ms.seg.phase==='live'); const g=w.ms.seg; for(const s of w.shoppers) if(s.id) { s.koT=0; } const s=w.shoppers[0]; const [a,b]=Z.near(g.x,g.y,0.2); Z.stand(a,b,42,42); if(g.holder>=0){ w.shoppers[g.holder].gold=false; g.tokens.length=0; } s.gold=true; g.holder=0; s.gadget=null; s.tote.length=0; g.tokens.length=0; Z.ff(20);`],
+  // alone with the golden box, in the open: the carry, and with BURST the slam
+  'golden-pose': ['golden', `Z.until(w=>w.ms.seg.phase==='live'); const g=w.ms.seg; __game.autopilot(false); if(g.holder>=0) w.shoppers[g.holder].gold=false; for(const o of w.shoppers) if(o.id&&o.state==='foot'){ o.x=6+o.id*2; o.y=78; o.act=null; } const s=w.shoppers[0]; g.tokens.length=0; s.gold=true; g.holder=0; s.gadget=null; s.tote.length=0; Z.stand(45,38,42,42); s.protect=99; s.x=45; view.camYaw+=+(G.yawOff||0);`],
   'bounty-warn': ['bounty', `Z.ff(120); const h=w.shoppers[w.ms.seg.holder]; Z.look(h.x,h.y,5);`],
   'bounty': ['bounty', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(60*4); const h=w.shoppers[w.ms.seg.holder]; Z.look(h.x,h.y,4.5);`],
   'bounty-me': ['bounty', `w.ms.seg.holder=0; Z.until(w=>w.ms.seg.phase==='live'); Z.ff(90);`],
@@ -49,7 +52,7 @@ const SHOTS = {
   const errs = new Set();
   p.on('pageerror', e => errs.add('PAGEERROR ' + e.message + ' ' + (e.stack || '').split('\n')[1]));
   p.on('console', m => { if (m.type() === 'error') errs.add(m.text().slice(0, 600)); });
-  await p.goto('file://' + html); await p.waitForTimeout(1500);
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + html); await p.waitForFunction(() => window.__game && __game.state === 'title', null, { timeout: 180000 });
   if (phone) await p.touchscreen.tap(400, 200);
   if (process.env.QUALITY) await p.evaluate(q => __game.view.setQuality(q), process.env.QUALITY);
   await p.evaluate(LIB);
@@ -57,6 +60,8 @@ const SHOTS = {
     const [kind, code, hold] = SHOTS[name];
     try {
       const r = await p.evaluate(([kind, code]) => { const Z = window.__seg, G = __game; const k = Z.start(kind); const w = G.w, view = G.view; new Function('Z', 'w', 'view', 'G', code)(Z, w, view, G); const g = w.ms.seg; return k + ' ' + (g ? `${g.phase} t=${g.t.toFixed(1)} holder=${g.holder} pool=${g.pool} tokens=${g.tokens.length} pull=${g.pull.toFixed(1)}` : 'none'); }, [kind, code]);
+      if (/^http/.test(html)) await p.waitForFunction(() => __game.view.actors.rigs.some(r => r.kid && r.kid.live), null, { timeout: 90000 }).catch(() => console.log('  (no skinned kids)'));
+      if (process.env.STILL) await p.evaluate(() => { __game.autopilot(false); __game.w.shoppers[0].protect = 99; });
       if (hold) await p.keyboard.down(hold);
       await p.waitForTimeout(+(process.env.WAIT || 2600));
       await p.screenshot({ path: `${prefix}-${name}.png`, timeout: 180000 });

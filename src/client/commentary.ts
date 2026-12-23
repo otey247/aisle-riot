@@ -1,12 +1,18 @@
-// The show's host: turns match events into caption lines. Runs on the client so the simulation stays untouched.
+// The show's host: turns match events into lines. Runs on the client so the simulation stays untouched.
 // One voice throughout: a smooth, slightly weary gameshow host who knows the audience at home is now thirty-five
 // and has a mortgage. He never talks over the store PA (the simulation's own `pa` lines always win), never says
 // the same thing twice in a row, and leaves room to breathe.
+// Every line has an id (host.<list>.<index>, host.cast.<name>, host.sponsor.<id>.<index>) and its slot values, so the
+// voice director (vo/director.ts) can speak it with the recorded host; its caption then comes from the recording.
+// Without the recordings (or with the announcer setting off) the line goes to onLine() as text, as before.
 import type { World } from '../sim/world';
 import type { SimEvent, Shopper } from '../sim/state';
 import { DEPT_SHORT } from '../sim/defs';
 import { SPONSORS } from './sponsors';
 import { castLine } from './cast';
+import { INTRO_TIME } from '../sim/modes';
+import { voice } from './vo/director';
+import type { Slots } from './vo/bank';
 
 // {a} and {b} are contestant names. Lines with the local player in them live in their own lists ("You …"),
 // so grammar never has to be patched at run time.
@@ -611,14 +617,18 @@ const L: Record<string, string[]> = {
   ],
 };
 
-interface Offer { text: string; pri: number; until: number; }
+interface Offer { text: string; pri: number; until: number; key?: string; id?: string; slots?: Slots }
 
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
 const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on']);
 const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055)); // mirrors the caption strip
+// the cold open's title line waits this long into the intro for a recorded voice still downloading (a 6.4 s line still
+// ends before the horn at 10.5 s)
+const OPEN_WAIT = 3.0;
 
 export class Commentary {
-  // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial | color)
+  // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial | color). Lines the voice
+  // director speaks don't come through here: it captions them itself.
   onLine: (text: string, kind: string) => void = () => {};
   /** Total authored lines, for the curious. */
   static get lineCount() { let n = 0; for (const k in L) n += L[k].length; for (const s of SPONSORS) n += s.read.length; return n; }
@@ -633,7 +643,7 @@ export class Commentary {
   private me = -1;
   private leader = -1; private leadT = 0; private leadCheck = 0;
   private opened = false; private introN = 0; private introT = 0;
-  private idleAt = 0; private fillBag: string[] = [];
+  private idleAt = 0; private fillBag: { text: string; id: string }[] = [];
   private quiet = false;
 
   reset(w: World, me: number) {
@@ -641,29 +651,34 @@ export class Commentary {
     this.leader = -1; this.leadT = 0; this.leadCheck = 0; this.opened = false; this.introN = 0; this.introT = 0;
     this.idleAt = 24 + Math.random() * 8; this.lastKey = '';
     this.quiet = w.mode === 'practice'; // the practice coach has the floor to themselves
+    voice.matchStart(w, me);
   }
 
   // ---------- line picking ----------
-  private pick(key: string): string {
+  /** index of the next line of a list (a shuffled bag: every line once before any repeats), -1 if none */
+  private pickI(key: string): number {
     const list = L[key];
-    if (!list || !list.length) return '';
+    if (!list || !list.length) return -1;
     let bag = this.bags.get(key);
     if (!bag || !bag.length) {
       bag = list.map((_, i) => i);
       for (let i = bag.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
       this.bags.set(key, bag);
     }
-    return list[bag.pop()!];
+    return bag.pop()!;
   }
   private say(key: string, pri: number, v: { a?: string; b?: string; n?: number | string; p?: string; d?: string } = {}, ttl = 3.5) {
     if (this.quiet) return;
     if (this.pend && this.pend.until > this.now && this.pend.pri > pri) return;
     if (key === this.lastKey && pri < 3 && this.now - this.last < 14) return; // not the same gag twice running
-    let text = this.pick(key);
-    if (!text) return;
-    text = text.replace(/\{a\}/g, v.a ?? 'somebody').replace(/\{b\}/g, v.b ?? 'somebody').replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
-    this.pend = { text, pri, until: this.now + ttl };
-    (this.pend as Offer & { key?: string }).key = key;
+    const i = this.pickI(key);
+    if (i < 0) return;
+    // spoken play-by-play is only worth saying while it is fresh: a reaction (not a set piece, not the after-PA
+    // lines or the standings) that cannot start within about 1.5 s of its event is dropped
+    if (pri < 3 && ttl <= 4 && voice.on()) ttl = Math.min(ttl, 1.5);
+    const slots: Slots = { a: v.a ?? 'somebody', b: v.b ?? 'somebody', n: v.n, p: v.p, d: v.d };
+    const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
+    this.pend = { text, pri, until: this.now + ttl, key, id: `host.${key}.${i}`, slots };
   }
   private raw(text: string, pri: number, ttl = 4) {
     if (this.quiet || !text) return;
@@ -860,11 +875,22 @@ export class Commentary {
     // cold open over the flyover: the title line, then a couple of contestant cards
     if (ms.phase === 'intro') {
       this.introT += dt;
-      if (!this.opened && this.introT > 0.5) { this.opened = true; this.emit(this.pick('open')); }
-      else if (this.opened && this.now >= this.free && this.introN < 1 && w.shoppers.length > 2) {
+      // the title line, at 0.5 s; on a slow link it waits up to OPEN_WAIT for the recorded voice still downloading
+      if (!this.opened && this.introT > 0.5 && (this.introT > OPEN_WAIT || !voice.warming())) { this.opened = true; const i = this.pickI('open'); if (i >= 0) this.emit(L.open[i], `host.open.${i}`, {}, 3); }
+      else if (this.opened && this.now >= this.free && !voice.busy() && this.introN < 1 && w.shoppers.length > 2) {
         this.introN++;
-        const id = 1 + ((Math.random() * (w.shoppers.length - 1)) | 0);
-        this.emit(castLine(w.shoppers[id].name, id));
+        // a contestant card that ends before the horn (the PA has the floor then): seconds left of intro + countdown
+        const left = INTRO_TIME - ms.t + 3 - 0.4;
+        const ids: number[] = [];
+        for (let i = 1; i < w.shoppers.length; i++) if (i !== me) ids.push(i);
+        for (let i = ids.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
+        for (const id of ids) {
+          const name = w.shoppers[id].name, lid = `host.cast.${name.toLowerCase()}`;
+          const d = voice.lineDur(lid);
+          if (d !== null && d > left) continue;
+          this.emit(castLine(name, id), lid, {}, 3);
+          break;
+        }
       }
       return;
     }
@@ -897,34 +923,40 @@ export class Commentary {
     }
 
     if (this.pend && this.pend.until <= this.now) this.pend = null;
-    if (this.pend && this.now >= this.free && !(hold && this.pend.pri < 3)) {
+    const talking = voice.busy(); // the recorded host or PA is still speaking (or a line waits)
+    if (this.pend && this.now >= this.free && !talking && !(hold && this.pend.pri < 3)) {
       const gap = this.pend.pri >= 3 ? 1.2 : this.pend.pri === 2 ? 4.2 : 5.5;
       if (this.now - this.last >= gap) {
-        this.lastKey = (this.pend as Offer & { key?: string }).key ?? '';
-        this.emit(this.pend.text); this.pend = null;
+        this.lastKey = this.pend.key ?? '';
+        this.emit(this.pend.text, this.pend.id, this.pend.slots, this.pend.pri); this.pend = null;
         this.idleAt = this.now + 13 + Math.random() * 7;
         return;
       }
     }
     // a quiet stretch: a word from the sponsors, a disclaimer, or the host talking to himself
-    if (!this.pend && !hold && this.now >= this.idleAt && this.now >= this.free && w.time > 12 && (w.mode !== 'toyrun' || ms.duration - w.time > 20)) {
+    if (!this.pend && !hold && !talking && this.now >= this.idleAt && this.now >= this.free && w.time > 12 && (w.mode !== 'toyrun' || ms.duration - w.time > 20)) {
       this.idleAt = this.now + 16 + Math.random() * 9;
-      this.emit(this.filler());
+      const f = this.filler();
+      this.emit(f.text, f.id, {}, 0);
     }
   }
-  private filler(): string {
+  private filler(): { text: string; id: string } {
     if (!this.fillBag.length) {
-      const all: string[] = [...L.disclaimer, ...L.aside];
-      for (const s of SPONSORS) all.push(...s.read);
+      const all: { text: string; id: string }[] = [];
+      L.disclaimer.forEach((text, i) => all.push({ text, id: `host.disclaimer.${i}` }));
+      L.aside.forEach((text, i) => all.push({ text, id: `host.aside.${i}` }));
+      for (const s of SPONSORS) s.read.forEach((text, i) => all.push({ text, id: `host.sponsor.${s.id}.${i}` }));
       for (let i = all.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = all[i]; all[i] = all[j]; all[j] = t; }
       this.fillBag = all;
     }
     return this.fillBag.pop()!;
   }
-  private emit(text: string) {
+  /** Say a line: the voice director speaks it (and captions it) when it can, else it goes out as text. */
+  private emit(text: string, id?: string, slots: Slots = {}, pri = 1) {
     if (!text) return;
-    this.last = this.now; this.free = this.now + showTime(text) + 0.4;
-    this.onLine(text, 'color');
+    const dur = id ? voice.host({ id, slots, text, pri }) : null;
+    this.last = this.now; this.free = this.now + (dur ?? showTime(text)) + 0.4;
+    if (dur === null) this.onLine(text, 'color');
   }
 }
 

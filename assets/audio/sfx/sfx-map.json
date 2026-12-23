@@ -1,0 +1,706 @@
+{
+ "crowd.cheer.s": [
+  "crowd/cheer.s1",
+  "crowd/cheer.s2",
+  "crowd/cheer.s3",
+  "crowd/cheer.s4"
+ ],
+ "crowd.cheer.m": [
+  "crowd/cheer.m1",
+  "crowd/cheer.m2",
+  "crowd/cheer.m3",
+  "crowd/cheer.m4"
+ ],
+ "crowd.cheer.l": [
+  "crowd/cheer.l1",
+  "crowd/cheer.l2",
+  "crowd/cheer.l3"
+ ],
+ "crowd.roar.m": [
+  "crowd/roar.m1",
+  "crowd/roar.m2",
+  "crowd/roar.m3"
+ ],
+ "crowd.roar.l": [
+  "crowd/roar.l1",
+  "crowd/roar.l2",
+  "crowd/roar.l3"
+ ],
+ "crowd.ooh.s": [
+  "crowd/ooh.s1",
+  "crowd/ooh.s2",
+  "crowd/ooh.s3"
+ ],
+ "crowd.ooh.m": [
+  "crowd/ooh.m1",
+  "crowd/ooh.m2",
+  "crowd/ooh.m3"
+ ],
+ "crowd.ooh.l": [
+  "crowd/ooh.l1",
+  "crowd/ooh.l2",
+  "crowd/ooh.l3"
+ ],
+ "crowd.gasp.s": [
+  "crowd/gasp.s1",
+  "crowd/gasp.s2",
+  "crowd/gasp.s3"
+ ],
+ "crowd.gasp.m": [
+  "crowd/gasp.m1",
+  "crowd/gasp.m2",
+  "crowd/gasp.m3"
+ ],
+ "crowd.laugh.s": [
+  "crowd/laugh.s1",
+  "crowd/laugh.s2",
+  "crowd/laugh.s3",
+  "crowd/laugh.s4"
+ ],
+ "crowd.laugh.m": [
+  "crowd/laugh.m1",
+  "crowd/laugh.m2",
+  "crowd/laugh.m3",
+  "crowd/laugh.m4"
+ ],
+ "crowd.laugh.l": [
+  "crowd/laugh.l1",
+  "crowd/laugh.l2",
+  "crowd/laugh.l3"
+ ],
+ "crowd.groan.s": [
+  "crowd/groan.s1",
+  "crowd/groan.s2",
+  "crowd/groan.s3"
+ ],
+ "crowd.groan.m": [
+  "crowd/groan.m1",
+  "crowd/groan.m2",
+  "crowd/groan.m3"
+ ],
+ "crowd.boo.s": [
+  "crowd/boo.s1",
+  "crowd/boo.s2",
+  "crowd/boo.s3"
+ ],
+ "crowd.boo.m": [
+  "crowd/boo.m1",
+  "crowd/boo.m2",
+  "crowd/boo.m3"
+ ],
+ "crowd.boo.l": [
+  "crowd/boo.l1",
+  "crowd/boo.l2",
+  "crowd/boo.l3"
+ ],
+ "crowd.clap.s": [
+  "crowd/clap.s1",
+  "crowd/clap.s2",
+  "crowd/clap.s3"
+ ],
+ "crowd.clap.m": [
+  "crowd/clap.m1",
+  "crowd/clap.m2",
+  "crowd/clap.m3"
+ ],
+ "crowd.clap.l": [
+  "crowd/clap.l1",
+  "crowd/clap.l2",
+  "crowd/clap.l3"
+ ],
+ "crowd.clap.long": [
+  "crowd/clap.long1",
+  "crowd/clap.long2",
+  "crowd/clap.long3"
+ ],
+ "crowd.chant.s": [
+  "crowd/chant.s1"
+ ],
+ "crowd.chant.m": [
+  "crowd/chant.m1",
+  "crowd/chant.m2",
+  "crowd/chant.m3"
+ ],
+ "crowd.chant.l": [
+  "crowd/chant.l1",
+  "crowd/chant.l2"
+ ],
+ "crowd.clapalong.m": [
+  "crowd/clapalong.m1"
+ ],
+ "crowd.clapalong.l": [
+  "crowd/clapalong.l1"
+ ],
+ "crowd.roar.s": [
+  "crowd/roar.m1",
+  "crowd/roar.m2",
+  "crowd/roar.m3"
+ ],
+ "crowd.gasp.l": [
+  "crowd/gasp.m1",
+  "crowd/gasp.m2",
+  "crowd/gasp.m3"
+ ],
+ "crowd.groan.l": [
+  "crowd/groan.m1",
+  "crowd/groan.m2",
+  "crowd/groan.m3"
+ ],
+ "crowd.clapalong.s": [
+  "crowd/clapalong.m1"
+ ],
+ "bed.crowd.calm": [
+  "beds/crowd_calm"
+ ],
+ "bed.crowd.excited": [
+  "beds/crowd_excited"
+ ],
+ "dart": [
+  "impacts/dart.1",
+  "impacts/dart.2",
+  "impacts/dart.3",
+  "impacts/dart.4",
+  "impacts/dart.5",
+  "impacts/dart.6",
+  "impacts/dart.7"
+ ],
+ "dartHit": [
+  "impacts/darthit.1",
+  "impacts/darthit.2",
+  "impacts/darthit.3",
+  "impacts/darthit.4",
+  "impacts/darthit.5"
+ ],
+ "dartHit.miss": [
+  "impacts/dartmiss.1",
+  "impacts/dartmiss.2",
+  "impacts/dartmiss.3",
+  "impacts/dartmiss.4"
+ ],
+ "reload": [
+  "foley/reload.1",
+  "foley/reload.2",
+  "foley/reload.3",
+  "foley/reload.4"
+ ],
+ "reloaded": [
+  "foley/clack.1",
+  "foley/clack.2",
+  "foley/clack.3"
+ ],
+ "jab": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "jab.big": [
+  "foley/whoosh.m1",
+  "foley/whoosh.m2",
+  "foley/whoosh.m3",
+  "foley/whoosh.m4"
+ ],
+ "jabHit": [
+  "impacts/punch.1",
+  "impacts/punch.2",
+  "impacts/punch.3",
+  "impacts/punch.4",
+  "impacts/punch.5",
+  "impacts/punch.6",
+  "impacts/punch.7",
+  "impacts/punch.8",
+  "impacts/punch.9",
+  "impacts/punch.10"
+ ],
+ "jabHit.big": [
+  "impacts/pow.1",
+  "impacts/pow.2",
+  "impacts/pow.3",
+  "impacts/pow.4"
+ ],
+ "chargeHit": [
+  "impacts/pow.1",
+  "impacts/pow.2",
+  "impacts/pow.3",
+  "impacts/pow.4"
+ ],
+ "braceBlock": [
+  "impacts/punch.1",
+  "impacts/punch.2",
+  "impacts/punch.3",
+  "impacts/punch.4",
+  "impacts/punch.5",
+  "impacts/punch.6",
+  "impacts/punch.7",
+  "impacts/punch.8",
+  "impacts/punch.9",
+  "impacts/punch.10"
+ ],
+ "guardBreak": [
+  "impacts/pow.1",
+  "impacts/pow.2",
+  "impacts/pow.3",
+  "impacts/pow.4"
+ ],
+ "swing": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "swing.bat": [
+  "foley/whoosh.m1",
+  "foley/whoosh.m2",
+  "foley/whoosh.m3",
+  "foley/whoosh.m4"
+ ],
+ "swing.homer": [
+  "foley/whoosh.l1",
+  "foley/whoosh.l2"
+ ],
+ "swing.noodle": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "batHit": [
+  "impacts/bat.1",
+  "impacts/bat.2",
+  "impacts/bat.3"
+ ],
+ "noodleHit": [
+  "impacts/noodle.1",
+  "impacts/noodle.2",
+  "impacts/noodle.3",
+  "impacts/noodle.4",
+  "impacts/noodle.5"
+ ],
+ "tackle": [
+  "foley/whoosh.l1",
+  "foley/whoosh.l2"
+ ],
+ "tackleHit": [
+  "impacts/body.1",
+  "impacts/body.2",
+  "impacts/body.3",
+  "impacts/body.4",
+  "impacts/body.5",
+  "impacts/body.6",
+  "impacts/body.7"
+ ],
+ "tackleMiss": [
+  "impacts/body.1",
+  "impacts/body.2",
+  "impacts/body.3",
+  "impacts/body.4",
+  "impacts/body.5",
+  "impacts/body.6",
+  "impacts/body.7"
+ ],
+ "knockdown": [
+  "impacts/body.1",
+  "impacts/body.2",
+  "impacts/body.3",
+  "impacts/body.4",
+  "impacts/body.5",
+  "impacts/body.6",
+  "impacts/body.7"
+ ],
+ "ko": [
+  "impacts/body.1",
+  "impacts/body.2",
+  "impacts/body.3",
+  "impacts/body.4",
+  "impacts/body.5",
+  "impacts/body.6",
+  "impacts/body.7"
+ ],
+ "land": [
+  "impacts/land.1",
+  "impacts/land.2",
+  "impacts/land.3",
+  "impacts/land.4"
+ ],
+ "getUp": [
+  "foley/cloth.1",
+  "foley/cloth.2",
+  "foley/cloth.3"
+ ],
+ "grip": [
+  "foley/cloth.1",
+  "foley/cloth.2",
+  "foley/cloth.3"
+ ],
+ "release": [
+  "foley/cloth.1",
+  "foley/cloth.2",
+  "foley/cloth.3"
+ ],
+ "throw": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "dodge": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "vault": [
+  "foley/whoosh.s1",
+  "foley/whoosh.s2",
+  "foley/whoosh.s3",
+  "foley/whoosh.s4"
+ ],
+ "ballHit": [
+  "impacts/ball.1",
+  "impacts/ball.2",
+  "impacts/ball.3",
+  "impacts/ball.4",
+  "impacts/ball.5"
+ ],
+ "ballBounce": [
+  "impacts/ball.1",
+  "impacts/ball.2",
+  "impacts/ball.3",
+  "impacts/ball.4",
+  "impacts/ball.5"
+ ],
+ "gunkSplat": [
+  "impacts/splat.1",
+  "impacts/splat.2",
+  "impacts/splat.3",
+  "impacts/splat.4",
+  "impacts/splat.big"
+ ],
+ "gunked": [
+  "impacts/squelch.1",
+  "impacts/squelch.2",
+  "impacts/squelch.3",
+  "impacts/squelch.4"
+ ],
+ "ko.gunk": [
+  "impacts/splat.big"
+ ],
+ "marbles": [
+  "impacts/marbles.1",
+  "impacts/marbles.2",
+  "impacts/marbles.3"
+ ],
+ "slip": [
+  "carts/skid.1",
+  "carts/skid.2",
+  "carts/skid.3"
+ ],
+ "gadgetBreak": [
+  "impacts/boing.1",
+  "impacts/boing.2"
+ ],
+ "pieceHit": [
+  "impacts/toy.1",
+  "foley/clack.1",
+  "foley/clack.2",
+  "foley/clack.3"
+ ],
+ "impact": [
+  "impacts/shelf.1",
+  "impacts/shelf.2",
+  "impacts/shelf.3",
+  "impacts/shelf.4",
+  "impacts/shelf.5"
+ ],
+ "grab": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "pickup": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "load": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "binLoad": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "unload": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "binTake": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "snatch": [
+  "foley/grab.1",
+  "foley/grab.2",
+  "foley/grab.3",
+  "foley/grab.4",
+  "foley/grab.5"
+ ],
+ "dropItem": [
+  "foley/drop.1",
+  "foley/drop.2",
+  "foley/drop.3",
+  "foley/drop.4",
+  "foley/drop.5"
+ ],
+ "spill": [
+  "carts/spill.1",
+  "carts/spill.2"
+ ],
+ "cartCrash.s": [
+  "carts/crash.s1",
+  "carts/crash.s2",
+  "carts/crash.s3"
+ ],
+ "cartCrash.m": [
+  "carts/crash.m1",
+  "carts/crash.m2",
+  "carts/crash.m3"
+ ],
+ "cartCrash.l": [
+  "carts/crash.l1",
+  "carts/crash.l2",
+  "carts/crash.l3"
+ ],
+ "broadside": [
+  "carts/crash.l1",
+  "carts/crash.l2",
+  "carts/crash.l3"
+ ],
+ "ram": [
+  "carts/crash.l1",
+  "carts/crash.l2",
+  "carts/crash.l3"
+ ],
+ "rackCart": [
+  "carts/clank.1",
+  "carts/clank.2",
+  "carts/clank.3",
+  "carts/clank.4",
+  "carts/clank.5"
+ ],
+ "cartLand": [
+  "carts/clank.1",
+  "carts/clank.2",
+  "carts/clank.3",
+  "carts/clank.4",
+  "carts/clank.5"
+ ],
+ "cartJump": [
+  "carts/rattle.1",
+  "carts/rattle.2"
+ ],
+ "boost": [
+  "foley/whoosh.l1",
+  "foley/whoosh.l2"
+ ],
+ "rideEnter": [
+  "foley/clack.1",
+  "foley/clack.2",
+  "foley/clack.3"
+ ],
+ "rideExit": [
+  "foley/clack.1",
+  "foley/clack.2",
+  "foley/clack.3"
+ ],
+ "honk": [
+  "foley/honk.5",
+  "foley/honk.1",
+  "foley/honk.2",
+  "foley/honk.3",
+  "foley/honk.4"
+ ],
+ "loop.roll": [
+  "carts/loop.roll",
+  "carts/loop.roll2"
+ ],
+ "loop.rattle": [
+  "carts/loop.rattle"
+ ],
+ "loop.skid": [
+  "carts/loop.skid"
+ ],
+ "step.run": [
+  "foley/step.run1",
+  "foley/step.run2",
+  "foley/step.run3",
+  "foley/step.run4",
+  "foley/step.run5",
+  "foley/step.run6",
+  "foley/step.run7",
+  "foley/step.run8"
+ ],
+ "step.walk": [
+  "foley/step.walk1",
+  "foley/step.walk2",
+  "foley/step.walk3",
+  "foley/step.walk4"
+ ],
+ "step.squeak": [
+  "foley/step.squeak1",
+  "foley/step.squeak2",
+  "foley/step.squeak3",
+  "foley/step.squeak4"
+ ],
+ "squeak": [
+  "foley/squeak.1",
+  "foley/squeak.2",
+  "foley/squeak.3",
+  "foley/squeak.4",
+  "foley/squeak.5",
+  "foley/squeak.6"
+ ],
+ "toyRattle": [
+  "foley/rattle.1",
+  "foley/rattle.2"
+ ],
+ "buzzer": [
+  "show/buzzer.1",
+  "show/buzzer.2",
+  "show/buzzer.3"
+ ],
+ "eliminated": [
+  "show/buzzer.3"
+ ],
+ "eliminated.me": [
+  "show/fail.1",
+  "show/fail.2"
+ ],
+ "end": [
+  "show/sting.tusch",
+  "show/orch.1",
+  "show/orch.2"
+ ],
+ "leader": [
+  "show/sting.stabs"
+ ],
+ "restockWarn": [
+  "show/chime.pa1",
+  "show/chime.pa3"
+ ],
+ "restock": [
+  "show/register.1",
+  "show/register.2",
+  "show/register.3"
+ ],
+ "closeWarn": [
+  "show/chime.pa2",
+  "show/chime.dingdong"
+ ],
+ "close": [
+  "show/shutter.1"
+ ],
+ "tutorial": [
+  "show/ding.1",
+  "show/ding.2",
+  "show/ding.3",
+  "show/ding.4"
+ ],
+ "tauntDone": [
+  "show/ding.1",
+  "show/ding.4"
+ ],
+ "count.start": [
+  "show/ding.1"
+ ],
+ "drumroll": [
+  "show/drumroll.s",
+  "show/drumroll.m",
+  "show/drumroll.l"
+ ],
+ "sting": [
+  "show/sting.brass",
+  "show/sting.stabs",
+  "show/sting.tusch",
+  "show/sting.cymbal",
+  "show/sting.quiz"
+ ],
+ "pa": [
+  "show/chime.pa1",
+  "show/chime.pa2",
+  "show/chime.pa3"
+ ],
+ "open": [
+  "show/chime.door"
+ ],
+ "score.scan": [
+  "ui/scan.1",
+  "ui/scan.2",
+  "ui/scan.3",
+  "ui/scan.4",
+  "ui/scan.5"
+ ],
+ "ui.click": [
+  "ui/click.1",
+  "ui/click.2",
+  "ui/click.3",
+  "ui/click.4",
+  "ui/click.5"
+ ],
+ "ui.hover": [
+  "ui/hover.1",
+  "ui/hover.2",
+  "ui/hover.3"
+ ],
+ "ui.back": [
+  "ui/back.1",
+  "ui/back.2"
+ ],
+ "ui.toggle": [
+  "ui/toggle.1",
+  "ui/toggle.2"
+ ],
+ "ui.start": [
+  "ui/start.1",
+  "ui/start.2"
+ ],
+ "ui.tick": [
+  "ui/tick.1",
+  "ui/tick.2",
+  "ui/tick.3"
+ ],
+ "ui.stamp": [
+  "ui/stamp.1",
+  "ui/stamp.2"
+ ],
+ "ui.level": [
+  "ui/level.1",
+  "ui/level.2"
+ ],
+ "ui.deny": [
+  "ui/deny.1",
+  "ui/deny.2"
+ ],
+ "bed.room": [
+  "beds/room_hvac"
+ ],
+ "bed.store": [
+  "beds/store_ambience"
+ ]
+}

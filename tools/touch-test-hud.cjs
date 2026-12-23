@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
   const errs = [];
   p.on('pageerror', e => errs.push('PAGEERROR ' + e.message));
   p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-  await p.goto('file://' + html);
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + html);
   await p.waitForTimeout(2500);
   const frames = (n) => p.evaluate((n) => new Promise(r => { let k = 0; const f = () => { if (++k >= n) r(1); else requestAnimationFrame(f); }; requestAnimationFrame(f); }), n);
   const cdp = await ctx.newCDPSession(p);

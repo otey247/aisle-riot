@@ -7,7 +7,11 @@ import type { SimEvent } from '../../sim/state';
 import type { StoreMap } from '../../sim/map';
 import { CONTESTANTS } from '../../sim/defs';
 import { Batch } from './batch';
+import { addPatch } from './patch';
+import { Quality, atLeast } from './quality';
 import { MIRROR_HIDE } from './store';
+import type { Occluder } from './mirror';
+import * as MT from './materials';
 import { studioAtlas, Scoreboard, BANNER_CELLS, LOGO_CELL, GUNK_CELL, HOST_CELL, APPLAUSE_CELL, ONAIR_CELL, Cell, BoardRow } from './studiotex';
 
 const STEEL = 0x596373, STEEL_DK = 0x343c49, INK = 0x14161b, ROYAL = 0x2452c4, ROYAL_DK = 0x1b3a8f, YELLOW = 0xf5c400, CARPET = 0x232a3a;
@@ -25,6 +29,23 @@ const SIDES: Side[] = [
   { alongX: false, face: 55.5, out: 1 }, // east
 ];
 const P = (s: Side, u: number, v: number, h: number): [number, number, number] => (s.alongX ? [u, h, s.face + s.out * v] : [s.face + s.out * v, h, u]);
+const GALLERY_U = [[30.0, 36.6], [47.4, 54.0]];
+
+/**
+ * The audience galleries on the court walls, as the floor's worked-out lamp reflections see them
+ * (FloorMirror.setOccluders): boxes from the floor, since the wall under each one stands almost as high as its deck.
+ * The tiers top out at 6.4 m, the back wall at 7.55 m. The host's booth and the camera platforms bridge doorways and
+ * are left out, like the store's doorway headers.
+ */
+export function studioOccluders(): Occluder[] {
+  const out: Occluder[] = [];
+  const add = (s: Side, u0: number, u1: number, v0: number, v1: number, top: number) => {
+    const a = P(s, u0, v0, 0), c = P(s, u1, v1, 0);
+    out.push({ x0: Math.min(a[0], c[0]), z0: Math.min(a[2], c[2]), x1: Math.max(a[0], c[0]), z1: Math.max(a[2], c[2]), top });
+  };
+  for (const s of SIDES) for (const [u0, u1] of GALLERY_U) { add(s, u0 - 0.08, u1 + 0.08, -0.85, 1.95, 6.4); add(s, u0 - 0.06, u1 + 0.06, 1.5, 1.96, 7.55); }
+  return out;
+}
 const NRM = (s: Side): [number, number] => (s.alongX ? [0, s.out] : [s.out, 0]); // outward normal in (x, z)
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0), _one = new THREE.Vector3(1, 1, 1);
 
@@ -87,10 +108,12 @@ export class StudioGfx {
   private liquid: THREE.Mesh; private level = 0.82; private levelTo = 0.82;
   private pop = 0; private hold = 0; private applause = 0;
   private w: World | null = null; private me = -1;
-  private quality: 'low' | 'medium' | 'high' = 'high';
+  private quality: Quality = 'high';
+  private carpetSlot: MT.Slot;
   private pops: Pop[] = [];
 
   constructor(_map: StoreMap, aniso: number) {
+    const carpet = new Batch(1); // gallery tiers: stage carpet, UVs in metres for the carpet scan
     const st = new Batch(), glow = new Batch(), sign = new Batch(), lit = new Batch(), air = new Batch(), jibB = new Batch(), beam = new Batch();
     const atlas = studioAtlas(); atlas.anisotropy = Math.min(8, aniso);
     const seats: { p: [number, number, number]; fx: number; fz: number; row: number }[] = [];
@@ -99,9 +122,9 @@ export class StudioGfx {
     let ban = 0;
     for (const s of SIDES) {
       const [nx, nz] = NRM(s);
-      for (const [u0, u1] of [[30.0, 36.6], [47.4, 54.0]]) {
+      for (const [u0, u1] of GALLERY_U) {
         sbox(st, s, u0 - 0.05, u1 + 0.05, -0.75, 1.9, H0 - 0.14, H0, STEEL_DK);
-        for (let k = 0; k < 3; k++) sbox(st, s, u0, u1, -0.7 + k * 0.85, 1.9, H0, H0 + 0.1 + k * 0.45, CARPET, 0.8);
+        for (let k = 0; k < 3; k++) sbox(carpet, s, u0, u1, -0.7 + k * 0.85, 1.9, H0, H0 + 0.1 + k * 0.45, CARPET, 0.8);
         // front board with a rail and a light strip under it
         sbox(st, s, u0 - 0.06, u1 + 0.06, -0.82, -0.72, H0 - 0.5, H0 + 0.6, ROYAL);
         sbox(st, s, u0 - 0.08, u1 + 0.08, -0.85, -0.69, H0 + 0.6, H0 + 0.67, YELLOW);
@@ -281,6 +304,15 @@ export class StudioGfx {
     const stMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.12 });
     const add = (m: THREE.Mesh, hide = true) => { m.castShadow = false; m.receiveShadow = false; m.matrixAutoUpdate = false; this.group.add(m); if (hide) MIRROR_HIDE.push(m); return m; };
     add(st.mesh(stMat, false));
+    // the gallery tiers are carpeted: the carpet scan swaps in by tier (materials.ts), plain colour on low
+    const carpetMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+    const carpetMesh = add(carpet.mesh(carpetMat, false));
+    this.carpetSlot = MT.slot([carpetMesh], carpetMat, () => ['carpet'], (_lvl, sets) => {
+      const sm = sets.carpet;
+      if (!sm) return null;
+      const m = new THREE.MeshStandardMaterial({ vertexColors: true });
+      return { mat: m, own: MT.applySet(m, sm, { rough: 0.92, ao: 0.8 }) };
+    }, { owner: this });
     add(glow.mesh(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false }), false));
     add(sign.mesh(new THREE.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: 0.78, metalness: 0 }), false));
     this.applauseMat = new THREE.MeshBasicMaterial({ map: atlas, toneMapped: false, fog: false });
@@ -341,7 +373,7 @@ export class StudioGfx {
     const c = new THREE.Color();
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const uTime = this.uTime, uPop = this.uPop;
-    mat.onBeforeCompile = (sh) => {
+    addPatch(mat, 'studio-crowd', (sh) => {
       sh.uniforms.uTime = uTime; sh.uniforms.uPop = uPop;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 aTint; attribute vec3 aHair; attribute vec4 aSeed; uniform float uTime; uniform float uPop;')
@@ -354,8 +386,7 @@ export class StudioGfx {
     transformed.y += (0.012 + 0.07 * ex) * bob + ex * 0.2 * aSeed.w;
     transformed.x += 0.02 * sin(uTime * 1.3 + aSeed.x * 2.0);
     if (uv.y > 0.5) { transformed.y += ex * (0.36 + 0.12 * sin(uTime * 11.0 + aSeed.x * 3.0)); transformed.x *= 1.0 + ex * 0.25; } }`);
-    };
-    mat.customProgramCacheKey = () => 'studio-crowd';
+    });
     const mesh = new THREE.InstancedMesh(geo, mat, N);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     seats.forEach((s, i) => {
@@ -375,12 +406,12 @@ export class StudioGfx {
     this.crowd = mesh; this.group.add(mesh); MIRROR_HIDE.push(mesh);
   }
 
-  setQuality(q: 'low' | 'medium' | 'high') {
+  setQuality(q: Quality) {
     this.quality = q;
-    if (this.crowd) this.crowd.count = this.crowdRows[q === 'high' ? 0 : q === 'medium' ? 1 : 2];
+    if (this.crowd) this.crowd.count = this.crowdRows[atLeast(q, 'high') ? 0 : q === 'medium' ? 1 : 2];
     // the floor mirror toggles `visible` on everything it hides, so tiers are done with the draw range instead
     const n = this.beams.geometry.index ? this.beams.geometry.index.count : 0;
-    this.beams.geometry.setDrawRange(0, q === 'high' ? n : q === 'medium' ? n / 2 : 0);
+    this.beams.geometry.setDrawRange(0, atLeast(q, 'high') ? n : q === 'medium' ? n / 2 : 0);
   }
   setWorld(w: World | null, me: number) {
     this.w = w; this.me = me; this.pop = 0; this.hold = 0; this.applause = 0; this.boardT = 0; this.level = this.levelTo = 0.82; this.pops.length = 0;
@@ -427,6 +458,10 @@ export class StudioGfx {
   }
 
   update(w: World | null, time: number, dt: number, _cam: THREE.Camera) {
+    // texture upgrades (materials.ts) hold their big uploads and new programs while a contestant's match is being
+    // played (dt is 0 while paused; the title's attract match has no contestant), and go ahead between frames otherwise
+    MT.setPlaying(this.me >= 0 && !!w && w.ms.phase !== 'ended' && dt > 0);
+    MT.pumpSwaps();
     this.uTime.value = time;
     for (let i = this.pops.length - 1; i >= 0; i--) { const p = this.pops[i]; p.t -= dt; if (p.t <= 0) { this.pops.splice(i, 1); this.react(p.amt); } }
     if (this.hold > 0) this.hold -= dt; else this.pop = Math.max(0, this.pop - dt * 0.55);
@@ -463,5 +498,17 @@ export class StudioGfx {
         }
       }
     }
+  }
+
+  dispose() {
+    this.carpetSlot.dispose(); MT.cancelSwaps(this);
+    this.group.traverse(o => {
+      const i = MIRROR_HIDE.indexOf(o); if (i >= 0) MIRROR_HIDE.splice(i, 1);
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry.dispose();
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) { (mat as THREE.MeshStandardMaterial).map?.dispose(); mat.dispose(); }
+      if ((m as THREE.InstancedMesh).isInstancedMesh) (m as THREE.InstancedMesh).dispose();
+    });
   }
 }

@@ -1,0 +1,83 @@
+# Architecture
+
+## System context
+
+Aisle Riot is a single-player browser game. The build produces one static HTML page with scripts, styles and fonts inlined, plus an optional `assets/` folder of textures, models, audio and voice. There is no server-side code, no account system and no network traffic beyond fetching the page's own asset files from the same origin.
+
+## Runtime overview
+
+![Architecture of Aisle Riot: input feeds commands to the match shell, which steps the deterministic simulation; the renderer, HUD and audio engine read the world and its events; an asset loader fetches optional files for the renderer and audio.](readme/assets/architecture.svg)
+
+The editable source of this diagram is [readme/diagrams/architecture.mmd](readme/diagrams/architecture.mmd).
+
+| Path | Responsibility |
+| --- | --- |
+| `src/sim` | Deterministic 60 Hz simulation: world state, shoppers, carts, interactions, hazards, bots, navigation, the store map and the mode rules |
+| `src/client/main.ts` | Match shell: boot, frame loop, starting and finishing matches, pause, the title and results flow |
+| `src/client/api.ts` | Contracts between the shell, renderer, interface and audio |
+| `src/client/input.ts` | Keyboard, mouse, gamepad and touch, mapped to one command per tick |
+| `src/client/gfx` | three.js rendering: store and studio set, lighting, skinned kids (`gfx/kids`), the procedural fallback cast (`charkit.ts`), carts, items, effects, camera, ambient occlusion and the post chain, with four quality tiers (`quality.ts`) |
+| `src/client/ui` | DOM interface: HUD, menus, coach cards, gear wheel, minimap, captions, results |
+| `src/client/audio.ts`, `music.ts`, `mixer.ts`, `audiobank.ts` | Recorded effects and studio audience, produced music in stems, and the broadcast mix; every sound has a synthesized fallback |
+| `src/client/commentary.ts`, `src/client/vo` | The host's lines from match events, and the voice director that plays recorded host and PA clips with word-timed captions |
+| `src/client/assets.ts` | Asset loader: manifest, load groups, typed getters that resolve to `null` when a file is missing |
+| `src/client/settings.ts` | Settings, key bindings, progression and unlocks, saved in `localStorage` |
+| `src/client/credits.ts` | Bundled credits and the reader for `assets/credits.json` |
+| `tools` | Build script, static server, bot soak, self-tests, headless capture, parity and play harnesses, and the character pack tools |
+
+### Primary runtime path
+
+1. Input is sampled each frame and turned into one command for the local shopper. Bots produce commands for the other fifteen.
+2. The match shell steps the simulation at a fixed 60 Hz. The simulation emits events (hits, scores, knockouts, closures).
+3. The renderer interpolates between simulation states and draws the frame. The interface updates the HUD. The audio engine and voice director react to events.
+
+The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream, which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented.
+
+## Data and integration paths
+
+### Asset pipeline
+
+The game builds everything it shows and plays in code. Files under `assets/` upgrade parts of it when they are present. `npm run build` copies them next to the page as `dist/assets/` with a `manifest.json`. They must already be in a shipping format:
+
+| Kind | Formats |
+| --- | --- |
+| Images and textures | `.webp`, `.png`, `.jpg` |
+| Sound | `.mp3`, `.wav`; sprite banks add a `.json` map |
+| Models | `.gltf` with base64-embedded buffers and external `.webp`, `.png` or `.jpg` textures |
+| Data | `.json`, `.txt` |
+
+Each file can be at most 32 MiB. Anything else fails the build: no `.glb`, `.bin`, `.ktx2`, `.hdr`, `.exr`, `.ogg`, `.m4a` or `.avif`, and nothing that needs a WebAssembly decoder (Draco, meshopt, KTX2). Dotfiles and `*.md` notes are skipped.
+
+Load groups decide when files load, for example `{ "boot": ["ui/**"], "title": ["audio/music/*.mp3"] }`. They are written as per-area fragments in `assets/_meta/groups.<area>.json` and merged at build time. Boot files load behind the splash screen, which shows their progress and gives up after 8 s without progress or 30 s in all. Title files load once the title screen is up. Everything else loads on first use, or in the background afterwards unless the browser asks to save data.
+
+Code reads the files through `assets` in `src/client/assets.ts` (`texture`, `gltf`, `audio`, `sprite`, `json` and others). Every getter resolves to `null` when a file is missing or broken, so each system keeps its procedural version as the fallback.
+
+### Credits and licences
+
+Asset files made by other people are credited in `assets/_meta/credits.<area>.json`, merged at build time into `assets/credits.json`, one entry per work:
+
+```json
+[{ "file": "textures/wood/", "title": "Wood 049", "author": "ambientCG", "source_url": "https://ambientcg.com/view?id=Wood049", "license": "CC0-1.0" }]
+```
+
+`file` is the path under `assets/`, or a folder ending in `/`. `title`, `author` and `license` are required; use SPDX licence ids. Only CC0, MIT, Apache-2.0 and CC-BY material ships. The build fails on NC, ND, SA, GPL and unknown licences, and warns about licence names it does not recognise and entries whose file is missing. The in-game Credits panel (title screen, and the Credits tab in Settings) lists the bundled software, the fonts and every credited file.
+
+### Character packs
+
+The sixteen skinned contestants live in `assets/characters/`: one glTF and textures per kid under `kids/<name>/`, a shared clip library under `anims/`, and shared skin, eye, hair and cloth textures under `shared/`. `node tools/chars-sync.mjs` mirrors packs from the art pipeline, applies the costume trims and seat panel, and runs `tools/chars-safety.mjs`, which must pass for every pack before it ships. A kid without a pack falls back to the procedural cast in `gfx/charkit.ts`.
+
+## Identity and trust boundaries
+
+There are no identities or privileged operations. The page loads code only from itself and data only from its own origin. Saved settings and progress are plain JSON in `localStorage` under `aisle-riot.settings` and `aisle-riot.profile`; a corrupt or older entry is replaced by defaults.
+
+## Operational concerns
+
+- **Performance:** quality `auto` picks a starting tier from a GPU probe (software renderers start on low; auto never starts on ultra) and steps down when frames run long. The post chain (ambient occlusion, bloom, grading, anti-aliasing) scales with the tier.
+- **Failure behaviour:** a missing or broken asset resolves to `null` and the procedural or synthesized version is used. A page opened from `file://` cannot fetch the asset folder and runs fully procedural.
+- **Memory:** a finished match frees its own meshes and name tags; the soak and leak checks cover repeated matches.
+
+## Decisions
+
+- **Deterministic simulation separate from presentation**, so matches are reproducible and the game can later be networked.
+- **One self-contained page with an optional asset folder**, so the game runs from any static host and degrades to procedural content rather than failing.
+- **No WebAssembly decoders or exotic formats**, to keep the page dependency-free and loadable everywhere WebGL 2 runs.

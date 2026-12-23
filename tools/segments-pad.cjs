@@ -1,6 +1,6 @@
 // node tools/segments-pad.cjs <dev html>  — the show segments and their screens, driven by a scripted controller
 const { chromium } = require('playwright');
-const html = require('path').resolve(process.argv[2]);
+const html = /^https?:/.test(process.argv[2]) ? process.argv[2] : require('path').resolve(process.argv[2]);
 let pass = 0, fail = 0;
 const ok = (c, name, extra) => { c ? pass++ : fail++; console.log((c ? '  ok   ' : '  FAIL ') + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); };
 const X = 2, LT = 6, RT = 7, DOWN = 13, UP = 12;
@@ -16,7 +16,7 @@ const part = process.argv[3] || 'all';
     window.__pad = { id: 'Scripted Pad', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })), vibrationActuator: { playEffect: (_t, e) => { window.__rumbles.push(e); return Promise.resolve('complete'); } } };
     navigator.getGamepads = () => [window.__pad, null, null, null];
   });
-  await p.goto('file://' + html);
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + html);
   await p.waitForFunction(() => window.__game && __game.state === 'title', null, { timeout: 60000 });
   const G = (f, a) => p.evaluate(f, a);
   const frames = (n = 2) => G(n => new Promise(r => { let k = 0; const f = () => (++k > n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);

@@ -1,0 +1,10 @@
+%% Editable source for docs/readme/assets/architecture.svg (same components and edges).
+flowchart LR
+  input["Input<br/>keyboard, mouse, gamepad, touch"] -->|commands| shell["Match shell<br/>src/client/main.ts"]
+  shell -->|"step(command per shopper)"| sim["Simulation<br/>src/sim, deterministic 60 Hz"]
+  sim -->|world and events, read only| gfx["Renderer<br/>src/client/gfx"]
+  sim -->|world and events, read only| ui["HUD and menus<br/>src/client/ui"]
+  sim -->|world and events, read only| audio["Audio and voice<br/>audio.ts, music.ts, mixer.ts, vo/"]
+  files[("assets/ (optional)")] --> loader["Asset loader<br/>src/client/assets.ts"]
+  loader -->|fetch on demand| gfx
+  loader -->|fetch on demand| audio

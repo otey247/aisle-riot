@@ -5,7 +5,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 
-const html = path.resolve(process.argv[2] || 'out/dev-pad.html');
+const html = /^https?:/.test(process.argv[2] || '') ? process.argv[2] : path.resolve(process.argv[2] || 'out/dev-pad.html');
 const shots = process.argv[3] !== '0';
 const OUT = path.resolve('out');
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
@@ -36,7 +36,7 @@ async function newPage(b, opts = {}) {
     if (o.blocked) navigator.getGamepads = () => { throw new DOMException('gamepad is not allowed in this document', 'SecurityError'); };
     else navigator.getGamepads = () => window.__pads;
   }, opts);
-  await p.goto('file://' + html);
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + html);
   await p.waitForFunction(() => window.__game && window.__game.state === 'title', null, { timeout: 180000 });
   p.errs = errs;
   return p;

@@ -7,7 +7,7 @@ const [html, mode, every = '90'] = process.argv.slice(2);
   const p = await b.newPage({ viewport: { width: 480, height: 270 } });
   const errs = new Set();
   p.on('pageerror', e => errs.add('PAGEERROR ' + e.message + ' ' + (e.stack || '').split('\n')[1])); p.on('console', m => { if (m.type() === 'error') errs.add(m.text().slice(0, 400)); });
-  await p.goto('file://' + require('path').resolve(html)); await p.waitForFunction(() => window.__game && __game.state === 'title', null, { timeout: 60000 });
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + require('path').resolve(html)); await p.waitForFunction(() => window.__game && __game.state === 'title', null, { timeout: 60000 });
   const r = await p.evaluate(async ([mode, every]) => {
     const g = __game; g.view.setQuality('low'); g.input.requestLock = () => {}; g.startMatch({ mode, difficulty: 'normal', minutes: 10 }); g.autopilot(true); const w = g.w;
     const cards = new Set(), alerts = new Set(), segs = {}, caps = {}; let n = 0;

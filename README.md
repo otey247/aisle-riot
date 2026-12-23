@@ -1,69 +1,122 @@
 # Aisle Riot
 
-A third-person slapstick brawler dressed as an early-1990s kids' TV game show, made for the adults who grew up watching them. Sixteen kid contestants are let loose in one oversized toy store, taped before a live studio audience: grab boxes, steal carts, jab, tackle and ram each other, arm up from the toy aisle, and try not to end up under the gunk tank. A dry, slightly weary host calls the action, the sponsors are all invented, and every prize is period-accurate and useless. The show, its host, its sponsors and its products are original to this game.
+**A third-person slapstick brawler set in a toy superstore, staged as an early-1990s kids' TV game show.**
 
-- **Toy Run** — most sealed boxes in your tote, tagged cart and display bin at the buzzer. Knocked-out shoppers return.
-- **Last Shopper Standing** — one life; departments close in pairs until a final shrinking red carpet.
-- **Practice Aisle** — a guided run through every verb against one rival.
+Sixteen kid contestants are let loose in one oversized toy store, taped before a live studio audience. You grab boxes, steal carts, jab, tackle and ram the other kids, arm up from the toy aisle, and try to finish with the most loot or be the last shopper standing. A dry, slightly weary host and the store PA call the action. The show, its host, its sponsors and its products are original to this game.
 
-Every minute or so the host calls a show segment that pulls the store to one place:
+**Built for:** adults who grew up on kids' game shows and want a quick, silly party brawler in the browser. One player against fifteen bots, on keyboard and mouse, controller or touch.
 
-- **Golden Box** — be the one holding it at the bell. It takes both hands, slows you down, and any fall drops it. You can still swing it at people.
-- **Bounty** — prize boxes on the front-runner's head; every knockdown takes one.
-- **Lights Out** — one department goes dark. Bank the glow boxes you are still carrying when the power comes back.
-- **Pull the Cord** — last hand on it wins, and the gunk tank lands on whoever is in front.
+[Report an issue](https://github.com/otey247/aisle-riot/issues) · [How to play](docs/gameplay.md) · [Architecture](docs/architecture.md)
 
-Prizes count toward your Toy Run total and cannot be stolen; in Last Shopper Standing they pay composure instead. Shoppers also hold grudges: hit or rob somebody enough and they come looking for you, and flooring somebody you owe one gives composure back.
+## See it in action
 
-This build is offline: one player and fifteen bots. Keyboard and mouse, controller, or touch.
+![A Toy Run in progress: the player in a yellow jersey sprints behind a cart loaded with toy boxes, racing rival contestant Odette and her pink cart past the Demo Court. The HUD shows the clock at 9:37, the player in 16th place with 3 boxes, and the standings led by Gus.](docs/readme/assets/hero.webp)
 
-The camera sits over the shoulder. Number keys 1–5 pick hotbar slots (hands, the gadget in hand, kits within reach); the gear wheel still works. The compass at the top carries markers for your cart and bin.
+![Seven seconds of a Toy Run: the player loads toys into a cart at the bay, pushes it out past the Wheels and Rides track, and races Odette for the aisle.](docs/readme/assets/gameplay.gif)
 
-## Controls
+[Watch 28 seconds of gameplay at 1280 × 720 (MP4)](docs/readme/assets/gameplay.mp4)
 
-| Action | Controller | Keyboard and mouse |
-| --- | --- | --- |
-| Move / camera | Left stick / right stick | WASD / mouse |
-| Sprint | Click left stick (latches) | Shift |
-| Jab: tap for jab, jab, haymaker; hold to charge through a guard | RT | Left mouse |
-| Flying tackle | RT while sprinting | Left mouse while sprinting |
-| Guard; lock on to a rival; aim a ranged gadget | LT | Right mouse (no lock-on) |
-| Dodge; brake in a cart | A | Space |
-| Kick-off boost in a cart | RT | Left mouse |
-| Grab, sweep, load, tag | X | E |
-| Let go of the handle / exit a ride | B | F |
-| Reload | Y | R |
-| Gear wheel (hold) / rotate a build piece | LB / RB | Q / R |
-| Bare hands / dismantle / cycle hotbar / taunt | D-pad up / down / left / right | H / X / 1–5 / T |
-| Map with standings / pause | View / Menu | M (Tab for totals) / Esc |
+![The opening of an episode: an overhead studio camera crosses the store toward the Demo Court stage while the host's caption reads "It is Aisle Riot. Parents, you signed the form. We have the form."](docs/readme/assets/feature-show-intro.webp)
 
-Weapons come out of boxes on the shelves: Foam Bat (hold for a home-run swing), Mega Noodle, Foam Blaster, Dodgeballs, Gunk Balloons (leave a slippery puddle) and a Bag of Marbles (trips runners, spins carts). The bat and noodle wear out. Finish a taunt without getting hit and the audience gives you composure back. Controller aim assist, rumble strength and a 1994 tube picture are in Settings. Everything can be rebound.
+All three are captured from the current build with the game's own autopilot playing the local contestant.
 
-Controllers use the browser Gamepad API. Some embedded viewers block it; if the settings screen says controllers are blocked, open `dist/index.html` in its own tab.
+## Key capabilities
 
-## Build
+- **Three modes:** Toy Run (most sealed boxes in your tote, tagged cart and display bin at the buzzer), Last Shopper Standing (one life while departments close around you), and Practice Aisle (a guided run through every move against one rival).
+- **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons that come out of the shelves, from foam bats to gunk balloons and marbles.
+- **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, or a cord that dumps the gunk tank. Contestants also hold grudges and come back for whoever hit or robbed them.
+- **A produced show:** a recorded host and store PA with live captions, produced music in stems that rises with the match, recorded effects and a studio audience, and invented sponsors on the set.
+- **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.
+- **Runs anywhere WebGL 2 does:** one self-contained page with four quality tiers chosen automatically from the GPU, full rebinding, controller aim assist and rumble, and accessibility options such as caption size, reduced motion and colour assist.
+
+This build is offline only: one local player and fifteen bots. The simulation is written so networked play could be added, but it is not implemented.
+
+## Quick start
+
+Build the game and serve it locally. Assets load over HTTP, so serve the folder instead of opening the file directly.
 
 ```bash
-npm install
+git clone https://github.com/otey247/aisle-riot.git
+cd aisle-riot
+npm ci
+npm run build
+npm run serve
 ```
 
+**Expected result:** the build prints `dist/index.html` and an asset summary (226 files, about 75 MiB). Open http://localhost:8787/ in a desktop browser. The title screen shows the store behind a menu with Toy Run, Last Shopper Standing and Practice Aisle. Press Enter to start the highlighted mode.
+
+For controls and rules, see [How to play](docs/gameplay.md).
+
+## Prerequisites and compatibility
+
+| Requirement | Supported version or configuration |
+| --- | --- |
+| Node.js | 24 (the version the build is developed and verified on; older versions are untested) |
+| Package manager | npm (a `package-lock.json` is checked in; use `npm ci`) |
+| Browser | Any desktop or mobile browser with WebGL 2. Verified in Chromium; Safari and Firefox are untested. |
+| Graphics | Hardware acceleration recommended. Software rendering falls back to the low tier. |
+| Required services | None. The page makes no network requests beyond its own asset files. |
+| Optional, for tests | Playwright with Chromium, used by `npm run selftest` and the scripts in `tools/` |
+
+`dist/index.html` also runs without `dist/assets/`: every texture, model, sound and voice line has a procedural or synthesized fallback.
+
+## Architecture
+
+![Architecture of Aisle Riot: input feeds commands to the match shell, which steps the deterministic simulation; the renderer, HUD and audio engine read the world and its events; an asset loader fetches optional files for the renderer and audio.](docs/readme/assets/architecture.svg)
+
+The game is a single static page. A deterministic 60 Hz simulation in `src/sim` takes one command per shopper per tick and emits events. Rendering (three.js), the DOM interface and the audio engine only read from it, so presentation never changes the outcome of a match. Optional files under `assets/` upgrade the procedural visuals and synthesized sound when they are present.
+
+For component responsibilities, the asset pipeline and design decisions, see [Architecture](docs/architecture.md).
+
+## Development and testing
+
 ```bash
+# Install dependencies
+npm ci
+
+# Type-check the TypeScript sources
+npm run typecheck
+
+# Shader-patch composer and asset pipeline self-tests (needs Playwright with Chromium)
+npm run selftest
+
+# Four bot-only Toy Run matches, headless, with balance figures
+npm run soak
+
+# Development build with test hooks (writes out/dev.html)
+npm run dev
+
+# Production build (writes dist/index.html and dist/assets/)
 npm run build
 ```
 
-The output is a single self-contained file, `dist/index.html` (scripts, styles and fonts inlined). Open it in any browser with WebGL 2.
+**Tests:** `npm run selftest` checks the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
-`npm run dev` writes `out/dev.html`, which also exposes `window.__game` for scripted testing. `npm run typecheck` runs the TypeScript compiler. `npm run soak` plays four bot-only Toy Run matches headlessly and prints balance figures.
+**Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 
-## Layout
+## Configuration and security
 
-| Path | Contents |
-| --- | --- |
-| `src/sim` | Deterministic 60 Hz simulation: world, shoppers, carts, interactions, bots, navigation, map |
-| `src/client/gfx` | Three.js rendering: store, characters (`charkit.ts`), carts, items, effects, camera, ambient occlusion and post-processing |
-| `src/client/ui` | HUD, menus, gear wheel, minimap, results |
-| `src/client/audio.ts` | Synthesized sound and music |
-| `src/client/input.ts` | Keyboard, mouse, gamepad and touch |
-| `tools` | Build script, bot soak, headless screenshot and play harnesses, controller tests (`pad-test.cjs`, `segments-pad.cjs`), segment staging (`segments.cjs`) |
+The game reads no environment variables and needs no secrets. Players change everything in the in-game Settings screen (graphics quality, audio levels, captions, controls, accessibility), and the game saves settings and progress in the browser's `localStorage`. Some scripts in `tools/` read optional environment variables for testing.
 
-The simulation takes one command per shopper per tick and emits events; rendering, audio and UI only read from it. That separation is the intended base for networked play, which is not implemented.
+**Authentication and authorization:** none. There are no accounts, servers or online features.
+
+**Sensitive data and secrets:** the game collects no personal data and sends nothing over the network. Saved settings and progress stay in the player's browser.
+
+See [Configuration](docs/configuration.md) for the full reference and [Security policy](SECURITY.md) for reporting vulnerabilities.
+
+## Documentation and support
+
+- [How to play: modes, controls and weapons](docs/gameplay.md)
+- [Architecture and asset pipeline](docs/architecture.md)
+- [Configuration reference](docs/configuration.md)
+- [Deployment](docs/deployment.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Issue tracker](https://github.com/otey247/aisle-riot/issues)
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the checks to run and how changes are reviewed.
+
+## License
+
+The game code is released under the [MIT License](LICENSE). Third-party works bundled with the game keep their own licenses: three.js under MIT, the Anton, Barlow Condensed and Inter Tight fonts under the SIL Open Font License 1.1, and the asset files listed with their licenses in `assets/credits.json` (CC0, MIT, Apache-2.0 and CC-BY only). The in-game Credits panel shows the same list.

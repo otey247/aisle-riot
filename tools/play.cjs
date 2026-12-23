@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
   const errs = [];
   p.on('console', m => { if (m.type() === 'error' || (m.type() === 'warning' && !/GPU stall|ReadPixels/.test(m.text()))) errs.push(m.type() + ': ' + m.text()); });
   p.on('pageerror', e => errs.push('PAGEERROR: ' + e.message + '\n' + (e.stack || '').split('\n').slice(0, 5).join('\n')));
-  await p.goto('file://' + html);
+  await p.goto(/^https?:/.test(html) ? html : 'file://' + html);
   for (const s of JSON.parse(stepsJson)) {
     try {
       if (s.wait) await p.waitForTimeout(s.wait);

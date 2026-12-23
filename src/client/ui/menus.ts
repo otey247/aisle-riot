@@ -12,10 +12,12 @@ import { chipCss } from './hud';
 import { CONTESTANTS } from '../../sim/defs';
 import { CAST } from '../cast';
 import { SPONSORS } from '../sponsors';
+import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
 
 interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; }
-type SheetId = 'locker' | 'settings' | 'how' | 'lineup';
-type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access';
+type SheetId = 'locker' | 'settings' | 'how' | 'lineup' | 'credits';
+type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access' | 'credits';
+const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY'], ['credits', 'CREDITS']];
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
@@ -36,6 +38,7 @@ export class Menus {
   private sheetOpen: SheetId | null = null; private opener: HTMLElement | null = null;
   private tab: Tab = 'controls'; private bindDevice: 'kbm' | 'pad' = 'kbm';
   private mode: Mode = 'toyrun';
+  private practiceWas = false;
   private kind: 'title' | 'pause' | null = null;
   private capturing = false;
   private confirmQuit = false;
@@ -55,6 +58,7 @@ export class Menus {
     this.sheetTabs = div('sheet-tabs off', this.sheet);
     this.sheetBody = div('sheet-body', this.sheet);
     if (!host.profile.practiceDone) this.mode = 'practice';
+    this.practiceWas = host.profile.practiceDone;
   }
 
   get open() { return this.kind !== null; }
@@ -100,7 +104,7 @@ export class Menus {
     }
     if (k === 'tabPrev' || k === 'tabNext') {
       if (this.sheetOpen === 'settings') {
-        const tabs: Tab[] = ['controls', 'gameplay', 'video', 'audio', 'access'];
+        const tabs: Tab[] = TABS.map(t => t[0]);
         const i = (tabs.indexOf(this.tab) + (k === 'tabNext' ? 1 : tabs.length - 1)) % tabs.length;
         this.tab = tabs[i]; this.host.sound('click'); this.renderSheet(); this.focusFirst('.row .nav, .bind');
       }
@@ -183,6 +187,10 @@ export class Menus {
   // ---------- title ----------
   showTitle() {
     this.kind = 'title'; this.confirmQuit = false;
+    // the practice aisle just done for the first time: the title moves on to the first episode
+    const prof = this.host.profile;
+    if (!this.practiceWas && prof.practiceDone && this.mode === 'practice') this.mode = 'toyrun';
+    this.practiceWas = prof.practiceDone;
     this.stopAds();
     this.root.classList.remove('off'); this.root.dataset.kind = 'title';
     this.closeSheet(false);
@@ -241,7 +249,16 @@ export class Menus {
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
     const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
     span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · EPISODE ${prof.matches + 1}`);
+    const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
+  }
+  /** the title with this mode picked and tonight's contestants up, ROLL TAPE focused (the practice receipt's way on) */
+  openLineup(mode: Mode) {
+    if (this.kind !== 'title') return;
+    if (this.mode !== mode) { this.mode = mode; this.buildTitle(); }
+    const start = this.colBody.querySelector<HTMLElement>('.start');
+    if (start) this.setFocus(start);
+    this.openSheet('lineup', start ?? this.colBody);
   }
   private rollTape() {
     const set = this.host.settings;
@@ -351,14 +368,14 @@ export class Menus {
     else if (this.sheetOpen === 'locker') { this.sheetTitle.textContent = 'LOCKER'; this.renderLocker(b); }
     else if (this.sheetOpen === 'how') { this.sheetTitle.textContent = 'HOW TO PLAY'; this.renderHow(b); }
     else if (this.sheetOpen === 'lineup') { this.sheetTitle.textContent = "TONIGHT'S CONTESTANTS"; this.renderLineup(b); }
+    else if (this.sheetOpen === 'credits') { this.sheetTitle.textContent = 'CREDITS'; this.renderCredits(b); }
   }
 
   // ---------- settings ----------
   private renderSettings(b: HTMLElement) {
     const set = this.host.settings;
-    const tabs: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY']];
     this.sheetTabs.classList.remove('off');
-    for (const [id, label] of tabs) {
+    for (const [id, label] of TABS) {
       const t = div('tab' + (id === this.tab ? ' on' : ''), this.sheetTabs); span('', t, label);
       this.reg(t, { act: () => { if (this.tab !== id) { this.tab = id; this.host.sound('click'); this.renderSheet(); this.focusFirst('.tab.on'); } } });
     }
@@ -376,7 +393,7 @@ export class Menus {
       this.toggleRow(b, 'SPRINT TOGGLE', 'Tap once to sprint until you stop moving.', 'sprintToggle');
       this.toggleRow(b, 'CORNER MAP', 'Store schematic in the lower left.', 'minimap');
     } else if (this.tab === 'video') {
-      this.seg<Settings['quality']>(this.row(b, 'QUALITY', 'Auto watches the frame rate and adjusts.'), [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH']], () => set.quality, v => { set.quality = v; this.change(); });
+      this.seg<Settings['quality']>(this.row(b, 'QUALITY', 'Auto watches the frame rate and adjusts.'), [['auto', 'AUTO'], ['low', 'LOW'], ['medium', 'MEDIUM'], ['high', 'HIGH'], ['ultra', 'ULTRA']], () => set.quality, v => { set.quality = v; this.change(); });
       this.seg<boolean>(this.row(b, 'PICTURE', '1994 Tube adds scanlines, soft corners and a little colour bleed. Exactly as you remember it, which is to say worse.'), [[false, 'MODERN'], [true, '1994 TUBE']], () => !!set.tube, v => { set.tube = v; this.change(); });
       this.slider(this.row(b, 'CAMERA SHAKE', 'Impacts, landings and cart crashes.'), 0, 1, 0.05, () => set.shake, v => { set.shake = v; this.change(); }, pct);
       this.toggleRow(b, 'REDUCE MOTION', 'No shake, speed blur, screen flashes or animated numerals.', 'reduceMotion');
@@ -386,8 +403,8 @@ export class Menus {
       this.slider(this.row(b, 'EFFECTS'), 0, 1, 0.05, () => set.sfx, v => { set.sfx = v; this.change(); }, pct);
       this.slider(this.row(b, 'MUSIC'), 0, 1, 0.05, () => set.music, v => { set.music = v; this.change(); }, pct);
       this.slider(this.row(b, 'HOST & STORE PA'), 0, 1, 0.05, () => set.voice, v => { set.voice = v; this.change(); }, pct);
-      this.toggleRow(b, 'PA VOICE', 'The store PA speaks its lines aloud. The host stays in the captions.', 'announcer');
-    } else {
+      this.toggleRow(b, 'VOICES', 'The host and the store PA speak their lines aloud. Off: captions only.', 'announcer');
+    } else if (this.tab === 'access') {
       this.toggleRow(b, 'CAPTIONS', 'Every PA line and the host\'s commentary as text.', 'captions');
       this.seg<0 | 1 | 2>(this.row(b, 'CAPTION SIZE'), [[0, 'SMALL'], [1, 'MEDIUM'], [2, 'LARGE']], () => set.captionSize, v => { set.captionSize = v; this.change(); });
       this.toggleRow(b, 'COLOUR ASSIST', 'Patterns and outlines identify shoppers and ownership, not hue alone.', 'colorAssist');
@@ -395,7 +412,42 @@ export class Menus {
       this.toggleRow(b, 'HOLDS LATCH', 'One press starts a sweep, retag or build; press again to stop.', 'holdToggle');
       this.toggleRow(b, 'SPRINT TOGGLE', 'Tap once to sprint until you stop moving.', 'sprintToggle');
       this.slider(this.row(b, 'HUD SCALE'), 0.8, 1.3, 0.05, () => set.hudScale, v => { set.hudScale = v; this.change(); }, pct);
+    } else this.renderCredits(b);
+  }
+
+  // ---------- credits ----------
+  // Asset files by other people (assets/credits.json) on the left, by folder; bundled software and type on the
+  // right. Every row is focusable so a controller can scroll the list; rows with a source open it.
+  private renderCredits(b: HTMLElement) {
+    const cols = div('how cr', b);
+    const left = div('how-col', cols), right = div('how-col', cols);
+    const groups = groupCredits(assetCredits());
+    const e = div('how-blk', left);
+    div('lab', e, 'SETS, PROPS & SOUND');
+    if (!groups.length) {
+      div('how-t', e, 'MADE IN CODE');
+      div('how-b', e, 'Every set, prop, shopper, sound and jingle in this build is generated by the game itself; the PA voice is your browser\'s own. Work by other people is listed here, with its licence, when it joins the show.');
+    } else {
+      div('how-t', e, 'WHO MADE THE SHOW');
+      div('how-b', e, creditsBlurb(rawCredits()));
     }
+    for (const g of groups) {
+      div('lab cr-h', left, `${g.label} · ${g.items.length}`);
+      for (const c of g.items) this.creditRow(left, c);
+    }
+    div('lab cr-h', right, 'SOFTWARE & TYPE');
+    for (const c of BUNDLED) this.creditRow(right, c);
+    div('cr-fine', right, 'The typefaces are used under the SIL Open Font License 1.1 and three.js under the MIT License.');
+  }
+  private creditRow(parent: HTMLElement, c: Credit) {
+    const url = safeUrl(c.source_url);
+    const r = div('cr-row' + (url ? ' has-link' : ''), parent);
+    const l = div('cr-l', r);
+    div('cr-t', l, c.title);
+    div('cr-m', l, c.note ? `${c.note} · ${c.author}` : c.author);
+    if (url) div('cr-u', l, shortUrl(url));
+    span('cr-lic', r, c.license);
+    this.reg(r, { act: url ? () => { window.open(url, '_blank', 'noopener,noreferrer'); } : undefined });
   }
 
   private renderBindings(b: HTMLElement) {
@@ -587,5 +639,65 @@ export class Menus {
     const k = this.col.querySelector('.start .key'); if (k) k.textContent = d === 'pad' ? 'A' : 'ENTER';
     const bk = this.sheet.querySelector('.sheet-back .key'); if (bk) bk.textContent = d === 'pad' ? 'B' : 'ESC';
   }
+}
+
+// ---------- the credits sheet's summary ----------
+/** A credits row as embedded in the page (assets/_meta/credits.*.json), the free-text note included. */
+export interface RawCredit { file?: unknown; title?: unknown; author?: unknown; license?: unknown; source_url?: unknown; note?: unknown }
+function rawCredits(): RawCredit[] {
+  try { const v: unknown = JSON.parse(document.getElementById('ar-credits')?.textContent || '[]'); return Array.isArray(v) ? (v as RawCredit[]) : []; } catch { return []; }
+}
+const SITES: Record<string, string> = { 'freesound.org': 'Freesound', 'bigsoundbank.com': 'BigSoundBank', 'ambientcg.com': 'ambientCG', 'polyhaven.com': 'Poly Haven' };
+// what the sound recordings are, by the words in their titles
+const SOUND_KINDS: [RegExp, string][] = [
+  [/\b(cart|trolley)/i, 'carts'], [/impact|crash|fall|smash|thud|bump|hit\b|punch|slap/i, 'crashes'], [/applau|cheer|crowd|audience|laugh|boo\b|gasp/i, 'studio audience'],
+  [/chime|ding|tritone/i, 'store chimes'], [/bell\b/i, 'bells'], [/buzzer/i, 'buzzers'], [/honk|horn/i, 'honks'],
+];
+// instrument libraries the music credits name (title, author or note)
+const MUSIC_LIBS: [RegExp, string][] = [
+  [/GeneralUser GS/i, 'the GeneralUser GS soundfont'], [/VSCO[ -]?2/i, 'VSCO 2 Community Edition'],
+  [/\bVCSL\b|Versilian Community Sample Library/i, 'the Versilian Community Sample Library'], [/Karoryfer/i, 'Karoryfer Lecolds\' sample libraries'],
+];
+const LICENCE: [RegExp, string][] = [[/^CC0/i, 'CC0'], [/^CC[- ]?BY/i, 'CC BY'], [/^Apache/i, 'Apache-2.0'], [/^MIT/i, 'MIT'], [/^OFL/i, 'OFL'], [/^PUBLIC/i, 'public domain']];
+/**
+ * The summary over the credits list, written from the credit rows themselves so it stays true as the assets change:
+ * who recorded the sounds, what the music is played on, where the voices, the contestants, the sets and props come
+ * from. A clause is left out when no row backs it.
+ */
+export function creditsBlurb(rows: readonly RawCredit[]): string {
+  const s = (v: unknown) => (typeof v === 'string' ? v : '');
+  const under = (p: string, not?: string) => rows.filter(r => s(r.file).startsWith(p) && !(not && s(r.file).startsWith(not)));
+  const text = (r: RawCredit) => `${s(r.title)} ${s(r.author)} ${s(r.note)}`;
+  const list = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+  const uniq = (a: string[]) => [...new Set(a)];
+  const sites = (rs: RawCredit[]) => uniq(rs.map(r => { try { return SITES[new URL(s(r.source_url)).host.replace(/^www\./, '')] ?? ''; } catch { return ''; } }).filter(Boolean));
+  const lic = (rs: RawCredit[]) => uniq(rs.map(r => LICENCE.find(([re]) => re.test(s(r.license).trim()))?.[1] ?? '').filter(Boolean)).join(', ');
+  const out: string[] = [];
+  const sfx = under('audio/', 'audio/music/');
+  if (sfx.length) {
+    const kinds = SOUND_KINDS.filter(([re]) => sfx.some(r => re.test(s(r.title)))).map(([, k]) => k);
+    const who = sites(sfx), l = lic(sfx);
+    out.push(`The ${kinds.length ? list(kinds) : 'sound effects'} are real recordings${who.length ? ` by the ${list(who)} communities` : ''}${l ? ` (${l})` : ''}; the match horn is synthesized by the game.`);
+  } else out.push('Every sound effect is synthesized by the game.');
+  const mus = under('audio/music/');
+  if (mus.length) {
+    const libs = MUSIC_LIBS.filter(([re]) => mus.some(r => re.test(text(r)))).map(([, n]) => n);
+    const cc0 = libs.length && mus.every(r => /\bCC0\b/.test(text(r)));
+    out.push(`The music is original, written for the show${libs.length ? ` and played on ${list(libs)}${cc0 ? ' (CC0)' : ''}` : ''}.`);
+  }
+  const vo = under('voice/');
+  if (vo.some(r => /Qwen3-TTS/i.test(text(r)))) out.push(`Your host and the store PA are synthetic voices made for the show with Qwen3-TTS${lic(vo) ? ` (${lic(vo)})` : ''}; no real person was cloned.`);
+  else if (!vo.length) out.push('The store PA speaks with your browser\'s own voice.');
+  const kids = under('characters/'), kl = lic(kids.filter(r => !/^ORIGINAL/i.test(s(r.license))));
+  if (kids.length) {
+    const mh = kids.some(r => /MakeHuman/i.test(text(r))), m2m = kids.some(r => /Mesh2Motion/i.test(text(r)));
+    out.push(`The contestants were assembled for the show${mh ? ' from MakeHuman community bodies, clothes and hair' : ''}${m2m ? `${mh ? ',' : ''} animated with the Mesh2Motion library` : ''}${kl ? ` (${kl})` : ''}.`);
+  }
+  const sets = rows.filter(r => /^(env|models|textures|props)\//.test(s(r.file)) && !/^ORIGINAL/i.test(s(r.license)));
+  const made = under('packaging/').length > 0;
+  if (sets.length) out.push(`Floors, walls and props come from ${list(sites(sets)) || 'their makers'}${lic(sets) ? ` (${lic(sets)})` : ''}${made ? '; the box art, posters and signs were made for the show' : ''}.`);
+  else if (made) out.push('The box art, posters and signs were made for the show.');
+  out.push('Everyone is listed below, with their licence.');
+  return out.join(' ');
 }
 void el;

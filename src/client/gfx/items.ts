@@ -5,7 +5,8 @@ import { Loc, Item } from '../../sim/state';
 import { ITEMS, ITEM_KINDS, ItemKind } from '../../sim/defs';
 import { baySlot } from '../../sim/map';
 import { applyCutout } from './batch';
-import { boxArt } from './textures';
+import { boxArt, BoxTex } from './textures';
+import * as MT from './materials';
 import type { Interp } from './interp';
 import type { ActorsGfx } from './actors';
 
@@ -32,6 +33,25 @@ class Packer {
 }
 const po = { ox: 0, oy: 0, oz: 0 };
 
+// The packaging programs are compiled before the first match: ItemsGfx is built as a match starts, and a program first
+// seen then compiles in the middle of the countdown (170 ms for the clear-coat one on a 3090). One probe material per
+// finish, never disposed, keeps its program in three's cache.
+const warm = new Map<boolean, THREE.Material>();
+/** The clear-coat finish (MeshPhysicalMaterial) is an ultra feature: it costs a heavier program on every box. */
+const coated = (q: Parameters<typeof MT.levelOf>[0]) => MT.levelOf(q) >= 3;
+export function prewarmPackaging(): () => void {
+  return MT.onTier(q => {
+    const coat = coated(q);
+    if (warm.has(coat)) return;
+    const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace;
+    const m = applyCutout(coat ? new THREE.MeshPhysicalMaterial({ map: t, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.14 }) : new THREE.MeshStandardMaterial({ map: t, metalness: 0 }));
+    warm.set(coat, m);
+    const probe = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), m, 1);
+    probe.castShadow = true; probe.receiveShadow = true;
+    MT.whenReady(probe, [], () => probe.geometry.dispose()).promise.then(ok => { if (!ok) probe.geometry.dispose(); });
+  });
+}
+
 export class ItemsGfx {
   group = new THREE.Group();
   private mesh = {} as Record<ItemKind, THREE.InstancedMesh>;
@@ -39,6 +59,11 @@ export class ItemsGfx {
   private used = {} as Record<ItemKind, number>;
   private inst: number[] = []; // item id → instance index
   private mats: THREE.Material[] = [];
+  private texs: THREE.Texture[] = [];
+  private art = {} as Record<ItemKind, BoxTex>;
+  private gloss = -1;
+  private unsub: () => void = () => {};
+  private job: { promise: Promise<boolean>; cancel: () => void } | null = null;
   private cartPack = new Packer(0.5, 0.76);
   private binPack = new Packer(1.7, 1.2);
 
@@ -48,21 +73,50 @@ export class ItemsGfx {
     for (const it of w.items) count[it.kind]++;
     for (const k of ITEM_KINDS) {
       const def = ITEMS[k];
-      const art = boxArt(k);
+      const art = this.art[k] = boxArt(k, MT.levelOf(MT.getTier()) >= 2 ? 512 : 320);
       art.front.anisotropy = aniso;
-      const mk = (t: THREE.Texture) => { const m = applyCutout(new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, metalness: 0 })); this.mats.push(m); return m; };
-      const front = mk(art.front), side = mk(art.side), top = mk(art.top);
+      this.texs.push(art.front, art.side, art.top);
       const geo = new THREE.BoxGeometry(def.size[0], def.size[1], def.size[2]);
       const cap = count[k] + (def.bulk === 1 ? 40 : 4);
       // three draw groups instead of six: faces that share a material are adjacent in the index buffer
       geo.clearGroups(); geo.addGroup(0, 12, 0); geo.addGroup(12, 12, 1); geo.addGroup(24, 12, 2);
-      const im = new THREE.InstancedMesh(geo, [side, top, front], cap);
+      const im = new THREE.InstancedMesh(geo, this.packMats(k, coated(MT.getTier())), cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
       for (let i = 0; i < cap; i++) im.setMatrixAt(i, ZERO);
       this.mesh[k] = im; this.cap[k] = cap; this.used[k] = 0;
       this.group.add(im);
     }
+    this.gloss = +coated(MT.getTier());
+    // a tier change mid-match: compile the other finish off to the side (the queue waits for a pause or the results),
+    // then swap every kind at once
+    this.unsub = MT.onTier(q => {
+      const g = +coated(q);
+      if (g === this.gloss) return;
+      this.gloss = g;
+      this.job?.cancel();
+      const next = ITEM_KINDS.map(k => this.packMats(k, g === 1));
+      const probe = new THREE.InstancedMesh(this.mesh[ITEM_KINDS[0]].geometry, next[0], 1);
+      probe.receiveShadow = true;
+      const job = this.job = MT.whenReady(probe, [], () => {
+        ITEM_KINDS.forEach((k, i) => { const old = this.mesh[k].material as THREE.Material[]; this.mesh[k].material = next[i]; this.drop(old); });
+      }, { owner: this });
+      // the probe shares the first kind's geometry: only its own instance buffer goes
+      void job.promise.then(ok => { probe.dispose(); if (this.job === job) this.job = null; if (!ok) for (const l of next) this.drop(l); });
+    });
+  }
+
+  private drop(ms: THREE.Material[]) { for (const m of ms) { m.dispose(); const i = this.mats.indexOf(m); if (i >= 0) this.mats.splice(i, 1); } }
+  // Printed board with a varnished face: low roughness everywhere, a clear coat on high and ultra.
+  private packMats(k: ItemKind, coat: boolean): THREE.Material[] {
+    const art = this.art[k];
+    const mk = (t: THREE.Texture, r: number) => {
+      const m = coat
+        ? new THREE.MeshPhysicalMaterial({ map: t, roughness: r + 0.08, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.14 })
+        : new THREE.MeshStandardMaterial({ map: t, roughness: r, metalness: 0 });
+      applyCutout(m); this.mats.push(m); return m;
+    };
+    return [mk(art.side, 0.42), mk(art.top, 0.42), mk(art.front, 0.34)];
   }
 
   private set(w: World, it: Item, px: number, py: number, pz: number, q: THREE.Quaternion, sc: number, parent: THREE.Matrix4 | null) {
@@ -181,7 +235,9 @@ export class ItemsGfx {
   }
 
   dispose() {
+    this.unsub(); MT.cancelSwaps(this); // a pending finish swap resolves false and drops its materials
     for (const k of ITEM_KINDS) { this.mesh[k].geometry.dispose(); this.mesh[k].dispose(); }
-    for (const m of this.mats) { (m as THREE.MeshStandardMaterial).map?.dispose(); m.dispose(); }
+    for (const m of this.mats) m.dispose();
+    for (const t of this.texs) t.dispose();
   }
 }
