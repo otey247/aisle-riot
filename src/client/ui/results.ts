@@ -20,9 +20,10 @@ const CAUSE: Record<string, string> = {
   'closing time': 'CLOSING TIME',
 };
 // Honours read out over the credits: one per stat, only when somebody actually did the thing.
-const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen'; title: string; what: string; one: string }[] = [
+const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen' | 'strikes'; title: string; what: string; one: string }[] = [
   { key: 'downs', title: 'SCHOOLYARD LEGEND', what: 'knockdowns dealt', one: 'knockdown dealt' },
   { key: 'rams', title: 'DEMOLITION DERBY', what: 'cart rams', one: 'cart ram' },
+  { key: 'strikes', title: 'KINGPIN', what: 'strikes bowled', one: 'strike bowled' },
   { key: 'stolen', title: 'STICKY FINGERS', what: 'boxes stolen', one: 'box stolen' },
   { key: 'taunts', title: 'BIGGEST SHOW-OFF', what: 'taunts', one: 'taunt' },
   { key: 'slips', title: 'FLOOR INSPECTOR', what: 'slips suffered', one: 'slip suffered' },

@@ -856,7 +856,7 @@ export class Commentary {
       case 'spill': if ((ev.n ?? 0) >= 3 && this.chance(0.3)) this.say('spill', 1); break;
       case 'broadside': if (this.chance(0.4)) this.say('broadside', 1); break;
       case 'strike': if (!A) break; if (mine) this.say('me_strike', 3, { n: ev.n }, 3); else if (this.chance(0.7)) this.say('strike', 2, { a: na, n: ev.n }); break;
-      case 'bowl': if (onMe) this.say('you_bowl', 2, { a: na }); break;
+      case 'bowl': if (onMe && A) this.say('you_bowl', 2, { a: na }); break;
       case 'ballCatch': if (mine) this.say('me_catch', 2, { b: nb }); else if (onMe) this.say('you_catch', 2, { a: na }); else if (this.chance(0.7)) this.say('catch', 1, { a: na, b: nb }); break;
       case 'standGrab': if (A && !mine && this.chance(0.05)) this.say('stand', 1, { a: na }); break;
       case 'score': {

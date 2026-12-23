@@ -64,7 +64,7 @@ Ten yellow **TRY ME** stands around the store each hold an unboxed weapon. Grab 
 A solid weapon hit leaves a contestant **seeing stars** for a couple of seconds. The next weapon hit puts them on the floor.
 
 - **Foam Bat:** a swing leaves them seeing stars, and shakes a driver off the cart from the side or behind. Hold for a home-run swing that sends them flying into whoever is standing behind them. Wears out.
-- **Mega Noodle:** long reach; every fourth hit trips them. Wears out.
+- **Mega Noodle:** long reach; every fourth hit in a row trips them. Wears out.
 - **Foam Blaster:** three darts in a row leave them seeing stars. Reload with R or Y.
 - **Dodgeballs:** floor anyone who is sprinting, tackling or showing off, and leave everybody else seeing stars. Guard just before one lands to catch it and keep it.
 - **Gunk Balloons:** leave a slippery puddle. A direct hit on a driver spins the cart.

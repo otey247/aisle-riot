@@ -141,7 +141,7 @@ export interface Shopper {
   gold: boolean; glow: number; // carrying the golden box; glow boxes in hand
   heat: number[]; rival: number; // how much each other shopper has coming to them, and who tops the list (-1 nobody)
   place: number; cause: string; outAt: number;
-  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number };
+  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number; strikes: number };
   lastAttacker: number;
   speed: number; // for animation
   moveYaw: number;

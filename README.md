@@ -23,7 +23,7 @@ All three are captured from the current build with the game's own autopilot play
 ## Key capabilities
 
 - **Three modes:** Toy Run (most sealed boxes in your tote, tagged cart and display bin at the buzzer), Last Shopper Standing (one life while departments close around you), and Practice Aisle (a guided run through every move against one rival).
-- **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons that come out of the shelves, from foam bats to gunk balloons and marbles.
+- **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons, from foam bats to gunk balloons and marbles, off the shelves or straight from the TRY ME stands around the store.
 - **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, or a cord that dumps the gunk tank. Contestants also hold grudges and come back for whoever hit or robbed them.
 - **A produced show:** a recorded host and store PA with live captions, produced music in stems that rises with the match, recorded effects and a studio audience, and invented sponsors on the set.
 - **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.

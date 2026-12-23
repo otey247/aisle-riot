@@ -344,7 +344,7 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   await G(p, () => window.__game.toTitle()); await frames(p, 2);
   await startMatch(p, 'toyrun');
   ok(await G(p, () => window.__game.w.shoppers.length === 16), 'toy run is live with sixteen shoppers');
-  await G(p, () => { const g = window.__game, m = g.w.shoppers[g.me]; for (const s of g.w.shoppers) if (s.id !== g.me) { s.bot = false; s.x = (m.x > 42 ? 3 : 81) + s.id * 0.01; s.y = m.y > 42 ? 3 : 81; } g.view.interp.reset(g.w); });
+  await G(p, () => { const g = window.__game, m = g.w.shoppers[g.me]; for (const s of g.w.shoppers) if (s.id !== g.me) { s.bot = false; if (s.state === 'cart') { s.state = 'foot'; g.w.carts[s.cartId].driver = -1; } s.cmd.throttle = s.cmd.mx = s.cmd.my = 0; /* (one already on a handle would ride back) */ s.x = (m.x > 42 ? 3 : 81) + s.id * 0.01; s.y = m.y > 42 ? 3 : 81; } g.view.interp.reset(g.w); });
   await frames(p, 2);
   // face a direction where both stand-ins are in plain view (the spawn door changes with the seed)
   await G(p, () => {

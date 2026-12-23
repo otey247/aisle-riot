@@ -113,6 +113,7 @@ export function ranOver(w: World, by: number, x: number, y: number) {
   d.runT = w.time + T.strikeWindow;
   if (d.runN < 2) return;
   w.emit('strike', { a: by, n: d.runN, x, y });
+  if (d.runN === 2) d.stat.strikes++;
   if (d.runN === 2 && w.mode === 'toyrun') award(w, d, T.strikePrize, 'strike');
 }
 /** Boxes out of the tote and into the air. */
@@ -344,8 +345,8 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
       if (live()) {
         push(0.8);
         if (t.state === 'cart' && !front) releaseHandle(w, t, true);
-        // every third lick in a row sweeps the legs
-        if (a.combo + 1 >= T.noodleTrip) knockdown(w, t, a.id, 'noodle', T.noodleTripDown, false, ux, uy);
+        // every fourth lick in a row sweeps the legs, and so does any lick on somebody seeing stars
+        if (a.combo + 1 >= T.noodleTrip || t.rattle > 0) knockdown(w, t, a.id, 'noodle', T.noodleTripDown, false, ux, uy);
       }
       w.emit('noodleHit', { a: a.id, b: t.id, x: t.x, y: t.y });
       return true;
@@ -893,10 +894,10 @@ export function stepProjectiles(w: World) {
       if (p.kind === 'dart') {
         hurt(w, v, T.dartDmg, p.owner, 'blaster', dx, dy);
         // three in a row rattle, three more take the legs away
-        v.darts++; v.dartT = T.dartWindow;
+        if (!(v.state === 'foot' && v.brace && frontal(v, dx, dy, v.yaw))) { v.darts++; v.dartT = T.dartWindow; }
         if (v.darts >= T.dartRattle && alive(v)) {
           v.darts = 0;
-          if (v.rattle > 0 && !v.brace) { if (knockdown(w, v, p.owner, 'blaster', T.dartDown, true, dx, dy)) { v.kx = dx * 4; v.ky = dy * 4; } }
+          if (v.rattle > 0) { if (knockdown(w, v, p.owner, 'blaster', T.dartDown, true, dx, dy)) { v.kx = dx * 4; v.ky = dy * 4; } }
           else rattle(w, v, p.owner);
         }
         w.emit('dartHit', { a: p.owner, b: v.id, x: v.x, y: v.y, z: p.z });

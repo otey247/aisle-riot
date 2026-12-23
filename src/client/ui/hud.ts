@@ -43,7 +43,7 @@ const MOVE_TIPS: Record<string, string> = {
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
   boost: '{attack} · KICK-OFF BOOST · RAM ANYONE IN THE WAY',
   stand: 'TRY ME STANDS · FREE WEAPONS · {interact} GRABS ONE, EVEN FROM A CART',
-  rattled: 'THEY ARE SEEING STARS · ONE MORE HIT FLOORS THEM',
+  rattled: 'THEY ARE SEEING STARS · ONE MORE WEAPON HIT FLOORS THEM',
   caught: 'GUARD JUST BEFORE A DODGEBALL LANDS · CATCH IT AND IT IS YOURS',
   gold: 'HANDS FULL · {attack} SWINGS THE BOX · {interact} PUTS IT DOWN',
 };
@@ -566,6 +566,7 @@ export class Hud {
       case 'knockdown': {
         const why = DOWN_CAUSE[ev.k ?? ''] ?? '';
         if (ev.a === me) this.pushAlert('down', ev.b !== undefined && ev.b >= 0 && ev.b !== me ? `FLATTENED BY ${this.name(ev.b)}${why ? ' · ' + why : ''}` : `FLAT ON THE FLOOR${why ? ' · ' + why : ''}`, 2, 'ko', 2, 3);
+        else if (ev.b === me && (ev.k === 'ram' || ev.k === 'bowl')) this.tip('taunt'); // (their own lines in the feed say so)
         else if (ev.b === me) { this.pushFeed(`${this.who(me)}<span>FLATTENED</span>${this.who(ev.a!)}${why ? '<span>' + esc(why) + '</span>' : ''}`); this.tip('taunt'); }
         break;
       }
@@ -589,7 +590,7 @@ export class Hud {
         if (ev.a === me && ev.b !== undefined && ev.b >= 0) this.pushFeed(`${this.who(me)}<span>RAMMED</span>${this.who(ev.b)}`);
         break;
       case 'rattled':
-        if (ev.a === me) this.pushAlert('rattled', 'SEEING STARS · ONE MORE HIT PUTS YOU DOWN', 2, 'star', T.rattleTime, 4);
+        if (ev.a === me) this.pushAlert('rattled', 'SEEING STARS · ONE MORE WEAPON HIT PUTS YOU DOWN', 2, 'star', T.rattleTime, 4);
         else if (ev.b === me) this.tip('rattled');
         break;
       case 'bowl':

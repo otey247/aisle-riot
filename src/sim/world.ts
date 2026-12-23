@@ -100,7 +100,7 @@ export class World {
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
         cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
-        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
+        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0, strikes: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
       };
       s.cmd.aimYaw = sp.yaw;
       this.shoppers.push(s);

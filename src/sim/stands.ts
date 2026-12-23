@@ -8,7 +8,7 @@ import { deptAt } from './map';
 
 // one beside every main aisle, two on the Demo Court
 const SPOTS: [number, number][] = [
-  [12, 3.6], [35, 8.7], [66, 8.8], [13, 39.4], [33.5, 36.2], [50.5, 47.8], [70, 44.6], [14, 75.6], [48.5, 75.8], [67, 66],
+  [16, 8.6], [35, 8.7], [66, 8.8], [13, 39.4], [33.5, 36.2], [50.5, 47.8], [70, 44.6], [14, 75.6], [48.5, 75.8], [67, 66],
 ];
 // what the store has open behind the counter: more things to swing and throw than things to shoot
 const BAG: GadgetKind[] = ['bat', 'balls', 'noodle', 'gunk', 'bat', 'balls', 'noodle', 'marbles', 'blaster', 'bat'];

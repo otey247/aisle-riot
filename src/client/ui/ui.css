@@ -328,7 +328,7 @@
 .mapov-h { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 0.6em; }
 .mapov-t { font: 400 2.2em/1 Anton, sans-serif; }
 .map-canvas { display: block; width: 37em; height: 37em; }
-.mapov-leg { display: flex; gap: 1.4em; margin-top: 0.7em; font: 700 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; }
+.mapov-leg { display: flex; flex-wrap: wrap; gap: 0.6em 1.15em; margin-top: 0.7em; font: 700 0.86em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.09em; white-space: nowrap; }
 .leg { display: flex; align-items: center; gap: 0.45em; }
 .leg-k { width: 0.9em; height: 0.9em; display: inline-block; }
 .k-you { background: var(--yel); clip-path: polygon(100% 50%, 0 100%, 25% 50%, 0 0); }

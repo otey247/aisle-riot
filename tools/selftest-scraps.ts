@@ -66,6 +66,13 @@ ok(stage('practice').w.stands.length === 0, 'no stands in the Practice Aisle');
   tap(w, 0, 'attack', true); run(2); tap(w, 0, 'attack', false); run(34 + Math.ceil(T.rattleTime * 60));
   ok(has('rattled', 1) && w.shoppers[1].rattle <= 0, 'the stars wear off');
 }
+{ // darts and the noodle
+  const shoot = (g: ReturnType<typeof stage>, n: number) => { for (let i = 0; i < n; i++) { g.w.projs.push({ id: 9500 + i, kind: 'dart', owner: 2, x: X + 3, y: Y, z: 1.2, vx: -24, vy: 0, vz: 0.6, life: 2, bounces: 0, dead: false } as never); g.run(18); } };
+  const a = stage(); a.put(1, X, Y, 0); shoot(a, 2); ok(!a.has('rattled', 1), 'two darts sting'); shoot(a, 1); ok(a.has('rattled', 1, 2), 'the third in a row leaves them seeing stars');
+  const b = stage(); b.put(1, X, Y, 0).cmd.brace = true; b.run(30); shoot(b, 6); ok(!b.has('rattled', 1), 'not through a guard');
+  const c = stage(); c.put(0, X, Y); c.arm(0, 'noodle'); c.put(1, X + 1.5, Y, Math.PI).rattle = 2; tap(c.w, 0, 'attack', true); c.run(2); tap(c.w, 0, 'attack', false); c.run(20);
+  ok(c.has('knockdown', 1, 0), 'a noodle floors somebody already seeing stars');
+}
 { // dodgeballs
   const a = stage(); a.put(1, X, Y, 0); a.ball(2, X + 4, -17); a.run(30);
   ok(a.has('rattled', 1, 2) && !a.has('knockdown', 1), 'a dodgeball leaves somebody standing still seeing stars');
