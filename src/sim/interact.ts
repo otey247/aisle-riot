@@ -274,7 +274,10 @@ function takeHandle(w: World, s: Shopper, c: Cart) {
   // stand behind the handle; if a wall is in the way, swing the cart around
   let dx = c.x + Math.cos(c.yaw) * CART_DRIVER, dy = c.y + Math.sin(c.yaw) * CART_DRIVER;
   w.collide(dx, dy, T.shopperR, c.z, true);
-  if (w.hit && Math.hypot(w.cx - dx, w.cy - dy) > 0.25) {
+  let tight = w.hit && Math.hypot(w.cx - dx, w.cy - dy) > 0.25;
+  // nor somewhere a shopper could not have walked to: a gap behind the cart in a corner has no way out again
+  for (let k = 0.45; k < 1 && !tight; k += 0.15) { const mx = c.x + (dx - c.x) * k, my = c.y + (dy - c.y) * k; w.collide(mx, my, T.shopperR, c.z, true); tight = w.hit && Math.hypot(w.cx - mx, w.cy - my) > 0.12; }
+  if (tight) {
     const a = Math.atan2(c.y - s.y, c.x - s.x);
     c.yaw = a;
     dx = c.x + Math.cos(c.yaw) * CART_DRIVER; dy = c.y + Math.sin(c.yaw) * CART_DRIVER;
@@ -449,10 +452,10 @@ function complete(w: World, s: Shopper, act: Act) {
       const prev = c.owner, n = c.items.length;
       // handle, basket and tag change hands in one transaction; the thief's old cart goes neutral
       if (s.cartId >= 0) { const old = w.carts[s.cartId]; old.owner = -1; old.thief = -1; }
-      // taken off somebody who was just knocked off it, or taken back from whoever took it: both worth a mention
-      const how = prev < 0 ? '' : s.lostCart === c.id && s.lostTo === prev && w.time - s.lostT < T.robbedTime ? 'back' : isLoose(w, c) || act.dur < T.retagTime ? 'loose' : '';
-      if (how === 'back' || s.lostCart === c.id) s.lostCart = -1;
-      if (prev >= 0) { const o = w.shoppers[prev]; o.lostCart = c.id; o.lostTo = s.id; o.lostT = w.time; s.boostCd = 0; /* the getaway kick-off is ready */ o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
+      // taken off somebody who was just knocked off it, or taken back from whoever has it now: both worth a mention
+      const how = prev < 0 ? '' : s.lostCart === c.id && w.time - s.lostT < T.robbedTime ? 'back' : isLoose(w, c) || act.dur < T.retagTime ? 'loose' : '';
+      if (s.lostCart === c.id) s.lostCart = -1;
+      if (prev >= 0) { const o = w.shoppers[prev]; o.lostCart = c.id; o.lostT = w.time; s.boostCd = 0; /* the getaway kick-off is ready */ o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
       c.owner = s.id; c.thief = -1; c.loose = -1; s.cartId = c.id; s.act = null; s.consumed = true;
       takeHandle(w, s, c);
       w.emit('retagDone', { a: s.id, b: c.id, n, k: String(prev), s: how });

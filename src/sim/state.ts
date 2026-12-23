@@ -124,7 +124,7 @@ export interface Shopper {
   runN: number; runT: number; // shoppers floored by one ram run, and until when it counts
   holdT: number; atkBuf: number; // attack held since the press that began a move (<0: ignored until released); buffered press
   prevTaunt: boolean;
-  lostCart: number; lostTo: number; lostT: number; // the cart somebody took from them, who, and when (-1: none)
+  lostCart: number; lostT: number; // the cart somebody took from them (-1: none), and when
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
   vaultT: number; vaultSolid: number; vaultPiece: number; pushT: number; airT: number;

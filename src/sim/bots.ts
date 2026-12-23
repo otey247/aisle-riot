@@ -987,7 +987,7 @@ function decide(w: World, s: Shopper, b: Brain) {
       if (it.loc !== Loc.Ground) continue;
       const d = Math.hypot(it.x - s.x, it.y - s.y);
       const bulk = ITEMS[it.kind].bulk;
-      if (b.upgrading && bulk > 1 && (it.moved < time - 20 || b.ignore.includes(it.id))) continue; // other people's cast-offs
+      if (b.ignore.includes(it.id) || (b.upgrading && bulk > 1 && it.moved < time - 20)) continue; // thrown out, out of reach, or other people's cast-offs
       if (d < bd && bulk <= (s.state === 'cart' ? cFree : tFree) && !w.closed[deptAt(it.x, it.y)]) { bd = d; bi = it.id; }
     }
     if (bi >= 0) { b.goal = G('pickup', bi); return; }
@@ -1585,7 +1585,8 @@ function execute(w: World, s: Shopper, b: Brain) {
     }
     case 'pickup': {
       const it = w.items[g.id];
-      if (it.loc !== Loc.Ground || g.t > 10) { b.goal = G('none'); return; }
+      // (standing over it for a while with nothing to show for it: it has fallen where hands do not go)
+      if (it.loc !== Loc.Ground || g.t > 10) { if (it.loc === Loc.Ground) b.ignore.push(it.id); b.goal = G('none'); return; }
       const f: Focus = { kind: 'item', id: it.id };
       if (inReach(w, s, f) && it.z < 0.7) { tap(s, b, f); cmd.dodge = s.state === 'cart' && s.speed > 1; return; }
       goTo(w, s, b, it.x, it.y, 0.9);

@@ -37,7 +37,7 @@ const SHOTS = {
   crash: ['toyrun', `Z.drive(1,${X}+9,${Y},Math.PI,5); Z.drive(0,${X},${Y},0,11.4); Z.look(0);`, [20, 28, 36, 50], ['KeyW', 'ShiftLeft']],
   catch: ['toyrun', `Z.put(0,${X},${Y},0); Z.put(1,${X}+7,${Y},Math.PI); Z.look(0); w.projs.push({id:9999,kind:'ball',owner:1,x:${X}+6.3,y:${Y},z:1.2,vx:-17,vy:0,vz:1.2,life:3,bounces:0,dead:false});`, [12, 20, 30]],
   loose: ['toyrun', `const c=w.carts[1]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,1); } Z.drive(1,${X}+3.2,${Y}+0.4,0.5,0.5); Z.look(0.2); w.carts[1].driver=-1; w.shoppers[1].state='foot'; w.carts[1].loose=w.time+5; w.shoppers[1].downT=3.5; Z.put(0,${X}+1.3,${Y}-0.1,0.4);`, [4, 30, 62, 74, 100], ['KeyE']],
-  robbed: ['toyrun', `const c=w.carts[0]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,0); } Z.put(0,${X},${Y},0); c.driver=-1; w.shoppers[0].cartId=-1; w.shoppers[0].lostCart=0; w.shoppers[0].lostTo=2; w.shoppers[0].lostT=w.time; const o=w.shoppers[2]; o.cartId=0; c.owner=2; Z.drive(2,${X}+7,${Y}-0.5,0.1,2); Z.look(0);`, [20]],
+  robbed: ['toyrun', `const c=w.carts[0]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,0); } Z.put(0,${X},${Y},0); c.driver=-1; w.shoppers[0].cartId=-1; w.shoppers[0].lostCart=0; w.shoppers[0].lostT=w.time; const o=w.shoppers[2]; o.cartId=0; c.owner=2; Z.drive(2,${X}+7,${Y}-0.5,0.1,2); Z.look(0);`, [20]],
   mine: ['toyrun', `const c=w.carts[0]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,0); } Z.drive(0,${X}+3,${Y}+0.4,0.4,0); c.driver=-1; Z.put(0,${X},${Y},0); c.loose=w.time+5; Z.look(0);`, [20]],
   map: ['toyrun', `Z.put(0,40,48,0);`, [30], ['KeyM']],
 };

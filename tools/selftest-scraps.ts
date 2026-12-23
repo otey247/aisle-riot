@@ -3,6 +3,7 @@
 import { World } from '../src/sim/world';
 import { CONTESTANTS, T, Mode, GadgetKind, freshGadget } from '../src/sim/defs';
 import { Loc, type SimEvent } from '../src/sim/state';
+import { gripCart } from '../src/sim/interact';
 
 let fails = 0;
 const ok = (cond: unknown, what: string) => { if (!cond) { fails++; console.log('FAIL', what); } else console.log('ok  ', what); };
@@ -115,7 +116,7 @@ ok(stage('practice').w.stands.length === 0, 'no stands in the Practice Aisle');
   };
   const g = stage(), c = fill(g, 1, 8); c.x = X; c.y = Y; c.yaw = 0;
   const slow = take(g, 0, 1); ok(c.owner === 0 && Math.abs(slow - T.retagTime) < 0.15, `a parked cart takes two seconds (${slow.toFixed(2)})`);
-  ok(g.w.shoppers[1].cartId === -1 && g.w.shoppers[1].lostCart === 1 && g.w.shoppers[1].lostTo === 0, 'and its owner knows who has it');
+  ok(g.w.shoppers[1].cartId === -1 && g.w.shoppers[1].lostCart === 1, 'and its owner knows which one to look for');
   ok(g.w.shoppers[0].score === 8, 'every box inside counts for the thief');
   const h = stage(), d = fill(h, 1, 8); h.drive(1, X + 6, Y, Math.PI, 4); h.drive(0, X, Y, 0, 11.4);
   h.run(50, () => { h.w.shoppers[0].cmd.throttle = 1; h.w.shoppers[0].cmd.sprint = true; });
@@ -129,6 +130,9 @@ ok(stage('practice').w.stands.length === 0, 'no stands in the Practice Aisle');
   const p = stage(), q = fill(p, 1, 8); q.x = X + 4; q.y = Y; q.yaw = 0; q.vx = q.vy = 0; p.put(0, X, Y); p.run(2);
   p.run(200, () => { const s = p.w.shoppers[0]; s.cmd.interact = true; s.cmd.mx = s.x < X + 2.9 ? 1 : 0; s.cmd.my = 0; s.cmd.aimYaw = 0; s.cmd.aimX = s.x + 2; s.cmd.aimY = s.y; });
   ok(q.owner === 0, 'holding the button on the way there still counts');
+  const back = stage(), zb = fill(back, 1, 8); zb.x = 82.52; zb.y = 1.41; zb.yaw = 2.4; zb.vx = zb.vy = 0; const yb = back.put(1, 81.6, 2.3, -0.8); const held = gripCart(back.w, yb, zb); back.run(5); yb.cmd.release = true; back.run(3); yb.cmd.release = false;
+  back.run(90, () => { yb.cmd.mx = -0.7; yb.cmd.my = 0.7; yb.cmd.sprint = true; });
+  ok(held && Math.hypot(yb.x - 82.52, yb.y - 1.41) > 2.5, `nobody ends up trapped behind a cart in a corner (at ${yb.x.toFixed(1)}, ${yb.y.toFixed(1)})`);
   const m = stage(), f = fill(m, 1, 8); m.drive(1, X, Y, 0, 0); f.loose = m.w.time + T.looseWindow; f.driver = -1; m.w.shoppers[1].state = 'foot'; m.run(Math.ceil(T.looseWindow * 60) + 5);
   const late = take(m, 0, 1); ok(Math.abs(late - T.retagTime) < 0.15, 'five seconds later it is back to two');
 }
