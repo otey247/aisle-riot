@@ -68,7 +68,7 @@ function splatGeo(): THREE.BufferGeometry {
   return g;
 }
 
-interface Dump { g: THREE.Group; pipe: THREE.Mesh; nozzle: THREE.Mesh; col: THREE.Mesh; crown: THREE.Mesh; t: number; id: number; x: number; y: number; hit: boolean; }
+interface Dump { chase: boolean; g: THREE.Group; pipe: THREE.Mesh; nozzle: THREE.Mesh; col: THREE.Mesh; crown: THREE.Mesh; t: number; id: number; x: number; y: number; hit: boolean; }
 
 export class FxGfx {
   group = new THREE.Group();
@@ -228,7 +228,7 @@ export class FxGfx {
       const pipe = new THREE.Mesh(pipeGeo, metal), nozzle = new THREE.Mesh(nozGeo, metal), col = new THREE.Mesh(colGeo, colM), crown = new THREE.Mesh(crownGeo, crownM);
       (nozzle.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
       g.add(pipe, nozzle, col, crown); g.visible = false; this.group.add(g);
-      this.dumps.push({ g, pipe, nozzle, col, crown, t: 9, id: -1, x: 0, y: 0, hit: false });
+      this.dumps.push({ chase: false, g, pipe, nozzle, col, crown, t: 9, id: -1, x: 0, y: 0, hit: false });
     }
     for (let i = 0; i < NSPILL; i++) this.spills.push({ x: 0, y: 0, r: 1, age: 99, life: 0 });
     for (const s of w.shoppers) this.boostFx[s.id] = 9;
@@ -265,14 +265,15 @@ export class FxGfx {
     best.x = x; best.y = y; best.r = r; best.age = 0; best.life = life;
   }
   // the show's signature: whoever goes down gets gunked from the ceiling
-  private startDump(id: number, x: number, y: number) {
-    if (id < 0) return;
+  // chase: the whole tank, called down by the cord. It follows its victim until it lands, on the simulation's cue.
+  private startDump(id: number, x: number, y: number, chase = false) {
+    if (id < 0 && !chase) return;
     const last = this.dumpAt.get(id);
-    if (last !== undefined && this.clock - last < 3.5) return;
+    if (!chase && last !== undefined && this.clock - last < 3.5) return;
     this.dumpAt.set(id, this.clock);
     let best = this.dumps[0];
     for (const d of this.dumps) if (d.t > best.t) best = d;
-    best.t = 0; best.id = id; best.x = x; best.y = y; best.hit = false; best.g.visible = true;
+    best.t = chase ? 0.52 - T.dumpDelay : 0; best.chase = chase; best.id = id; best.x = x; best.y = y; best.hit = false; best.g.visible = true; best.g.scale.set(chase ? 1.7 : 1, 1, chase ? 1.7 : 1);
   }
   private stars3(x: number, y: number, z: number, n: number, speed: number) {
     for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, sp = speed * (0.5 + Math.random() * 0.5); _c.setRGB(1, 0.78 + Math.random() * 0.2, 0.15 + Math.random() * 0.3); this.chip(x, y, z, Math.cos(a) * sp, 1 + Math.random() * speed * 0.7, Math.sin(a) * sp, 0.06 + Math.random() * 0.05, _c, 0.5 + Math.random() * 0.4); }
@@ -548,6 +549,21 @@ export class FxGfx {
       case 'braceBlock': { const v = S(ev.b); if (v) { this.word('BLOCK!', v.x, v.z + 2.4, v.y, '#ffffff', 0.9); this.burst(v.x, v.z + 1.1, v.y, 4, 2, 0xffffff, 0.05); } break; }
       case 'respawn': this.dust(ev.x!, 0.4, ev.y!, 10, 2.2, 0.7); this.burst(ev.x!, 1, ev.y!, 10, 3, null, 0.06); break;
       case 'eliminated': { const v = S(ev.b); if (v) { this.dust(v.x, v.z + 0.5, v.y, 12, 2.6, 1.0); this.startDump(ev.b!, v.x, v.y); } break; }
+      // --- show segments ---
+      case 'goldGrab': { const v = S(ev.a); if (v) { this.burst(v.x, v.z + 1.9, v.y, 20, 3.6, 0xffc21a, 0.07); this.ringFx(v.x, 0.06, v.y, 0.3, 1.8, 0.35, 0xffd24a, true); this.word('GOT IT!', v.x, v.z + 2.9, v.y, '#f5c400', 1.1); } if (mine(ev.a)) fb.shake(0.2); break; }
+      case 'goldDrop': { this.burst(ev.x!, 1.6, ev.y!, 18, 4.5, 0xffc21a, 0.07); this.word('LOOSE!', ev.x!, 2.8, ev.y!, '#ffffff', 1.1); break; }
+      case 'glowGrab': { this.burst(ev.x!, 0.6, ev.y!, 10, 2.8, 0x8df3ff, 0.05); break; }
+      case 'glowSpill': { this.burst(ev.x!, 1, ev.y!, 8 + (ev.n ?? 1) * 4, 4, 0x8df3ff, 0.06); this.word('SPILL!', ev.x!, 2.5, ev.y!, '#ffffff', 1.0); break; }
+      case 'bountyHit': { this.burst(ev.x!, 1.8, ev.y!, 26, 5, 0xffc21a, 0.08); this.word('PAID!', ev.x!, 3.0, ev.y!, '#f5c400', 1.35); break; }
+      case 'payback': { this.word('PAYBACK!', ev.x!, 3.1, ev.y!, '#ffffff', 1.35); this.stars3(ev.x!, 1.4, ev.y!, 14, 4); break; }
+      case 'dump': this.startDump(ev.b ?? -1, ev.x!, ev.y!, true); break;
+      case 'segStart': if (ev.k === 'lights') { const v = S(me); if (v && Math.floor(v.x / 28) + Math.floor(v.y / 28) * 3 === ev.n) fb.shake(0.25); } break;
+      case 'segEnd': {
+        const v = S(ev.a); if (!v || !(ev.n ?? 0)) break;
+        for (let i = 0; i < 3; i++) this.burst(v.x, v.z + 1.6 + i * 0.4, v.y, 16, 4 + i, null, 0.08);
+        this.ringFx(v.x, 0.06, v.y, 0.4, 3, 0.55, 0xffd24a, true);
+        break;
+      }
       case 'land': { const v = S(ev.a); if (v && (ev.n ?? 0) > 6) { this.dust(v.x, v.z + 0.1, v.y, 5, 1.6, 0.45); if (mine(ev.a)) fb.shake(0.18); } break; }
       case 'vault': { const v = S(ev.a); if (v) this.puff(v.x, v.z + 0.2, v.y, 0, 0.6, 0, 0.4, 0.35); break; }
       case 'dodge': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.15, v.y, 4, 1.5, 0.4); break; }
@@ -987,9 +1003,10 @@ export class FxGfx {
       const t = d.t;
       if (t > 2.4) { d.g.visible = false; d.t = 9; continue; }
       const v = rs.shoppers[d.id], sh = w.shoppers[d.id];
+      if (d.chase && v && t < 0.52) { d.x = v.x; d.y = v.y; }
       // stay over the kid while they lie there (a respawn teleports them away: the pour stays put)
       if (v && sh && (sh.state === 'ko' || sh.state === 'out') && Math.hypot(v.x - d.x, v.y - d.y) < 2.5) { this.actors.headPos(d.id, _hp); d.x = v.x * 0.4 + _hp.x * 0.6; d.y = v.y * 0.4 + _hp.z * 0.6; }
-      const dropK = t < 0.3 ? 1 - (1 - t / 0.3) * (1 - t / 0.3) : t > 1.95 ? 1 - (t - 1.95) / 0.45 : 1;
+      const dropK = t < 0 ? 0 : t < 0.3 ? 1 - (1 - t / 0.3) * (1 - t / 0.3) : t > 1.95 ? 1 - (t - 1.95) / 0.45 : 1;
       const ny = CEIL - 0.6 - (CEIL - 0.6 - NOZZLE_Y) * dropK;
       d.g.position.set(d.x, 0, d.y);
       d.nozzle.position.y = ny; d.pipe.position.y = ny + 0.4; d.pipe.scale.y = Math.max(0.01, CEIL - ny - 0.4);
@@ -1004,11 +1021,11 @@ export class FxGfx {
       }
       if (!d.hit && t >= T1) {
         d.hit = true;
-        this.burst(d.x, 0.5, d.y, 30, 5.5, GUNK, 0.1);
-        this.ringFx(d.x, 0.06, d.y, 0.4, 2.3, 0.4, 0x9dff6a, true);
-        this.spill(d.x, d.y, 1.75, 9);
+        this.burst(d.x, 0.5, d.y, d.chase ? 60 : 30, d.chase ? 8 : 5.5, GUNK, d.chase ? 0.13 : 0.1);
+        this.ringFx(d.x, 0.06, d.y, 0.4, d.chase ? 3.6 : 2.3, 0.4, 0x9dff6a, true);
+        this.spill(d.x, d.y, d.chase ? 2.4 : 1.75, 9);
         this.actors.coat(d.id, 8);
-        this.word('GUNKED!', d.x, 3.2, d.y, '#7dff3a', 1.35);
+        if (d.id >= 0 || d.chase) this.word('GUNKED!', d.x, 3.2, d.y, '#7dff3a', d.chase ? 1.9 : 1.35);
         if (this.fbShake) this.fbShake(d.id === this.me ? 0.6 : clamp(0.3 - Math.hypot(this.camAt.x - d.x, this.camAt.z - d.y) / 40, 0, 0.3));
       }
       // splash crown: thrown up on impact, collapsing as the pour settles

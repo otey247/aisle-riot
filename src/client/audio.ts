@@ -750,6 +750,66 @@ class Engine {
         { const f = this.flat(1, 0.7); this.orch(f, now, 55, 0.8); this.orch(f, now + 0.16, 59, 0.8); this.orch(f, now + 0.32, 62, 1); }
         break;
       }
+      // ---- show segments: every call opens on the same sting, so the ear learns it before the eye does ----
+      case 'segWarn': {
+        const f = this.flat(2.2, 0.95), t = now;
+        [[0, 60], [0.13, 60], [0.26, 60], [0.42, 67]].forEach(([dt, m], i) => this.orch(f, t + dt, m, i === 3 ? 1 : 0.72));
+        this.noise(f, t, false, 0.42, 0.1, 'bandpass', 700, 5200, 1.2, 0.36);
+        [79, 84, 88, 91].forEach((m, i) => this.bell(f, t + 0.5 + i * 0.055, midi(m), 0.55, 0.075));
+        this.duck(0.6, 1); this.crowd('ooh', 0.55, 0.35);
+        break;
+      }
+      case 'segStart': {
+        const f = this.flat(1.4, 1);
+        if (ev.k === 'lights') {
+          // the breaker: a clunk, and the whole building winds down
+          this.tone(f, now, 'square', 120, 60, 0.05, 0.3, 0.001); this.noise(f, now, true, 0.12, 0.6, 'lowpass', 900, 200, 0.8, 0.001);
+          this.tone(f, now + 0.04, 'sawtooth', 190, 28, 1.1, 0.11, 0.01); this.tone(f, now + 0.04, 'sine', 96, 26, 1.2, 0.35, 0.01); this.crowd('gasp', 0.7, 0.1);
+        } else { [[0, 67], [0.1, 72]].forEach(([dt, m]) => { this.tone(f, now + dt, 'sawtooth', midi(m), midi(m), 0.26, 0.07, 0.008); this.tone(f, now + dt, 'square', midi(m - 12), midi(m - 12), 0.26, 0.05, 0.008); }); this.crowd('cheer', 0.45); }
+        break;
+      }
+      case 'segOver': { const f = this.flat(1.2, 1); for (let i = 0; i < 5; i++) this.bell(f, now + i * 0.13, i & 1 ? 1244 : 1480, 0.3, 0.12); break; }
+      case 'segEnd': {
+        const f = this.flat(2.2, 1);
+        if (ev.k === 'lights') { this.tone(f, now, 'sine', 30, 98, 0.4, 0.3, 0.05); this.tone(f, now + 0.38, 'square', 120, 0, 0.04, 0.2, 0.001); }
+        if ((ev.n ?? 0) > 0 && ev.a !== undefined && ev.a >= 0) {
+          const v = mine ? 1 : 0.6;
+          [[0, 60], [0.12, 64], [0.24, 67], [0.4, 72]].forEach(([dt, m], i) => this.orch(f, now + dt, m, (i === 3 ? 1.1 : 0.75) * v));
+          if (mine) [84, 88, 91, 96, 100].forEach((m, i) => this.bell(f, now + 0.5 + i * 0.06, midi(m), 0.55, 0.08));
+          this.crowd('cheer', mine ? 1 : 0.6, 0.3); this.duck(0.6, 0.9);
+        } else {
+          // nobody: four falling notes on a rude trombone
+          [[0, 58], [0.26, 57], [0.52, 56], [0.8, 55]].forEach(([dt, m], i) => { this.tone(f, now + dt, 'sawtooth', midi(m), midi(m) * (i === 3 ? 0.9 : 0.985), i === 3 ? 0.7 : 0.24, 0.09, 0.02); });
+          this.crowd('groan', 0.6, 0.5);
+        }
+        break;
+      }
+      case 'goldGrab': {
+        d = at(sa, mine, 0.9, 1.1, 'gold', 0.1); if (d) { [79, 83, 86, 91].forEach((m, i) => this.bell(d!, now + i * 0.045, midi(m), 0.5, 0.13)); this.thunk(d, now, 0.7, 1.2); }
+        break;
+      }
+      case 'goldDrop': { d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.9, 1.1); if (d) { this.clack(d, now + 0.12, 1, 0.7); this.bell(d, now + 0.12, 1318, 0.5, 0.14); this.bell(d, now + 0.34, 1109, 0.4, 0.09); this.crowd('ooh', 0.5); } break; }
+      case 'glowGrab': { d = at(sa, mine, 0.35, 1, 'glow', 0.03); if (d) { const f0 = 880 * Math.pow(2, Math.min(8, ev.n ?? 1) / 12); this.tone(d, now, 'sine', f0, f0 * 1.5, 0.12, 0.2, 0.002); this.tone(d, now + 0.07, 'triangle', f0 * 2, 0, 0.12, 0.07, 0.002); } break; }
+      case 'glowSpill': { d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.7, 1.1); if (d) for (let i = 0; i < Math.min(7, 2 + (ev.n ?? 1)); i++) this.tone(d, now + i * 0.05, 'sine', 1500 - i * 130, 700 - i * 40, 0.09, 0.13, 0.002); break; }
+      case 'bountyHit': {
+        // cash register
+        d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine || onMe, 0.9, 1.15); if (d) { this.clack(d, now, 1, 1.1); this.rattle(d, now + 0.03, 0.8, 0.14); this.bell(d, now + 0.16, 2093, 0.7, 0.2); this.bell(d, now + 0.16, 2637, 0.6, 0.12); }
+        break;
+      }
+      case 'cordPull': { d = this.spot(42, 42, mine, 0.9, 1.2); if (d) { this.clack(d, now, 1, 0.5); this.rattle(d, now + 0.05, 1, 0.5); } { const f = this.flat(1.3, 0.8); for (let i = 0; i < 4; i++) this.tone(f, now + i * 0.28, 'square', i & 1 ? 622 : 831, 0, 0.26, 0.055, 0.006); } this.crowd('roar', 0.6, 0.1); break; }
+      case 'dump': { const v = b >= 0 ? sb : undefined; d = this.spot(v?.x ?? ev.x ?? 42, v?.y ?? ev.y ?? 42, onMe, 1.3, 1.2); if (d) { this.whistle(d, now + 0.05, 0.9, 1900, 420, 1); this.rattle(d, now, 0.6, 0.4); } break; }
+      case 'dumpHit': {
+        d = this.spot(ev.x ?? 42, ev.y ?? 42, onMe, 1.8, 1.5);
+        if (d) { this.squelch(d, now, 1.3, true); this.squelch(d, now + 0.12, 1, true); this.noise(d, now, true, 0.9, 0.9, 'lowpass', 1400, 180, 0.8, 0.002); this.tone(d, now, 'sine', 88, 34, 0.5, 0.8, 0.002); }
+        this.crowd('roar', 0.8, 0.1); this.crowd('laugh', 0.8, 0.7);
+        break;
+      }
+      case 'grudge': if (mine) { const f = this.flat(0.9, 0.9); this.tone(f, now, 'sawtooth', 98, 92, 0.34, 0.09, 0.01); this.tone(f, now + 0.18, 'sawtooth', 116, 110, 0.4, 0.09, 0.01); } break;
+      case 'payback': {
+        if (mine || onMe) { const f = this.flat(1.2, 1); this.orch(f, now, mine ? 67 : 51, 0.9, !mine); if (mine) [79, 86, 91].forEach((m, i) => this.bell(f, now + 0.12 + i * 0.06, midi(m), 0.5, 0.08)); }
+        this.crowd('ooh', 0.6 * this.heed(ev.x, ev.y, mine || onMe));
+        break;
+      }
       case 'closeWarn': {
         // the store's two-note closing chime
         const f = this.flat(2.4, 1), send = c.createGain(); send.gain.value = 0.5; f.connect(send); send.connect(this.revIn); this.chains[this.chains.length - 1].b = send;

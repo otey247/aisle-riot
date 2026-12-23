@@ -74,7 +74,7 @@ export class Results {
     div('p-c', paper, 'STORE 001 · AISLE RIOT LIVE');
     div('p-c', paper, `${MODE_INFO[w.mode].name.toUpperCase()} · ${mmssFloor(w.time)} ON THE CLOCK · ${n} SHOPPERS`);
     rule();
-    line('TOTE', String(me.sTote)); line('TAGGED CART', String(me.sCart)); line('DISPLAY BIN', String(me.sBin));
+    line('TOTE', String(me.sTote)); line('TAGGED CART', String(me.sCart)); line('DISPLAY BIN', String(me.sBin)); if (w.mode === 'toyrun') line('SHOW PRIZES', String(me.prize));
     rule();
     line('TOTAL BOXES', String(me.score), 'pl-big');
     if (!practice) line('FINISH', `${ordinal(rw.place).toUpperCase()} OF ${n}`, 'pl-big');
@@ -189,7 +189,7 @@ export class Results {
     const tbl = div('ftable' + (lss ? ' lss' : ''), side);
     const hd = div('frow fhead', tbl);
     if (lss) hd.innerHTML = '<span class="fc r">PLACE</span><span class="fc n">SHOPPER</span><span class="fc w">WENT OUT TO</span><span class="fc g">TAKES HOME</span><span class="fc">KO</span><span class="fc t">BOXES</span>';
-    else hd.innerHTML = '<span class="fc r">#</span><span class="fc n">SHOPPER</span><span class="fc g">TAKES HOME</span><span class="fc">TOTE</span><span class="fc">CART</span><span class="fc">BIN</span><span class="fc t">TOTAL</span>';
+    else hd.innerHTML = '<span class="fc r">#</span><span class="fc n">SHOPPER</span><span class="fc g">TAKES HOME</span><span class="fc">TOTE</span><span class="fc">CART</span><span class="fc">BIN</span><span class="fc">PRIZE</span><span class="fc t">TOTAL</span>';
     const rowsEl = div('frows', tbl);
     let html = '';
     for (const s of ord) {
@@ -199,7 +199,7 @@ export class Results {
       const place = s.place || (lss ? 1 : 0);
       const gift = `<span class="fc g">${practice ? '' : esc(win ? 'The prize package' : cap(consolation(s)))}</span>`;
       if (lss) html += `<div class="${cls}"><span class="fc r">${place ? ordinal(place).toUpperCase() : '—'}</span><span class="fc n">${nm}</span><span class="fc w">${win ? 'STILL STANDING' : esc(CAUSE[s.cause] ?? s.cause.toUpperCase())}</span>${gift}<span class="fc">${s.stat.kos}</span><span class="fc t">${s.score}</span></div>`;
-      else html += `<div class="${cls}"><span class="fc r">${place || '—'}</span><span class="fc n">${nm}</span>${gift}<span class="fc">${s.sTote}</span><span class="fc">${s.sCart}</span><span class="fc">${s.sBin}</span><span class="fc t">${s.score}</span></div>`;
+      else html += `<div class="${cls}"><span class="fc r">${place || '—'}</span><span class="fc n">${nm}</span>${gift}<span class="fc">${s.sTote}</span><span class="fc">${s.sCart}</span><span class="fc">${s.sBin}</span><span class="fc">${s.prize}</span><span class="fc t">${s.score}</span></div>`;
     }
     rowsEl.innerHTML = html;
 

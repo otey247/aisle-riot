@@ -53,6 +53,17 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     case 'retagDone': if (a) buzz(0.5, 0.6, 180); else if (Number(ev.k) === me) buzz(0.9, 0.3, 300); break;
     case 'buildDone': if (a) buzz(0.3, 0.3, 110); break;
     // --- the show ---
+    case 'segWarn': buzz(0.2, 0.4, 160); break;
+    case 'goldGrab': if (a) buzz(0.5, 0.7, 200); break;
+    case 'goldDrop': if (a) buzz(0.7, 0.4, 200); break;
+    case 'glowGrab': if (a) buzz(0, 0.45, 60); break;
+    case 'bountyHit': if (a) buzz(0.5, 0.8, 220); break;
+    case 'cordPull': if (a) buzz(0.7, 0.8, 300); break;
+    case 'dump': if (b) buzz(0.1, 0.5, 700); break; // it is coming
+    case 'dumpHit': if (b) buzz(1, 1, 600); break;
+    case 'payback': if (a) buzz(0.8, 0.8, 260); break;
+    case 'grudge': if (a) buzz(0.3, 0.2, 120); break;
+    case 'segEnd': if (a && (ev.n ?? 0) > 0) buzz(0.5, 1, 450); break;
     case 'horn': buzz(0.6, 0.6, 300); break;
     case 'restock': buzz(0.3, 0.3, 400); break;
     case 'count': if (ev.k !== 'start') buzz(0, 0.4, 60); break;

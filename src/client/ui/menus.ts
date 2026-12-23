@@ -545,6 +545,14 @@ export class Menus {
     blk(duo, 'DRIVE', 'RAM', 'A cart at full dash flattens whoever is in front of it. Faster is funnier. Side hits spill the other cart.');
     blk(duo, 'ARM UP', 'ARSENAL', 'Bats and noodles swing until they wear out. Blasters and dodgeballs fly. Gunk balloons and marbles turn the floor on people.');
     blk(duo, 'SHOW OFF', 'TAUNT', 'A taunt tops up your composure and the applause sign. Get hit in the middle of one and it hurts half again as much.');
+    const show = div('how-show', left);
+    div('lab', show, 'THE HOST CALLS ONE OF THESE EVERY MINUTE OR SO');
+    const sg = (icon: string, title: string, body: string) => { const e = div('how-seg', show); ico(icon, '', e); const t = div('', e); div('how-seg-t', t, title); div('how-seg-b', t, body); };
+    sg('prize', 'GOLDEN BOX', 'Be the one holding it at the bell. It takes both hands, and any fall drops it.');
+    sg('bounty', 'BOUNTY', 'Prize boxes on the leader\'s head. Every knockdown takes one.');
+    sg('bulb', 'LIGHTS OUT', 'One room goes dark. Bank the glow boxes you are still carrying when the power returns.');
+    sg('cord', 'PULL THE CORD', 'Last hand on it wins, and the gunk tank lands on whoever is in front.');
+    div('how-b how-show-n', show, 'Prize boxes count toward your total and cannot be stolen. Anyone who keeps hitting or robbing you becomes a grudge: put them on the floor to get your composure back.');
     const right = div('how-col how-keys', cols);
     div('lab', right, dev === 'pad' ? 'CONTROLLER' : 'KEYBOARD & MOUSE');
     const key = (label: string, ...acts: Action[]) => { const r = div('how-key', right); const ks = span('how-kc', r); for (const a of acts) span('key', ks, g(a)); span('how-kl', r, label); };

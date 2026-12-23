@@ -504,6 +504,101 @@ const L: Record<string, string[]> = {
     '{a} has a hand in your display bin.',
     'Your bin is being raided by {a}. Bins do not lock.',
   ],
+  // ---------- show segments ----------
+  me_gold: [
+    'You have the golden box. Everybody can see that you have the golden box.',
+    'It is yours. For now. Please run.',
+    'You are holding the most expensive target in the building.',
+    'Both hands full and fifteen friends on the way. Lovely.',
+  ],
+  you_goldLost: [
+    'And {a} has separated you from the merchandise.',
+    'The golden box is loose, and so are your knees.',
+    '{a} says thank you for minding it.',
+  ],
+  gold: [
+    '{a} has the golden box and the look of somebody who has not thought past this point.',
+    'The golden box belongs to {a}. This is a very temporary sentence.',
+    '{a} picks it up. Somewhere an insurance adjuster puts down a sandwich.',
+  ],
+  goldLoose: [
+    '{b} is down and the golden box is on the floor. Shop responsibly.',
+    'Loose box! {a} did that. {a} may want to pick it up.',
+    'It is anybody\'s again. {b} is mostly the floor\'s.',
+  ],
+  you_wanted: [
+    'That is your name on the bounty. Smile. Then run.',
+    'You are the front-runner, and there is a price on you. These facts are related.',
+    'Everyone in the store has just been given a reason to dislike you.',
+  ],
+  me_bounty: [
+    'You put {b} on the floor and got paid for it. What a country.',
+    'Cash for bruises. You have invoiced {b} in full.',
+    'That is one prize box to you, courtesy of {b}\'s spine.',
+  ],
+  you_bounty: [
+    '{a} just collected on you. Get up, there is more where that came from.',
+    'You have been cashed in by {a}.',
+    'That one cost you a prize box and some dignity. {a} kept both.',
+  ],
+  bounty: [
+    '{a} collects on {b}. The economy is working.',
+    '{b} goes down, {a} goes up. That is how the market works, kids.',
+    'And {a} cashes {b} like a birthday cheque.',
+  ],
+  me_glow: [
+    'You are carrying {n} and glowing like a petrol station. They can see you.',
+    '{n} glow boxes on you. Subtle. Very subtle.',
+  ],
+  you_glowLost: [
+    'And there go the glow boxes. Every one of them. In every direction.',
+    'You have redecorated the floor. It is very pretty.',
+  ],
+  glowSpill: [
+    '{b} just dropped {n} glow boxes in the dark. That is a sentence I have never said before.',
+    'Somebody has knocked {n} loose from {b}. I would tell you who if I could see.',
+    'Glow boxes everywhere. {b} is somewhere underneath the pretty lights.',
+  ],
+  you_dumped: [
+    'That was the entire tank. You are now mostly gunk.',
+    'Four hundred litres, and every litre had your name on it.',
+    'The leader gets the gunk. You were the leader. I do not make the rules. I do enjoy them.',
+  ],
+  dumped: [
+    'Direct hit! {b} has been gunked in front of a national audience.',
+    'The whole tank, straight down. {b} will find some of that in 2004.',
+    '{b} was winning. {b} is now marinating.',
+  ],
+  // ---------- grudges ----------
+  me_grudge: [
+    '{b} has had enough fun at your expense. I am just saying they are right over there.',
+    'You and {b} have some history now. The audience loves history.',
+    'I believe you owe {b} something. It is not a card.',
+  ],
+  you_grudge: [
+    '{a} is not going to forget that. {a} is looking right at you.',
+    'You may have made an enemy. {a} is not writing you a letter.',
+    'That is a grudge. {a} has one, and it has your name on it.',
+  ],
+  grudge: [
+    '{a} has a grudge against {b}, and nothing else on tonight.',
+    'There is bad blood between {a} and {b}. Well. Bad juice.',
+    '{a} is done shopping and has started looking for {b}.',
+  ],
+  me_payback: [
+    'And that is payback. {b} had it coming since about aisle three.',
+    'You and {b} are even. That is what the noise was.',
+    'Account settled. {b} has been given a receipt.',
+  ],
+  you_payback: [
+    '{a} remembered. {a} remembers everything.',
+    'You are even with {a} now. It did not feel even, did it?',
+  ],
+  payback: [
+    '{a} finally gets {b} back. Television therapy.',
+    'That one was personal. {a} has been saving it for {b}.',
+    '{b} forgot. {a} did not.',
+  ],
   you_leadLost: [
     '{a} takes first off you with {n}. Go and take it back.',
     'You have been passed. {a} leads on {n}.',
@@ -722,6 +817,31 @@ export class Commentary {
       case 'restock': this.say('restockAfter', 1, {}, 9); break;
       case 'close': if (this.chance(0.7)) this.say('closeAfter', 1, { d: DEPT_SHORT[a] ?? 'that department' }, 9); break;
       case 'count': if (ev.k === 'end' && ev.n === 10) this.say('tenSeconds', 3, {}, 3); break;
+      case 'goldGrab':
+        if (mine) this.say('me_gold', 2, {}, 4); else if (this.chance(0.45)) this.say('gold', 1, { a: na });
+        break;
+      case 'goldDrop':
+        if (!B) break;
+        if (mine) this.say('you_goldLost', 2, { a: nb }); else if (this.chance(0.5)) this.say('goldLoose', 1, { a: nb, b: na });
+        break;
+      case 'segStart': if (ev.k === 'bounty' && mine) this.say('you_wanted', 3, {}, 6); break;
+      case 'bountyHit':
+        if (mine) this.say('me_bounty', 2, { b: nb }); else if (onMe) this.say('you_bounty', 2, { a: na }); else if (this.chance(0.6)) this.say('bounty', 1, { a: na, b: nb });
+        break;
+      case 'glowGrab': if (mine && ev.n === 3) this.say('me_glow', 2, { n: 3 }, 3); break;
+      case 'glowSpill':
+        if (mine) this.say('you_glowLost', 2); else if ((ev.n ?? 0) >= 2 && this.chance(0.6)) this.say('glowSpill', 1, { b: na, n: ev.n });
+        break;
+      case 'dumpHit':
+        if (!B) break;
+        if (onMe) this.say('you_dumped', 3, {}, 6); else this.say('dumped', 2, { b: nb }, 5);
+        break;
+      case 'grudge':
+        if (mine) this.say('me_grudge', 2, { b: nb }, 5); else if (onMe) this.say('you_grudge', 2, { a: na }, 5); else if (this.chance(0.12)) this.say('grudge', 1, { a: na, b: nb });
+        break;
+      case 'payback':
+        if (mine) this.say('me_payback', 3, { b: nb }, 4); else if (onMe) this.say('you_payback', 2, { a: na }); else if (this.chance(0.45)) this.say('payback', 1, { a: na, b: nb });
+        break;
       case 'eliminated': {
         if (!B) break;
         const p = ORD[ev.n ?? 0] ?? 'last';

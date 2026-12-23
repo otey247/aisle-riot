@@ -412,6 +412,11 @@ export class StudioGfx {
       case 'broadside': this.react(0.6); break;
       case 'spill': if ((ev.n ?? 0) >= 3) this.react(0.4); break;
       case 'retagDone': if ((ev.k ?? '-1') !== '-1' && (ev.n ?? 0) >= 2) this.react(0.5 * k); break;
+      case 'segWarn': this.react(0.7); break;
+      case 'segEnd': this.react((ev.n ?? 0) > 0 ? 0.95 : 0.3, (ev.n ?? 0) > 0 ? 1.4 : 0); break;
+      case 'goldGrab': case 'goldDrop': case 'bountyHit': this.react(0.6 * k); break;
+      case 'dump': this.react(1, 1.6); this.levelTo = Math.max(0.05, this.levelTo - 0.45); break;
+      case 'payback': this.react(0.75 * k); break;
       case 'restock': this.react(0.8); break;
       case 'leader': this.react(0.7); break;
       case 'horn': this.react(1, 2.5); break;

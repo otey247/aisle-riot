@@ -3,6 +3,7 @@
 // resolution from that depth alone, blurs it edge-aware, and composites the result for the post chain.
 import * as THREE from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import type { DarkRoom } from './show';
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
@@ -57,7 +58,8 @@ const BLUR_FRAG = `
   }`;
 
 const COMP_FRAG = `
-  uniform sampler2D tColor, tAo, tDepth; uniform mat4 uProjInv; uniform vec2 uAoRes; uniform float uFar, uStrength; uniform vec3 uTint;
+  uniform sampler2D tColor, tAo, tDepth; uniform mat4 uProjInv, uCamWorld; uniform vec2 uAoRes; uniform float uFar, uStrength, uDark; uniform vec3 uTint;
+  uniform vec4 uDarkBox, uGlow[12]; uniform int uGlowN;
   varying vec2 vUv;
   void main(){
     vec4 col = texture2D(tColor, vUv);
@@ -80,6 +82,19 @@ const COMP_FRAG = `
         col.rgb = vec3(ao);
       #endif
     #endif
+    // one department with the breaker pulled: everything in the room falls to a blue murk except what stands near a light
+    if (uDark > 0.0) {
+      vec4 dp = uProjInv * vec4(vUv * 2.0 - 1.0, texture2D(tDepth, vUv).x * 2.0 - 1.0, 1.0);
+      vec3 wp = (uCamWorld * vec4(dp.xyz / dp.w, 1.0)).xyz;
+      float inside = min(min(wp.x - uDarkBox.x, uDarkBox.z - wp.x), min(wp.z - uDarkBox.y, uDarkBox.w - wp.z));
+      float k = uDark * smoothstep(0.12, 0.46, inside);
+      if (k > 0.0) {
+        float g = 0.0;
+        for (int i = 0; i < 12; i++) { if (i >= uGlowN) break; vec3 v = wp - uGlow[i].xyz; g += uGlow[i].w / (1.0 + dot(v, v) * 0.5); }
+        vec3 lit = vec3(0.034, 0.046, 0.082) + vec3(0.42, 0.92, 1.0) * g;
+        col.rgb *= mix(vec3(1.0), min(lit, vec3(1.25)), k);
+      }
+    }
     gl_FragColor = col;
   }`;
 
@@ -95,6 +110,8 @@ export class ScenePass extends Pass {
   radius = 0.85;
   intensity = 0.72;
   strength = 0.92;
+  /** set while a department has its lights out */
+  dark: DarkRoom | null = null;
 
   constructor(private scene: THREE.Scene, private camera: THREE.PerspectiveCamera, w: number, h: number, msaa: number, private taps: number) {
     super();
@@ -105,7 +122,7 @@ export class ScenePass extends Pass {
     const ao = taps > 0;
     this.compMat = new THREE.ShaderMaterial({
       defines: ao ? { USE_AO: 1 } : {},
-      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 1 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.16, 0.18, 0.28) } },
+      uniforms: { tColor: { value: this.rt.texture }, tAo: { value: null }, tDepth: { value: this.rt.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uAoRes: { value: new THREE.Vector2(1, 1) }, uCamWorld: { value: new THREE.Matrix4() }, uDark: { value: 0 }, uDarkBox: { value: new THREE.Vector4() }, uGlow: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uGlowN: { value: 0 }, uFar: { value: 1 }, uStrength: { value: 1 }, uTint: { value: new THREE.Color(0.16, 0.18, 0.28) } },
       vertexShader: VERT, fragmentShader: COMP_FRAG, depthTest: false, depthWrite: false,
     });
     if (ao) {
@@ -151,6 +168,9 @@ export class ScenePass extends Pass {
       cu.tAo.value = this.aoA.texture; cu.uAoRes.value.set(this.aoA.width, this.aoA.height);
       cu.uProjInv.value.copy(cam.projectionMatrixInverse); cu.uFar.value = cam.far; cu.uStrength.value = this.strength;
     }
+    const dk = this.dark;
+    cu.uDark.value = dk ? dk.k : 0;
+    if (dk && dk.k > 0) { cu.uProjInv.value.copy(cam.projectionMatrixInverse); cu.uCamWorld.value.copy(cam.matrixWorld); cu.uDarkBox.value.copy(dk.box); cu.uGlow.value = dk.lights; cu.uGlowN.value = dk.n; }
     this.fsq.material = this.compMat;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.fsq.render(renderer);

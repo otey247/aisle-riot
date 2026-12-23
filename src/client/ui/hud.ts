@@ -1,12 +1,13 @@
 // In-match HUD: type and pictograms laid straight over the floor, anchored to the four corners, with a compass
 // strip up top. Nothing here owns a slab of the screen. Every write to the DOM is diffed.
 import type { World } from '../../sim/world';
-import type { SimEvent, Shopper, WheelAction, Focus } from '../../sim/state';
+import type { SimEvent, Shopper, WheelAction, Focus, SegKind } from '../../sim/state';
 import { Loc } from '../../sim/state';
 import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../sim/defs';
 import { deptAt } from '../../sim/map';
 import { usableItems, handlePos } from '../../sim/interact';
 import { PRACTICE_STEPS } from '../../sim/modes';
+import { frontRunner, segName, roomName } from '../../sim/segments';
 import type { FrameInfo, UiHost } from '../api';
 import { MODE_INFO } from '../api';
 import { ordinal } from '../settings';
@@ -19,7 +20,7 @@ const up = (s: string) => s.toUpperCase();
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const ACT_LABEL: Record<string, string> = {
   sweep: 'SWEEPING', retag: 'RETAGGING', snatch: 'SNATCHING', load: 'LOADING CART', binload: 'STOCKING BIN', bintake: 'TAKING',
-  rack: 'PULLING A CART', open: 'OPENING', build: 'BUILDING', dismantle: 'DISMANTLING',
+  rack: 'PULLING A CART', open: 'OPENING', build: 'BUILDING', dismantle: 'DISMANTLING', cord: 'PULLING',
 };
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
 const CAUSE: Record<string, string> = {
@@ -38,8 +39,10 @@ const MOVE_TIPS: Record<string, string> = {
   guard: 'HOLD {brace} · GUARD STOPS JABS FROM THE FRONT',
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
   boost: '{attack} · KICK-OFF BOOST · RAM ANYONE ON FOOT',
+  gold: 'HANDS FULL · {attack} SWINGS THE BOX · {interact} PUTS IT DOWN',
 };
 
+const SEG_ICON: Record<SegKind, string> = { golden: 'prize', bounty: 'bounty', lights: 'bulb', cord: 'cord' };
 const wearMeta = (n: number) => (n <= 0 ? 'WORN OUT' : n === 1 ? 'LAST HIT' : n + ' HITS LEFT');
 // compass geometry: em per degree, window half-width in degrees
 const CMP_EM = 0.2, CMP_HALF = 66;
@@ -50,7 +53,7 @@ interface AlertEl { root: HTMLElement; vis: Vis; ic: HTMLElement; icName: string
 interface Row { root: HTMLElement; vis: Vis; rank: Txt; chip: Sty; name: Txt; total: Txt; me: Flag; out: Flag; }
 interface FeedItem { html: string; until: number; }
 interface Marker { root: HTMLElement; vis: Vis; pos: Sty; arrow: HTMLElement; arrowVis: Vis; arrowRot: Sty; label: Txt; }
-interface CmpMark { root: HTMLElement; vis: Vis; pos: Sty; edge: Flag; ic: HTMLElement; icName: string; dist: Txt; tone: Flag; }
+interface CmpMark { root: HTMLElement; vis: Vis; pos: Sty; edge: Flag; ic: HTMLElement; icName: string; dist: Txt; tone: Flag; show: Flag; }
 interface HotSlot {
   root: HTMLElement; ic: HTMLElement; icName: string; sel: Flag; empty: Flag; stow: Flag; key: Txt;
   cnt: Txt; cntVis: Vis; pipWrap: Vis; pips: { vis: Vis; on: Flag }[]; rl: Vis; rlFill: Sty; rlWear: Flag;
@@ -69,7 +72,8 @@ export class Hud {
   private tlMode: Txt; private clockEl: HTMLElement; private clockTime: Txt; private left: Txt; private leftLab: Txt;
   private clockSub: Txt; private clockSubVis: Vis; private clockIc: HTMLElement; private clockIcName = '';
   private rankRow: Vis; private placeNum: Txt; private totNum: Txt; private totNumEl: HTMLElement; private totUnit: Txt; private gap: Txt; private fly: HTMLElement;
-  private splitRow: Vis; private sTote: Txt; private sCart: Txt; private sBin: Txt;
+  private splitRow: Vis; private sTote: Txt; private sCart: Txt; private sBin: Txt; private sPrize: Txt; private sPrizeVis: Vis;
+  private rival: Vis; private rivalChip: Sty; private rivalName: Txt;
   private shown = -1; private target = 0; private stepAcc = 0;
   // compass
   private cmpTrack: Sty; private cmpMarks: CmpMark[] = []; private cmpVis: Vis;
@@ -78,6 +82,9 @@ export class Hud {
   private feedEls: { root: HTMLElement; vis: Vis; html: string }[] = []; private feed: FeedItem[] = []; private feedDirty = true;
   // alerts
   private alertEls: AlertEl[] = []; private timed: Alert[] = []; private alertAcc = 1; private alertList: Alert[] = [];
+  // the show card: what the host has called, how long is left, and what it means for you
+  private card: Vis; private cardEl: HTMLElement; private cardOn: Flag; private cardIc: HTMLElement; private cardIcName = ''; private cardT: Txt; private cardV: Txt; private cardVVis: Vis;
+  private cardS: Txt; private cardMe: Flag; private cardBad: Flag; private cardM: Vis; private cardSegs: { vis: Vis; on: Flag }[] = []; private cardBig: Flag; private goldAt = -99;
   // centre
   private centre: Vis; private ret: HTMLElement; private ring: SVGCircleElement; private ringVis: Vis; private ringLast = -1;
   private prompt: Vis; private promptPos: Sty; private pRow: Vis; private pKey: Txt; private pKeyVis: Vis; private pLabel: Txt; private pName: Txt; private pNameVis: Vis;
@@ -105,7 +112,7 @@ export class Hud {
   private hotName: Txt; private hotMeta: Txt; private hotMore: Txt; private hotMoreVis: Vis; private gearKey: Txt; private hotAcc = 1;
   private stolenBy = -1; private stolenAt = -99; private elimAt = -99;
   // markers
-  private mCart: Marker; private mBin: Marker; private mThief: Marker;
+  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mShow: Marker; private mShowIc = ''; private mRival: Marker;
   private prj = { x: 0, y: 0 }; private hp = { x: 0, y: 0 };
   // practice
   private tut: Vis; private tutStep: Txt; private tutTitle: Txt; private tutBody: HTMLElement; private tutKey = '';
@@ -149,7 +156,8 @@ export class Hud {
     this.fly = span('tl-fly', rk);
     const sp = div('tl-split', tl); this.splitRow = new Vis(sp);
     const mk = (icon: string, lab: string) => { const c = span('tl-sp', sp); ico(icon, '', c); span('tl-sp-l', c, lab); return new Txt(span('tl-sp-n', c, '0')); };
-    this.sTote = mk('tote', 'TOTE'); this.sCart = mk('cart', 'CART'); this.sBin = mk('bin', 'BIN');
+    this.sTote = mk('tote', 'TOTE'); this.sCart = mk('cart', 'CART'); this.sBin = mk('bin', 'BIN'); this.sPrize = mk('prize', 'PRIZES'); this.sPrizeVis = new Vis(this.sPrize.el.parentElement!);
+    const rv = div('tl-rival tag-chip off', tl); this.rival = new Vis(rv); ico('fist', '', rv); span('', rv, 'GRUDGE'); const rvc = span('chip', rv); this.rivalChip = new Sty(rvc, 'background'); this.rivalName = new Txt(span('', rv));
     // practice card rides under the block so it never collides with it
     const tu = div('tut off', tl); this.tut = new Vis(tu);
     const tuh = div('tut-h', tu); span('lab', tuh, 'PRACTICE AISLE'); this.tutStep = new Txt(span('tut-step', tuh));
@@ -171,8 +179,14 @@ export class Hud {
     const marks = div('cmp-marks', cmp);
     for (let i = 0; i < 6; i++) {
       const m = div('cmp-m off', marks); const ic = ico('cart', '', m); const d = span('cmp-m-d', m);
-      this.cmpMarks.push({ root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), edge: new Flag(m, 'edge'), ic, icName: 'cart', dist: new Txt(d), tone: new Flag(m, 'alarm') });
+      this.cmpMarks.push({ root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), edge: new Flag(m, 'edge'), ic, icName: 'cart', dist: new Txt(d), tone: new Flag(m, 'alarm'), show: new Flag(m, 'show') });
     }
+
+    // ---- show card ----
+    const sc0 = this.cardEl = div('showc off', r); this.card = new Vis(sc0); this.cardBig = new Flag(sc0, 'big-in'); this.cardOn = new Flag(r, 'show-on');
+    const sch = div('showc-h', sc0); this.cardIc = ico('prize', '', sch); this.cardT = new Txt(span('showc-t', sch)); const scv = span('showc-v', sch); this.cardV = new Txt(scv); this.cardVVis = new Vis(scv);
+    const scs = div('showc-s', sc0); this.cardS = new Txt(span('', scs)); this.cardMe = new Flag(scs, 'me'); this.cardBad = new Flag(scs, 'bad');
+    const scm = span('showc-m off', scs); this.cardM = new Vis(scm); for (let k = 0; k < 10; k++) { const e = span('showc-p', scm); this.cardSegs.push({ vis: new Vis(e), on: new Flag(e, 'on') }); }
 
     // ---- alerts ----
     const al = div('alerts', r);
@@ -315,6 +329,7 @@ export class Hud {
       return { root: m, vis: new Vis(m), pos: new Sty(m, 'transform'), arrow, arrowVis: new Vis(arrow), arrowRot: new Sty(arrow, 'transform'), label: new Txt(lab) };
     };
     this.mCart = mkr('m-cart', 'cart'); this.mBin = mkr('m-bin', 'bin'); this.mThief = mkr('m-thief', 'hands');
+    this.mShow = mkr('m-show', 'prize'); this.mRival = mkr('m-rival', 'fist');
 
     // ---- overlays ----
     const so = div('scores off', r); this.scores = new Vis(so);
@@ -327,7 +342,7 @@ export class Hud {
     div('mapov-side-t', side, 'STANDINGS'); this.mapScoreHead = div('scores-head', side); this.mapScoreBody = div('scores-body', side);
     const leg = div('mapov-leg', mo);
     const lg = (cls: string, t: string) => { const e = span('leg', leg); span('leg-k ' + cls, e); span('', e, t); };
-    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK'); lg('k-gunk', 'GUNK'); lg('k-marbles', 'MARBLES');
+    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK'); lg('k-show', 'SHOW'); lg('k-gunk', 'GUNK'); lg('k-marbles', 'MARBLES');
   }
 
   // ---------- lifecycle ----------
@@ -337,7 +352,7 @@ export class Hud {
     this.stolenBy = -1; this.stolenAt = -99; this.elimAt = -99; this.tutKey = ''; this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
-    this.comboUntil = -9; this.tipAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
+    this.comboUntil = -9; this.tipAt = -99; this.goldAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
     this.setScores(false); this.setMap(false);
     this.tlMode.set(up(MODE_INFO[w.mode].name));
     this.root.dataset.mode = w.mode;
@@ -489,6 +504,42 @@ export class Hud {
       case 'gadgetBreak':
         if (ev.a === me) this.pushAlert('gbroke', ev.k === 'noodle' ? 'YOUR NOODLE WORE OUT · BACK TO FISTS' : 'YOUR FOAM BAT GAVE OUT · BACK TO FISTS', 0, ev.k === 'noodle' ? 'noodle' : 'bat', 2.6, 5);
         break;
+      // ---- show segments ----
+      case 'segWarn':
+        if (!this.host.settings.reduceMotion) this.cardEl.animate([{ opacity: 0, transform: 'translateX(-50%) scale(1.5)' }, { opacity: 1, transform: 'translateX(-50%) scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.2,1)' });
+        break;
+      case 'goldGrab':
+        if (ev.a === me) { this.goldAt = this.now; this.tipAt = -99; this.tip('gold'); }
+        this.pushFeed(`${this.who(ev.a!)}<span>GRABBED THE GOLDEN BOX</span>`);
+        break;
+      case 'goldDrop':
+        if (ev.b !== undefined && ev.b >= 0) this.pushFeed(`${this.who(ev.b)}<span>KNOCKED IT OFF</span>${this.who(ev.a!)}`);
+        if (ev.a === me) this.pushAlert('gold', 'YOU DROPPED THE GOLDEN BOX', 2, 'prize', 2.4, 2);
+        break;
+      case 'bountyHit':
+        this.pushFeed(`${this.who(ev.a!)}<span>COLLECTED ON</span>${this.who(ev.b!)}`);
+        break;
+      case 'glowSpill':
+        if (ev.a === me) this.pushAlert('glow', `YOU DROPPED ${ev.n} GLOW ${ev.n === 1 ? 'BOX' : 'BOXES'}`, 2, 'prize', 2.4, 2);
+        else if (ev.b === me) this.pushFeed(`${this.who(me)}<span>KNOCKED ${ev.n} LOOSE FROM</span>${this.who(ev.a!)}`);
+        break;
+      case 'cordPull':
+        this.pushFeed(ev.b !== undefined && ev.b >= 0 ? `${this.who(ev.a!)}<span>PULLED THE CORD ON</span>${this.who(ev.b)}` : `${this.who(ev.a!)}<span>PULLED THE CORD</span>`);
+        break;
+      case 'dump': if (ev.b === me) this.pushAlert('dump', 'LOOK UP', 2, 'gunk', 1.6, 0); break;
+      case 'prize':
+        if (ev.a === me && ev.k !== 'payback') this.pushAlert('prize', w.mode === 'lss' ? `PRIZE · +${Math.round(ev.n! * T.prizeComp)} COMPOSURE` : `+${ev.n} PRIZE ${ev.n === 1 ? 'BOX' : 'BOXES'} · NOBODY CAN STEAL THESE`, 1, 'prize', 3.2, 1);
+        break;
+      // ---- grudges ----
+      case 'grudge':
+        if (ev.a === me) this.pushAlert('grudge', `YOU OWE ${this.name(ev.b!)} ONE · FLOOR THEM FOR +${T.paybackComp} COMPOSURE`, 0, 'fist', 4.5, 4);
+        else if (ev.b === me) this.pushAlert('grudge2', `${this.name(ev.a!)} HAS A GRUDGE AGAINST YOU`, 0, 'fist', 3.5, 5);
+        break;
+      case 'payback':
+        if (ev.a === me) this.pushAlert('payback', `PAYBACK · +${T.paybackComp} COMPOSURE${ev.n && w.mode !== 'lss' ? ' · +1 PRIZE BOX' : ''}`, 1, 'fist', 3, 2);
+        else if (ev.b === me) this.pushAlert('payback', `${this.name(ev.a!)} GOT EVEN WITH YOU`, 2, 'fist', 2.6, 3);
+        else this.pushFeed(`${this.who(ev.a!)}<span>GOT EVEN WITH</span>${this.who(ev.b!)}`);
+        break;
       case 'respawn':
         if (ev.a === me) this.pushAlert('back', 'BACK ON THE FLOOR · PROTECTED FOR 3 SECONDS', 0, 'shield', 3, 4);
         break;
@@ -577,11 +628,15 @@ export class Hud {
     this.totNum.set(this.shown); this.totUnit.set(lss ? (this.shown === 1 ? 'BOX HELD' : 'BOXES HELD') : this.shown === 1 ? 'BOX' : 'BOXES');
     this.splitRow.set(!lss);
     this.sTote.set(me.sTote); this.sCart.set(me.sCart); this.sBin.set(me.sBin);
+    this.sPrizeVis.set(me.prize > 0); this.sPrize.set(me.prize);
+    { const rv = live && me.rival >= 0 && me.state !== 'out' ? w.shoppers[me.rival] : null; this.rival.set(!!rv); if (rv) { this.rivalChip.set(chipCss(rv.id)); this.rivalName.set(up(rv.name)); } }
 
     // ---- standings (5 Hz) ----
     this.standAcc += f.dt;
     if (this.standAcc >= 0.2) { this.standAcc = 0; this.updateStandings(w, f.me); }
     if (this.feedDirty || (this.feed.length && this.feed[this.feed.length - 1].until < now)) this.updateFeed(now);
+
+    this.updateCard(w, me, live);
 
     // ---- alerts (10 Hz) ----
     this.alertAcc += f.dt;
@@ -641,14 +696,14 @@ export class Hud {
     } else {
       acd = Math.max(sub.shoveCd, sub.atkCd) / (T.haymakerRecover + T.comboCd);
       const running = sub.speed >= T.tackleMinSpeed && sub.cmd.sprint && sub.tackleCd <= 0;
-      alab = sub.charge > 0.12 || sub.atkKind === 'charge' ? 'CHARGE' : sub.tackleT > 0 || sub.atkKind === 'tackle' || running ? 'TACKLE' : sub.comboT > 0 && sub.combo === 2 ? 'HAYMAKER' : 'JAB';
+      alab = sub.gold ? 'SLAM' : sub.charge > 0.12 || sub.atkKind === 'charge' ? 'CHARGE' : sub.tackleT > 0 || sub.atkKind === 'tackle' || running ? 'TACKLE' : sub.comboT > 0 && sub.combo === 2 ? 'HAYMAKER' : 'JAB';
     }
     this.cdShove.set(Math.round((1 - clamp(acd, 0, 1)) * 20) * 5 + '%'); this.cdShoveReady.set(acd <= 0);
     this.cdDodgeKey.set(f.glyph('dodge')); this.cdShoveKey.set(f.glyph('attack'));
     this.cdShoveLab.set(alab);
     // taunt chip: the composure bonus has its own cooldown
     const tg = f.glyph('taunt');
-    this.cdXVis.set(tg !== '—' && !driving);
+    this.cdXVis.set(tg !== '—' && !driving && !sub.gold);
     this.cdXKey.set(tg); this.cdXLab.set(sub.tauntCd > 0 ? 'TAUNT' : 'TAUNT +' + T.tauntHeal);
     this.cdX.set(Math.round((1 - clamp(sub.tauntCd / T.tauntCd, 0, 1)) * 20) * 5 + '%'); this.cdXReady.set(sub.tauntCd <= 0);
 
@@ -694,17 +749,18 @@ export class Hud {
     const hs = this.hotState;
     const g = s.gadget, pv = s.preview;
     const pvKind = pv ? w.items[pv.item].kind : null;
-    const noGadgetSel = !g || s.hands;
+    const noGadgetSel = !g || s.hands || s.gold;
     // 1 · hands
     const h0 = hs[0];
     h0.icon = 'hands'; h0.name = 'BARE HANDS'; h0.meta = 'JAB · CHARGE · TACKLE'; h0.count = 0; h0.sel = noGadgetSel && !pv; h0.stow = false; h0.pipN = 0; h0.reload = -1; h0.wear = -1;
-    h0.act = pv ? { a: 'cancel' } : g && !s.hands ? { a: 'hands', v: true } : null;
+    h0.act = pv ? { a: 'cancel' } : g && !s.hands && !s.gold ? { a: 'hands', v: true } : null;
+    if (s.gold) { h0.icon = 'prize'; h0.name = 'GOLDEN BOX'; h0.meta = 'HANDS FULL · SWING IT'; h0.sel = true; h0.act = null; }
     // 2 · gadget
     const h1 = hs[1];
     h1.count = 0; h1.pipN = 0; h1.pipOn = 0; h1.reload = -1; h1.wear = -1; h1.stow = !!g && s.hands;
     if (!g) { h1.icon = ''; h1.name = ''; h1.meta = ''; h1.sel = false; h1.act = null; }
     else {
-      h1.icon = g.kind; h1.name = GADGET_NAME[g.kind]; h1.sel = !s.hands && !pv;
+      h1.icon = g.kind; h1.name = GADGET_NAME[g.kind]; h1.sel = !s.hands && !pv && !s.gold; h1.stow = s.hands || s.gold;
       h1.act = s.hands ? { a: 'hands', v: false } : null;
       if (g.kind === 'blaster') {
         if (g.reload > 0) { h1.reload = 1 - g.reload / T.dartReload; h1.meta = 'RELOADING'; }
@@ -826,7 +882,7 @@ export class Hud {
       this.cmpTrack.set(`translateX(${(-(brg + 180) * CMP_EM).toFixed(2)}em)`);
     }
     let n = 0;
-    const put = (icon: string, x: number, y: number, alarm: boolean, showDist = true) => {
+    const put = (icon: string, x: number, y: number, alarm: boolean, showDist = true, show = false) => {
       if (n >= this.cmpMarks.length) return;
       const m = this.cmpMarks[n++];
       const dx = x - sub.x, dy = y - sub.y, d = Math.hypot(dx, dy);
@@ -834,12 +890,14 @@ export class Hud {
       rel = ((rel + 540) % 360) - 180;
       const edge = Math.abs(rel) > CMP_HALF;
       const c = clamp(rel, -CMP_HALF, CMP_HALF);
-      m.vis.set(true); m.edge.set(edge); m.tone.set(alarm);
+      m.vis.set(true); m.edge.set(edge); m.tone.set(alarm); m.show.set(show);
       m.pos.set(`translateX(${(c * CMP_EM).toFixed(1)}em)`);
       if (m.icName !== icon) { m.icName = icon; setIco(m.ic, icon); }
       m.dist.set(showDist ? Math.round(d) + 'M' : '');
     };
     if (on && me.state !== 'out') {
+      const sg = w.ms.seg;
+      if (sg && sg.phase !== 'done' && sg.holder !== me.id && !(sg.kind === 'lights' && deptAt(me.x, me.y) === sg.dept)) put(SEG_ICON[sg.kind], sg.x, sg.y, false, true, true);
       const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
       if (c && me.state !== 'cart' && Math.hypot(c.x - me.x, c.y - me.y) > 3) put('cart', c.x, c.y, c.thief >= 0 && c.thief !== me.id);
       const bin = w.binOf(me.id);
@@ -971,6 +1029,7 @@ export class Hud {
       case 'rack': { const sp = w.map.spawns[fo.id]; if (!sp) return false; x = sp.rackX; y = sp.rackY; z = 1.0; break; }
       case 'ride': { const r = w.rides[fo.id]; if (!r) return false; x = r.x; y = r.y; z = r.z + 0.8; break; }
       case 'drop': { const d = w.drops.find(o => o.id === fo.id); if (!d) return false; x = d.x; y = d.y; z = 0.35; break; }
+      case 'cord': x = 42; y = 42; z = 1.7; break;
       default: return false;
     }
     if (!f.view.project(x, y, z, this.prj)) return false;
@@ -1017,7 +1076,7 @@ export class Hud {
     } else if (s.state === 'ride') {
       this.pRow.set(true); this.pKeyVis.set(true); this.pKey.set(f.glyph('release')); this.pLabel.set('CLIMB OUT');
       this.pBlockVis.set(false); this.pAltVis.set(false); this.pNameVis.set(false);
-    } else if (!v) show = false;
+    } else if (!v || (s.gold && this.now - this.goldAt > 5)) show = false; // you know you are holding it
     else {
       const hasLabel = !!v.label && !v.blocked;
       this.pRow.set(hasLabel);
@@ -1194,8 +1253,80 @@ export class Hud {
     this.settle(m, f, px, py);
     return false;
   }
+  // What the host called, in one line, from where this player is standing.
+  private updateCard(w: World, me: Shopper, live: boolean) {
+    const g = w.ms.seg, on = live && !!g && !this.mapOpen && !this.scoresOpen;
+    this.card.set(on); this.cardOn.set(on);
+    if (!on || !g) return;
+    const lss = w.mode === 'lss', room = up(roomName(g.dept)), id = me.id, warn = g.phase === 'warn';
+    const nm = (i: number) => (i === id ? 'YOU' : up(w.shoppers[i].name));
+    const here = me.state !== 'out' && deptAt(me.x, me.y) === g.dept;
+    let s = '', mine = false, bad = false, m = -1, mn = 0;
+    if (g.phase === 'done') {
+      const take = lss ? `+${Math.round(g.wonN * T.prizeComp)} COMPOSURE` : `+${g.wonN} ${g.wonN === 1 ? 'BOX' : 'BOXES'}`;
+      mine = g.won === id; s = g.won < 0 ? 'NOBODY WINS' : g.wonN <= 0 ? 'ALL PAID OUT' : `${nm(g.won)} ${mine ? 'WIN' : 'WINS'} · ${take}`;
+    } else switch (g.kind) {
+      case 'golden':
+        if (warn) s = `LANDING IN ${room} · BE HOLDING IT AT THE BELL`;
+        else if (g.over) { s = 'THE BELL HAS GONE · NEXT HAND ON IT WINS'; }
+        else if (g.holder === id) { mine = true; s = 'YOU HAVE IT · HOLD ON UNTIL THE BELL'; }
+        else s = g.holder >= 0 ? `${nm(g.holder)} HAS IT · PUT THEM ON THE FLOOR` : 'LOOSE · RUN INTO IT TO GRAB IT';
+        break;
+      case 'bounty':
+        m = g.pool; mn = T.bountyPool;
+        if (g.holder === id) { bad = true; s = warn ? 'THERE IS A PRICE ON YOU · STAY UP AND KEEP IT' : 'EVERYONE WANTS YOU ON THE FLOOR'; }
+        else s = `KNOCK ${nm(g.holder)} DOWN · A PRIZE EACH TIME`;
+        break;
+      case 'lights':
+        if (warn) s = `POWER GOING OFF IN ${room} · GRAB THE GLOW BOXES`;
+        else if (me.glow > 0) { mine = true; s = `CARRYING ${me.glow} · STAY ON YOUR FEET AND IN THE ROOM`; }
+        else s = here ? 'RUN OVER THE GLOW BOXES' : `GLOW BOXES IN ${room}`;
+        break;
+      case 'cord': {
+        const f = frontRunner(w), target = !!f && f.id === id;
+        if (warn) s = 'DROPPING IN THE DEMO COURT · LAST HAND ON IT WINS';
+        else {
+          m = Math.round(clamp(g.pull / T.cordHold, 0, 1) * 10); mn = 10;
+          if (g.holder === id) { mine = true; s = 'KEEP PULLING'; }
+          else if (target) { bad = true; s = g.holder >= 0 ? `${nm(g.holder)} IS PULLING · THE GUNK IS FOR YOU` : 'THE GUNK IS FOR YOU · GUARD THE CORD'; }
+          else s = g.holder >= 0 ? `${nm(g.holder)} IS PULLING · KNOCK THEM OFF` : 'NOBODY IS ON THE CORD';
+        }
+        break;
+      }
+    }
+    const ic = SEG_ICON[g.kind];
+    if (this.cardIcName !== ic) { this.cardIcName = ic; setIco(this.cardIc, ic); }
+    this.cardT.set(up(segName[g.kind]));
+    const left = g.phase === 'done' || g.over ? -1 : g.len - g.t;
+    this.cardVVis.set(left >= 0); if (left >= 0) this.cardV.set((warn ? 'IN ' : '') + mmss(left));
+    this.cardS.set(s); this.cardMe.set(mine); this.cardBad.set(bad && !mine); this.cardBig.set(warn && g.t < 3.2);
+    this.cardM.set(m >= 0);
+    if (m >= 0) for (let k = 0; k < this.cardSegs.length; k++) { this.cardSegs[k].vis.set(k < mn); this.cardSegs[k].on.set(k < m); }
+  }
+
   private updateMarkers(w: World, me: Shopper, f: FrameInfo, on: boolean) {
     this.placed.length = 0;
+    // the show first: it keeps its spot and everything else stacks around it
+    const g = w.ms.seg;
+    let showOn = on && !!g && g.phase !== 'done' && g.holder !== me.id && me.state !== 'out';
+    if (showOn && g) {
+      if (g.kind === 'lights' && deptAt(me.x, me.y) === g.dept) showOn = false;
+      else {
+        const who = g.holder >= 0 && g.kind !== 'cord' ? w.shoppers[g.holder] : null;
+        const d = Math.hypot(g.x - me.x, g.y - me.y);
+        const z = who ? who.z + (g.kind === 'bounty' ? 3.2 : 3.0) : g.kind === 'golden' && g.tokens.length ? g.tokens[0].z + 1.35 : g.kind === 'cord' ? 2.75 : 2.2;
+        const ic = SEG_ICON[g.kind];
+        if (this.mShowIc !== ic) { this.mShowIc = ic; setIco(this.mShow.root.querySelector('.marker-b .ic') as HTMLElement, ic); }
+        this.place(this.mShow, f, who ? who.x : g.x, who ? who.y : g.y, z);
+        this.mShow.label.set(Math.round(d) + ' M');
+      }
+    }
+    this.mShow.vis.set(showOn);
+    const rv = on && me.rival >= 0 && me.state === 'foot' ? w.shoppers[me.rival] : null;
+    const rvOn = !!rv && rv.state !== 'ko' && rv.state !== 'out' && !(g && g.holder === rv.id && g.phase !== 'done') && Math.hypot(rv.x - me.x, rv.y - me.y) < 24 && w.los(me.x, me.y, rv.x, rv.y);
+    let rvIn = false;
+    if (rvOn && rv && f.view.project(rv.x, rv.y, rv.z + 2.75, this.prj)) { const W = f.view.width, H = f.view.height; rvIn = this.prj.x > W * 0.07 && this.prj.x < W * 0.93 && this.prj.y > H * 0.13 && this.prj.y < H * 0.87; }
+    this.mRival.vis.set(rvIn); if (rvIn && rv) { this.place(this.mRival, f, rv.x, rv.y, rv.z + 2.75); this.mRival.label.set('GRUDGE'); }
     const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
     if (on && c && me.state !== 'cart' && me.state !== 'ko') {
       const d = Math.hypot(c.x - me.x, c.y - me.y);
@@ -1225,13 +1356,13 @@ export class Hud {
       let rank = 1; if (!lss) for (const o of ord) if (o.score > s.score) rank++;
       const meCls = s.id === meId ? ' is-me' : '';
       if (lss) html += `<div class="trow${meCls}${s.state === 'out' ? ' is-out' : ''}"><span class="tc r">${s.state === 'out' ? ordinal(s.place || 0).toUpperCase() : '—'}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc w">${s.state === 'out' ? esc(CAUSE[s.cause] ?? up(s.cause)) : 'STANDING'}</span><span class="tc">${s.stat.kos}</span><span class="tc t">${s.score}</span></div>`;
-      else html += `<div class="trow${meCls}"><span class="tc r">${rank}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc">${s.sTote}</span><span class="tc">${s.sCart}</span><span class="tc">${s.sBin}</span><span class="tc t">${s.score}</span></div>`;
+      else html += `<div class="trow${meCls}"><span class="tc r">${rank}</span><span class="tc n"><i class="chip" style="background:${chipCss(s.id)}"></i>${esc(s.id === meId ? 'YOU' : up(s.name))}</span><span class="tc">${s.sTote}</span><span class="tc">${s.sCart}</span><span class="tc">${s.sBin}</span><span class="tc">${s.prize}</span><span class="tc t">${s.score}</span></div>`;
     });
     if (html !== this.scoreSig) {
       this.scoreSig = html;
       const head = lss
         ? '<span class="tc r">PLACE</span><span class="tc n">SHOPPER</span><span class="tc w">STATUS</span><span class="tc">KO</span><span class="tc t">BOXES</span>'
-        : '<span class="tc r">#</span><span class="tc n">SHOPPER</span><span class="tc">TOTE</span><span class="tc">CART</span><span class="tc">BIN</span><span class="tc t">TOTAL</span>';
+        : '<span class="tc r">#</span><span class="tc n">SHOPPER</span><span class="tc">TOTE</span><span class="tc">CART</span><span class="tc">BIN</span><span class="tc">PRIZE</span><span class="tc t">TOTAL</span>';
       for (const [h, b] of [[this.scoreHead, this.scoreBody], [this.mapScoreHead, this.mapScoreBody]] as [HTMLElement, HTMLElement][]) {
         b.innerHTML = html; h.innerHTML = head;
         h.classList.toggle('lss', lss); b.classList.toggle('lss', lss);
@@ -1261,6 +1392,8 @@ export class Captions {
     else {
       this.queue = this.queue.filter(q => q.kind !== 'color');
       if (this.showing === 'color') this.until = 0;
+      // a show call is only worth hearing while it is happening
+      if (kind === 'show') { this.queue = this.queue.filter(q => q.kind !== 'show'); this.queue.unshift({ text, kind }); return; }
     }
     if (this.queue.length > 3) this.queue.shift();
     this.queue.push({ text, kind });
@@ -1275,7 +1408,7 @@ export class Captions {
       const n = this.queue.shift();
       if (n && set.captions) {
         this.showing = n.kind;
-        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'color' ? 'HOST' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
+        this.who.set(n.kind === 'tutorial' ? 'COACH' : n.kind === 'color' ? 'HOST' : n.kind === 'show' ? 'HOST · ON AIR' : n.kind === 'closure' ? 'PA · CLOSING' : n.kind === 'alert' ? 'PA · FLOOR' : 'PA');
         if (this.box.dataset.kind !== n.kind) this.box.dataset.kind = n.kind;
         this.text.set(n.text);
         const dur = clamp(1.6 + n.text.length * 0.055, 2.4, 6.5);

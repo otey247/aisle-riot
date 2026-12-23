@@ -102,11 +102,11 @@ export interface AudioCtl {
 export const MODE_INFO: Record<Mode, { name: string; tag: string; rules: string[] }> = {
   toyrun: {
     name: 'Toy Run', tag: 'Most sealed boxes at the buzzer',
-    rules: ['Ten minutes on the clock. Sixteen shoppers.', 'Tote, tagged cart and display bin all count.', 'Knocked out? You are back in five seconds.', 'Restocks hit the Demo Court at 40% and 70%.'],
+    rules: ['Ten minutes on the clock. Sixteen shoppers.', 'Tote, tagged cart and display bin all count.', 'Knocked out? You are back in five seconds.', 'The host calls a show segment every minute. Go and win it.'],
   },
   lss: {
     name: 'Last Shopper Standing', tag: 'One composure bar. No returns.',
-    rules: ['Departments close in pairs from 3:00.', 'Closed floors drain composure fast.', 'The final red carpet shrinks under the rocket.', 'Boxes are ammunition, cover and bait.'],
+    rules: ['Departments close in pairs from 3:00.', 'Closed floors drain composure fast.', 'Show segments pay out in composure.', 'The final red carpet shrinks under the rocket.'],
   },
   practice: {
     name: 'Practice Aisle', tag: 'Three minutes, one rival, every verb',

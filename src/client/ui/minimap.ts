@@ -124,6 +124,21 @@ export class StoreMapView {
       g.fillStyle = YEL; g.beginPath(); g.arc(42, 42, r, 0, 7); g.fill();
       g.fillStyle = '#000'; g.font = `${big ? 3.4 : 6.5}px Anton, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('R', 42, 42.3);
     }
+    // the show: a blacked-out room, the glow boxes in it, or one diamond on whatever everybody is running at
+    const sg = w.ms.seg;
+    if (sg && sg.phase !== 'done') {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 5);
+      if (sg.kind === 'lights') {
+        const x0 = (sg.dept % 3) * D, y0 = Math.floor(sg.dept / 3) * D;
+        if (sg.phase === 'live') { g.fillStyle = 'rgba(0,0,0,0.72)'; g.fillRect(x0 + 0.5, y0 + 0.5, D - 1, D - 1); }
+        g.strokeStyle = YEL; g.lineWidth = lw * (2 + (sg.phase === 'warn' ? pulse * 2 : 0)); g.strokeRect(x0 + 1.2, y0 + 1.2, D - 2.4, D - 2.4);
+        g.fillStyle = '#fff'; const q = big ? 0.8 : 1.7;
+        for (const t of sg.tokens) g.fillRect(t.x - q / 2, t.y - q / 2, q, q);
+      } else {
+        const r = (big ? 1.9 : 4) + pulse * (big ? 0.5 : 1);
+        for (const [c, e] of [[INK, 1.42], [YEL, 1]] as [string, number][]) { const q = r * e; g.fillStyle = c; g.beginPath(); g.moveTo(sg.x, sg.y - q); g.lineTo(sg.x + q, sg.y); g.lineTo(sg.x, sg.y + q); g.lineTo(sg.x - q, sg.y); g.closePath(); g.fill(); }
+      }
+    }
     // floor hazards: a ring for a gunk puddle, three dots for marbles
     if (w.hazards) for (const h of w.hazards) {
       if (h.dead) continue;

@@ -437,6 +437,13 @@ export class ActorsGfx {
   cartMatrix(id: number) { return this.cartMat[id]; }
   cartSway(id: number) { return this.sway[id]; }
   headPos(id: number, out: THREE.Vector3) { return out.setFromMatrixPosition(this.rigs[id].head.matrixWorld); }
+  /** Midpoint of both hands this frame: where a two-handed load sits. */
+  handsPos(id: number, out: THREE.Vector3) {
+    const r = this.rigs[id];
+    r.root.updateWorldMatrix(true, true);
+    out.set(0, K.hand, 0).applyMatrix4(r.foreL.matrixWorld);
+    return out.add(_p.set(0, K.hand, 0).applyMatrix4(r.foreR.matrixWorld)).multiplyScalar(0.5);
+  }
 
   event(ev: SimEvent, w: World, me: number) {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
@@ -486,7 +493,7 @@ export class ActorsGfx {
     const t = r.tgt; t.fill(0);
     const speed = s.speed;
     const ended = w.ms.phase === 'ended';
-    const armedKind = s.gadget && !s.hands ? s.gadget.kind : '';
+    const armedKind = s.gadget && !s.hands && !s.gold ? s.gadget.kind : '';
     r.bat.visible = armedKind === 'bat'; r.blaster.visible = armedKind === 'blaster'; r.ball.visible = armedKind === 'balls';
     r.noodle.visible = armedKind === 'noodle'; r.bag.visible = armedKind === 'marbles';
     const ammo = s.gadget ? s.gadget.ammo : 0;
@@ -542,6 +549,9 @@ export class ActorsGfx {
     else if (armedKind === 'gunk') { t[ARS] = 0.2 + t[ARS] * 0.35; t[ER] = 1.75; t[ARA] = 0.25; }
     else if (armedKind === 'marbles') { t[ARS] = 0.15 + t[ARS] * 0.5; t[ER] = 0.45; }
 
+    // the golden box goes overhead in both hands, elbows locked, trotting under the weight
+    if (s.gold) { t[ALS] = t[ARS] = 2.78; t[ALA] = t[ARA] = -0.1; t[EL] = t[ER] = 0.2; t[LEAN] *= 0.45; t[TW] *= 0.3; t[HP] = -0.12; t[BY] += Math.abs(cs) * 0.03 * mv; }
+
     if (s.state === 'cart') {
       // both hands on the handle, weight into the push
       t[LEAN] = 0.1 + 0.2 * clamp(speed / 9, 0, 1.2); t[TW] *= 0.25; t[SQ] *= 0.5;
@@ -593,6 +603,12 @@ export class ActorsGfx {
       t[TW] = (left ? -0.55 : 0.8) * u; t[LEAN] = 0.16 + 0.2 * u; t[BX] = (left ? 0.08 : 0.15) * u; t[ROLL] = (left ? -0.06 : 0.08) * u; t[HP] = 0.08;
       if (speed < 1.5) { t[LLS] = left ? 0.5 : 0.2; t[LRS] = left ? -0.3 : -0.45; t[KL] = 0.3; t[KR] = 0.35; t[BY] = -0.04; }
       rate = a < T.jabWind + 0.07 ? 60 : 30;
+    } else if (s.gold && r.anim === 'hay' && r.animT < T.haymakerWind + T.haymakerRecover) {
+      // with the golden box in hand the haymaker is the box: hoist, then bring it down on somebody
+      const a = r.animT;
+      if (a < T.haymakerWind) { t[ALS] = t[ARS] = 3.25; t[EL] = t[ER] = 0.55; t[LEAN] = -0.3; t[BY] = 0.1; t[LLS] = 0.4; t[LRS] = -0.4; t[KR] = 0.5; rate = 30; }
+      else if (a < T.haymakerWind + 0.16) { t[ALS] = t[ARS] = 1.35; t[EL] = t[ER] = 0.05; t[LEAN] = 0.55; t[BX] = 0.2; t[BY] = -0.12; t[LLS] = 0.8; t[LRS] = -0.5; t[KL] = 0.6; rate = 55; }
+      else { t[ALS] = t[ARS] = 1.9; t[EL] = t[ER] = 0.4; t[LEAN] = 0.25; rate = 14; }
     } else if (r.anim === 'hay' && r.animT < T.haymakerWind + T.haymakerRecover) {
       // the big one: wound up behind the ear, a hop, then all the way through
       const a = r.animT;
@@ -671,6 +687,11 @@ export class ActorsGfx {
         const reach = 0.9 + 0.55 * Math.sin(Math.min(1, r.grabT / 0.2) * Math.PI);
         if (r.grabArm) { t[ARS] = reach + 0.35; t[ER] = 0.55 - 0.4 * u; t[ALS] = -0.5; t[EL] = 1.5; } else { t[ALS] = reach + 0.35; t[EL] = 0.55 - 0.4 * u; t[ARS] = -0.5; t[ER] = 1.5; }
         t[LEAN] = Math.max(t[LEAN], 0.18); t[TW] = r.grabArm ? 0.3 : -0.3; rate = 30;
+      } else if (k === 'cord') {
+        // swinging on the cord: hand over hand, feet off the floor
+        const h = Math.sin(time * 9), kick = Math.sin(time * 9 + 1.2);
+        t[ALS] = 2.62 + 0.24 * h; t[ARS] = 2.62 - 0.24 * h; t[EL] = 0.55 - 0.45 * h; t[ER] = 0.55 + 0.45 * h; t[ALA] = t[ARA] = -0.22;
+        t[LEAN] = -0.2 + 0.08 * h; t[BY] = 0.12 + 0.09 * h; t[HP] = -0.35; t[LLS] = 0.7 + 0.5 * kick; t[LRS] = 0.7 - 0.5 * kick; t[KL] = 1.2 - 0.5 * kick; t[KR] = 1.2 + 0.5 * kick; t[SQ] = -0.03 * h; rate = 26;
       } else if (k === 'build' || k === 'dismantle') {
         const h = Math.sin(time * 15);
         t[BY] = -0.19; t[LLS] = 0.9; t[KL] = 1.6; t[LRS] = -0.2; t[KR] = 1.3; t[LEAN] = 0.42;

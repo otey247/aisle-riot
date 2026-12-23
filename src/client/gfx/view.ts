@@ -19,6 +19,7 @@ import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { ScenePass } from './ao';
 import { StudioGfx } from './studio';
+import { ShowGfx } from './show';
 
 export type Quality = 'low' | 'medium' | 'high';
 export type CamMode = 'chase' | 'orbit' | 'still';
@@ -103,6 +104,7 @@ export class View implements ViewApi {
   items: ItemsGfx | null = null;
   actors: ActorsGfx | null = null;
   fx: FxGfx | null = null;
+  show: ShowGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
   private heldT = 0; // animation time lost to hit-stops, so poses resume where they froze
@@ -252,12 +254,14 @@ export class View implements ViewApi {
     if (this.items) { this.scene.remove(this.items.group); this.items.dispose(); this.items = null; }
     if (this.actors) { this.scene.remove(this.actors.group); this.actors.dispose(); this.actors = null; }
     if (this.fx) { this.scene.remove(this.fx.group); this.fx.dispose(); this.fx = null; }
+    if (this.show) { this.scene.remove(this.show.group); this.show.dispose(); this.show = null; this.dim(0); }
     this.studio.setWorld(w, me);
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
+    this.show = new ShowGfx(w, this.actors); this.scene.add(this.show.group);
     this.trauma = 0; this.flash = 0; this.danger = 0; this.sat = 1.08;
   }
 
@@ -419,6 +423,14 @@ export class View implements ViewApi {
     return this.settings.fov + this.fovK * 7 - (aiming ? 8 : 0) + this.squeeze * 10;
   }
 
+  private dimK = 0;
+  private dim(k: number) {
+    if (k === this.dimK) return;
+    this.dimK = k; const m = 1 - 0.88 * k;
+    this.hemi.intensity = 1.05 * m; this.key.intensity = 2.1 * m; this.rim.intensity = 0.7 * m; this.scene.environmentIntensity = 0.55 * m;
+    (this.scene.fog as THREE.FogExp2).color.set(HAZE).multiplyScalar(m); (this.scene.background as THREE.Color).set(HAZE).multiplyScalar(m);
+  }
+
   // ---------- frame ----------
   render(w: World | null, watch: number, me: number, dt: number, paused: boolean) {
     this.renderer.info.reset();
@@ -486,6 +498,13 @@ export class View implements ViewApi {
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
       this.fx?.update(w, this.interp, at, adt, cam, me);
+      if (this.show) {
+        this.show.update(this.interp, at, adt, me, this.settings.reduceMotion);
+        const dk = this.show.dark;
+        if (this.scenePass) this.scenePass.dark = dk;
+        // no post chain on the low tier: turn the house lights down while the camera is in the room instead
+        else { const b = dk.box, p = cam.position; this.dim(p.x > b.x && p.x < b.z && p.z > b.y && p.z < b.w ? dk.k : 0); }
+      }
     }
 
     // screen feedback
