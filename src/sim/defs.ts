@@ -33,18 +33,18 @@ export const T = {
   shoveWind: 0.1,
   shoveCd: 1.0,
   shovePush: 10, // impulse speed → about one step
-  batDmg: 25,
+  batDmg: 13,
   batRange: 2.05,
   batArc: 1.15,
   batWind: 0.42,
   batCd: 0.95,
-  dartDmg: 10,
+  dartDmg: 7,
   dartClip: 6,
   dartInterval: 0.2,
   dartReload: 2.0,
   dartSpeed: 36,
   dartRange: 30,
-  ballDmg: 20,
+  ballDmg: 15,
   ballCount: 3,
   ballWind: 0.32,
   ballCd: 0.75,
@@ -67,13 +67,25 @@ export const T = {
   tauntTime: 1.1, tauntHeal: 10, tauntCd: 12, tauntVuln: 1.5,
   // gadgets
   batUses: 9, noodleUses: 22, // hits before the foam gives out (a homer costs two)
-  homerMin: 0.4, homerDmg: 35, homerPush: 12,
-  noodleDmg: 4, noodleRange: 2.3, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.45, noodleTrip: 4, noodleTripDown: 0.6,
+  homerMin: 0.4, homerDmg: 22, homerPush: 12,
+  noodleDmg: 3, noodleRange: 2.3, noodleArc: 1.3, noodleWind: 0.14, noodleCd: 0.45, noodleTrip: 4, noodleTripDown: 0.6,
   gunkCount: 3, gunkDmg: 8, gunkWind: 0.3, gunkCd: 0.8, gunkSpeed: 15, gunkLob: 5.5, gunkTime: 4, gunkSlow: 0.7,
   gunkRadius: 2.2, gunkLife: 10, gunkCartGrip: 0.25, slipSpeed: 5.6, slipDown: 0.8, slipImmune: 2.5,
   marblesCount: 2, marblesWind: 0.2, marblesCd: 0.6, marblesRadius: 1.5, marblesLife: 14, marblesUses: 3, marblesSpeed: 4, marblesDmg: 5, marblesDown: 1.0, marblesCartSpeed: 5,
+  // rattled: a solid weapon hit leaves a shopper seeing stars, and the next one puts them on the floor
+  rattleTime: 2.6, batPush: 6, batFloorPush: 9, homerVz: 4.4,
+  dartRattle: 3, dartWindow: 1.6, dartDown: 0.7, // darts in a row, seconds to keep the row going
+  beanSpeed: 5.8, ballFloorPush: 7, catchWindow: 0.35, // a dodgeball floors anyone moving this fast; raise a guard this late and it is caught
+  gunkSpin: 5.5, gunkShake: 6, // a balloon on a driver: sideways kick (rad/s), and the speed at which they lose the handle
   // ramming
   ramDmgPerSpeed: 4, ramDmgMax: 30, ramDown: 1.0, boostSpeed: 4.5, boostCd: 3,
+  ramBig: 9.8, ramBigDown: 1.35, ramBigPush: 13, ramBigVz: 5.4, ramBigSpill: 3, // a full-speed hit: how fast, and what it does
+  ramScatter: 2.4, // anyone this close to one is thrown off balance
+  flyTime: 0.8, flyDrag: 3, bowlSpeed: 3.4, bowlAim: 4.2, bowlDmg: 6, bowlPush: 8, // a shopper in flight takes others down with them
+  strikeWindow: 2.5, strikePrize: 1, // two or more on the floor from one run
+  crashSpeed: 9, crashThrow: 9.8, crashSpill: 5, // cart into cart
+  // TRY ME stands
+  standRefill: 22,
 
   // show segments (seconds unless noted)
   segFirst: 36, segGapMin: 24, segGapMax: 34, segWarn: 9, segDone: 4.5,
@@ -136,6 +148,7 @@ export type ItemKind =
   | 'plush' | 'pillow' | 'blaster' | 'bat' | 'balls' | 'noodle' | 'gunk' | 'marbles' | 'bricks' | 'track' | 'tent'
   | 'dollhouse' | 'playhouse';
 export type GadgetKind = 'bat' | 'blaster' | 'balls' | 'noodle' | 'gunk' | 'marbles';
+export interface Gadget { kind: GadgetKind; ammo: number; reload: number; }
 export type PieceKind = 'wall' | 'ramp' | 'screen' | 'bin';
 
 export interface ItemDef {
@@ -168,6 +181,9 @@ export const ITEMS: Record<ItemKind, ItemDef> = {
   playhouse: { kind: 'playhouse', name: 'Playhouse Kit', bulk: 4, size: [0.9, 0.68, 0.3], build: 'screen', hue: 4, cap: 2 },
 };
 export const ITEM_KINDS = Object.keys(ITEMS) as ItemKind[];
+
+const CLIP: Record<GadgetKind, number> = { bat: T.batUses, noodle: T.noodleUses, blaster: T.dartClip, balls: T.ballCount, gunk: T.gunkCount, marbles: T.marblesCount };
+export const freshGadget = (kind: GadgetKind): Gadget => ({ kind, ammo: CLIP[kind], reload: 0 });
 
 export interface PieceDef {
   kind: PieceKind;

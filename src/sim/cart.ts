@@ -3,7 +3,7 @@ import { T, TICK, ITEMS, STORE } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Ride } from './state';
 import { clamp, lerp } from './util';
-import { tickTimers, releaseHandle, hurt, exitRide, knockdown } from './shopper';
+import { tickTimers, releaseHandle, hurt, exitRide, knockdown, launch, ranOver, shakeTote } from './shopper';
 import { deptAt } from './map';
 
 const dt = TICK;
@@ -51,36 +51,53 @@ function moveBody(w: World, c: Cart, withDriver: boolean): number {
   return worst;
 }
 
-// A dash-speed hit deals 15 and pushes the target clear; at most once per 2 seconds per target.
+// A dash-speed hit deals 15 and pushes the target clear; at most once per 2 seconds per target. At full speed they are
+// launched: boxes in the air, anybody close by thrown off balance, anybody in the way taken down with them.
+// Somebody pushing a cart is no safer than somebody walking: hit from behind or the side they come off the handle.
 function strikeShoppers(w: World, x: number, y: number, vx: number, vy: number, r: number, z: number, by: number, skip: number): number {
   const speed = Math.hypot(vx, vy);
   let slow = 1;
   if (speed < 0.5) return slow;
   const ux = vx / speed, uy = vy / speed;
   for (const t of w.shoppers) {
-    if (t.id === skip || t.state !== 'foot') continue;
+    const driving = t.state === 'cart';
+    if (t.id === skip || (t.state !== 'foot' && !driving)) continue;
     if (Math.abs(t.z - z) > 0.9) continue;
     const dx = t.x - x, dy = t.y - y, d = Math.hypot(dx, dy);
     if (d > r + T.shopperR + 0.05) continue;
     if (dx * ux + dy * uy < -0.05) continue;
-    if (speed >= T.impactSpeed && t.impactImm <= 0 && t.protect <= 0 && t.dodgeT <= 0) {
+    const pace = driving ? speed - (t.vx * ux + t.vy * uy) : speed; // running down a cart that is already moving takes more
+    if (pace >= T.impactSpeed && t.downT <= 0 && t.impactImm <= 0 && t.protect <= 0 && t.dodgeT <= 0) {
       const side = dx * -uy + dy * ux >= 0 ? 1 : -1;
       t.impactImm = T.impactImmune;
       // the faster the wheels, the harder the hit; a shopper braced square-on takes half and keeps their feet
       const braced = t.brace && t.downT <= 0 && Math.cos(t.yaw) * -ux + Math.sin(t.yaw) * -uy > 0.5;
-      const dmg = Math.min(T.ramDmgMax, T.impactDmg + (speed - T.impactSpeed) * T.ramDmgPerSpeed);
+      const dmg = Math.min(T.ramDmgMax, T.impactDmg + (pace - T.impactSpeed) * T.ramDmgPerSpeed);
       const cause = by >= 0 && w.shoppers[by].state === 'ride' ? 'ride-on' : 'cart';
       hurt(w, t, braced ? dmg * 0.5 : dmg, by, cause, ux, uy);
-      const px = -uy * side * 0.8 + ux * 0.6, py = ux * side * 0.8 + uy * 0.6;
+      const big = pace >= T.ramBig, sw = big ? 0.45 : 0.8, fw = big ? 0.9 : 0.6;
+      const px = -uy * side * sw + ux * fw, py = ux * side * sw + uy * fw;
       if (braced) { t.kx = px * T.impactPush * 0.5; t.ky = py * T.impactPush * 0.5; w.emit('braceBlock', { a: by, b: t.id }); }
       else {
-        if ((t.state as string) === 'foot') {
+        const theirs = driving ? w.carts[t.cartId] : null;
+        if ((t.state as string) === 'foot' || (t.state as string) === 'cart') {
           // sent flying
-          if (knockdown(w, t, by, 'ram', T.ramDown, true, px, py)) { t.z += 0.03; t.vz = 3.2 + Math.min(2.5, (speed - T.impactSpeed) * 0.6); }
+          if (knockdown(w, t, by, 'ram', big ? T.ramBigDown : T.ramDown, true, px, py)) {
+            if (big) { shakeTote(w, t, T.ramBigSpill - 1, ux, uy); launch(w, t, by, px, py, T.ramBigPush, T.ramBigVz); }
+            else launch(w, t, by, px, py, T.impactPush, 3.2 + Math.min(2.5, (pace - T.impactSpeed) * 0.6));
+            if (theirs && big) spillCart(w, theirs, ux, uy, by, pace);
+            ranOver(w, by, t.x, t.y);
+          } else if (t.state === 'foot') { t.kx = px * T.impactPush; t.ky = py * T.impactPush; }
         }
-        t.kx = px * T.impactPush; t.ky = py * T.impactPush;
+        if (big) for (const o of w.shoppers) {
+          if (o === t || o.id === by || o.state !== 'foot' || o.brace || o.downT > 0 || o.protect > 0 || o.dodgeT > 0) continue;
+          const ex = o.x - t.x, ey = o.y - t.y, e = Math.hypot(ex, ey);
+          if (e > T.ramScatter || e < 0.01 || Math.abs(o.z - t.z) > 1) continue;
+          o.kx += ex / e * 5; o.ky += ey / e * 5; o.stun = Math.max(o.stun, 0.35);
+          w.emit('stagger', { a: o.id, b: by });
+        }
       }
-      if (by >= 0) { const d = w.shoppers[by]; d.protect = 0; d.stat.rams++; w.emit('ram', { a: by, b: t.id, n: Math.round(speed * 10), x: t.x, y: t.y }); }
+      if (by >= 0) { const d = w.shoppers[by]; d.protect = 0; d.stat.rams++; w.emit('ram', { a: by, b: t.id, n: Math.round(pace * 10), x: t.x, y: t.y }); }
       w.emit('impact', { a: by, b: t.id, x: t.x, y: t.y, n: speed });
       slow = braced ? 0.6 : 0.82;
     } else if (speed > 1) slow = Math.min(slow, 0.985);
@@ -88,11 +105,12 @@ function strikeShoppers(w: World, x: number, y: number, vx: number, vy: number, 
   return slow;
 }
 
-export function spillCart(w: World, c: Cart, nx: number, ny: number, by: number) {
+export function spillCart(w: World, c: Cart, nx: number, ny: number, by: number, speed = T.broadsideSpeed) {
   if (c.spillProt > 0) return 0;
   c.spillProt = T.spillProtect;
-  // up to two sealed boxes, largest first
-  const ids = c.items.slice().sort((a, b) => ITEMS[w.items[b].kind].bulk - ITEMS[w.items[a].kind].bulk).slice(0, T.spillMax);
+  // two sealed boxes for a knock, more the harder it is, largest first
+  const n = clamp(T.spillMax + Math.floor((speed - T.broadsideSpeed) / 1.2), T.spillMax, T.crashSpill);
+  const ids = c.items.slice().sort((a, b) => ITEMS[w.items[b].kind].bulk - ITEMS[w.items[a].kind].bulk).slice(0, n);
   for (const id of ids) {
     const a = Math.atan2(ny, nx) + w.rng.range(-0.7, 0.7), sp = w.rng.range(2.5, 5);
     w.toGround(w.items[id], c.x, c.y, c.z + 0.8, Math.cos(a) * sp, Math.sin(a) * sp, w.rng.range(3.5, 5.5));
@@ -253,10 +271,18 @@ function cartPairs(w: World) {
         const sfx = struck === a ? afx : bfx, sfy = struck === a ? afy : bfy;
         const side = Math.abs(nx * sfx + ny * sfy) < 0.72;
         const sn = striker === a ? 1 : -1;
-        if (rel >= T.broadsideSpeed && side && struck.spillProt <= 0) {
-          // a high-speed broadside drops boxes and forces a release
-          spillCart(w, struck, nx * sn, ny * sn, striker.driver);
-          if (struck.driver >= 0) { const dr = w.shoppers[struck.driver]; releaseHandle(w, dr, true); dr.kx = nx * sn * 6; dr.ky = ny * sn * 6; }
+        if (rel >= (side ? T.broadsideSpeed : T.crashSpeed) && struck.spillProt <= 0) {
+          // a high-speed broadside drops boxes and forces a release; so does any crash that is fast enough, and a
+          // really fast one takes the driver off their feet
+          spillCart(w, struck, nx * sn, ny * sn, striker.driver, rel);
+          if (struck.driver >= 0) {
+            const dr = w.shoppers[struck.driver], ux = nx * sn, uy = ny * sn;
+            if (rel >= T.crashThrow && dr.protect <= 0) hurt(w, dr, T.impactDmg * 0.6, striker.driver, 'cart', ux, uy);
+            if (rel >= T.crashThrow && knockdown(w, dr, striker.driver, 'crash', T.downTime, true, ux, uy)) {
+              launch(w, dr, striker.driver, ux, uy, T.batFloorPush, 3.6); ranOver(w, striker.driver, dr.x, dr.y);
+              if (striker.driver >= 0) w.shoppers[striker.driver].stat.rams++;
+            } else { releaseHandle(w, dr, true); if (dr.state === 'foot') { dr.kx = ux * 6; dr.ky = uy * 6; } }
+          }
           if (striker.driver >= 0) w.shoppers[striker.driver].protect = 0;
           w.emit('broadside', { a: striker.id, b: struck.id, x: struck.x, y: struck.y, n: rel });
         } else if (rel > 1.5 && w.time - a.lastHit > 0.2) w.emit('cartCrash', { a: a.id, n: rel, x: (ax + bx) / 2, y: (ay + by) / 2 });
@@ -319,7 +345,7 @@ export function stepRides(w: World) {
         if (rel <= 0) continue;
         const side = Math.abs(nxn * Math.cos(c.yaw) + nyn * Math.sin(c.yaw)) < 0.72;
         if (rel >= T.broadsideSpeed && side && c.spillProt <= 0) {
-          spillCart(w, c, nxn, nyn, r.driver);
+          spillCart(w, c, nxn, nyn, r.driver, rel);
           if (c.driver >= 0) releaseHandle(w, w.shoppers[c.driver], true);
           w.emit('broadside', { a: -1, b: c.id, x: c.x, y: c.y, n: rel });
         }

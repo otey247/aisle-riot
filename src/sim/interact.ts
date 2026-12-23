@@ -1,12 +1,13 @@
 // Grabbing, sweeping, loading, cart theft, the gear wheel and construction.
 // Range and ownership are validated when an action completes, in server acceptance order.
-import { T, TICK, ITEMS, PIECES, PieceKind, STORE } from './defs';
+import { T, TICK, ITEMS, PIECES, PieceKind, STORE, freshGadget } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Focus, Verb, Loc, Act, ActKind, WheelAction, Item, Piece } from './state';
 import { Bay, deptAt } from './map';
 import { clamp, angleDiff } from './util';
 import { CART_HANDLE, CART_DRIVER } from './cart';
 import { startReload } from './shopper';
+import { standTaken } from './stands';
 import { cordLive, pullCord, putDownGold, remember, CORD_X, CORD_Y } from './segments';
 
 const dt = TICK;
@@ -73,7 +74,7 @@ export function inReach(w: World, s: Shopper, f: Focus): boolean {
       if (s.state === 'cart') { const c = w.carts[s.cartId]; d = Math.min(d, Math.hypot(it.x - c.x, it.y - c.y)); }
       return d <= T.reach;
     }
-    case 'drop': { const d = w.drops.find(o => o.id === f.id && o.alive); return !!d && Math.hypot(d.x - px, d.y - py) <= 1.7; }
+    case 'drop': { const d = w.drops.find(o => o.id === f.id && o.alive); if (!d) return false; let r = Math.hypot(d.x - px, d.y - py); if (s.state === 'cart') { const c = w.carts[s.cartId]; r = Math.min(r, Math.hypot(d.x - c.x, d.y - c.y)) - 0.3; } return r <= 1.7; }
     // reach never passes through a wall or a tall fixture
     case 'handle': { const c = w.carts[f.id]; if (!c || Math.abs(c.z - s.z) > 0.7) return false; handlePos(c, hp); return Math.hypot(hp.x - px, hp.y - py) <= 1.3 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
     case 'side': { const c = w.carts[f.id]; return !!c && Math.abs(c.z - s.z) <= 0.7 && Math.hypot(c.x - px, c.y - py) <= 1.75 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
@@ -121,11 +122,13 @@ export function computeFocus(w: World, s: Shopper): Focus | null {
     if (!inReach(w, s, { kind: 'item', id: it.id })) continue;
     consider('item', it.id, it.x, it.y, Math.hypot(it.x - ax, it.y - ay), 0.05);
   }
+  // a loose weapon can be snatched on the roll as well as on foot
+  for (const d of w.drops) {
+    if (!d.alive || Math.abs(d.x - px) > 3 || Math.abs(d.y - py) > 3 || !inReach(w, s, { kind: 'drop', id: d.id })) continue;
+    // (rolling past, there is no time to look at it: being in reach is enough)
+    consider('drop', d.id, d.x, d.y, driving ? 0.55 : Math.hypot(d.x - ax, d.y - ay), d.stand !== undefined ? -0.1 : 0.05);
+  }
   if (!driving) {
-    for (const d of w.drops) {
-      if (!d.alive || Math.hypot(d.x - px, d.y - py) > 1.7) continue;
-      consider('drop', d.id, d.x, d.y, Math.hypot(d.x - ax, d.y - ay), 0.05);
-    }
     for (const c of w.carts) {
       if (Math.abs(c.x - px) > 3 || Math.abs(c.y - py) > 3) continue;
       handlePos(c, hp);
@@ -171,6 +174,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
     case 'drop': {
       const d = w.drops.find(o => o.id === f.id)!;
       const nm = d.g.kind === 'balls' ? 'Dodgeballs' : ITEMS[d.g.kind].name;
+      if (d.stand !== undefined) return { tap: 'equip', label: s.gadget ? 'Swap for it' : 'Grab it', name: `${nm} · TRY ME stand` };
       return { tap: 'equip', label: s.gadget ? 'Swap gadget' : 'Equip', name: nm };
     }
     case 'handle': {
@@ -286,6 +290,7 @@ function doTap(w: World, s: Shopper, f: Focus, v: Verb) {
       d.alive = false;
       w.dropGadget(s); // swapping drops the old gadget in usable condition
       s.gadget = d.g; s.hands = false; s.protect = 0;
+      if (d.stand !== undefined) standTaken(w, d.stand, s);
       w.emit('equip', { a: s.id, k: d.g.kind });
       break;
     }
@@ -488,7 +493,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const def = ITEMS[it.kind];
       w.dropGadget(s);
       w.moveItem(it, Loc.Gone, -1); // opening consumes the sealed item
-      s.gadget = { kind: def.gadget!, ammo: def.gadget === 'blaster' ? T.dartClip : def.gadget === 'balls' ? T.ballCount : def.gadget === 'gunk' ? T.gunkCount : def.gadget === 'marbles' ? T.marblesCount : def.gadget === 'bat' ? T.batUses : def.gadget === 'noodle' ? T.noodleUses : 0, reload: 0 };
+      s.gadget = freshGadget(def.gadget!);
       s.hands = false;
       w.emit('open', { a: s.id, k: def.gadget, b: it.id });
       return;
@@ -591,6 +596,8 @@ export function stepInteractions(w: World) {
       }
     } else {
       s.pressT += dt;
+      // running at a weapon with the button already down: a press a moment early still counts
+      if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && s.pressT < 0.35 && f && v && f.kind === 'drop' && v.tap && !v.blocked) { doTap(w, s, f, v); s.consumed = true; }
       if (!s.consumed && !s.act && s.pressT >= TAP && s.pressFocus && !stunned) {
         const pf = s.pressFocus;
         const pvb = inReach(w, s, pf) ? verbFor(w, s, pf) : null;

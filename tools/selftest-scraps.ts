@@ -1,0 +1,101 @@
+// Rules checks for weapons and rams (src/sim/shopper.ts, cart.ts, stands.ts): the simulation alone, no browser.
+//   npx esbuild tools/selftest-scraps.ts --bundle --platform=node --outfile=out/selftest-scraps.cjs --log-level=error && node out/selftest-scraps.cjs
+import { World } from '../src/sim/world';
+import { CONTESTANTS, T, Mode, GadgetKind, freshGadget } from '../src/sim/defs';
+import { Loc, type SimEvent } from '../src/sim/state';
+
+let fails = 0;
+const ok = (cond: unknown, what: string) => { if (!cond) { fails++; console.log('FAIL', what); } else console.log('ok  ', what); };
+
+// an empty stretch of the lane west of the Demo Court, everybody else parked at the far wall doing nothing
+const X = 16, Y = 42;
+function stage(mode: Mode = 'toyrun') {
+  const w = new World({ mode, seed: 7, duration: 600, shoppers: mode === 'practice' ? 2 : 16, humans: Array.from({ length: 16 }, (_, i) => i), skill: 0.6, skipIntro: true, names: CONTESTANTS.map(c => c.name) });
+  while (w.ms.phase !== 'play') w.step();
+  w.ms.segAt = 1e9;
+  for (const s of w.shoppers) { s.state = 'foot'; s.x = 5 + s.id * 4.6; s.y = 77.4; s.protect = 0; }
+  for (const c of w.carts) { c.driver = -1; c.x = 5 + c.id * 4.6; c.y = 80.4; }
+  const seen: SimEvent[] = [];
+  const run = (n: number, f?: () => void) => { for (let i = 0; i < n; i++) { f?.(); w.step(); for (const e of w.events) seen.push({ ...e }); } };
+  const put = (id: number, x: number, y: number, yaw = 0) => { const s = w.shoppers[id]; s.x = x; s.y = y; s.yaw = s.aimYaw = s.cmd.aimYaw = yaw; return s; };
+  const drive = (id: number, x: number, y: number, yaw: number, v: number) => { const s = w.shoppers[id], c = w.carts[id]; s.state = 'cart'; s.cartId = id; c.driver = id; c.x = x; c.y = y; c.yaw = yaw; c.vx = Math.cos(yaw) * v; c.vy = Math.sin(yaw) * v; c.speed = v; s.x = x - Math.cos(yaw) * 1.1; s.y = y - Math.sin(yaw) * 1.1; return c; };
+  const arm = (id: number, k: GadgetKind) => { w.shoppers[id].gadget = freshGadget(k); w.shoppers[id].hands = false; };
+  const has = (t: string, a?: number, b?: number) => seen.some(e => e.type === t && (a === undefined || e.a === a) && (b === undefined || e.b === b));
+  const ball = (by: number, x: number, vx: number) => w.projs.push({ id: 9000 + w.projs.length, kind: 'ball', owner: by, x, y: Y, z: 1.2, vx, vy: 0, vz: 1, life: 3, bounces: 0, dead: false } as never);
+  return { w, seen, run, put, drive, arm, has, ball };
+}
+const tap = (w: World, id: number, f: 'attack' | 'interact', on: boolean) => { w.shoppers[id].cmd[f] = on; };
+
+{ // stands: full at the start, tap to take, empty, refilled
+  const { w, run, put, has } = stage();
+  ok(w.stands.length === 10 && w.stands.every(s => s.drop >= 0), 'ten stands, all stocked');
+  const inLane = w.stands.filter(s => w.map.lanes.some(l => s.x > l.x0 && s.x < l.x1 && s.y > l.y0 && s.y < l.y1) || w.map.pads.some(p => s.x > p.x0 && s.x < p.x1 && s.y > p.y0 && s.y < p.y1));
+  ok(!inLane.length && w.stands.every(s => !w.nav.blocked(s.x, s.y, false)), 'stands are on open floor, clear of lanes and entrance pads');
+  const st = w.stands[4], kind = st.kind, s = put(0, st.x - 1, st.y);
+  run(3); tap(w, 0, 'interact', true); run(2); tap(w, 0, 'interact', false); run(2);
+  ok(s.gadget?.kind === kind && has('standGrab', 0, 4) && st.drop < 0, 'a tap takes the weapon off the stand');
+  ok(s.score === 0 && s.tote.length === 0, 'it scores nothing and takes no room');
+  s.x = 5; run(Math.ceil(T.standRefill * 60) + 5);
+  ok(st.drop >= 0 && has('standStock', undefined, 4), 'the stand is refilled');
+}
+{ // off a cart
+  const { w, run, drive } = stage();
+  const st = w.stands[6]; drive(0, st.x - 0.6, st.y - 1, 0, 0); run(3);
+  tap(w, 0, 'interact', true); run(2); tap(w, 0, 'interact', false); run(2);
+  ok(w.shoppers[0].gadget && w.shoppers[0].state === 'cart', 'a driver can take one without letting go of the cart');
+  const f = stage(), sp = f.w.stands[6]; f.drive(0, sp.x - 6, sp.y - 1.1, 0, 8);
+  // at a run, one press as it comes alongside
+  let k = 0; f.run(60, () => { const s = f.w.shoppers[0]; s.cmd.throttle = 1; s.cmd.sprint = true; s.cmd.interact = sp.x - f.w.carts[0].x < 2.4 && k++ < 8; });
+  ok(f.w.shoppers[0].gadget && f.w.carts[0].speed > 6, 'even at a run, with one press on the way past');
+}
+ok(stage('practice').w.stands.length === 0, 'no stands in the Practice Aisle');
+
+{ // bat: stars, then the floor
+  const { w, run, put, arm, has } = stage();
+  put(0, X, Y); arm(0, 'bat'); const v = put(1, X + 1.4, Y, Math.PI);
+  const swing = () => { put(0, X, Y); put(1, X + 1.4, Y, Math.PI); v.kx = v.ky = 0; tap(w, 0, 'attack', true); run(2); tap(w, 0, 'attack', false); run(56); };
+  swing(); ok(has('rattled', 1, 0) && !has('knockdown', 1), 'one swing of the bat: seeing stars, still standing');
+  swing(); ok(has('knockdown', 1, 0), 'the next one floors them');
+  const g = stage(); g.put(0, X, Y); g.arm(0, 'bat'); const u = g.put(1, X + 1.4, Y, Math.PI); u.cmd.brace = true; g.run(30);
+  tap(g.w, 0, 'attack', true); g.run(2); tap(g.w, 0, 'attack', false); g.run(34);
+  ok(!g.has('rattled', 1), 'a guard keeps the stars away');
+}
+{ // stars wear off
+  const { w, run, put, arm, has } = stage();
+  put(0, X, Y); arm(0, 'bat'); put(1, X + 1.4, Y, Math.PI);
+  tap(w, 0, 'attack', true); run(2); tap(w, 0, 'attack', false); run(34 + Math.ceil(T.rattleTime * 60));
+  ok(has('rattled', 1) && w.shoppers[1].rattle <= 0, 'the stars wear off');
+}
+{ // dodgeballs
+  const a = stage(); a.put(1, X, Y, 0); a.ball(2, X + 4, -17); a.run(30);
+  ok(a.has('rattled', 1, 2) && !a.has('knockdown', 1), 'a dodgeball leaves somebody standing still seeing stars');
+  const b = stage(); b.put(1, X, Y, 0); b.run(40, () => { const c = b.w.shoppers[1].cmd; c.mx = 1; c.my = 0; c.sprint = true; }); b.ball(2, b.w.shoppers[1].x + 5, -17); b.run(30, () => { const c = b.w.shoppers[1].cmd; c.mx = 1; c.sprint = true; });
+  ok(b.has('knockdown', 1, 2), 'and takes a runner off their feet');
+  const c = stage(); const s = c.put(1, X, Y, 0); c.ball(2, X + 4, -17); c.run(5); s.cmd.brace = true; c.run(25);
+  ok(c.has('ballCatch', 1, 2) && s.gadget?.kind === 'balls' && !c.has('hurt', 2, 1), 'a guard raised at the last moment catches it');
+  const d = stage(); const t = d.put(1, X, Y, 0); t.cmd.brace = true; d.run(60); d.ball(2, X + 4, -17); d.run(30);
+  ok(!d.has('ballCatch') && !d.has('rattled', 1), 'a guard held all along only blocks it');
+}
+{ // rams
+  const { w, run, put, drive, has, seen } = stage();
+  const v = put(1, X + 5, Y); put(2, X + 7.5, Y + 0.3); drive(0, X, Y, 0, 11.4);
+  for (const it of w.items) { if (v.tote.length >= 4) break; if (it.loc === Loc.Bay && it.kind === w.items[0].kind) w.moveItem(it, Loc.Tote, 1); }
+  const had = v.tote.length;
+  run(80, () => { w.shoppers[0].cmd.throttle = 1; w.shoppers[0].cmd.sprint = true; });
+  ok(has('knockdown', 1, 0), 'a full-speed ram floors them');
+  ok(had === 4 && v.tote.length <= had - 3, `and shakes the boxes out (${had} to ${v.tote.length})`);
+  ok(has('bowl', 0, 2), 'they take down whoever they land on');
+  ok(seen.some(e => e.type === 'strike' && e.a === 0 && e.n === 2) && w.shoppers[0].prize === T.strikePrize, 'two down from one run is a strike worth a prize box');
+  const s = stage(); s.put(1, X + 4, Y); s.drive(0, X, Y, 0, 4); s.run(60, () => { s.w.shoppers[0].cmd.throttle = 0.5; });
+  ok(!s.has('knockdown', 1), 'a cart at walking pace only nudges');
+}
+{ // cart into cart
+  const { w, run, drive, has } = stage();
+  const c = drive(1, X + 6, Y, Math.PI, 4); drive(0, X, Y, 0, 11.4);
+  for (const it of w.items) { if (c.items.length >= 6) break; if (it.loc === Loc.Bay) w.moveItem(it, Loc.Cart, 1); }
+  run(60, () => { w.shoppers[0].cmd.throttle = 1; w.shoppers[0].cmd.sprint = true; });
+  ok(has('broadside') && has('spill') && c.items.length < 6, 'a head-on crash at speed spills the other cart');
+  ok(has('knockdown', 1, 0), 'and throws the driver');
+}
+console.log(fails ? `${fails} FAILED` : 'all weapon and ram checks passed');
+process.exit(fails ? 1 : 0);

@@ -8,7 +8,7 @@ import { initBot, botThink } from '../src/sim/bots';
 const HIT = new Set(['jabHit', 'chargeHit', 'tackleHit', 'batHit', 'noodleHit', 'dartHit', 'ballHit', 'ram', 'gunked', 'slip']);
 const [mode = 'lss', seed0 = '80', count = '4', style = 'active'] = process.argv.slice(2);
 for (const [level, skill] of [['easy', 0.3], ['normal', 0.62], ['hard', 0.95]] as const) {
-  const res: { place: number; t: number }[] = [], gaps: number[] = []; let floored = 0, again = 0, floors = 0, mins = 0, quiet = 0;
+  const res: { place: number; t: number }[] = [], gaps: number[] = []; let floored = 0, kod = 0, rammed = 0, again = 0, floors = 0, mins = 0, quiet = 0;
   for (let seed = +seed0; seed < +seed0 + +count; seed++) {
     const w = new World({ mode: mode as any, seed, duration: 600, shoppers: 16, humans: [0], skill, skipIntro: true, names: CONTESTANTS.map(c => c.name) } as any);
     const me = w.shoppers[0]; let t = 0, last = 0, lastFall = -99;
@@ -27,6 +27,8 @@ for (const [level, skill] of [['easy', 0.3], ['normal', 0.62], ['hard', 0.95]] a
         if (HIT.has(e.type) && (e.a === 0 || e.b === 0)) { const g = w.time - last; if (g > 3) gaps.push(g); last = w.time; }
         if (e.type === 'knockdown' && e.a === 0) { floored++; if (w.time - lastFall < 8) again++; lastFall = w.time; }
         if (e.type === 'knockdown' && e.b === 0) floors++;
+        if (e.type === 'ko' && e.b === 0) kod++;
+        if (e.type === 'ram' && e.b === 0) rammed++;
       }
       if (t % 60 === 0) { mins += 1 / 60; if (w.time - last > 60) quiet += 1 / 60; }
     }
@@ -35,5 +37,5 @@ for (const [level, skill] of [['easy', 0.3], ['normal', 0.62], ['hard', 0.95]] a
     res.push({ place, t: Math.round(w.time) });
   }
   gaps.sort((a, b) => a - b); res.sort((a, b) => a.place - b.place);
-  console.log(`${mode} ${style} ${level}: place@seconds ${res.map(r => r.place + '@' + r.t).join(' ')} | floored ${(floored / mins).toFixed(1)}/min (${again} of ${floored} within 8 s of the last) | floors others ${(floors / mins).toFixed(1)}/min | gap median ${gaps[gaps.length >> 1]?.toFixed(0)}s | quiet >60s ${(100 * quiet / mins).toFixed(0)}%`);
+  console.log(`${mode} ${style} ${level}: place@seconds ${res.map(r => r.place + '@' + r.t).join(' ')} | floored ${(floored / mins).toFixed(1)}/min (${again} of ${floored} within 8 s of the last), knocked out ${(kod / res.length).toFixed(1)} and rammed ${(rammed / res.length).toFixed(1)} a match | floors others ${(floors / mins).toFixed(1)}/min | gap median ${gaps[gaps.length >> 1]?.toFixed(0)}s | quiet >60s ${(100 * quiet / mins).toFixed(0)}%`);
 }

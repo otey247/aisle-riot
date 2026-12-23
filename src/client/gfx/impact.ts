@@ -14,6 +14,7 @@
 // Tuning: everything a designer would touch is in TIERS, ATTACKER and SLOWMO below.
 import type { World } from '../../sim/world';
 import type { SimEvent } from '../../sim/state';
+import { T } from '../../sim/defs';
 
 export type Tier = 0 | 1 | 2 | 3 | 4;
 export const LIGHT = 1, MEDIUM = 2, HEAVY = 3, KO = 4;
@@ -57,10 +58,11 @@ export const SLOWMO = {
   dealt: { scale: 0.38, in: 0.05, hold: 0.36, out: 0.26 },
   taken: { scale: 0.3, in: 0.05, hold: 0.48, out: 0.32 },
   drained: { scale: 0.55, in: 0.06, hold: 0.2, out: 0.3 },
+  smash: { scale: 0.42, in: 0.03, hold: 0.24, out: 0.24 }, // a full-speed ram, given or taken: long enough to watch them fly
 };
 /** what a hit with no point of contact (closing time, a hazard) keeps of its tier's camera response */
 export const NO_CONTACT = { trauma: 0.35, fov: 0.35, dip: 6 };
-export type BeatKind = 'dealt' | 'taken' | 'drained';
+export type BeatKind = 'dealt' | 'taken' | 'drained' | 'smash';
 /** a second hit-stop this soon after the last one is cut down, so a flurry still flows */
 const STOP_RECOVER = 0.16, STOP_REPEAT = 0.55;
 
@@ -68,7 +70,7 @@ const STOP_RECOVER = 0.16, STOP_REPEAT = 0.55;
 export function hurtTier(cause: string, dmg: number): Tier {
   if (dmg <= 3) return LIGHT; // a blocked hit
   switch (cause) {
-    case 'haymaker': case 'charge': case 'tackle': case 'homer': case 'cart': case 'ride-on': return dmg >= 8 ? HEAVY : MEDIUM;
+    case 'haymaker': case 'charge': case 'tackle': case 'homer': case 'cart': case 'ride-on': case 'bowl': return dmg >= 8 ? HEAVY : MEDIUM;
     case 'bat': case 'dodgeball': return MEDIUM;
     default: return dmg >= 20 ? MEDIUM : LIGHT; // jab, noodle, shove, blaster, gunk, marbles
   }
@@ -153,6 +155,12 @@ export class Impacts {
         h = this.add(w, ev.a ?? -1, ev.b, KO, 0, 0, ev.k ?? '', 0); h.tier = KO; h.ko = true; if (ev.type === 'eliminated') h.out = true;
         if (!this.calm() && me >= 0 && (h.b === me || h.a === me)) this.startBeat(h.b !== me ? 'dealt' : h.contact ? 'taken' : 'drained', h.b, h.a);
         break;
+      }
+      case 'ram': case 'batHit': {
+        // a full-speed ram or a home run (a knockout in the same breath keeps its own, longer beat)
+        const big = ev.type === 'ram' ? (ev.n ?? 0) >= T.ramBig * 10 : ev.n === 1 && ev.a === me;
+        if (big && !this.calm() && me >= 0 && (ev.a === me || ev.b === me) && ev.b !== undefined && ev.b >= 0 && (this.beat.kind === 'smash' || this.beat.t >= this.beat.dur)) this.startBeat('smash', ev.b === me ? ev.a ?? -1 : ev.b, ev.a ?? -1);
+        return;
       }
       default: return;
     }

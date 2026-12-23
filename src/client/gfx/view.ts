@@ -23,6 +23,7 @@ import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight, ma
 import { tierRender } from './quality';
 import { StudioGfx, studioOccluders } from './studio';
 import { ShowGfx } from './show';
+import { StandsGfx } from './stands';
 import { Quality, atLeast, probeGpu, autoStartQuality, GpuInfo } from './quality';
 
 export type { Quality } from './quality';
@@ -234,6 +235,7 @@ export class View implements ViewApi {
   private litCount = 0;
   fx: FxGfx | null = null;
   show: ShowGfx | null = null;
+  stands: StandsGfx | null = null;
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
   private heldT = 0; // animation time lost to hit-stops and slow motion, so poses resume where they froze
@@ -650,6 +652,7 @@ export class View implements ViewApi {
     if (this.actors) { this.scene.remove(this.actors.group); this.actors.dispose(); this.actors = null; }
     if (this.fx) { this.scene.remove(this.fx.group); this.fx.dispose(); this.fx = null; }
     if (this.show) { this.scene.remove(this.show.group); this.show.dispose(); this.show = null; this.dim(0); }
+    if (this.stands) { this.scene.remove(this.stands.group); this.stands.dispose(); this.stands = null; }
     this.studio.setWorld(w, me);
     if (!w) return;
     this.interp.reset(w);
@@ -657,6 +660,7 @@ export class View implements ViewApi {
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
     this.show = new ShowGfx(w, this.actors); this.scene.add(this.show.group);
+    this.stands = new StandsGfx(w, this.actors); this.scene.add(this.stands.group);
     this.flash = 0; this.danger = 0; this.sat = 1.08;
     this.impact.reset(); this.feel.reset(); this.tgtV.set(0, 0, 0); this.lead.x = this.lead.y = this.lead.vx = this.lead.vy = 0;
     this.liftActors();
@@ -688,6 +692,7 @@ export class View implements ViewApi {
     }
     this.actors?.event(ev, w, me);
     this.fx?.event(ev, w, this.interp, me, this);
+    this.stands?.event(ev, w);
     this.studio.event(ev, w, me);
   }
 
@@ -936,9 +941,10 @@ export class View implements ViewApi {
     if (bk > 0.001) {
       const b = this.impact.beat, dealt = b.kind === 'dealt', drained = b.kind === 'drained';
       if (dealt) { const push = Math.max(0, Math.min(0.45, this.dist - 1.2)) * bk; pos.set(pos.x + fx * push, pos.y + fy * push, pos.z + fz * push); }
-      beatFov = (dealt ? -6 : drained ? -2 : -3) * bk;
+      const smash = b.kind === 'smash';
+      beatFov = (dealt ? -6 : drained ? -2 : smash ? -4 : -3) * bk;
       // (drained: nobody did it, so there is nobody to turn toward)
-      const fid = dealt ? b.id : drained ? -1 : b.by;
+      const fid = dealt || smash ? b.id : drained ? -1 : b.by;
       if (fid >= 0 && fid !== watch && w.shoppers[fid]) {
         const q = this.interp.shoppers[fid];
         _v.set(q.x - pos.x, q.z + 0.9 - pos.y, q.y - pos.z);
@@ -1082,6 +1088,7 @@ export class View implements ViewApi {
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
       if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
+      this.stands?.update(at, adt);
       if (this.show) {
         this.show.beam = this.post ? 1 : 0.4;
         this.show.update(this.interp, at, adt, me, this.settings.reduceMotion, this.camera);

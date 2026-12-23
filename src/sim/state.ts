@@ -1,4 +1,5 @@
-import { ItemKind, GadgetKind, PieceKind, DeptId } from './defs';
+import { ItemKind, GadgetKind, PieceKind, DeptId, Gadget } from './defs';
+export type { Gadget };
 
 export const enum Loc { Bay = 0, Ground = 1, Tote = 2, Cart = 3, Bin = 4, Gone = 5 }
 
@@ -40,8 +41,8 @@ export interface Segment {
   over: boolean; quiet: boolean; // golden: the bell has gone and nobody has it
 }
 
-export interface Gadget { kind: GadgetKind; ammo: number; reload: number; }
-export interface Drop { id: number; g: Gadget; x: number; y: number; alive: boolean; }
+export interface Drop { id: number; g: Gadget; x: number; y: number; alive: boolean; stand?: number; } // stand: on a TRY ME stand, not on the floor
+export interface Stand { id: number; x: number; y: number; dept: DeptId; kind: GadgetKind; drop: number; t: number; bump: number; } // drop: the entry on it (-1 empty), t: seconds to the next one
 
 export type ActKind = 'sweep' | 'retag' | 'snatch' | 'load' | 'binload' | 'bintake' | 'rack' | 'open' | 'build' | 'dismantle' | 'cord';
 export interface Act {
@@ -117,6 +118,10 @@ export interface Shopper {
   tauntT: number; tauntN: number; tauntCd: number; // taunt playing (seconds left), its variant 0..3, bonus cooldown
   boostCd: number; // cart kick-off cooldown
   tackleCd: number; // flying tackle cooldown
+  rattle: number; darts: number; dartT: number; // seeing stars: the next weapon hit floors them; darts taken in a row and time left to add to it
+  braceT: number; // how long the guard has been up (0 ready, <0 just lowered): a fresh one catches dodgeballs
+  flyT: number; flyBy: number; // in flight after a launch, and whose doing it was: takes others down on the way
+  runN: number; runT: number; // shoppers floored by one ram run, and until when it counts
   holdT: number; atkBuf: number; // attack held since the press that began a move (<0: ignored until released); buffered press
   prevTaunt: boolean;
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
@@ -205,6 +210,9 @@ export type EvType =
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
   | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
   | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
+  // rattled {a: victim, b: by} · stagger {a: thrown off balance by a crash} · bowl {a: launcher, b: victim, x, y} · strike {a, n: floored in one run, x, y}
+  // ballCatch {a: catcher, b: thrower, x, y, z} · standGrab {a, b: stand, k} · standStock {b: stand, k, x, y} · standBump {a, b: stand}
+  | 'rattled' | 'stagger' | 'bowl' | 'strike' | 'ballCatch' | 'standGrab' | 'standStock' | 'standBump'
   // show: segWarn / segStart {k: SegKind, a: holder, n: dept, x, y} · segOver {k} · segEnd {k, a: winner | -1, b: holder, n: prize}
   // goldGrab {a} · goldDrop {a: who lost it, b: by} · glowGrab {a, n: now holding} · glowSpill {a, b: by, n} · bountyHit {a: by, b: target, n: left}
   // cordPull {a, b: target} · dump {a: puller | -1, b: target | -1, x, y} starts falling · dumpHit {same} lands · prize {a, n, k: why}

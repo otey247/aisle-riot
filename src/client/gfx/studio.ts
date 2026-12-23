@@ -441,6 +441,8 @@ export class StudioGfx {
       case 'taunt': this.react(0.35 * k); break;
       case 'gadgetBreak': this.react(0.5 * k, 0, 0.2); break;
       case 'broadside': this.react(0.6); break;
+      case 'strike': this.react(1 * k); break;
+      case 'bowl': case 'ballCatch': this.react(0.7 * k); break;
       case 'spill': if ((ev.n ?? 0) >= 3) this.react(0.4); break;
       case 'retagDone': if ((ev.k ?? '-1') !== '-1' && (ev.n ?? 0) >= 2) this.react(0.5 * k); break;
       case 'segWarn': this.react(0.7); break;

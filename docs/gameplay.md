@@ -59,14 +59,27 @@ Controllers use the browser Gamepad API. Some embedded viewers block it; if the 
 
 ## Weapons and items
 
-Weapons come out of boxes on the shelves:
+Ten yellow **TRY ME** stands around the store each hold an unboxed weapon. Grab one with a tap, on foot or while pushing a cart. The stand gets another about 20 seconds later, and the map marks the ones with something on them. More weapons are in the boxes on the shelves.
 
-- **Foam Bat:** hold for a home-run swing. Wears out.
-- **Mega Noodle:** long reach. Wears out.
-- **Foam Blaster:** ranged; reload with R or Y.
-- **Dodgeballs:** thrown.
-- **Gunk Balloons:** leave a slippery puddle.
+A solid weapon hit leaves a contestant **seeing stars** for a couple of seconds. The next weapon hit puts them on the floor.
+
+- **Foam Bat:** a swing leaves them seeing stars, and shakes a driver off the cart from the side or behind. Hold for a home-run swing that sends them flying into whoever is standing behind them. Wears out.
+- **Mega Noodle:** long reach; every fourth hit trips them. Wears out.
+- **Foam Blaster:** three darts in a row leave them seeing stars. Reload with R or Y.
+- **Dodgeballs:** floor anyone who is sprinting, tackling or showing off, and leave everybody else seeing stars. Guard just before one lands to catch it and keep it.
+- **Gunk Balloons:** leave a slippery puddle. A direct hit on a driver spins the cart.
 - **Bag of Marbles:** trips runners and spins carts.
+
+A guard stops a weapon hit from the front.
+
+## Ramming
+
+- A cart at a dash flattens whoever it hits, on foot or pushing a cart of their own. The faster you go, the further they fly.
+- At full speed (sprint, then the kick-off boost) boxes fly out of their backpack and anybody close by stumbles.
+- A contestant sent flying takes down anybody they land on.
+- Two or more on the floor from one run is a **strike**: a prize box in Toy Run, and nobody can steal it.
+- Cart into cart, a fast enough crash from any side spills boxes. A really fast one throws the driver.
+- A dodge at the right moment gets you out of the way.
 
 Finish a taunt without getting hit and the audience gives you composure back.
 

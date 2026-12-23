@@ -28,6 +28,9 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     case 'dart': if (a) buzz(0, 0.3, 35); break;
     case 'throw': if (a) buzz(0.15, 0.3, 60); break;
     case 'dartHit': case 'ballHit': if (a) buzz(0, 0.45, 60); break;
+    case 'rattled': if (a) buzz(0.3, 0.8, 260); break;
+    case 'ballCatch': if (a) buzz(0.5, 0.8, 140); else if (b) buzz(0.2, 0.3, 90); break;
+    case 'standGrab': if (a) buzz(0.2, 0.5, 80); break;
     case 'gunked': if (a) buzz(0.5, 0.5, 350); else if (b) buzz(0.1, 0.45, 80); break;
     case 'slip': if (a) buzz(0.4, 0.9, 300); else if (b) buzz(0.1, 0.4, 80); break;
     // --- being hit ---
@@ -45,6 +48,9 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
       else if (b) buzz(1, 1, 450);
       break;
     }
+    case 'bowl': if (a) buzz(0.7, 0.6, 180); break;
+    case 'strike': if (a) buzz(1, 1, 420); break;
+    case 'stagger': if (a) buzz(0.4, 0.4, 160); break;
     case 'boost': if (a) buzz(0.3, 0.7, 140); break;
     case 'cartCrash': case 'cartLand': case 'cartJump': {
       const s = w.shoppers[me];

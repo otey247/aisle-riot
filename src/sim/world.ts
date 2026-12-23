@@ -1,15 +1,16 @@
 // Authoritative match state. The same World runs offline with bots or behind a network server:
 // it owns the clock, item locations, hits, cart tags, build pieces and finish order (GDD p.11).
-import { T, TICK, ITEMS, ItemKind, Mode, CONTESTANTS, PIECES, DeptId, STORE } from './defs';
+import { T, TICK, ITEMS, ItemKind, GadgetKind, Mode, CONTESTANTS, PIECES, DeptId, STORE } from './defs';
 import { buildMap, StoreMap, Slope, slopeHeight, deptAt, HASH_CELL, HASH_N, HASH_ORG, baySlot, Door } from './map';
 import { Rng, segAabb } from './util';
-import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, SimEvent, emptyCmd, EvType } from './state';
+import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, Stand, SimEvent, emptyCmd, EvType } from './state';
 import { stepShopper, stepProjectiles, respawnTick } from './shopper';
 import { stepHazards } from './hazards';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
 import { stepInteractions } from './interact';
 import { ModeState, initMode, stepModePre, stepModePost } from './modes';
 import { stepSegments } from './segments';
+import { initStands, stepStands } from './stands';
 import { Nav } from './nav';
 import { botThink, initBot } from './bots';
 
@@ -42,6 +43,8 @@ export class World {
   projs: Proj[] = [];
   hazards: Hazard[] = [];
   drops: Drop[] = [];
+  stands: Stand[] = [];
+  standBag: GadgetKind[] = [];
   dynSlopes: Slope[] = [];
   closed: boolean[] = new Array(9).fill(false);
   warn: number[] = new Array(9).fill(-1);
@@ -50,7 +53,7 @@ export class World {
   log: string[] = [];
   private projId = 0;
   private hazardId = 0;
-  private dropId = 0;
+  dropId = 0;
 
   // collision scratch
   cx = 0; cy = 0; hit = false; hnx = 0; hny = 0; hitSolid = -1; hitPiece = -1; hitTop = 0; hitVault = false;
@@ -91,7 +94,7 @@ export class World {
         x: sp.x, y: sp.y, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, yaw: sp.yaw, aimYaw: sp.yaw,
         comp: T.composure, lastHurt: -99, state: 'foot', cartId: i, rideId: -1, tote: [], gadget: null, hands: false,
         shoveCd: 0, dodgeCd: 0, dodgeT: 0, ddx: 0, ddy: 0, atkT: 0, atkKind: '', atkCd: 0, fireCd: 0,
-        combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: i & 3, tauntCd: 0, boostCd: 0, tackleCd: 0, holdT: 0, atkBuf: 0, prevTaunt: false,
+        combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: i & 3, tauntCd: 0, boostCd: 0, tackleCd: 0, rattle: 0, darts: 0, dartT: 0, braceT: 0, flyT: 0, flyBy: -1, runN: 0, runT: -9, holdT: 0, atkBuf: 0, prevTaunt: false,
         stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
@@ -103,6 +106,7 @@ export class World {
       this.shoppers.push(s);
       if (s.bot) initBot(this, s);
     }
+    initStands(this);
     initMode(this);
   }
 
@@ -377,6 +381,7 @@ export class World {
       stepFreeCarts(this);
       stepRides(this);
       stepHazards(this);
+      stepStands(this);
       stepInteractions(this);
       this.stepItems();
       stepSegments(this);

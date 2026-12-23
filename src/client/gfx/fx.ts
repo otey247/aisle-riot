@@ -617,9 +617,32 @@ export class FxGfx {
         this.ringFx(x, 0.06, y, 0.3, 1.8 + k * 0.6, 0.32, 0xffffff, true, 0.22);
         this.sparks(x, 0.55, y, 8 + Math.round(k * 10), 3 + k * 3);
         const a = S(ev.a); if (a) this.speedLines(x, 0, y, Math.cos(a.yaw), Math.sin(a.yaw), 8, 0.7);
-        this.word('CRUNCH!', x, 2.2, y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25 + k * 0.35, this.lastImpact.tick === w.tick ? this.lastImpact.slot : -1, 3);
+        if (sp >= T.ramBig) {
+          // full speed: boxes in the air, dust off the floor and a second ring chasing the first
+          this.burst(x, 1.1, y, 16, 7, 0xc9a26f, 0.1); this.board.burst(x, 1.0, y, 12, 5.6, 4); this.dust(x, 0.2, y, 10, 3.6, 0.9);
+          this.ringFx(x, 0.07, y, 0.6, 3.4, 0.5, 0xffd24a, true, 0.16);
+          const d = S(me); if (d) fb.shake(clamp(0.9 - Math.hypot(d.x - x, d.y - y) / 13, 0, 0.75));
+        }
+        this.word(sp >= T.ramBig ? 'KER-SMASH!' : 'CRUNCH!', x, 2.2, y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25 + k * 0.35, this.lastImpact.tick === w.tick ? this.lastImpact.slot : -1, 3);
         break;
       }
+      case 'bowl': {
+        this.stars3(ev.x!, 1.0, ev.y!, 8, 3.4); this.dust(ev.x!, 0.2, ev.y!, 6, 2.4, 0.6); this.ringFx(ev.x!, 0.06, ev.y!, 0.3, 1.5, 0.28, 0xffffff, true, 0.2);
+        this.word('BOWLED!', ev.x!, 2.2, ev.y!, mine(ev.b) ? '#ff4136' : '#ffffff', 1.05, -1, 3);
+        break;
+      }
+      case 'strike': {
+        const n = ev.n ?? 2;
+        this.stars3(ev.x!, 1.3, ev.y!, 18, 5.5); this.burst(ev.x!, 1.4, ev.y!, 16, 5, 0xffc21a, 0.07); this.ringFx(ev.x!, 0.07, ev.y!, 0.4, 3, 0.45, 0xffd24a, true, 0.18);
+        this.word(n > 3 ? 'WIPEOUT!' : n > 2 ? 'TRIPLE!' : 'STRIKE!', ev.x!, 3.0, ev.y!, '#f5c400', 1.7, -1, 5);
+        if (mine(ev.a)) fb.shake(0.35);
+        break;
+      }
+      case 'rattled': { const v = S(ev.a); if (v) { this.stars3(v.x, v.z + 1.6, v.y, 6, 2.2); if (mine(ev.a) || mine(ev.b)) this.word('WOOZY!', v.x, v.z + 2.6, v.y, mine(ev.a) ? '#ff4136' : '#ffffff', 0.85, -1, 2); } break; }
+      case 'stagger': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 4, 1.6, 0.4); break; }
+      case 'ballCatch': { const v = S(ev.a); if (v) { this.burst(v.x, (ev.z ?? 1.2), v.y, 8, 2.6, 0xffffff, 0.05); this.ringFx(v.x, ev.z ?? 1.2, v.y, 0.15, 0.9, 0.24, 0xffffff, false, 0.2); this.word('CAUGHT!', v.x, v.z + 2.5, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.15, -1, 4); } break; }
+      case 'standGrab': { this.burst(ev.x!, 1.2, ev.y!, 7, 2.4, 0xf5c400, 0.05); if (mine(ev.a)) this.word('YOINK!', ev.x!, 2.1, ev.y!, '#f5c400', 0.95, -1, 2); break; }
+      case 'standStock': this.puff(ev.x!, 0.95, ev.y!, 0, 0.5, 0, 0.42, 0.3); break;
       case 'boost': {
         const v = S(ev.a); if (!v || ev.a === undefined) break;
         this.boostFx[ev.a] = 0;
@@ -829,7 +852,7 @@ export class FxGfx {
     for (const s of w.shoppers) {
       const p = rs.shoppers[s.id];
       const flat = s.downT > 0 && s.state === 'foot';
-      const dizzy = (s.stun > 0 || s.state === 'ko' || flat) && s.state !== 'out';
+      const dizzy = (s.stun > 0 || s.rattle > 0 || s.state === 'ko' || flat) && s.state !== 'out';
       const hk = dizzy ? this.actors.headFx(s.id) : 1; // the ring and its stars, sized to the head they circle
       if (dizzy) this.actors.headPos(s.id, _hp);
       for (let k = 0; k < 3; k++) {
@@ -912,6 +935,7 @@ export class FxGfx {
 
     // dropped gadgets
     for (const d of w.drops) {
+      if (d.stand !== undefined) continue; // on its spring: see stands.ts
       let g = this.drops.get(d.id);
       if (!d.alive) { if (g) { this.group.remove(g); this.drops.delete(d.id); } continue; }
       if (!g) {
@@ -997,7 +1021,7 @@ export class FxGfx {
           break;
         }
         case 'item': { const it = w.items[f.id]; setRing(it.x, it.z, it.y, 0.42); break; }
-        case 'drop': { const d = w.drops.find(o => o.id === f.id); if (d) setRing(d.x, 0, d.y, 0.5); break; }
+        case 'drop': { const d = w.drops.find(o => o.id === f.id); if (d) setRing(d.x, 0, d.y, d.stand !== undefined ? 0.62 : 0.5); break; }
         case 'handle': { const c = w.carts[f.id]; handlePos(c, hp); setRing(hp.x, c.z, hp.y, 0.36); break; }
         case 'side': { const c = rs.carts[f.id]; setRing(c.x, c.z, c.y, 0.8); break; }
         case 'bin': case 'piece': { const p = w.pieces[f.id]; setRing(p.x, 0, p.y, Math.max(p.x1 - p.x0, p.y1 - p.y0) / 2 + 0.25); break; }

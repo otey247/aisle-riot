@@ -155,6 +155,16 @@ export class StoreMapView {
         }
       }
     }
+    // TRY ME stands with something on them: a short bat, leaning
+    if (w.stands) for (const st of w.stands) {
+      if (st.drop < 0) continue;
+      const r = big ? 0.85 : 1.9;
+      for (const [col, wd] of [[INK, 1.5], ['#ffffff', 0.72]] as [string, number][]) {
+        g.strokeStyle = col; g.lineCap = 'round'; g.lineWidth = r * wd;
+        g.beginPath(); g.moveTo(st.x - r * 0.75, st.y + r * 0.75); g.lineTo(st.x + r * 0.75, st.y - r * 0.75); g.stroke();
+      }
+      g.lineCap = 'butt';
+    }
     const s = w.shoppers[me];
     // own bin
     const bin = w.binOf(me);

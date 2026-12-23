@@ -1356,6 +1356,47 @@ class Engine {
         break;
       case 'rideExit': if (!smp('rideExit', sa, mine, 0.85, 'ride', 0.2)) { d = at(sa, mine, 0.3, 0.8, 'ride', 0.2); if (d) { this.clack(d, now, 0.8, 0.7); this.thunk(d, now + 0.08, 0.4, 1.2); } } break;
       case 'eject': d = at(sa, mine, 0.5, 1, 'ride', 0.2); if (d) { this.tone(d, now, 'sine', 240, 720, 0.16, 0.25, 0.01); this.tone(d, now + 0.16, 'sine', 720, 300, 0.2, 0.2, 0.01); } break;
+      case 'standBump': case 'standGrab': case 'standStock': {
+        // a big soft spring: a nod, a yank, or a new toy popping up
+        const v = ev.type === 'standGrab' ? 1 : ev.type === 'standStock' ? 0.5 : 0.45;
+        d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine && ev.type === 'standGrab', 0.7, 0.8); if (!d || !this.throttle('stand', 0.12)) break;
+        const c2 = this.ctx, o = c2.createOscillator(), g = c2.createGain(), l = c2.createOscillator(), lg = c2.createGain(), up = ev.type === 'standStock';
+        o.type = 'triangle'; o.frequency.setValueAtTime(up ? 170 : 300, now); o.frequency.exponentialRampToValueAtTime(up ? 340 : 165, now + 0.4);
+        l.frequency.setValueAtTime(26, now); l.frequency.linearRampToValueAtTime(12, now + 0.5); lg.gain.setValueAtTime(70 * v, now); lg.gain.linearRampToValueAtTime(0, now + 0.55);
+        l.connect(lg); lg.connect(o.frequency);
+        g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.24 * v, now + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
+        o.connect(g); g.connect(d); o.start(now); l.start(now); o.stop(now + 0.6); l.stop(now + 0.6);
+        o.onended = () => { o.disconnect(); g.disconnect(); l.disconnect(); lg.disconnect(); };
+        break;
+      }
+      case 'rattled': {
+        // a wobbling triangle ding: the little birds
+        d = at(sa, mine || onMe, 0.8, 0.8, 'rattled', 0.12); if (!d) break;
+        [0, 0.11, 0.22, 0.33].forEach((tt, i) => this.tone(d!, now + tt, 'sine', i & 1 ? 1865 : 2217, i & 1 ? 2093 : 1975, 0.1, 0.1 * (1 - i * 0.18), 0.004));
+        if (mine) this.duck(0.7, 0.3);
+        break;
+      }
+      case 'bowl': {
+        const local = mine || onMe;
+        if (!smp('knockdown', sb, local, 1, 'bowl', 0.05, { cat: 'hit', rate: 1.12 })) { d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, local, 0.6, 1); if (d) this.thud(d, now, 0.9); }
+        d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, local, 0.5, 0.9); if (d) for (let i = 0; i < 4; i++) this.clack(d, now + 0.02 + i * 0.045 + Math.random() * 0.02, 0.8 - i * 0.12, 0.85 + Math.random() * 0.4);
+        this.crowd('ooh', 0.45 * this.heed(ev.x, ev.y, local));
+        break;
+      }
+      case 'strike': {
+        const n = Math.min(4, ev.n ?? 2);
+        if (mine) { const f = this.flat(1, 1); for (let i = 0; i <= n; i++) this.bell(f, now + 0.12 + i * 0.075, midi(76 + [0, 4, 7, 12, 16][i]), 0.5, 0.09); }
+        this.crowd('cheer', (mine ? 1 : 0.6) * this.heed(ev.x, ev.y, mine), 0.1); this.crowd('laugh', 0.4 * this.heed(ev.x, ev.y, mine), 0.45);
+        break;
+      }
+      case 'ballCatch': {
+        const local = mine || onMe;
+        d = at(sa, local, 0.4, 1.1, 'catch', 0.05); if (!d) break;
+        this.noise(d, now, true, 0.05, 0.5, 'lowpass', 1300, 500, 0.9, 0.001); this.tone(d, now, 'sine', 210, 120, 0.12, 0.45, 0.001);
+        if (mine) { const f = this.flat(0.5, 1); this.bell(f, now + 0.05, midi(88), 0.3, 0.08); }
+        this.crowd(local ? 'cheer' : 'ooh', 0.6 * this.heed(sa?.x, sa?.y, local), 0.08);
+        break;
+      }
       case 'braceBlock':
         if (!smp('braceBlock', sb, mine || onMe, 1, 'brace', 0.05, { cat: 'hit', rate: 1.08 })) {
           d = at(sb, mine || onMe, 0.2, 1, 'brace'); if (!d) break;

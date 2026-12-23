@@ -5,7 +5,7 @@ import { Shopper, Cart, Loc, Proj, AtkKind } from './state';
 import { angleDiff, turnToward, segCircle, clamp } from './util';
 import { cancelAct } from './interact';
 import { deptAt } from './map';
-import { onFloored, remember } from './segments';
+import { award, onFloored, remember } from './segments';
 
 const dt = TICK;
 const meleeArmed = (s: Shopper) => !!s.gadget && !s.hands && !s.gold;
@@ -26,6 +26,8 @@ export function tickTimers(w: World, s: Shopper) {
   if (s.slipImm > 0) s.slipImm -= dt;
   if (s.tauntCd > 0) s.tauntCd -= dt;
   if (s.boostCd > 0) s.boostCd -= dt;
+  if (s.rattle > 0) s.rattle -= dt;
+  if (s.dartT > 0 && (s.dartT -= dt) <= 0) s.darts = 0;
   if (s.atkBuf > 0) s.atkBuf -= dt;
   if (s.comboT > 0) {
     s.comboT -= dt;
@@ -81,6 +83,66 @@ function clearMoves(v: Shopper) {
   v.combo = 0; v.comboT = 0; v.tauntT = 0; v.tackleT = 0;
 }
 
+// ---------- rattled, launched, bowled over ----------
+/** A solid weapon hit that does not floor them leaves them seeing stars: the next one will. */
+export function rattle(w: World, v: Shopper, by: number) {
+  if (v.state === 'ko' || v.state === 'out' || v.protect > 0 || v.downT > 0 || v.downImm > 0) return;
+  if (v.rattle <= 0) w.emit('rattled', { a: v.id, b: by });
+  v.rattle = T.rattleTime;
+}
+/** Off their feet and through the air. Whoever they land on goes down as well (see bowl). */
+export function launch(w: World, v: Shopper, by: number, ux: number, uy: number, push: number, vz: number) {
+  // the pins line up: with somebody standing roughly where they are headed, that is where they go
+  let bs = 0.75, bx = ux, by2 = uy;
+  for (const o of w.shoppers) {
+    if (o === v || o.id === by || (o.state !== 'foot' && o.state !== 'cart') || o.downT > 0 || o.downImm > 0 || o.protect > 0 || Math.abs(o.z - v.z) > 0.6) continue;
+    const dx = o.x - v.x, dy = o.y - v.y, d = Math.hypot(dx, dy);
+    if (d < 0.5 || d > T.bowlAim) continue;
+    const off = Math.abs(angleDiff(Math.atan2(dy, dx), Math.atan2(uy, ux)));
+    if (off < bs && w.los(v.x, v.y, o.x, o.y)) { bs = off; bx = dx / d; by2 = dy / d; }
+  }
+  ux = bx; uy = by2;
+  v.z += 0.03; v.vz = vz; v.kx = ux * push; v.ky = uy * push;
+  v.flyT = T.flyTime; v.flyBy = by;
+}
+/** One more on the floor from the same run: two or more is a strike, and the crowd pays for it. */
+export function ranOver(w: World, by: number, x: number, y: number) {
+  if (by < 0) return;
+  const d = w.shoppers[by];
+  d.runN = w.time < d.runT ? d.runN + 1 : 1;
+  d.runT = w.time + T.strikeWindow;
+  if (d.runN < 2) return;
+  w.emit('strike', { a: by, n: d.runN, x, y });
+  if (d.runN === 2 && w.mode === 'toyrun') award(w, d, T.strikePrize, 'strike');
+}
+/** Boxes out of the tote and into the air. */
+export function shakeTote(w: World, v: Shopper, n: number, ux: number, uy: number) {
+  for (let i = 0; i < n && v.tote.length; i++) {
+    const it = w.items[v.tote[v.tote.length - 1]];
+    const a = Math.atan2(uy, ux) + w.rng.range(-1, 1), sp = w.rng.range(3, 6);
+    w.toGround(it, v.x, v.y, v.z + 1, Math.cos(a) * sp, Math.sin(a) * sp, w.rng.range(4.5, 7));
+    w.emit('dropItem', { a: v.id, b: it.id, x: v.x, y: v.y });
+  }
+}
+function bowl(w: World, s: Shopper) {
+  const sp = Math.hypot(s.kx, s.ky);
+  if (sp < T.bowlSpeed) return;
+  const ux = s.kx / sp, uy = s.ky / sp;
+  for (const o of w.shoppers) {
+    if (o === s || o.id === s.flyBy || (o.state !== 'foot' && o.state !== 'cart') || o.downT > 0 || o.downImm > 0 || o.protect > 0 || o.dodgeT > 0) continue;
+    const dx = o.x - s.x, dy = o.y - s.y;
+    if (Math.abs(o.z - s.z) > 1.4 || Math.hypot(dx, dy) > 2 * T.shopperR + 0.5 || dx * ux + dy * uy < -0.1) continue;
+    if (o.brace && frontal(o, ux, uy, o.yaw)) { o.kx += ux * 4; o.ky += uy * 4; w.emit('braceBlock', { a: s.flyBy, b: o.id }); continue; }
+    hurt(w, o, T.bowlDmg, s.flyBy, 'bowl', ux, uy);
+    if (alive(o) && knockdown(w, o, s.flyBy, 'bowl', T.downTime, true, ux, uy)) {
+      launch(w, o, s.flyBy, ux, uy, T.bowlPush, 2.8);
+      w.emit('bowl', { a: s.flyBy, b: o.id, x: o.x, y: o.y });
+      ranOver(w, s.flyBy, o.x, o.y);
+    }
+    s.kx *= 0.7; s.ky *= 0.7;
+  }
+}
+
 // With one life each, nobody goes home in the first minute: they can be floored, not knocked out.
 export const warmUp = (w: World) => w.mode === 'lss' && w.time < T.warmUp;
 
@@ -113,6 +175,7 @@ export function knockdown(w: World, v: Shopper, by: number, cause: string, time:
   cancelAct(w, v, 'hit');
   clearMoves(v);
   v.downT = time; v.stun = Math.max(v.stun, time); v.dodgeT = 0; v.vaultT = 0;
+  v.rattle = 0; v.darts = 0; v.flyT = 0;
   v.stat.falls++;
   if (by >= 0 && by !== v.id) w.shoppers[by].stat.downs++;
   if (spill && v.tote.length) {
@@ -131,7 +194,7 @@ export function knockout(w: World, v: Shopper, by: number, cause: string) {
   v.comp = 0;
   cancelAct(w, v, 'hit');
   v.preview = null;
-  clearMoves(v); v.downT = 0; v.gunkT = 0;
+  clearMoves(v); v.downT = 0; v.gunkT = 0; v.rattle = 0; v.darts = 0; v.flyT = 0;
   if (v.state === 'cart') {
     const c = w.carts[v.cartId];
     releaseHandle(w, v, true);
@@ -255,14 +318,23 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
     case 'bat': {
       // brace halves frontal damage
       hurt(w, t, blocked ? T.batDmg / 2 : T.batDmg, a.id, 'bat', ux, uy, blocked ? 0.2 : 0.3);
-      if (blocked) w.emit('braceBlock', { a: a.id, b: t.id }); else if (live()) push(6);
+      if (blocked) w.emit('braceBlock', { a: a.id, b: t.id });
+      else if (live()) {
+        // one to ring the bell, two to put them on the floor; a driver caught from the side loses the handle
+        if (t.rattle > 0 && knockdown(w, t, a.id, 'bat', T.downTime, true, ux, uy)) { t.kx = ux * T.batFloorPush; t.ky = uy * T.batFloorPush; }
+        else { if (t.state === 'cart' && !front) releaseHandle(w, t, true); push(T.batPush); rattle(w, t, a.id); }
+      }
       w.emit('batHit', { a: a.id, b: t.id, x: t.x, y: t.y, n: 0 });
       return true;
     }
     case 'homer': {
       hurt(w, t, blocked ? T.homerDmg / 2 : T.homerDmg, a.id, 'homer', ux, uy, blocked ? 0.5 : 0.28);
       if (blocked) { push(T.homerPush * 0.4); w.emit('braceBlock', { a: a.id, b: t.id }); }
-      else if (live()) { knockdown(w, t, a.id, 'homer', T.downTime, true, ux, uy); t.kx = ux * T.homerPush; t.ky = uy * T.homerPush; }
+      else if (live()) {
+        // out of the park: whoever is behind them goes too
+        if (knockdown(w, t, a.id, 'homer', T.downTime + 0.2, true, ux, uy)) { launch(w, t, a.id, ux, uy, T.homerPush, T.homerVz); ranOver(w, a.id, t.x, t.y); }
+        else push(T.homerPush);
+      }
       w.emit('batHit', { a: a.id, b: t.id, x: t.x, y: t.y, n: 1 });
       return true;
     }
@@ -567,6 +639,7 @@ export function stepShopper(w: World, s: Shopper) {
     s.prevRelease = cmd.release; s.prevDodge = cmd.dodge; s.prevAttack = cmd.attack; s.prevTaunt = cmd.taunt;
     return;
   }
+  s.braceT = cmd.brace ? (s.braceT < 0 ? 9 : s.braceT + dt) : s.braceT > 0 ? -0.5 : Math.min(0, s.braceT + dt);
   const armed = meleeArmed(s);
   const ranged = armed && (s.gadget!.kind === 'blaster' || s.gadget!.kind === 'balls' || s.gadget!.kind === 'gunk');
   const down = s.downT > 0;
@@ -634,7 +707,8 @@ export function stepShopper(w: World, s: Shopper) {
     const dv = Math.hypot(dvx, dvy), maxDv = T.accel * dt;
     if (dv <= maxDv) { s.vx = tx; s.vy = ty; } else { s.vx += (dvx / dv) * maxDv; s.vy += (dvy / dv) * maxDv; }
   }
-  const kd = Math.exp(-8 * dt);
+  const flying = s.flyT > 0 && (!grounded || s.vz > 0); // (the first tick of a launch is still on the floor)
+  const kd = Math.exp(-(flying ? T.flyDrag : 8) * dt);
   s.kx *= kd; s.ky *= kd;
   if (Math.abs(s.kx) + Math.abs(s.ky) < 0.05) s.kx = s.ky = 0;
 
@@ -686,6 +760,8 @@ export function stepShopper(w: World, s: Shopper) {
   nx = w.cx; ny = w.cy;
   s.x = clamp(nx, -6.6, 90.6); s.y = clamp(ny, -6.6, 90.6);
 
+  if (s.flyT > 0) { s.flyT -= dt; if (!flying) s.flyT = Math.min(s.flyT, 0.12); bowl(w, s); }
+
   // --- height ---
   if (s.vaultT > 0) {
     s.vaultT -= dt;
@@ -726,6 +802,13 @@ function burstGunk(w: World, p: Proj, x: number, y: number, direct: Shopper | nu
   if (direct) {
     hurt(w, direct, T.gunkDmg, p.owner, 'gunk', dx, dy, 0.2);
     gunkOn(w, direct, p.owner, T.gunkTime);
+    // a faceful at the wheel: the cart goes one way and, at speed, the driver goes the other
+    if (direct.state === 'cart' && direct.protect <= 0) {
+      const c = w.carts[direct.cartId], fast = c.speed >= T.gunkShake;
+      c.yawRate += (w.rng.chance(0.5) ? 1 : -1) * T.gunkSpin; c.vx *= 0.65; c.vy *= 0.65;
+      w.emit('cartCrash', { a: c.id, n: 4, x: c.x, y: c.y });
+      if (fast) releaseHandle(w, direct, true);
+    }
   }
   for (const o of w.shoppers) {
     if (o === direct || o.state === 'ko' || o.state === 'out') continue;
@@ -801,11 +884,32 @@ export function stepProjectiles(w: World) {
       if (v.brace) covered = w.rayHit(v.x - dx * 1.7, v.y - dy * 1.7, v.x, v.y, 0.72) <= 1;
       p.dead = true;
       if (covered || v.protect > 0) { w.emit('dartHit', { b: -1, x: v.x - dx * 0.5, y: v.y - dy * 0.5, z: p.z }); continue; }
+      // a guard thrown up at the last moment takes the ball out of the air, and it is theirs now
+      if (p.kind === 'ball' && v.state === 'foot' && (v.brace || v.aiming) && v.braceT > 0 && v.braceT <= T.catchWindow && frontal(v, dx, dy, v.aimYaw) && (!v.gadget || v.gadget.kind === 'balls')) {
+        if (v.gadget) v.gadget.ammo = Math.min(T.ballCount, v.gadget.ammo + 1); else { v.gadget = { kind: 'balls', ammo: 1, reload: 0 }; v.hands = false; }
+        w.emit('ballCatch', { a: v.id, b: p.owner, x: v.x, y: v.y, z: p.z });
+        continue;
+      }
       if (p.kind === 'dart') {
         hurt(w, v, T.dartDmg, p.owner, 'blaster', dx, dy);
+        // three in a row rattle, three more take the legs away
+        v.darts++; v.dartT = T.dartWindow;
+        if (v.darts >= T.dartRattle && alive(v)) {
+          v.darts = 0;
+          if (v.rattle > 0 && !v.brace) { if (knockdown(w, v, p.owner, 'blaster', T.dartDown, true, dx, dy)) { v.kx = dx * 4; v.ky = dy * 4; } }
+          else rattle(w, v, p.owner);
+        }
         w.emit('dartHit', { a: p.owner, b: v.id, x: v.x, y: v.y, z: p.z });
       } else {
-        hurt(w, v, T.ballDmg, p.owner, 'dodgeball', dx, dy);
+        const guard = v.state === 'foot' && v.brace && frontal(v, dx, dy, v.yaw);
+        const running = v.state === 'foot' && (v.speed >= T.beanSpeed || v.tackleT > 0 || v.tauntT > 0);
+        hurt(w, v, guard ? T.ballDmg / 2 : T.ballDmg, p.owner, 'dodgeball', dx, dy);
+        // beaned: a ball takes a runner clean off their feet, and anyone already seeing stars
+        if (!guard && alive(v)) {
+          if ((running || v.rattle > 0) && knockdown(w, v, p.owner, 'dodgeball', T.downTime, true, dx, dy)) { v.kx = dx * T.ballFloorPush; v.ky = dy * T.ballFloorPush; w.emit('ballHit', { a: p.owner, b: v.id, x: v.x, y: v.y, z: p.z }); continue; }
+          if (v.state === 'cart') releaseHandle(w, v, true);
+          rattle(w, v, p.owner);
+        }
         // a hit nudges a shopper sideways
         const side = (v.x - p.x) * -dy + (v.y - p.y) * dx >= 0 ? 1 : -1;
         if (v.state === 'foot') { v.kx += -dy * side * T.ballNudge; v.ky += dx * side * T.ballNudge; }

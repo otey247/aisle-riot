@@ -28,11 +28,11 @@ const ACT_LABEL: Record<string, string> = {
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
 const CAUSE: Record<string, string> = {
   shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', blaster: 'FOAM DART', ball: 'DODGEBALL', balls: 'DODGEBALL', dodgeball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'ride-on': 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART',
-  jab: 'JAB', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED',
+  jab: 'JAB', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH',
 };
 // what the attack button does right now
 const ATK_LABEL: Record<string, string> = { bat: 'SWING', blaster: 'FIRE', balls: 'THROW', noodle: 'WHIP', gunk: 'LOB', marbles: 'SCATTER' };
-const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'HOME RUN', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES' };
+const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'FOAM BAT', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES', dodgeball: 'DODGEBALL', blaster: 'FOAM DARTS', crash: 'CART CRASH', bowl: 'BOWLED OVER' };
 // one-time move tips: id → text with {action} tokens, shown as a neutral chip in the alert stack
 const MOVE_TIPS: Record<string, string> = {
   combo: 'TAP {attack} ×3 · JAB, JAB, HAYMAKER',
@@ -41,7 +41,10 @@ const MOVE_TIPS: Record<string, string> = {
   lock: 'HOLD {brace} · GUARD AND LOCK ON · FLICK R-STICK TO SWITCH',
   guard: 'HOLD {brace} · GUARD STOPS JABS FROM THE FRONT',
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
-  boost: '{attack} · KICK-OFF BOOST · RAM ANYONE ON FOOT',
+  boost: '{attack} · KICK-OFF BOOST · RAM ANYONE IN THE WAY',
+  stand: 'TRY ME STANDS · FREE WEAPONS · {interact} GRABS ONE, EVEN FROM A CART',
+  rattled: 'THEY ARE SEEING STARS · ONE MORE HIT FLOORS THEM',
+  caught: 'GUARD JUST BEFORE A DODGEBALL LANDS · CATCH IT AND IT IS YOURS',
   gold: 'HANDS FULL · {attack} SWINGS THE BOX · {interact} PUTS IT DOWN',
 };
 
@@ -365,7 +368,7 @@ export class Hud {
     div('mapov-side-t', side, 'STANDINGS'); this.mapScoreHead = div('scores-head', side); this.mapScoreBody = div('scores-body', side);
     const leg = div('mapov-leg', mo);
     const lg = (cls: string, t: string) => { const e = span('leg', leg); span('leg-k ' + cls, e); span('', e, t); };
-    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK'); lg('k-show', 'SHOW'); lg('k-gunk', 'GUNK'); lg('k-marbles', 'MARBLES');
+    lg('k-you', 'YOU'); lg('k-cart', 'YOUR CART'); lg('k-bin', 'YOUR BIN'); lg('k-closed', 'CLOSED'); lg('k-restock', 'RESTOCK'); lg('k-show', 'SHOW'); lg('k-weapon', 'WEAPON'); lg('k-gunk', 'GUNK'); lg('k-marbles', 'MARBLES');
   }
 
   // ---------- lifecycle ----------
@@ -585,6 +588,22 @@ export class Hud {
       case 'ram':
         if (ev.a === me && ev.b !== undefined && ev.b >= 0) this.pushFeed(`${this.who(me)}<span>RAMMED</span>${this.who(ev.b)}`);
         break;
+      case 'rattled':
+        if (ev.a === me) this.pushAlert('rattled', 'SEEING STARS · ONE MORE HIT PUTS YOU DOWN', 2, 'star', T.rattleTime, 4);
+        else if (ev.b === me) this.tip('rattled');
+        break;
+      case 'bowl':
+        if (ev.a === me) this.pushFeed(`${this.who(me)}<span>BOWLED OVER</span>${this.who(ev.b!)}`);
+        break;
+      case 'strike':
+        if (ev.a === me) this.pushAlert('strike', `${ev.n! > 3 ? 'WIPEOUT' : ev.n! > 2 ? 'TRIPLE' : 'STRIKE'} · ${ev.n} DOWN IN ONE GO`, 1, 'star', 2.8, 1);
+        else this.pushFeed(`${this.who(ev.a!)}<span>${ev.n! > 2 ? ev.n + ' DOWN IN ONE GO' : 'BOWLED A STRIKE'}</span>`);
+        break;
+      case 'ballCatch':
+        if (ev.a === me) this.pushAlert('catch', 'CAUGHT IT · THROW IT BACK', 1, 'shield', 2, 3);
+        else if (ev.b === me) this.pushAlert('catch', `${this.name(ev.a!)} CAUGHT YOUR BALL`, 2, 'shield', 2, 4);
+        break;
+      case 'ballHit': if (ev.b === me) this.tip('caught'); break;
       case 'grip':
         if (ev.a === me) this.tip('boost');
         break;
@@ -922,6 +941,7 @@ export class Hud {
     else if (sub.tauntT > 0) state = 'SHOWBOATING';
     else if (sub.protect > 0) state = 'PROTECTED ' + sub.protect.toFixed(1);
     else if (sub.stun > 0.05) state = 'STAGGERED';
+    else if (sub.rattle > 0) state = 'SEEING STARS ' + sub.rattle.toFixed(1);
     else if (sub.brace) state = 'GUARDING';
     else if (live && w.time - sub.lastHurt > T.regenDelay && comp < T.regenCap) state = 'RECOVERING';
     else if (live && w.mode === 'lss' && w.time < T.warmUp) state = 'WARM-UP 0:' + String(Math.ceil(T.warmUp - w.time)).padStart(2, '0');
@@ -1280,7 +1300,7 @@ export class Hud {
       case 'bin': case 'piece': { const p = w.pieces[fo.id]; if (!p) return false; x = p.x; y = p.y; z = Math.min(1.2, p.top * 0.6); break; }
       case 'rack': { const sp = w.map.spawns[fo.id]; if (!sp) return false; x = sp.rackX; y = sp.rackY; z = 1.0; break; }
       case 'ride': { const r = w.rides[fo.id]; if (!r) return false; x = r.x; y = r.y; z = r.z + 0.8; break; }
-      case 'drop': { const d = w.drops.find(o => o.id === fo.id); if (!d) return false; x = d.x; y = d.y; z = 0.35; break; }
+      case 'drop': { const d = w.drops.find(o => o.id === fo.id); if (!d) return false; x = d.x; y = d.y; z = d.stand !== undefined ? 1.05 : 0.35; break; }
       case 'cord': x = 42; y = 42; z = 1.7; break;
       default: return false;
     }
@@ -1401,10 +1421,12 @@ export class Hud {
         this.lockName.set(up(t.name)); this.lockChip.set(chipCss(t.id));
         const pips = Math.ceil(clamp(t.comp, 0, 100) / 20);
         for (let i = 0; i < 5; i++) this.lockPips[i].set(i < pips);
-        const st = t.state === 'ko' ? 'KO' : t.downT > 0 ? 'DOWN' : t.gunkT > 0 ? 'GUNKED' : t.protect > 0 ? 'PROTECTED' : t.stun > 0.05 ? 'STAGGERED' : t.brace ? 'GUARDING' : t.tauntT > 0 ? 'SHOWBOATING' : t.state === 'cart' ? 'DRIVING' : '';
+        const st = t.state === 'ko' ? 'KO' : t.downT > 0 ? 'DOWN' : t.gunkT > 0 ? 'GUNKED' : t.protect > 0 ? 'PROTECTED' : t.stun > 0.05 ? 'STAGGERED' : t.rattle > 0 ? 'SEEING STARS' : t.brace ? 'GUARDING' : t.tauntT > 0 ? 'SHOWBOATING' : t.state === 'cart' ? 'DRIVING' : '';
         this.lockStateVis.set(st !== ''); if (st) this.lockState.set(st);
       }
     } else this.lock.set(false);
+
+    if (active && !spectating && !me.gadget && me.state !== 'ride' && !this.tipSeen.has('stand')) for (const st of w.stands) if (st.drop >= 0 && Math.abs(st.x - me.x) < 6 && Math.abs(st.y - me.y) < 6) { this.tip('stand'); break; }
 
     // threats: someone committed to hitting you from where you cannot see
     let n = 0;
@@ -1419,7 +1441,7 @@ export class Hud {
         const facing = (yaw: number) => (Math.cos(yaw) * dx + Math.sin(yaw) * dy) / d;
         if (o.tackleT > 0 && d < 6 && facing(o.moveYaw) > 0.8) lab = 'TACKLE';
         else if ((o.charge > 0.2 || o.atkKind === 'charge' || o.atkKind === 'homer') && d < 3.2 && facing(o.aimYaw) > 0.7) lab = o.atkKind === 'homer' || (o.gadget && !o.hands && o.gadget.kind === 'bat') ? 'HOME RUN' : 'CHARGE';
-        else if ((o.state === 'cart' || o.state === 'ride') && o.speed > T.impactSpeed - 0.6 && facing(o.yaw) > 0.9 && me.state === 'foot') lab = 'CART';
+        else if ((o.state === 'cart' || o.state === 'ride') && o.speed > T.impactSpeed - 0.6 && facing(o.yaw) > 0.9 && (me.state === 'foot' || me.state === 'cart')) lab = 'CART';
         if (!lab) continue;
         // only when they are outside the frame
         const front = f.view.project(o.x, o.y, o.z + 1, this.prj);

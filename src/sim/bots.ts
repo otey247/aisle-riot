@@ -2,7 +2,7 @@
 // every grab, shove, retag and build is validated by the simulation exactly as a player's would be.
 import { T, TICK, ITEMS, DEPT, PIECES } from './defs';
 import type { World } from './world';
-import { Shopper, Cart, Focus, Loc, Cmd, Piece } from './state';
+import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand } from './state';
 import { Bay, deptAt } from './map';
 import { angleDiff, clamp, lerp } from './util';
 import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart } from './interact';
@@ -12,7 +12,7 @@ import { cordLive, CORD_X, CORD_Y } from './segments';
 
 const dt = TICK;
 
-type GoalKind = 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show';
+type GoalKind = 'stand' | 'run' | 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show';
 // step meaning for 'fight': 0 scrap, 1 shake a driver off a cart worth taking, 2 answering an attack
 interface Goal { k: GoalKind; id: number; x: number; y: number; t: number; step: number; }
 
@@ -49,6 +49,8 @@ interface Brain {
   ramT: number; ramId: number; // an opportunist ram in progress
   segN: number; segIn: boolean; foe: number; foeT: number; // show segments: the last one weighed up, whether to join, and who is in the way right now
   grudgeAt: number; // earliest time to go looking for a rival again
+  standAt: number; ramAt: number; // earliest time to detour for a TRY ME stand, and to line somebody up with the cart
+  diveBy: number; diveT: number; // the runaway cart or ball already weighed up, and when to look again
   fists: boolean; // this scrap is bare hands, whatever is on their back
   ref?: boolean;
 }
@@ -77,7 +79,7 @@ export function initBot(w: World, s: Shopper) {
     snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
-    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, fists: false,
+    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
   };
   s.brain = b;
 }
@@ -223,7 +225,7 @@ function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: num
     const ad = Math.abs(diff);
     const load = ride ? 0 : cartLoad(w, w.carts[s.cartId]);
     const dec = (ride ? 14 : lerp(T.cartBrake, T.cartBrakeFull, load)) * 0.7;
-    const top = ride ? 8.5 : T.cartPush;
+    const top = ride ? (b.ram ? 11.8 : 8.5) : T.cartPush;
     const canDash = !ride && run && b.skill > 0.45 && s.stun <= 0;
     let vmax = Math.min(cap, wedged ? 2 : run ? (canDash ? T.cartDash : top) : Math.min(top, 3.6));
     // swing the nose round before building speed
@@ -241,7 +243,7 @@ function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: num
     const look = 0.9 + sp * 0.32;
     if (sp > 2 && w.nav.blocked(px + fx * look, py + fy * look, false)) vmax = Math.min(vmax, 1.8);
     // opportunists: a rival on foot dead ahead of a rolling cart is an invitation
-    if (!ride && !b.ram && b.ramT <= 0 && b.aggr > 0.42 && b.skill > 0.3 && s.boostCd <= 0 && sp > 3.2 && w.mode !== 'practice') for (const o of w.shoppers) {
+    if (!ride && !b.ram && b.ramT <= 0 && b.aggr > 0.35 && b.skill > 0.3 && s.boostCd <= 0 && sp > 3.2 && w.mode !== 'practice') for (const o of w.shoppers) {
       if (o === s || o.state !== 'foot' || o.protect > 0 || o.downImm > 0 || o.downT > 0) continue;
       const ox = o.x - px, oy = o.y - py, f = ox * fx + oy * fy;
       if (f < 2.6 || f > 8.5 || Math.abs(ox * -fy + oy * fx) > 0.5 + f * 0.14) continue;
@@ -382,6 +384,45 @@ function gadgetBay(w: World, s: Shopper, maxD = 1e9): Bay | null {
     if (d > maxD) continue;
     const cost = d + ((bay.kind.length * 5 + bay.kind.charCodeAt(1) * 3 + s.id * 11) % 7) * 2.5 - (bay.kind === 'gunk' ? 5 : 0);
     if (cost < bc) { bc = cost; best = bay; }
+  }
+  return best;
+}
+
+// the nearest TRY ME stand with something on it that nobody closer is already making for
+function standNear(w: World, s: Shopper, maxD: number): Stand | null {
+  let best: Stand | null = null, bd = maxD;
+  for (const st of w.stands) {
+    if (st.drop < 0 || w.closed[st.dept] || (w.warn[st.dept] >= 0 && w.warn[st.dept] < 25)) continue;
+    const d = Math.hypot(st.x - s.x, st.y - s.y);
+    if (d >= bd) continue;
+    if (w.shoppers.some(o => o !== s && o.brain && (o.brain as Brain).goal.k === 'stand' && (o.brain as Brain).goal.id === st.id && Math.hypot(o.x - st.x, o.y - st.y) < d)) continue;
+    bd = d; best = st;
+  }
+  return best;
+}
+// room for a cart all the way from here to there
+function clearRun(w: World, x0: number, y0: number, x1: number, y1: number): boolean {
+  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 0.6);
+  for (let i = 1; i < n - 2; i++) { const t = i / n; // (they may be standing where a cart cannot quite go)
+    if (w.nav.blocked(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, true)) return false; }
+  return true;
+}
+// somebody worth running down: roughly ahead, far enough off to build speed, nothing in the way
+function ramTarget(w: World, s: Shopper): Shopper | null {
+  const c = w.carts[s.cartId];
+  let best: Shopper | null = null, bs = 0;
+  for (const o of w.shoppers) {
+    if (o === s || (o.state !== 'foot' && o.state !== 'cart') || o.protect > 0 || o.downT > 0 || o.downImm > 0 || o.impactImm > 0) continue;
+    if (w.time - o.bump < 4) continue; // they have only just been hit by something
+    const dx = o.x - c.x, dy = o.y - c.y, d = Math.hypot(dx, dy);
+    if (d < 3.5 || d > 19) continue;
+    const off = Math.abs(angleDiff(Math.atan2(dy, dx), c.yaw));
+    if (off > 1.15 || !w.los(c.x, c.y, o.x, o.y) || !clearRun(w, c.x, c.y, o.x, o.y)) continue;
+    // a cart coming the other way is a game of chicken; one going away takes catching
+    const away = (o.vx * dx + o.vy * dy) / d;
+    if (o.state === 'cart' && away > 3.5) continue;
+    const sc = (1 + (s.rival === o.id ? 1 : 0) + Math.min(1, o.tote.length * 0.2) + (o.score > s.score ? 0.3 : 0)) * (1 - off * 0.6) / (d + 6);
+    if (sc > bs) { bs = sc; best = o; }
   }
   return best;
 }
@@ -716,6 +757,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
         if (!(lust > 0.5 && time > b.scrapAt)) return;
       }
     } else if (g.k === 'gear' || g.k === 'cover') { if (g.t < 28) return; }
+    else if (g.k === 'stand') { if (g.t < 12 && w.stands[g.id].drop >= 0 && !s.gadget) return; }
     else if (g.k === 'wait') { if (g.t < g.x) return; }
     else if (g.t < 25) return;
   }
@@ -751,6 +793,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
   if (e && ed < 6 + b.skill * 7 && power(e) > mine * 1.1 && !final && (lethal || s.comp < SPARE + 8) && (ed < 6 || sees(w, s, e.x, e.y, 20))) { const p = quietPoint(w, s, e, true); b.goal = G('roam', e.id, p.x, p.y); b.flee = true; return; }
 
   // --- kit ---
+  if (!armed && ed > 6) { const st = standNear(w, s, final ? 10 : 24); if (st) { b.goal = G('stand', st.id); return; } }
   if (!armed && b.wantGear && b.gearTried < 10 && ed > 6) {
     const bay = gadgetBay(w, s, final ? 12 : 60);
     if (bay) { b.gearTried++; b.goal = G('gear', bay.id); return; }
@@ -832,6 +875,12 @@ function decide(w: World, s: Shopper, b: Brain) {
     b.goal = c && s.state !== 'cart' ? G('toCart') : G('none');
     if (b.goal.k !== 'none') return;
   }
+  // --- wheels under them, a rival in front of them, a clear floor in between: the shopping can wait ---
+  if (s.state === 'cart' && c && time > b.ramAt && left > 8 && s.comp > 35 && b.aggr > 0.22 && b.skill > 0.25 && !s.act && g.k !== 'run' && g.k !== 'guard') {
+    const o = ramTarget(w, s);
+    if (o) { b.ramAt = time + lerp(42, 15, b.aggr) * w.rng.range(0.7, 1.4); b.goal = G('run', o.id); return; }
+    b.ramAt = time + 0.6;
+  }
   if (g.k !== 'none' && g.t < 45) {
     // commitments stay unless they became pointless
     if (g.k === 'shop') { const bay = w.map.bays[g.id]; if (bay.items.length && !w.closed[bay.dept]) return; }
@@ -839,6 +888,8 @@ function decide(w: World, s: Shopper, b: Brain) {
     else if (g.k === 'guard') { if (g.t < 6) return; }
     else if (g.k === 'wait') { if (g.t < g.x) return; }
     else if (g.k === 'ride') { if (g.t < 30) return; }
+    else if (g.k === 'stand') { if (g.t < 9 && w.stands[g.id].drop >= 0 && !s.gadget) return; }
+    else if (g.k === 'run') { if (g.t < 4 && s.state === 'cart') return; }
     else return;
   }
   const prev = g.k;
@@ -863,6 +914,20 @@ function decide(w: World, s: Shopper, b: Brain) {
       if (b.aggr > 0.55 && s.heat[s.rival] > 4 && d < 45 && w.nav.nearestFree(o.x, o.y, s.state === 'cart', hp)) { b.grudgeAt = time + 8; b.goal = G('roam', -1, hp.x, hp.y); return; }
     }
     b.grudgeAt = Math.max(b.grudgeAt, time + 2);
+  }
+  // --- a weapon going spare on the way past: nearly everybody wants a turn ---
+  if (elective && !s.gadget && s.state !== 'ride' && time > b.standAt) {
+    const st = standNear(w, s, 9 + b.aggr * 14);
+    if (st) { b.goal = G('stand', st.id); return; }
+    b.standAt = time + 1.5;
+  }
+  // --- a getaway car with nobody in it ---
+  if (elective && b.aggr > 0.42 && s.state !== 'ride' && time > b.rideAt && left > 60) {
+    for (const r of w.rides) {
+      if (r.driver >= 0 || Math.hypot(r.x - s.x, r.y - s.y) > (onFoot ? 34 : 18) || w.closed[deptAt(r.x, r.y)]) continue;
+      b.rideAt = time + w.rng.range(70, 140); b.goal = G('ride', r.id); return;
+    }
+    b.rideAt = time + 5;
   }
   // --- gear up (the ones who like trouble) ---
   if (b.wantGear && !s.gadget && b.gearTried < 3 && s.state !== 'ride' && time > 20 && left > 60) {
@@ -926,7 +991,8 @@ function decide(w: World, s: Shopper, b: Brain) {
     b.snatchAt = time + 2;
   }
   // --- raiders shake a driver off a much better cart; brawlers pick a short scrap with whoever is ahead ---
-  if (elective && thief && time > b.scrapAt && b.skill > 0.35 && s.state !== 'ride') {
+  const itching = !!s.gadget && s.gadget.kind !== 'marbles' && b.aggr > 0.25; // holding something that begs to be used
+  if (elective && (thief || itching) && time > b.scrapAt && b.skill > 0.35 && s.state !== 'ride') {
     const have = c.items.length;
     let best: Shopper | null = null, bs = 0, kind = 0;
     for (const o of w.shoppers) {
@@ -935,10 +1001,10 @@ function decide(w: World, s: Shopper, b: Brain) {
       if (d > 16 || !sees(w, s, o.x, o.y, 16) || attackersOn(w, o.id, s) > 0) continue;
       let sc = 0, k = 0;
       if (o.cartId >= 0 && o.state === 'cart' && w.carts[o.cartId].items.length - have >= 3) { sc = (w.carts[o.cartId].items.length - have) / (d + 5); k = 1; }
-      else if ((s.gadget || b.persona === 'brawler') && d < 13 && o.state !== 'ride' && (o.tote.length >= 2 || (b.persona === 'brawler' && o.score >= s.score))) { sc = (0.3 + o.tote.length * 0.1) / (d + 5); k = 0; }
+      else if ((s.gadget || b.persona === 'brawler') && d < 13 && o.state !== 'ride' && (itching || o.tote.length >= 2 || (b.persona === 'brawler' && o.score >= s.score))) { sc = (0.3 + o.tote.length * 0.1) / (d + 5); k = 0; }
       if (sc > bs) { bs = sc; best = o; kind = k; }
     }
-    if (best) { b.scrapAt = time + lerp(80, 22, b.skill) * (b.persona === 'brawler' ? 0.55 : 1.1) * w.rng.range(0.7, 1.4); b.goal = G('fight', best.id); b.goal.step = kind; return; }
+    if (best) { b.scrapAt = time + lerp(80, 22, b.skill) * (itching || b.persona === 'brawler' ? 0.55 : 1.1) * w.rng.range(0.7, 1.4); b.goal = G('fight', best.id); b.goal.step = kind; return; }
     b.scrapAt = time + 2.5;
   }
   // the restock is announced: go if there is room for small boxes
@@ -1512,6 +1578,30 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (goTo(w, s, b, p.x + p.ox * (half + 0.9), p.y + p.oy * (half + 0.9), 0.45) || !b.pathOk) { if (g.t > 6) b.goal = G('none'); }
       return;
     }
+    case 'stand': {
+      const st = w.stands[g.id];
+      if (!st || st.drop < 0 || s.gadget || s.state === 'ride') { b.goal = G('none'); return; }
+      const f: Focus = { kind: 'drop', id: st.drop };
+      if (inReach(w, s, f)) { if (s.state !== 'cart') cmd.aimYaw = Math.atan2(st.y - s.y, st.x - s.x); tap(s, b, f); if (s.state === 'cart') cmd.throttle = 0.4; return; }
+      goTo(w, s, b, st.x, st.y, 0.8);
+      if (!b.pathOk && g.t > 1.5) { b.goal = G('none'); b.standAt = w.time + 12; }
+      return;
+    }
+    case 'run': {
+      // the ram run: nose round, build speed, kick off for the last few metres
+      const o = w.shoppers[g.id];
+      if (s.state !== 'cart' || !alive(o) || o.state === 'ride' || o.downT > 0 || g.t > 4) { b.goal = G('none'); return; }
+      // aim where they will be by the time the cart gets there
+      const lead = clamp(Math.hypot(o.x - c!.x, o.y - c!.y) / Math.max(5, s.speed), 0, 0.9) * (0.4 + b.skill * 0.6);
+      const dx = o.x + o.vx * lead - c!.x, dy = o.y + o.vy * lead - c!.y, d = Math.hypot(dx, dy), diff = angleDiff(Math.atan2(dy, dx), c!.yaw);
+      if ((g.t > 0.5 && Math.abs(diff) > 1.3) || d < 0.6) { b.goal = G('none'); return; }
+      b.ram = true; cmd.aimYaw = c!.yaw;
+      cmd.steer = clamp(diff * 3, -1, 1); cmd.throttle = Math.abs(diff) > 0.7 ? 0.5 : 1; cmd.sprint = Math.abs(diff) < 0.3;
+      const look = 0.9 + s.speed * 0.2;
+      if (d > look + 0.6 && w.nav.blocked(c!.x + Math.cos(c!.yaw) * look, c!.y + Math.sin(c!.yaw) * look, false) && g.t > 0.6) { b.goal = G('none'); return; }
+      if (s.boostCd <= 0 && Math.abs(diff) < 0.2 && d < 6.5 && s.speed > 4.5) cmd.attack = !s.prevAttack;
+      return;
+    }
     case 'ride': {
       // joyride: hop in a ride-on, broadside the fullest cart in sight, hop out for the spill
       const r = w.rides[g.id];
@@ -1527,6 +1617,14 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (g.step === 0) { g.step = 1; g.t = 0; g.y = -1; g.x = -1; }
       if (s.speed < 1.2) g.step++; else g.step = 1;
       if (g.t > 24 || s.comp < 40 || g.step > 200) { cmd.release = true; return; }
+      // somebody on foot dead ahead is too good to steer round
+      const ry = w.rides[s.rideId].yaw;
+      for (const o of w.shoppers) {
+        if (o === s || (o.state !== 'foot' && o.state !== 'cart') || o.protect > 0 || o.downT > 0 || o.impactImm > 0 || w.time - o.bump < 4) continue;
+        const od = Math.hypot(o.x - s.x, o.y - s.y);
+        if (od > 10 || od < 1 || Math.abs(angleDiff(Math.atan2(o.y - s.y, o.x - s.x), ry)) > 0.4 || !w.los(s.x, s.y, o.x, o.y)) continue;
+        b.ram = true; goTo(w, s, b, o.x + o.vx * 0.25, o.y + o.vy * 0.25, 0.3); return;
+      }
       let tc: Cart | null = g.y >= 0 ? w.carts[g.y] : null;
       if (!tc || !tc.items.length || tc.owner === s.id || tc.spillProt > 0) {
         tc = null; let bs = 0;
@@ -1598,6 +1696,47 @@ function dummy(w: World, s: Shopper, b: Brain) {
   // shaken off: stand there looking sheepish and let the player retag
 }
 
+// Something fast is about to arrive: most people jump out of the way of a cart, and the sharp ones catch a ball.
+function incoming(w: World, s: Shopper, b: Brain): boolean {
+  const cmd = s.cmd;
+  if (w.time > b.diveT) b.diveBy = -1;
+  const eta = (x: number, y: number, vx: number, vy: number, r: number) => {
+    const sp = Math.hypot(vx, vy), dx = s.x - x, dy = s.y - y, f = (dx * vx + dy * vy) / (sp || 1);
+    return f > 0 && Math.abs(dx * -vy + dy * vx) / (sp || 1) < r ? f / sp : 9;
+  };
+  if (s.dodgeCd <= 0 && s.dodgeT <= 0) for (const h of [...w.carts, ...w.rides]) {
+    if (h.driver === s.id || h.speed < T.impactSpeed || Math.abs(h.x - s.x) > 6 || Math.abs(h.y - s.y) > 6) continue;
+    const key = 'steer' in h && 'owner' in h ? h.id : 1000 + h.id;
+    if (b.diveBy === key) continue;
+    const t = eta(h.x, h.y, h.vx, h.vy, 0.85);
+    if (t > 0.34) continue;
+    // one roll per cart: the slow, the distracted and the unlucky just stand there
+    b.diveBy = key; b.diveT = w.time + 1.6;
+    if (!w.rng.chance((0.2 + b.skill * 0.4) * (b.goal.k === 'fight' || s.act ? 0.5 : 1))) continue;
+    const sp = h.speed || 1, side = (s.x - h.x) * -h.vy + (s.y - h.y) * h.vx > 0 ? 1 : -1;
+    cmd.dodge = !s.prevDodge; cmd.mx = -h.vy / sp * side; cmd.my = h.vx / sp * side; cmd.interact = false; cmd.attack = false; cmd.brace = false;
+    return true;
+  }
+  if (!s.gadget) for (const p of w.projs) {
+    if (p.dead || p.kind !== 'ball' || p.owner < 0 || p.owner === s.id) continue;
+    const t = eta(p.x, p.y, p.vx, p.vy, 0.7);
+    if (t > 0.28) continue;
+    if (b.diveBy !== 2000 + p.id) { b.diveBy = 2000 + p.id; b.diveT = w.time + 1; b.reactRoll = w.rng.next(); }
+    if (b.reactRoll > b.skill * 0.45) return false;
+    cmd.brace = true; cmd.attack = false; cmd.interact = false; cmd.sprint = false; cmd.aimYaw = Math.atan2(-p.vy, -p.vx);
+    return true;
+  }
+  return false;
+}
+// Empty hands going past a TRY ME stand: who could resist.
+function passing(w: World, s: Shopper, b: Brain) {
+  if (s.gadget || s.act || s.preview || s.gold || s.cmd.interact || s.cmd.attack || b.goal.k === 'stand' || w.mode === 'practice') return;
+  for (const st of w.stands) {
+    if (st.drop < 0 || Math.abs(st.x - s.x) > 1.5 || Math.abs(st.y - s.y) > 1.5) continue;
+    tap(s, b, { kind: 'drop', id: st.drop }); return;
+  }
+}
+
 export function botThink(w: World, s: Shopper) {
   const b = s.brain as Brain;
   const cmd = s.cmd;
@@ -1658,6 +1797,7 @@ export function botThink(w: World, s: Shopper) {
       if (!s.hands && Math.abs(angleDiff(s.yaw, away)) < 0.7 && s.atkT <= 0 && s.atkCd <= 0) cmd.attack = !s.prevAttack;
     }
   }
+  if (s.state === 'foot' && s.downT <= 0 && s.stun <= 0 && b.goal.k !== 'evac') { if (!incoming(w, s, b)) passing(w, s, b); }
   // watchdog: five seconds of pushing a cart that will not budge is enough; leave it and come back later
   if (s.state === 'cart') {
     const k = w.carts[s.cartId];

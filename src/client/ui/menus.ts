@@ -600,8 +600,8 @@ export class Menus {
     blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. Miss it and the audience will let you know.');
     blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
     const duo = div('how-trio how-duo', left);
-    blk(duo, 'DRIVE', 'RAM', 'A cart at full dash flattens whoever is in front of it. Faster is funnier. Side hits spill the other cart.');
-    blk(duo, 'ARM UP', 'ARSENAL', 'Bats and noodles swing until they wear out. Blasters and dodgeballs fly. Gunk balloons and marbles turn the floor on people.');
+    blk(duo, 'DRIVE', 'RAM', 'Hit somebody at full speed and they fly, boxes and all, and take down whoever they land on. Two or more is a strike and wins you a prize box. Hard crashes spill the other cart too.');
+    blk(duo, 'ARM UP', 'ARSENAL', 'Grab one from a yellow TRY ME stand, even from a cart. A solid hit leaves them seeing stars and the next one floors them. Guard just as a dodgeball arrives to catch it.');
     blk(duo, 'SHOW OFF', 'TAUNT', 'A taunt tops up your composure and the applause sign. Get hit in the middle of one and it hurts half again as much.');
     const show = div('how-show', left);
     div('lab', show, 'THE HOST CALLS ONE OF THESE EVERY MINUTE OR SO');

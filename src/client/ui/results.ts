@@ -15,6 +15,7 @@ const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
   bat: 'FOAM BAT', homer: 'HOME RUN SWING', noodle: 'MEGA NOODLE', gunk: 'GUNKED', marbles: 'MARBLES',
   blaster: 'FOAM DARTS', dart: 'FOAM DARTS', dodgeball: 'DODGEBALL', ball: 'DODGEBALL',
+  bowl: 'BOWLED OVER', crash: 'A CART CRASH',
   cart: 'RUN DOWN BY A CART', impact: 'RUN DOWN BY A CART', ram: 'RAMMED BY A CART', ride: 'RUN DOWN BY A RIDE-ON', 'ride-on': 'RUN DOWN BY A RIDE-ON',
   'closing time': 'CLOSING TIME',
 };

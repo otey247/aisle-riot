@@ -7,7 +7,7 @@
 // Without the recordings (or with the announcer setting off) the line goes to onLine() as text, as before.
 import type { World } from '../sim/world';
 import type { SimEvent, Shopper } from '../sim/state';
-import { DEPT_SHORT } from '../sim/defs';
+import { DEPT_SHORT, T } from '../sim/defs';
 import { SPONSORS } from './sponsors';
 import { castLine } from './cast';
 import { INTRO_TIME } from '../sim/modes';
@@ -262,6 +262,22 @@ const L: Record<string, string[]> = {
     'Everything must go. And it went. All over the aisle.',
     'That cart is empty and that floor is rich.',
   ],
+  strike: [
+    '{a} gets {n} with one cart. Somebody reset the pins.',
+    '{n} down from a single run. {a} should be charging admission.',
+    'Strike! {a} has turned this aisle into a bowling alley.',
+    'That is {n} contestants on the floor and one cart with no regrets.',
+  ],
+  catch: [
+    '{a} caught it! {b} has just armed the enemy.',
+    'Out of the air by {a}. In gym class, {b} is out.',
+    '{b} threw it. {a} is keeping it. That is how sharing works.',
+  ],
+  stand: [
+    'The sign says try me. {a} is going to try it on somebody.',
+    '{a} takes the display model. No box, no receipt, no hesitation.',
+    'Those are for demonstration only. {a} is about to demonstrate.',
+  ],
   broadside: [
     'T-boned! Two carts enter, one cart keeps its boxes.',
     'Cart on cart. Somebody is getting a call from the rental company.',
@@ -358,6 +374,25 @@ const L: Record<string, string[]> = {
     'The floor says hello. It has missed you.',
     'Bold. Wrong, but bold.',
     'That one is going on the blooper reel. You get nothing from the blooper reel.',
+  ],
+  me_strike: [
+    'Strike! {n} of them, one cart, and you did not even slow down.',
+    'You just bowled {n} contestants. Have a prize box. Please stop.',
+    '{n} down in one run! Put that on your permanent record.',
+  ],
+  me_catch: [
+    'You caught it! Now, {b}, about that ball.',
+    'Right out of the air. {b} looks worried, and should.',
+    'Caught clean. You own that dodgeball now. Those are the rules.',
+  ],
+  you_catch: [
+    '{a} caught your throw. That is your ball, and it is coming back.',
+    'You threw it, {a} kept it. Duck.',
+  ],
+  you_bowl: [
+    'You were not even in that fight. {a} threw somebody at you.',
+    'Hit by a contestant. A whole one. Courtesy of {a}.',
+    'Wrong place, wrong time, right in the path of {a}\'s handiwork.',
   ],
   me_ramBig: [
     'Full speed into {b}! You are a menace and we love it.',
@@ -620,7 +655,7 @@ const L: Record<string, string[]> = {
 interface Offer { text: string; pri: number; until: number; key?: string; id?: string; slots?: Slots }
 
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
-const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on']);
+const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on', 'crash']);
 const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055)); // mirrors the caption strip
 // the cold open's title line waits this long into the intro for a recorded voice still downloading (a 6.4 s line still
 // ends before the horn at 10.5 s)
@@ -728,7 +763,7 @@ export class Commentary {
           if (this.chance(0.3)) { this.say('shake', 1, { b: vict.name }); break; }
         }
         const cause = ev.k ?? '';
-        if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker') break; // those have their own lines
+        if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker' || cause === 'bowl') break; // those have their own lines
         if (a === me) this.say('you_knockdown', 2, { a: by ? by.name : 'somebody' });
         else if (b === me && me >= 0) { if (this.chance(0.6)) this.say('me_knockdown', 2, { b: vict.name }); }
         else if (this.chance(0.25)) this.say('knockdown', 1, { a: by ? by.name : 'Somebody', b: vict.name });
@@ -750,7 +785,7 @@ export class Commentary {
         break;
       case 'ram': {
         if (!A || !B) break;
-        const big = (ev.n ?? 0) >= 100;
+        const big = (ev.n ?? 0) >= T.ramBig * 10;
         if (mine) this.say(big ? 'me_ramBig' : 'me_ram', 2, { b: nb }); else if (onMe) this.say(big ? 'you_ramBig' : 'you_ram', 2, { a: na });
         else if (this.chance(big ? 0.9 : 0.45)) this.say(big ? 'ramBig' : 'ram', 1, { a: na, b: nb });
         break;
@@ -820,6 +855,10 @@ export class Commentary {
       }
       case 'spill': if ((ev.n ?? 0) >= 3 && this.chance(0.3)) this.say('spill', 1); break;
       case 'broadside': if (this.chance(0.4)) this.say('broadside', 1); break;
+      case 'strike': if (!A) break; if (mine) this.say('me_strike', 3, { n: ev.n }, 3); else if (this.chance(0.7)) this.say('strike', 2, { a: na, n: ev.n }); break;
+      case 'bowl': if (onMe) this.say('you_bowl', 2, { a: na }); break;
+      case 'ballCatch': if (mine) this.say('me_catch', 2, { b: nb }); else if (onMe) this.say('you_catch', 2, { a: na }); else if (this.chance(0.7)) this.say('catch', 1, { a: na, b: nb }); break;
+      case 'standGrab': if (A && !mine && this.chance(0.05)) this.say('stand', 1, { a: na }); break;
       case 'score': {
         const d = ev.b ?? 0;
         if (d >= 4 && A) { if (mine) { if (this.chance(0.6)) this.say('me_haul', 1); } else if (this.chance(0.2)) this.say('haul', 1, { a: na }); }
