@@ -238,8 +238,8 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   let hs = await G(p, async () => {
     const g = window.__game, w = g.w, s = w.shoppers[g.me], fr = () => new Promise(r => requestAnimationFrame(r));
     s.dodgeCd = 0; s.stun = 0; s.dodgeT = 0; await fr();
-    g.dispatch({ type: 'chargeHit', a: g.me, b: 1, n: 0 });
-    const asked = g.view.fx.hitStop;
+    g.dispatch({ type: 'hurt', a: g.me, b: 1, n: 20, k: 'charge', x: 1, y: 0 }); g.dispatch({ type: 'knockdown', a: 1, b: g.me, k: 'charge' });
+    const asked = g.view.impact.hitStop;
     await fr();                                   // the loop sees the hit after its next step and stops stepping
     const t1 = w.tick; window.__pad.buttons[0].pressed = true; window.__pad.buttons[0].value = 1;
     await fr();                                   // a held frame: no sim step, the press is latched
@@ -247,17 +247,17 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
     window.__pad.buttons[0].pressed = false; window.__pad.buttons[0].value = 0;
     let n = 0, dodged = false;
     for (let i = 0; i < 20; i++) { await fr(); if (g.view.hold) n++; if (s.dodgeT > 0 || s.dodgeCd > 0) dodged = true; }
-    return { asked, heldFrame, extraHeld: n, dodged, left: g.view.fx.hitStop, moved: w.tick > t1 };
+    return { asked, heldFrame, extraHeld: n, dodged, left: g.view.impact.hitStop, moved: w.tick > t1 };
   });
   ok(hs.asked > 0 && hs.heldFrame.hold && hs.heldFrame.same && hs.moved && hs.left === 0, 'hit-stop holds the sim on a heavy hit, then lets go', hs);
   ok(hs.dodged, 'a press made during the hit-stop is not lost', hs.dodged);
   hs = await G(p, async () => {
-    const g = window.__game, w = g.w, fr = () => new Promise(r => requestAnimationFrame(r));
+    const g = window.__game, fr = () => new Promise(r => requestAnimationFrame(r));
     g.settings.reduceMotion = true; await fr();
-    g.dispatch({ type: 'chargeHit', a: g.me, b: 1, n: 0 });
+    g.dispatch({ type: 'hurt', a: g.me, b: 1, n: 20, k: 'charge', x: 1, y: 0 }); g.dispatch({ type: 'knockdown', a: 1, b: g.me, k: 'charge' });
     let held = 0; for (let i = 0; i < 6; i++) { await fr(); if (g.view.hold) held++; }
     g.settings.reduceMotion = false;
-    return { held, left: g.view.fx.hitStop };
+    return { held, left: g.view.impact.hitStop };
   });
   ok(hs.held === 0 && hs.left === 0, 'reduced motion skips the hit-stop', hs);
   // HUD pieces driven by simulation fields (the sim is frozen so nothing overwrites them)

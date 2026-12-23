@@ -123,7 +123,11 @@ export class ShowGfx {
       if (seg.holder >= 0) {
         this.actors.handsPos(seg.holder, _p);
         const own = seg.holder === me; // your own load rides higher and smaller, so you can still see who is coming
-        g.position.set(_p.x, _p.y + (own ? 0.36 : 0.34), _p.z); g.rotation.set(0, -rs.shoppers[seg.holder].yaw, 0);
+        // it sits past the palms, in line with the arms: straight up on the carry, out in front at the end of a slam
+        const h = rs.shoppers[seg.holder];
+        _d.set(_p.x - h.x, _p.y - h.z - 1.0, _p.z - h.y).normalize();
+        g.position.copy(_p).addScaledVector(_d, own ? 0.36 : 0.34);
+        g.quaternion.setFromUnitVectors(UP, _d).multiply(_q.setFromAxisAngle(UP, -h.yaw));
         g.scale.setScalar(own ? 0.5 : 0.62);
       } else {
         const k = seg.tokens[0];

@@ -123,7 +123,7 @@ export function stepModePre(w: World) {
       const top = standings(w);
       const lead = top.filter(s => s.score === top[0].score);
       w.emit('leader', { a: top[0].id, n: top[0].score });
-      w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : `One minute left! ${top[0].name} leads with ${top[0].score}, and there are three prize boxes on ${top[0].name}'s head. Go and get them.`);
+      w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : `One minute left! ${top[0].name} leads with ${top[0].score}. Everyone else knows where that cart is.`);
     }
     const sec = Math.ceil(left);
     if (sec <= 10 && sec !== ms.lastCount && sec > 0) { ms.lastCount = sec; w.emit('count', { n: sec, k: 'end' }); }

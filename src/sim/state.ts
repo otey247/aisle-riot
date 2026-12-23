@@ -37,7 +37,7 @@ export interface Segment {
   pull: number; // cord: seconds of pulling done so far, by anybody. Whoever adds the last of it wins
   tokens: Token[];
   won: number; wonN: number; // set in 'done'
-  over: boolean; // golden: the bell has gone and nobody has it
+  over: boolean; quiet: boolean; // golden: the bell has gone and nobody has it
 }
 
 export interface Gadget { kind: GadgetKind; ammo: number; reload: number; }
