@@ -39,6 +39,7 @@ const MOVE_TIPS: Record<string, string> = {
   charge: 'HOLD {attack} · A CHARGE BREAKS A GUARD',
   tackle: 'SPRINT + {attack} · FLYING TACKLE',
   lock: 'HOLD {brace} · GUARD AND LOCK ON · FLICK R-STICK TO SWITCH',
+  lockTouch: 'HOLD {brace} · GUARD AND LOCK ON',
   guard: 'HOLD {brace} · GUARD STOPS JABS FROM THE FRONT',
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
   boost: '{attack} · KICK-OFF BOOST · RAM ANYONE IN THE WAY',
@@ -1461,7 +1462,7 @@ export class Hud {
       for (const o of w.shoppers) if (o.id !== me.id && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - me.x, o.y - me.y));
       const unarmed = !me.gadget || me.hands, hurt = w.time - me.lastHurt < 6;
       if (near < 3.2 && unarmed) this.tip('combo');
-      else if (near < 8 && (f.device === 'pad' || f.touch)) this.tip('lock');
+      else if (near < 8 && (f.device === 'pad' || f.touch)) this.tip(f.touch ? 'lockTouch' : 'lock');
       else if (near < 8 && near > 3.5 && unarmed && me.cmd.sprint) this.tip('tackle');
       else if (near < 5 && hurt) this.tip('guard');
     }
