@@ -77,6 +77,8 @@ export const T = {
   dartRattle: 3, dartWindow: 1.6, dartDown: 0.7, // darts in a row, seconds to keep the row going
   beanSpeed: 5.8, ballFloorPush: 7, catchWindow: 0.35, // a dodgeball floors anyone moving this fast; raise a guard this late and it is caught
   gunkSpin: 5.5, gunkShake: 6, // a balloon on a driver: sideways kick (rad/s), and the speed at which they lose the handle
+  // squaring up: how long a rival shows a player what is coming before it lands (easy, ruthless), and how long they stay ready
+  tellEasy: 0.66, tellHard: 0.34, tellMin: 0.08, tellHold: 0.45,
   // ramming
   ramDmgPerSpeed: 4, ramDmgMax: 30, ramDown: 1.0, boostSpeed: 4.5, boostCd: 3,
   ramBig: 9.8, ramBigDown: 1.35, ramBigPush: 13, ramBigVz: 5.4, ramBigSpill: 3, // a full-speed hit: how fast, and what it does

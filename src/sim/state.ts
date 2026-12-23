@@ -90,6 +90,8 @@ export function emptyCmd(): Cmd {
 
 export type ShopperState = 'foot' | 'cart' | 'ride' | 'ko' | 'out';
 
+/** what a rival is about to do to a player */
+export type TellKind = 'jab' | 'tackle' | 'bat' | 'noodle' | 'blaster';
 export interface Shopper {
   id: number;
   name: string;
@@ -124,6 +126,8 @@ export interface Shopper {
   runN: number; runT: number; // shoppers floored by one ram run, and until when it counts
   holdT: number; atkBuf: number; // attack held since the press that began a move (<0: ignored until released); buffered press
   prevTaunt: boolean;
+  tellK: TellKind | ''; tellT: number; tellD: number; tellOn: number; // squaring up to a player: what with, seconds left (<=0: ready to go), out of how many, and at whom
+  evadeT: number; // no second 'evade' before this time
   lostCart: number; lostT: number; // the cart somebody took from them (-1: none), and when
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
@@ -210,7 +214,7 @@ export type EvType =
   // taunt {a, n: variant} · tauntDone {a} · noodleHit {a, b} · gunkSplat {a: owner, b: hazard id, x, y, z} · gunked {a: victim, b: owner}
   // marbles {a: owner, b: hazard id, x, y} · slip {a: victim, b: hazard owner, k: 'gunk' | 'marbles', x, y} · hazardEnd {b: hazard id}
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
-  | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
+  | 'tell' | 'evade' | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
   | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
   // rattled {a: victim, b: by} · stagger {a: thrown off balance by a crash} · bowl {a: launcher, b: victim, x, y} · strike {a, n: floored in one run, x, y}
   // ballCatch {a: catcher, b: thrower, x, y, z} · standGrab {a, b: stand, k} · standStock {b: stand, k, x, y} · standBump {a, b: stand}

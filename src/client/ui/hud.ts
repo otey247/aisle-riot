@@ -16,6 +16,7 @@ import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
 import { capBus, type VoCaption } from '../vo/captions';
 import { Coach } from './coach';
+import { Tells } from './tells';
 import { skipAhead, SKIP_ARM } from './skip';
 
 export const chipCss = (id: number) => { const c = CONTESTANTS[id % CONTESTANTS.length]; return `hsl(${c.hue} ${c.sat}% ${c.lit}%)`; };
@@ -28,11 +29,18 @@ const ACT_LABEL: Record<string, string> = {
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
 const CAUSE: Record<string, string> = {
   shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', blaster: 'FOAM DART', ball: 'DODGEBALL', balls: 'DODGEBALL', dodgeball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'ride-on': 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART',
-  jab: 'JAB', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH',
+  jab: 'PUNCHES', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH',
 };
 // what the attack button does right now
 const ATK_LABEL: Record<string, string> = { bat: 'SWING', blaster: 'FIRE', balls: 'THROW', noodle: 'WHIP', gunk: 'LOB', marbles: 'SCATTER' };
 const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'FOAM BAT', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES', dodgeball: 'DODGEBALL', blaster: 'FOAM DARTS', crash: 'CART CRASH', bowl: 'BOWLED OVER' };
+// what would have stopped it: said under DOWN, twice each at most, with {action} tokens
+const LESSONS: Record<string, string> = {
+  haymaker: '{brace} GUARD STOPS PUNCHES', tackle: '{brace} GUARD BOUNCES A TACKLE', noodle: '{brace} GUARD SHRUGS OFF A NOODLE', bat: '{brace} GUARD OR {dodge} DODGE THE SWING',
+  charge: '{dodge} DODGE IT · A CHARGE GOES THROUGH A GUARD', homer: '{dodge} DODGE IT · NO GUARD HOLDS A HOME RUN', ram: '{dodge} DODGE OFF THE CART\'S LINE',
+  dodgeball: '{brace} GUARD LATE AND YOU CATCH IT', blaster: '{brace} GUARD, OR PUT A SHELF IN BETWEEN', gunk: 'WALK THROUGH GUNK AND YOU STAY UP', marbles: 'GO ROUND MARBLES, NOT THROUGH',
+  bowl: 'THEY WERE KNOCKED INTO YOU', crash: '{dodge} BRAKES BEFORE A CRASH',
+};
 // one-time move tips: id → text with {action} tokens, shown as a neutral chip in the alert stack
 const MOVE_TIPS: Record<string, string> = {
   combo: 'TAP {attack} ×3 · JAB, JAB, HAYMAKER',
@@ -147,7 +155,9 @@ export class Hud {
   private chg: SVGCircleElement; private chgVis: Vis; private chgLast = -1; private chgHot: Flag;
   private down: Vis; private downFill: Sty; private downWord: Txt;
   private lock: Vis; private lockPos: Sty; private lockSoft: Flag; private lockName: Txt; private lockChip: Sty; private lockPips: Flag[] = []; private lockState: Txt; private lockStateVis: Vis; private lockInfo: Vis;
-  private threats: { root: HTMLElement; vis: Vis; rot: Sty; lab: Txt; labRot: Sty }[] = [];
+  private tells!: Tells;
+  private downBy!: Vis; private downChip!: Sty; private downWho!: Txt; private downWhy!: Txt; private downTip!: Vis; private downTipHtml!: HTMLElement; private lessons = new Map<string, number>();
+  private took: { by: number; k: string; n: number; t: number }[] = []; private koLog!: HTMLElement; private rectAcc = 1; private rectEls: HTMLElement[] = [];
   private cdX: Sty; private cdXReady: Flag; private cdXKey: Txt; private cdXLab: Txt; private cdXVis: Vis; private cdDodgeLab: Txt;
   private mapSide: Vis; private mapScoreHead: HTMLElement; private mapScoreBody: HTMLElement; private mapScores = false;
   private tipAt = -99; private tipSeen = new Set<string>(); private paidOnce = false;
@@ -264,11 +274,9 @@ export class Hud {
     // knocked flat: a word and a short get-up bar, nothing to mash
     const dn = div('downw off', c); this.down = new Vis(dn);
     this.downWord = new Txt(div('downw-t', dn, 'DOWN')); const db = div('downw-bar', dn); this.downFill = new Sty(div('downw-fill', db), 'width');
-    // incoming from off screen: tackle, charge, cart
-    for (let i = 0; i < 2; i++) {
-      const t = div('threat off', c); div('hit-arc', t); const lb = span('threat-l', t);
-      this.threats.push({ root: t, vis: new Vis(t), rot: new Sty(t, 'transform'), lab: new Txt(lb), labRot: new Sty(lb, 'transform') });
-    }
+    // who did it and with what, and what would have stopped it (the first couple of times)
+    const card = div('downw-c', dn), dby = div('downw-by off', card); this.downBy = new Vis(dby); this.downChip = new Sty(span('chip', dby), 'background'); this.downWho = new Txt(span('downw-n', dby)); this.downWhy = new Txt(span('downw-y', dby));
+    this.downTipHtml = div('downw-tip off', card); this.downTip = new Vis(this.downTipHtml);
 
     // interaction prompt: key chip + verb, target name under it, pinned beside whatever is in focus
     const p = div('prompt off', c); this.prompt = new Vis(p); this.promptPos = new Sty(p, 'transform');
@@ -288,7 +296,7 @@ export class Hud {
     // ---- big numerals, KO, spectate ----
     this.big = div('big', r); this.bigTxt = new Txt(div('big-n', this.big)); this.bigSub = new Txt(div('big-s', this.big));
     const ko = this.koBox = div('ko off', r); this.ko = new Vis(ko);
-    this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko));
+    this.koTitle = new Txt(div('ko-t', ko)); this.koSub = new Txt(div('ko-s', ko)); this.koLog = div('ko-log off', ko);
     // our own knockouts: a plate that slams in above the action and slides away
     const el2 = this.elimEl = div('elim off', r); this.elim = new Vis(el2);
     this.elimT = new Txt(span('elim-t', el2, 'K.O.!'));
@@ -342,6 +350,7 @@ export class Hud {
     const hm = span('hot-more off', gw); this.hotMoreVis = new Vis(hm); this.hotMore = new Txt(hm);
 
     // ---- lock-on reticle: brackets on the rival, their name, composure in five pips, one state word ----
+    this.tells = new Tells(r, host);
     const lk = div('lock off', r); this.lock = new Vis(lk); this.lockPos = new Sty(lk, 'transform'); this.lockSoft = new Flag(lk, 'soft');
     div('lock-c lock-c1', lk); div('lock-c lock-c2', lk); div('lock-c lock-c3', lk); div('lock-c lock-c4', lk);
     const li = div('lock-i', lk); this.lockInfo = new Vis(li);
@@ -383,6 +392,7 @@ export class Hud {
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
     this.paidOnce = false; this.comboUntil = -9; this.tipAt = -99; this.goldAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
+    this.took.length = 0; this.lessons.clear(); this.tells.reset();
     this.setScores(false); this.setMap(false);
     this.tlMode.set(up(MODE_INFO[w.mode].name));
     this.root.dataset.mode = w.mode;
@@ -506,6 +516,7 @@ export class Hud {
         const line = by >= 0 && by !== v ? `${this.who(by)}<span>KO'D</span>${this.who(v)}<span>${esc(cause)}</span>` : `${this.who(v)}<span>WENT DOWN · ${esc(cause)}</span>`;
         const ours = by === me && v !== me;
         if (ours) this.koCall();
+        if (v === me) this.koRecap();
         // our own knockout is called once: by the K.O.! sticker over them (fx.ts) when that is on screen, else by
         // the plate, which holds its feed line back until it goes
         if (w.mode !== 'lss') { if (ours && !this.koSticker(ev.x ?? w.shoppers[v].x, ev.y ?? w.shoppers[v].y, f)) this.elimShow('K.O.!', v, '', line); else this.pushFeed(line); }
@@ -516,7 +527,7 @@ export class Hud {
         const v = ev.b!, by = ev.a ?? -1;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
         const line = by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`;
-        if (v === me) this.elimAt = this.now;
+        if (v === me) { this.elimAt = this.now; this.koRecap(); }
         else if (by === me && ev.k !== 'closing time') {
           // (the K.O.! sticker of the same tick is on screen when the victim is: the feed line carries the count then)
           this.koCall();
@@ -553,6 +564,7 @@ export class Hud {
         break;
       }
       case 'hurt':
+        if (ev.b === me && (ev.n ?? 0) > 0) { this.took.push({ by: ev.a ?? -1, k: ev.k ?? '', n: ev.n!, t: this.now }); if (this.took.length > 40) this.took.shift(); }
         if (ev.b === me) this.hitFrom(ev, f);
         else if (ev.a === me && !this.host.settings.reduceMotion) this.hitmark.animate([{ opacity: 1, transform: 'translate(-50%,-50%) rotate(45deg) scale(1.3)' }, { opacity: 0, transform: 'translate(-50%,-50%) rotate(45deg) scale(0.9)' }], { duration: 260 });
         else if (ev.a === me) this.hitmark.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260 });
@@ -566,21 +578,19 @@ export class Hud {
         break;
       case 'noodleHit': case 'batHit':
         break;
-      case 'chargeHit': if (ev.a === me) this.comboShow(-1); break;
-      case 'tackleHit': if (ev.a === me) this.comboShow(-2); break;
       case 'guardBreak':
         if (ev.b === me) this.pushAlert('gbreak', 'GUARD BROKEN', 2, 'shield', 1.6, 3);
         else if (ev.a === me) this.pushAlert('gbreak', `${this.name(ev.b!)} · GUARD BROKEN`, 0, 'shield', 1.6, 6);
         break;
       case 'knockdown': {
         const why = DOWN_CAUSE[ev.k ?? ''] ?? '';
-        if (ev.a === me) this.pushAlert('down', ev.b !== undefined && ev.b >= 0 && ev.b !== me ? `FLATTENED BY ${this.name(ev.b)}${why ? ' · ' + why : ''}` : `FLAT ON THE FLOOR${why ? ' · ' + why : ''}`, 2, 'ko', 2, 3);
+        if (ev.a === me) this.downCard(ev.b ?? -1, why, ev.k ?? '', f);
         else if (ev.b === me && (ev.k === 'ram' || ev.k === 'bowl')) this.tip('taunt'); // (their own lines in the feed say so)
         else if (ev.b === me) { this.pushFeed(`${this.who(me)}<span>FLATTENED</span>${this.who(ev.a!)}${why ? '<span>' + esc(why) + '</span>' : ''}`); this.tip('taunt'); }
         break;
       }
       case 'slip':
-        if (ev.a === me) this.pushAlert('down', ev.k === 'marbles' ? 'SLIPPED ON MARBLES' : 'SLIPPED IN THE GUNK', 2, ev.k === 'marbles' ? 'marbles' : 'gunk', 2, 3);
+        if (ev.a === me) this.downCard(ev.b !== undefined && ev.b !== me ? ev.b : -1, ev.k === 'marbles' ? 'SLIPPED ON MARBLES' : 'SLIPPED IN GUNK', ev.k === 'marbles' ? 'marbles' : 'gunk', f);
         else if (ev.b === me) this.pushFeed(`${this.who(ev.a!)}<span>SLIPPED ON YOUR ${ev.k === 'marbles' ? 'MARBLES' : 'GUNK'}</span>`);
         break;
       case 'gunked':
@@ -663,14 +673,37 @@ export class Hud {
   }
 
   // n: 1..3 combo step, −1 charge landed, −2 tackle landed
+  /** Flat on the floor: who, with what, and what would have stopped it, on the card under DOWN. */
+  private downCard(by: number, why: string, k: string, f: FrameInfo) {
+    const w = this.w!, known = by >= 0 && by !== this.me;
+    this.downBy.set(known || why !== '');
+    this.downWho.set(known ? up(w.shoppers[by].name) : ''); this.downChip.set(known ? chipCss(by) : 'transparent'); (this.downChip.el as HTMLElement).classList.toggle('off', !known);
+    this.downWhy.set(why);
+    const n = this.lessons.get(k) ?? 0, text = LESSONS[k];
+    this.downTip.set(!!text && n < 2);
+    if (text && n < 2) { this.lessons.set(k, n + 1); this.downTipHtml.innerHTML = text.replace(/\{(\w+)\}( \w+)?/g, (_m, a, next = '') => { const g = f.glyph(a as any); return `<span class="key sm">${esc(g)}</span>${next.trim() === g.toUpperCase() ? '' : next}`; }); } // (a touch button is called what it does)
+  }
+  /** Knocked out: the blows that did it, by rival, over the last ten seconds. */
+  private koRecap() {
+    const w = this.w!, rows = new Map<number, { n: number; ks: Map<string, number>; last: number }>();
+    for (const h of this.took) if (this.now - h.t < 10) { const r = rows.get(h.by) ?? { n: 0, ks: new Map(), last: 0 }; r.n += h.n; r.last = h.t; r.ks.set(h.k, (r.ks.get(h.k) ?? 0) + 1); rows.set(h.by, r); }
+    if (!this.took.length) return; // (a knockout that is also an elimination comes through here twice)
+    this.took.length = 0;
+    const list = [...rows].filter(([, r]) => r.n >= 1).sort((a, b) => b[1].n - a[1].n).slice(0, 3);
+    this.koLog.classList.toggle('off', !list.length);
+    this.koLog.innerHTML = list.map(([by, r]) => {
+      const ks = [...r.ks].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => (CAUSE[k] ?? up(k)) + (n > 1 ? ' ×' + n : '')).join(', ');
+      return `<div class="ko-row">${by >= 0 && by !== this.me ? `<span class="chip" style="background:${chipCss(by)}"></span><span class="ko-n">${esc(up(w.shoppers[by].name))}</span>` : '<span class="ko-n">THE STORE</span>'}<span class="ko-k">${esc(ks)}</span><span class="ko-d">−${Math.round(r.n)}</span></div>`;
+    }).join('');
+  }
   private comboShow(n: number) {
-    const fin = n === 3 || n < 0;
+    const fin = n === 3;
     if (n === 1) { this.comboUntil = -9; this.combo.set(false); return; }
-    this.comboN.set(n === 2 ? '×2' : n === 3 ? '×3' : n === -1 ? 'CHARGE' : 'TACKLE');
-    this.comboL.set(n === 2 ? 'COMBO' : n === 3 ? 'HAYMAKER' : 'CONNECTED');
+    this.comboN.set(n === 2 ? '×2' : '×3');
+    this.comboL.set(n === 2 ? 'COMBO' : 'HAYMAKER');
     this.comboBig.set(fin); this.combo.set(true);
     this.comboUntil = this.now + (fin ? 1.1 : T.comboWindow + 0.35);
-    if (!this.host.settings.reduceMotion) this.comboEl.animate([{ transform: `translate(-100%,-50%) scale(${fin ? 1.7 : 1.3})` }, { transform: 'translate(-100%,-50%) scale(1)' }], { duration: fin ? 260 : 160, easing: 'cubic-bezier(.2,.9,.2,1)' });
+    if (!this.host.settings.reduceMotion) this.comboEl.animate([{ transform: `translate(0,-50%) scale(${fin ? 1.7 : 1.3})` }, { transform: 'translate(0,-50%) scale(1)' }], { duration: fin ? 260 : 160, easing: 'cubic-bezier(.2,.9,.2,1)' });
   }
   /**
    * A new sole leader is called on the alert line (the one-minute call has the last minute): always when it is us or
@@ -1445,30 +1478,15 @@ export class Hud {
 
     if (active && !spectating && w.mode === 'toyrun' && me.state !== 'ride' && !this.tipSeen.has('loose')) for (const c of w.carts) if (c.owner >= 0 && c.owner !== me.id && c.driver < 0 && c.loose - w.time > 2 && c.items.length > 1 && Math.hypot(c.x - me.x, c.y - me.y) < 7) { this.tipAt = -99; this.tip('loose'); break; } // (now or never)
 
-    // threats: someone committed to hitting you from where you cannot see
-    let n = 0;
-    if (active && !spectating && me.downT <= 0) {
-      const W = f.view.width, H = f.view.height;
-      for (const o of w.shoppers) {
-        if (n >= this.threats.length) break;
-        if (o.id === me.id || o.state === 'ko' || o.state === 'out') continue;
-        const dx = me.x - o.x, dy = me.y - o.y, d = Math.hypot(dx, dy);
-        if (d > 11 || d < 0.3) continue;
-        let lab = '';
-        const facing = (yaw: number) => (Math.cos(yaw) * dx + Math.sin(yaw) * dy) / d;
-        if (o.tackleT > 0 && d < 6 && facing(o.moveYaw) > 0.8) lab = 'TACKLE';
-        else if ((o.charge > 0.2 || o.atkKind === 'charge' || o.atkKind === 'homer') && d < 3.2 && facing(o.aimYaw) > 0.7) lab = o.atkKind === 'homer' || (o.gadget && !o.hands && o.gadget.kind === 'bat') ? 'HOME RUN' : 'CHARGE';
-        else if ((o.state === 'cart' || o.state === 'ride') && o.speed > T.impactSpeed - 0.6 && facing(o.yaw) > 0.9 && (me.state === 'foot' || me.state === 'cart')) lab = 'CART';
-        if (!lab) continue;
-        // only when they are outside the frame
-        const front = f.view.project(o.x, o.y, o.z + 1, this.prj);
-        if (front && this.prj.x > W * 0.08 && this.prj.x < W * 0.92 && this.prj.y > H * 0.08 && this.prj.y < H * 0.95) continue;
-        const e = this.threats[n++];
-        const a = Math.atan2(-dy, -dx) - f.view.camYaw;
-        e.vis.set(true); e.rot.set(`rotate(${a.toFixed(2)}rad)`); e.lab.set(lab); e.labRot.set(`translate(-50%,0) rotate(${(-a).toFixed(2)}rad)`);
-      }
+    // who is about to hit you, and what to do about it
+    this.tells.update(f, me, active && !spectating && me.downT <= 0, now);
+    // four times a second, tell the picture where the HUD is talking so the comic words keep off it
+    if ((this.rectAcc += f.dt) > 0.25) {
+      this.rectAcc = 0;
+      if (!this.rectEls.length) { this.rectEls = [...(this.root.parentElement ?? this.root).querySelectorAll<HTMLElement>('.tl, .tut, .tr, .alerts, .bl, .br, .cap, .elim, .ko, .downw')]; f.view.threatened = id => this.tells.has(id); }
+      const out = f.view.hudRects; out.length = 0;
+      for (const e of this.rectEls) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) out.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }); }
     }
-    for (; n < this.threats.length; n++) this.threats[n].vis.set(false);
 
     // one-time move tips, triggered by what is in front of the player. Not in the opening seconds (the first job is
     // the shelves, and the rival at the next door is no fight yet); guarding is taught once somebody hits you.

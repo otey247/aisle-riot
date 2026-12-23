@@ -89,6 +89,7 @@ function boot(): Booted {
     restart() { audio.unlock(); startMatch(lastReq); },
     quitToMenu() { toTitle(); },
     sound(id) { audio.ui(id); },
+    warn(answer, pan) { audio.warn(answer, pan); input.rumble(answer === 'dodge' ? 0.25 : 0, 0.35, answer === 'dodge' ? 90 : 45); },
     captureKey: () => input.captureKey(),
     captureButton: () => input.captureButton(),
     glyphFor: (a, d) => input.glyph(a, d),

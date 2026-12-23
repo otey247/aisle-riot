@@ -8,6 +8,8 @@ import type { Settings, Profile, Action, Rewards } from './settings';
 export interface ViewApi {
   // Sim-space point (x east, y south, z up) → CSS pixels. Returns false when the point is behind the camera.
   project(x: number, y: number, z: number, out: { x: number; y: number }): boolean;
+  hudRects: { x0: number; y0: number; x1: number; y1: number }[]; // where the HUD has something to read (CSS pixels): hit words keep off it
+  threatened(id: number): boolean; // set by the HUD: this rival has a warning up
   camYaw: number; // sim-space yaw the camera looks along (0 = +x east, PI/2 = +y south)
   width: number; height: number; // CSS pixels
 }
@@ -43,6 +45,7 @@ export interface UiHost {
   restart(): void;
   quitToMenu(): void;
   sound(id: UiSound): void;
+  warn(answer: 'guard' | 'dodge' | 'none', pan: number): void; // somebody is about to hit the player; pan -1 left .. 1 right
   // Rebinding: resolves with the captured code ('KeyE', 'Mouse0') or pad button index, or null if cancelled with Escape.
   captureKey(): Promise<string | null>;
   captureButton(): Promise<number | null>;
@@ -96,6 +99,7 @@ export interface AudioCtl {
   frame(w: World, me: number, dt: number, paused: boolean): void; // loops: cart rattle, skid, crowd bed, music intensity
   music(track: 'menu' | 'match' | 'final' | 'results' | 'off'): void;
   ui(id: UiSound): void;
+  warn(answer: 'guard' | 'dodge' | 'none', pan: number): void;
   stopAll(): void;
 }
 

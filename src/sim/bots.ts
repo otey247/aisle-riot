@@ -2,7 +2,7 @@
 // every grab, shove, retag and build is validated by the simulation exactly as a player's would be.
 import { T, TICK, ITEMS, DEPT, PIECES } from './defs';
 import type { World } from './world';
-import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand } from './state';
+import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand, type TellKind } from './state';
 import { Bay, deptAt } from './map';
 import { angleDiff, clamp, lerp } from './util';
 import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart, isLoose } from './interact';
@@ -52,6 +52,7 @@ interface Brain {
   looseAt: number; backAt: number; // the same for pouncing on a loose cart, and for going after the one who took theirs
   standAt: number; ramAt: number; // earliest time to detour for a TRY ME stand, and to line somebody up with the cart
   diveBy: number; diveT: number; // the runaway cart or ball already weighed up, and when to look again
+  burstAt: number; // free to keep firing at a player until then
   fists: boolean; // this scrap is bare hands, whatever is on their back
   ref?: boolean;
 }
@@ -78,7 +79,7 @@ export function initBot(w: World, s: Shopper) {
     aimX: s.x, aimY: s.y, aimErr: 0, aimErrT: 0, avoid: -1,
     stealAt: r.range(25, 70), scrapAt: lss ? r.range(14, 45) : r.range(30, 80), // (the warm-up is there to be used)
     snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
-    ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
+    ram: false, flee: false, cartBan: -1, burstAt: -1, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
     segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
   };
@@ -1144,6 +1145,28 @@ function decide(w: World, s: Shopper, b: Brain) {
 }
 
 // ---------- fighting ----------
+/**
+ * Nobody swings at a player out of nowhere: a rival going for one squares up first, long enough to be read (longer on
+ * the easier levels), and only one of them does it at a time (two when ruthless), so a crowd comes at you as a queue
+ * rather than a pile. Rivals fighting each other skip all this. True: go.
+ */
+function telegraph(w: World, s: Shopper, b: Brain, o: Shopper, k: TellKind, wind: number): boolean {
+  if (o.bot) return true;
+  if (s.tellK && s.tellOn === o.id) { s.tellK = k; return s.tellT <= 0; }
+  let busy = 0;
+  for (const x of w.shoppers) {
+    if (x === s || !x.brain || !alive(x)) continue;
+    const g = (x.brain as Brain).goal;
+    if ((x.tellK && x.tellOn === o.id) || ((g.k === 'fight' && g.id === o.id) && (x.atkT > 0 || x.charge > 0 || x.tackleT > 0 || (x.combo > 0 && x.comboT > 0) || x.fireCd > 0))) busy++;
+  }
+  if (busy >= (b.skill > 0.85 ? 2 : 1)) return false;
+  s.tellK = k; s.tellOn = o.id;
+  s.tellT = s.tellD = Math.max(T.tellMin, lerp(T.tellEasy, T.tellHard, b.skill) - wind);
+  w.emit('tell', { a: s.id, b: o.id, k, n: Math.round((s.tellT + wind) * 1000) });
+  return false;
+}
+const dropTell = (s: Shopper) => { s.tellK = ''; s.tellOn = -1; s.tellT = 0; };
+
 function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   const cmd = s.cmd;
   const lss = w.mode === 'lss';
@@ -1206,6 +1229,8 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
     cmd.mx = ux * clamp((d - want) * 0.5, -1, 1) - uy * b.strafe * weave; cmd.my = uy * clamp((d - want) * 0.5, -1, 1) + ux * b.strafe * weave;
     cmd.aimYaw = aim; cmd.brace = d > 5;
     cmd.attack = g.reload <= 0 && ((d < 5 && b.skill > 0.8) || Math.abs(angleDiff(aim, s.yaw)) < 0.25);
+    // at a player: level it, let them see it, then empty the clip
+    if (cmd.attack && !o.bot && w.time >= b.burstAt) { if (telegraph(w, s, b, o, 'blaster', d / T.dartSpeed)) { b.burstAt = w.time + 1.3; dropTell(s); } else cmd.attack = false; }
     return;
   }
   if (g && g.kind === 'balls') {
@@ -1253,8 +1278,8 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
     else goTo(w, s, b, tx, ty, 0.8);
     cmd.aimYaw = Math.atan2(dy, dx);
     // a running start, a clear line and nobody braced for it: leave the ground
-    if (!g && b.tackleOk && los && s.state === 'foot' && s.tackleCd <= 0 && s.shoveCd <= 0 && s.atkCd <= 0 && s.speed >= T.tackleMinSpeed && d > 1.7 && d < 3.3 && !oGuard && o.downT <= 0 && o.downImm <= 0 && o.dodgeT <= 0 &&
-      Math.abs(angleDiff(Math.atan2(s.vy, s.vx), Math.atan2(dy, dx))) < 0.22) { cmd.sprint = true; cmd.attack = !s.prevAttack; b.tackleOk = false; }
+    if (!g && b.tackleOk && los && s.state === 'foot' && s.tackleCd <= 0 && s.shoveCd <= 0 && s.atkCd <= 0 && s.speed >= T.tackleMinSpeed && d > 1.7 && d < (o.bot ? 3.3 : 5.2) && !oGuard && o.downT <= 0 && o.downImm <= 0 && o.dodgeT <= 0 &&
+      Math.abs(angleDiff(Math.atan2(s.vy, s.vx), Math.atan2(dy, dx))) < 0.22) { cmd.sprint = true; if (telegraph(w, s, b, o, 'tackle', 0.16) && d < 3.3) { cmd.attack = !s.prevAttack; b.tackleOk = false; dropTell(s); } }
   } else {
     cmd.mx = -uy * b.strafe * 0.5; cmd.my = ux * b.strafe * 0.5;
     // a long weapon is wasted nose to nose: keep them at the end of it
@@ -1264,10 +1289,14 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
     if (ready) {
       const chain = !g && s.combo > 0 && s.comboT > 0;
       // a beat of hesitation before each swing, shorter the sharper the shopper; a chain flows unless they fumble it
-      if (!b.hesOn) { b.hesOn = true; b.hesT = chain ? lerp(0.9, 0, b.skill) * w.rng.range(0.3, 1.3) : (noodle ? lerp(0.3, 0, b.skill) : lerp(0.75, 0.02, b.skill)) * w.rng.range(0.5, 1.5); }
+      if (!b.hesOn) { b.hesOn = true; b.hesT = chain ? lerp(0.9, 0, b.skill) * w.rng.range(0.3, 1.3) : (noodle ? lerp(0.3, 0, b.skill) : lerp(0.75, 0.02, b.skill)) * w.rng.range(0.5, 1.5);
+        // (at a player the beat is spent squaring up, where it can be seen)
+        if (!o.bot && !chain) b.hesT = Math.max(0, b.hesT - lerp(T.tellEasy, T.tellHard, b.skill)); }
       b.hesT -= dt;
       if (b.hesT <= 0) { // the swing goes where they are looking, wherever their feet are pointed
-        cmd.attack = !s.prevAttack;
+        const flow = chain || (noodle && s.combo > 0 && s.comboT > 0);
+        cmd.attack = (flow || telegraph(w, s, b, o, bat ? 'bat' : noodle ? 'noodle' : 'jab', bat ? T.batWind : noodle ? T.noodleWind : T.jabWind)) && !s.prevAttack;
+        if (cmd.attack) dropTell(s);
         // a guard in the way calls for the slow, heavy answer
         if (cmd.attack && b.skill > 0.4) {
           if (!g && !chain && (oGuard ? w.rng.chance(0.3 + b.skill * 0.6) : (!!o.act || o.tauntT > 0.4 || (!!o.gadget && o.gadget.reload > 0.6)) ? w.rng.chance(0.6) : w.rng.chance(0.06))) b.chargeHold = T.chargeMin + 0.14 + w.rng.next() * 0.2;
@@ -1277,17 +1306,18 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
     } else b.hesOn = false;
   }
   // reactions: read the wind-up and answer it. One roll per incoming move decides whether it is answered at all.
-  const threat = o.atkT > 0 || o.tackleT > 0 || o.charge > 0;
-  if (threat && d < (o.tackleT > 0 ? 4.2 : o.atkKind === 'bat' || o.atkKind === 'homer' || o.atkKind === 'noodle' ? 2.9 : 2.3) && s.state === 'foot' && b.chargeHold <= 0) {
+  const cue = o.tellK && o.tellOn === s.id && o.tellK !== 'blaster' ? o.tellK : ''; // (only ever at a player's seat)
+  const threat = o.atkT > 0 || o.tackleT > 0 || o.charge > 0 || cue !== '';
+  if (threat && d < (o.tackleT > 0 || cue === 'tackle' ? 4.2 : o.atkKind === 'bat' || o.atkKind === 'homer' || o.atkKind === 'noodle' || cue === 'bat' || cue === 'noodle' ? 2.9 : 2.3) && s.state === 'foot' && b.chargeHold <= 0) {
     if (b.reactT === 0) b.reactRoll = w.rng.next();
     b.reactT += dt;
     if (b.reactT > 0.34 - b.skill * 0.26 && oFacing) {
-      const ok = o.atkKind, r = b.reactRoll, sk = b.skill;
+      const ok = o.atkKind || cue, r = b.reactRoll, sk = b.skill;
       const face = () => { cmd.brace = true; cmd.attack = false; cmd.mx = cmd.my = 0; cmd.sprint = false; cmd.aimYaw = Math.atan2(dy, dx); };
       const back = () => { cmd.dodge = true; cmd.mx = -ux; cmd.my = -uy; };
       const side = () => { cmd.dodge = true; cmd.mx = -uy * b.strafe; cmd.my = ux * b.strafe; };
       const canDodge = s.dodgeCd <= 0;
-      if (o.tackleT > 0) { if (r < sk * 0.5 && !ranged) face(); else if (r < sk * 0.9 && canDodge) side(); }
+      if (o.tackleT > 0 || cue === 'tackle') { if (r < sk * 0.5 && !ranged) face(); else if (r < sk * 0.9 && canDodge) side(); }
       else if (o.charge > 0) { /* a slow wind-up: in reach, keep hitting (a hit knocks it out of their hands); out of reach, stay there */ if (d > range && sk > 0.5) { cmd.mx = -ux; cmd.my = -uy; cmd.attack = false; } }
       else if (ok === 'charge' || ok === 'homer') { if (r < sk * 0.7 && canDodge) back(); }
       else if (ok === 'bat') { if (r < sk * 0.55 && canDodge) back(); else if (r < sk * 0.8 && !ranged && s.atkT <= 0) face(); }
@@ -1484,7 +1514,7 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (inReach(w, s, f)) {
         cmd.aimYaw = Math.atan2(t.y - s.y, t.x - s.x);
         // deal with the owner first if they are right on top of us
-        if (t.owner >= 0) { const o = w.shoppers[t.owner]; if (o.state === 'foot' && o.downT <= 0 && o.protect <= 0 && o.noGrip <= 0.3 && Math.hypot(o.x - s.x, o.y - s.y) < 1.6 && s.shoveCd <= 0 && !s.act) { cmd.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); cmd.attack = true; return; } }
+        if (t.owner >= 0) { const o = w.shoppers[t.owner]; if (o.state === 'foot' && o.downT <= 0 && o.protect <= 0 && o.noGrip <= 0.3 && Math.hypot(o.x - s.x, o.y - s.y) < 1.6 && s.shoveCd <= 0 && !s.act) { cmd.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); cmd.attack = (s.combo > 0 && s.comboT > 0) || telegraph(w, s, b, o, 'jab', T.jabWind); if (cmd.attack) dropTell(s); return; } }
         if (g.k === 'snatch') { const had = g.x; g.x = s.tote.length + 1; if (g.x > had && had > 0) g.step++; }
         // a rolling cart shakes the hold off: let it settle (an attempt already running keeps going)
         if (g.k === 'steal' && !s.act && Math.hypot(t.vx, t.vy) > (isLoose(w, t) ? 2 : 0.9)) return;

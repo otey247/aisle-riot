@@ -1985,6 +1985,15 @@ class Engine {
     }
   }
 
+  /** Somebody is about to hit the player. Two knocks: put a guard up. A rising chirp: get out of the way. */
+  warn(answer: 'guard' | 'dodge' | 'none', pan: number) {
+    const now = this.ctx.currentTime, f = this.flat(0.5, 1), p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-0.85, Math.min(0.85, pan)); p.connect(f);
+    const d: Dest = p;
+    if (answer === 'dodge') { this.tone(d, now, 'square', 620, 1240, 0.11, 0.1, 0.002); this.tone(d, now + 0.09, 'square', 930, 1860, 0.12, 0.1, 0.002); }
+    else if (answer === 'guard') { this.tone(d, now, 'triangle', 520, 500, 0.05, 0.26, 0.001); this.tone(d, now + 0.075, 'triangle', 520, 500, 0.06, 0.26, 0.001); }
+    else this.tone(d, now, 'triangle', 740, 740, 0.08, 0.2, 0.001);
+  }
+
   // ---------- menu sounds ----------
   ui(id: UiSound) {
     if (this.sx('ui.' + id, undefined, undefined, false, 1, { bus: this.uiBus, cat: 'ui', jitter: 0.01 })) return;
@@ -2216,6 +2225,7 @@ export function createAudio(settings: Settings): AudioCtlEx {
       safe(e => { e.want = track; const fresh = e.trackScene !== e.sceneId; if (fresh || (e.playing !== track && !(track === 'match' && e.playing === 'final' && !changed))) e.startTrack(track); });
     },
     ui(id) { safe(e => { if (e.ctx.state === 'running') e.ui(id); }); },
+    warn(answer, pan) { safe(e => { if (e.ctx.state === 'running') e.warn(answer, pan); }); },
     stopAll() { safe(e => e.stopAll()); },
     voice() { return eng ? eng.voiceOut() : null; },
     stats() { return eng ? eng.stats() : null; },

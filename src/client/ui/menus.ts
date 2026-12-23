@@ -409,6 +409,7 @@ export class Menus {
       this.seg<0 | 1 | 2>(this.row(b, 'CAPTION SIZE'), [[0, 'SMALL'], [1, 'MEDIUM'], [2, 'LARGE']], () => set.captionSize, v => { set.captionSize = v; this.change(); });
       this.toggleRow(b, 'COLOUR ASSIST', 'Patterns and outlines identify shoppers and ownership, not hue alone.', 'colorAssist');
       this.toggleRow(b, 'REDUCE MOTION', 'No shake, speed blur, screen flashes or animated numerals.', 'reduceMotion');
+      this.toggleRow(b, 'ATTACK WARNINGS', 'A badge over any rival about to hit you. White shield: guard. Red diamond: dodge.', 'tells');
       this.toggleRow(b, 'HOLDS LATCH', 'One press starts a sweep, retag or build; press again to stop.', 'holdToggle');
       this.toggleRow(b, 'SPRINT TOGGLE', 'Tap once to sprint until you stop moving.', 'sprintToggle');
       this.slider(this.row(b, 'HUD SCALE'), 0.8, 1.3, 0.05, () => set.hudScale, v => { set.hudScale = v; this.change(); }, pct);
@@ -597,7 +598,7 @@ export class Menus {
     blk(left, 'TONIGHT\'S SECOND GAME', 'LAST SHOPPER STANDING', 'One composure bar, no returns. The first minute is a warm-up: falls, but no knockouts. Floor somebody and the crowd tops you up. Departments close in pairs, and the last red carpet shrinks right below the gunk tank.');
     const trio = div('how-trio', left);
     blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Knock the driver off first and it takes one.');
-    blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. Miss it and the audience will let you know.');
+    blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. White shield over a rival: guard. Red diamond: dodge.');
     blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
     const duo = div('how-trio how-duo', left);
     blk(duo, 'DRIVE', 'RAM', 'Hit somebody at full speed and they fly, boxes and all, and take down whoever they land on. Two or more is a strike and wins you a prize box. Hard crashes spill the other cart too.');

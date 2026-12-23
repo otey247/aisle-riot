@@ -11,6 +11,7 @@ import type { Settings, Profile } from '../settings';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Batch } from './batch';
 import { Mold, X, sph, cap, cyl, cone, tor, rbox, buildKid, buildPack, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
+import { TagPicker, tagScale } from './tags';
 import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 import type { Quality } from './quality';
@@ -127,7 +128,7 @@ class Rig {
   armL = new THREE.Group(); foreL = new THREE.Group(); armR = new THREE.Group(); foreR = new THREE.Group();
   legL = new THREE.Group(); shinL = new THREE.Group(); legR = new THREE.Group(); shinR = new THREE.Group();
   tote = new THREE.Group(); toteAnchor = new THREE.Group();
-  ring: THREE.Mesh; tag: THREE.Sprite | null = null; bar: THREE.Group | null = null; barFill: THREE.Mesh | null = null;
+  ring: THREE.Mesh; tag: THREE.Sprite | null = null; bar: THREE.Sprite | null = null; barFill: THREE.Sprite | null = null;
   bat: THREE.Mesh; blaster: THREE.Mesh; ball: THREE.Mesh;
   noodle = new THREE.Group(); noodleB = new THREE.Group(); noodleC = new THREE.Group();
   balloon: THREE.Mesh; spare: THREE.Mesh[] = []; bag: THREE.Mesh;
@@ -141,6 +142,7 @@ class Rig {
   eyes: THREE.Mesh; browL: THREE.Mesh; browR: THREE.Mesh; mouth: THREE.Mesh; mouthO: THREE.Mesh; number: THREE.Mesh;
   prop: THREE.Mesh | null = null; tails: THREE.Mesh | null = null;
   face = 0; // -1 dazed .. 0 neutral .. 1 effort
+  inLens = false;
   tagY = 2.2; browY = K.browY;
   /** body scale: below 1 when skinned kids share the floor, so the cartoon body stands as tall as a real kid */
   scale = 1; hatTop = 0;
@@ -245,12 +247,9 @@ class Rig {
       this.tag = new THREE.Sprite(tm); this.tag.scale.set(1.28, 0.32, 1); this.tag.position.y = this.tagY; this.tag.renderOrder = 6;
       this.root.add(this.tag);
       // composure bar under the tag, shown once they have taken a hit
-      this.bar = new THREE.Group(); this.bar.position.y = this.tagY - 0.2;
-      const bg = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.07), new THREE.MeshBasicMaterial({ color: 0x0c0d10, depthWrite: false }));
-      const fill = this.barFill = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.04).translate(0.33, 0, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, toneMapped: false }));
-      fill.position.set(-0.33, 0, 0.001); bg.renderOrder = 6; fill.renderOrder = 7;
-      for (const m of [bg, fill]) { this.mats.push(m.material); this.geos.push(m.geometry); }
-      this.bar.add(bg, fill); this.root.add(this.bar);
+      // (three sprites on one anchor, set apart by their own centres: always square to the lens and always in line)
+      const bar = (color: number, order: number) => { const m = new THREE.SpriteMaterial({ color, transparent: true, depthWrite: false, toneMapped: false }); this.mats.push(m); const sp = new THREE.Sprite(m); sp.renderOrder = order; sp.visible = false; this.root.add(sp); return sp; };
+      this.bar = bar(0x0c0d10, 6); this.barFill = bar(0xffffff, 7);
     }
     this.cur[BY] = 0; this.tgt.fill(0);
   }
@@ -260,7 +259,6 @@ class Rig {
     this.scale = f;
     this.tagY = f === 1 ? Math.max(2.2, K.torso + K.headY + this.hatTop + 0.3) : f * (K.torso + K.headY + this.hatTop) + 0.3;
     if (this.tag) this.tag.position.y = this.tagY;
-    if (this.bar) this.bar.position.y = this.tagY - 0.2;
   }
 
   apply() {
@@ -299,6 +297,8 @@ export class ActorsGfx {
   group = new THREE.Group();
   sh = makeShared();
   rigs: Rig[] = [];
+  readonly tags = new TagPicker();
+  chase = false; // a player's camera (not a broadcast shot)
   private cartChrome: THREE.InstancedMesh; private cartPlastic: THREE.InstancedMesh;
   private trimGeo!: THREE.BufferGeometry; private flagGeo!: THREE.BufferGeometry; private decal!: THREE.Texture;
   // rival flags carry the contestant number over their colour
@@ -585,7 +585,6 @@ export class ActorsGfx {
     k.back.add(r.tote);
     r.tagY = k.tagY;
     if (r.tag) r.tag.position.y = r.tagY;
-    if (r.bar) r.bar.position.y = r.tagY - 0.2;
   }
 
   // Cosmetic gunk coat (the KO dump): the kid stays green for a while.
@@ -848,6 +847,13 @@ export class ActorsGfx {
     // a wound-up fighter keeps the fists up between combo punches
     if (!armedKind && s.comboT > 0 && s.state === 'foot' && r.animT > T.jabWind + T.jabRecover - 0.02 && !(r.anim === 'hay' && r.animT < T.haymakerWind + T.haymakerRecover)) {
       t[ALS] = 0.9; t[ARS] = 0.8; t[EL] = t[ER] = 1.95; t[ALA] = t[ARA] = 0.3; t[LEAN] = Math.max(t[LEAN], 0.14); t[TW] *= 0.4; t[HP] = 0.08;
+    }
+    // squaring up to a player: weight back, the arm that is coming drawn right behind them
+    if (s.tellK && s.tellT > 0 && s.charge <= 0 && s.state === 'foot' && s.tellK !== 'tackle' && s.tellK !== 'blaster') {
+      const k = Math.min(1, (s.tellD - s.tellT) / 0.14), sh3 = Math.sin(time * 40) * 0.03;
+      if (armedKind) { t[TW] = -0.6 * k; t[ARS] = 2.3 * k + sh3; t[ER] = 1.2; t[ARA] = 0.5; t[LEAN] = -0.08 * k; t[KL] = 0.4; t[KR] = 0.5; t[BY] = -0.05 * k; }
+      else { t[ARS] = -0.95 * k + sh3; t[ER] = 2.1; t[ARA] = 0.3; t[ALS] = 1.1; t[EL] = 1.7; t[ALA] = 0.1; t[TW] = -0.55 * k; t[LEAN] = 0.04; t[KL] = 0.55; t[KR] = 0.7; t[BY] = -0.08 * k; t[HP] = 0.05; }
+      rate = 24;
     }
     // holding a charge
     if (s.charge > 0 && s.state === 'foot') {
@@ -1187,7 +1193,10 @@ export class ActorsGfx {
       if (r.tails) { const k = clamp(s.speed / 6, 0, 1); r.tails.rotation.z += ((1.15 - k * 1.0 + Math.sin(time * 17 + s.id) * 0.14 * k) - r.tails.rotation.z) * Math.min(1, dt * 8); }
       // respawn protection blinks
       const prot = s.protect > 0 && s.state !== 'ko';
-      const bodyOn = (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
+      // a kid between the lens and the one it follows would fill the frame: out of the picture until they move
+      const inLens = this.chase && s.id !== watch && camD < 1.5 && Math.hypot(camD, cam.position.y - p.z - 1.0) < (r.inLens ? 1.35 : 1.15);
+      r.inLens = inLens;
+      const bodyOn = !inLens && (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
       if (sk) sk.holder.visible = bodyOn; else r.body.visible = bodyOn; // (a live kid's body is the shell round its holder)
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
       r.ring.visible = s.state !== 'ride';
@@ -1197,20 +1206,21 @@ export class ActorsGfx {
         const d = cam.position.distanceTo(r.root.position);
         // sized by the distance to the tag itself, so a face full of somebody is not a face full of their name
         const near = Math.hypot(cam.position.x - r.root.position.x, cam.position.y - r.root.position.y - r.tagY, cam.position.z - r.root.position.z);
-        const show = d < 26 && near > 0.8 && s.state !== 'out';
-        r.tag.visible = show;
-        { const k = clamp(near / 7.5, 0.12, 1.5); r.tag.scale.set(1.28 * k, 0.32 * k, 1); }
-        const hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
-        r.bar!.visible = hurtShow;
+        const al = this.tags.alpha[s.id], show = al > 0.02 && d < 30 && near > 0.8 && s.state !== 'out' && !inLens;
+        const k = tagScale(near), hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
+        const y = (s.state === 'ko' ? 1.25 : r.tagY) + this.tags.lift[s.id] + (hurtShow ? 0.06 * k : 0);
+        r.tag.visible = show; r.bar!.visible = r.barFill!.visible = hurtShow;
+        if (show) { r.tag.scale.set(1.28 * k, 0.32 * k, 1); r.tag.position.y = y; (r.tag.material as THREE.SpriteMaterial).opacity = al; }
         if (hurtShow) {
-          r.bar!.scale.setScalar(clamp(near / 4.5, 0.18, 1.2));
-          r.bar!.quaternion.copy(cam.quaternion); // root yaw is undone below by parenting order: bar is a root child
-          r.bar!.quaternion.premultiply(_q.setFromAxisAngle(_p.set(0, 1, 0), p.yaw));
-          const f = clamp(s.comp / T.composure, 0, 1);
-          r.barFill!.scale.x = Math.max(0.001, f);
-          (r.barFill!.material as THREE.MeshBasicMaterial).color.setRGB(1, f > 0.35 ? 1 : 0.18, f > 0.35 ? 1 : 0.15);
+          // under the name, as wide as a middling one: the black trough, then what is left of them from the left
+          const f = clamp(s.comp / T.composure, 0.02, 1), W = 0.72 * k, H = 0.085 * k, w2 = (W - 0.05 * k) * f, h2 = H - 0.045 * k, drop = 0.175 * k;
+          const bar = r.bar!, fill = r.barFill!, fm = fill.material as THREE.SpriteMaterial;
+          bar.position.y = fill.position.y = y;
+          bar.scale.set(W, H, 1); bar.center.set(0.5, 0.5 + drop / H);
+          fill.scale.set(w2, h2, 1); fill.center.set((W - 0.05 * k) / 2 / w2, 0.5 + drop / h2);
+          (bar.material as THREE.SpriteMaterial).opacity = al; fm.opacity = al;
+          fm.color.setRGB(1, f > 0.35 ? 1 : 0.18, f > 0.35 ? 1 : 0.15);
         }
-        r.tag.position.y = (s.state === 'ko' ? 1.25 : r.tagY) + (hurtShow ? 0.08 : 0);
       }
       blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw);
       refreshRoot(r.root);

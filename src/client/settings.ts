@@ -74,6 +74,7 @@ export interface Settings {
   cartSteer: 'camera' | 'keys';
   minimap: boolean;
   rumble: number; // 0..1 controller vibration strength
+  tells: boolean; // badges over rivals about to hit you
   aimAssist: 0 | 1 | 2; // controller aim help: off, light, strong
   tube: boolean; // 1990s television picture: scanlines, soft corners, colour bleed
   keys: Record<Action, string[]>;
@@ -86,7 +87,7 @@ export function defaultSettings(): Settings {
   return {
     version: 5, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
     master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
-    holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true, rumble: 1, aimAssist: 1, tube: false,
+    holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true, rumble: 1, tells: true, aimAssist: 1, tube: false,
     keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
   };
 }

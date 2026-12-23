@@ -29,6 +29,8 @@ export function tickTimers(w: World, s: Shopper) {
   if (s.rattle > 0) s.rattle -= dt;
   if (s.dartT > 0 && (s.dartT -= dt) <= 0) s.darts = 0;
   if (s.atkBuf > 0) s.atkBuf -= dt;
+  // squaring up: a hit knocks it out of them, and it does not keep for long
+  if (s.tellK) { s.tellT -= dt; if (s.tellT < -T.tellHold || s.stun > 0.05 || s.downT > 0 || s.state !== 'foot') { s.tellK = ''; s.tellOn = -1; s.tellT = 0; } }
   if (s.comboT > 0) {
     s.comboT -= dt;
     // a chain left hanging ends, and bare hands need a breath before the next one
@@ -273,8 +275,18 @@ const MELEE: Record<MeleeKind, MeleeSpec> = {
   noodle: { range: T.noodleRange, arc: T.noodleArc, multi: true, cart: 1.5, piece: 2, own: false },
 };
 
+/** In a dodge, or only just out of one: a miss now is their doing. */
+export const dodging = (t: Shopper) => t.dodgeT > 0 || (t.dodgeCd > 0 && T.dodgeCd - t.dodgeCd < 0.38);
+/** They were not there when it landed: said once per dodge. */
+export function evade(w: World, t: Shopper, by: number, kind: string) {
+  if (w.time < t.evadeT) return;
+  t.evadeT = w.time + 0.6;
+  w.emit('evade', { a: t.id, b: by, k: kind });
+}
+
 // One melee contact. ux,uy: unit vector from attacker to target. Returns true when it connected (blocked counts).
 function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, uy: number): boolean {
+  if (t.dodgeT > 0) evade(w, t, a.id, kind);
   if (t.dodgeT > 0 || t.protect > 0) return false;
   a.protect = 0;
   const facing = t.state === 'cart' ? w.carts[t.cartId].yaw : t.state === 'ride' ? w.rides[t.rideId].yaw : t.yaw;
@@ -373,7 +385,10 @@ function melee(w: World, s: Shopper, kind: MeleeKind): boolean {
     if (Math.abs(t.z - s.z) > 1.3) continue;
     const dx = t.x - s.x, dy = t.y - s.y;
     const d = Math.hypot(dx, dy);
-    if (d > m.range + T.shopperR) continue;
+    if (d > m.range + T.shopperR) {
+      if (dodging(t) && d < m.range + T.shopperR + 1.5 && Math.abs(angleDiff(Math.atan2(dy, dx), s.aimYaw)) < 0.9) evade(w, t, s.id, kind);
+      continue;
+    }
     if (d > 0.5 && Math.abs(angleDiff(Math.atan2(dy, dx), s.aimYaw)) > m.arc) continue;
     if (d > 0.9 && !w.los(s.x, s.y, t.x, t.y)) continue;
     if (m.multi) { if (strike(w, s, t, kind, d > 0.01 ? dx / d : ax, d > 0.01 ? dy / d : ay)) hitShopper = true; }
@@ -603,6 +618,7 @@ function tackleContact(w: World, s: Shopper): boolean {
     const dx = o.x - s.x, dy = o.y - s.y, d = Math.hypot(dx, dy);
     if (d > (o.state === 'ride' ? R + T.rideR + 0.3 : 2 * R + 0.4)) continue;
     if (dx * s.ddx + dy * s.ddy < 0) continue;
+    if (o.dodgeT > 0) evade(w, o, s.id, 'tackle');
     if (o.dodgeT > 0 || o.protect > 0) continue;
     const ux = s.ddx, uy = s.ddy;
     s.protect = 0;
@@ -629,6 +645,7 @@ function tackleMiss(w: World, s: Shopper) {
   s.tackleT = 0; s.atkKind = '';
   s.downT = T.tackleMissProne; s.stun = Math.max(s.stun, s.downT);
   s.kx = s.ddx * 5; s.ky = s.ddy * 5; s.vx = s.vy = 0;
+  for (const o of w.shoppers) if (o !== s && o.state === 'foot' && dodging(o) && Math.hypot(o.x - s.x, o.y - s.y) < 2.2) evade(w, o, s.id, 'tackle');
   w.emit('tackleMiss', { a: s.id });
 }
 

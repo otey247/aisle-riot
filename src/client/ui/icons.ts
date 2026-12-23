@@ -33,6 +33,13 @@ function extra(g: Ctx, kind: string) {
       // a rope and a ring to hang off
       g.fillRect(0.455, 0.02, 0.09, 0.46); g.lineWidth = 0.12; g.beginPath(); g.arc(0.5, 0.7, 0.22, 0, 7); g.stroke();
       break;
+    case 'sidestep':
+      // out to either side
+      g.lineWidth = 0.17; g.beginPath(); g.moveTo(0.36, 0.2); g.lineTo(0.1, 0.5); g.lineTo(0.36, 0.8); g.moveTo(0.64, 0.2); g.lineTo(0.9, 0.5); g.lineTo(0.64, 0.8); g.stroke();
+      break;
+    case 'bang':
+      g.beginPath(); g.moveTo(0.38, 0.06); g.lineTo(0.62, 0.06); g.lineTo(0.57, 0.62); g.lineTo(0.43, 0.62); g.closePath(); g.fill(); C(0.5, 0.82, 0.11);
+      break;
     case 'fist':
       g.beginPath(); g.roundRect(0.14, 0.3, 0.72, 0.44, 0.12); g.fill(); g.fillRect(0.28, 0.7, 0.44, 0.24);
       for (let i = 0; i < 4; i++) { g.beginPath(); g.roundRect(0.15 + i * 0.178, 0.16, 0.16, 0.34, 0.07); g.fill(); }
@@ -128,7 +135,7 @@ function extra(g: Ctx, kind: string) {
       break;
   }
 }
-const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'fist'];
+const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'fist', 'sidestep', 'bang'];
 
 function render(name: string, size: number): string {
   const c = document.createElement('canvas');

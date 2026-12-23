@@ -268,6 +268,7 @@ export class View implements ViewApi {
   private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  private crowdK = 0; // how many of them there are: a pile of kids needs a wider picture than a duel
   private fightK = 0; // in a scrap at arm's length: a little more boom and lens so both fighters stay in the picture
   /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
   private real = { id: -1, t: 0, x: 0, y: 0, v: 0 };
@@ -295,6 +296,9 @@ export class View implements ViewApi {
   private pours = [0, 1, 2].map(() => ({ x: 0, y: 0, hx: 0, hy: 0, t: 0 }));
   still = { px: 42, py: 60, pz: 6, lx: 42, ly: 42, lz: 2, fov: 60 };
   idleLook = 0;
+  // ----- set by the HUD (see ViewApi) -----
+  hudRects: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  threatened: (id: number) => boolean = () => false;
   // aim solution for the local player (sim space)
   aim = { yaw: 0, x: 0, y: 0, bx: 0, by: 0 };
   // ----- controller help (set by the match shell every frame) -----
@@ -668,6 +672,7 @@ export class View implements ViewApi {
 
   event(ev: SimEvent, w: World, me: number) {
     this.impact.note(ev, w, me);
+    this.actors?.tags.note(ev, w, me);
     // landings: the lens drops with the shopper (or the cart they ride) and springs back
     if (me >= 0 && this.mode === 'chase') {
       if (ev.type === 'land' && ev.a === me) this.feel.dip(ev.n ?? 0);
@@ -844,11 +849,13 @@ export class View implements ViewApi {
       }
     }
     // over the shoulder: close enough that the shopper is a character, not a token
-    let near = 99;
-    if (s.state === 'foot' && this.time - this.lastHit < 2.5) for (const o of w.shoppers) if (o.id !== watch && o.state !== 'ko' && o.state !== 'out') near = Math.min(near, Math.hypot(o.x - s.x, o.y - s.y));
-    const fightT = near < 3.8 ? 1 : 0;
+    let near = 99, crowd = 0;
+    const scrap = this.time - this.lastHit < 3.2 || w.shoppers.some(o => this.threatened(o.id));
+    if (s.state === 'foot' && scrap) for (const o of w.shoppers) if (o.id !== watch && o.state !== 'ko' && o.state !== 'out') { const d = Math.hypot(o.x - s.x, o.y - s.y); near = Math.min(near, d); if (d < 5.5) crowd++; }
+    const fightT = near < 3.8 ? 1 : 0, crowdT = clamp((crowd - 1) / 3, 0, 1);
+    this.crowdK += (crowdT - this.crowdK) * Math.min(1, dt * (crowdT > this.crowdK ? 2 : 0.8));
     this.fightK += (fightT - this.fightK) * Math.min(1, dt * (fightT > this.fightK ? 2.5 : 1.2));
-    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55;
+    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55 + (aiming ? 0 : this.crowdK * 1.05);
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
     let so = (driving ? 0.62 : aiming ? 0.8 : 0.72) * this.shoulderK;
     // keep the shoulder pivot out of walls
@@ -880,7 +887,7 @@ export class View implements ViewApi {
       }
     }
     this.pitchBoost += (want - this.pitchBoost) * Math.min(1, dt * (want > this.pitchBoost ? 7 : 3));
-    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost));
+    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost + (aiming ? 0 : this.crowdK * 0.09)));
     this.dist += (d - this.dist) * Math.min(1, dt * (d < this.dist ? 30 : 5));
     pos.set(px - fx * this.dist, py - fy * this.dist, pz - fz * this.dist);
     look.set(pos.x + fx * 10, pos.y + fy * 10, pos.z + fz * 10);
@@ -1085,9 +1092,13 @@ export class View implements ViewApi {
       const frozen = paused || this.hold, ts = this.impact.timeScale;
       if (!paused) this.heldT += this.hold ? dt : dt * (1 - ts);
       const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
+      if (this.actors) {
+        const chase = this.mode === 'chase', rigs = this.actors.rigs; this.actors.chase = chase;
+        this.actors.tags.update(w, this.interp, this.camera, chase ? watch : me, chase, chase ? this.lockId : -1, this.assistId, id => this.threatened(id), id => (w.shoppers[id].state === 'ko' ? 1.25 : rigs[id]?.tagY ?? 2.2), paused ? 0 : dt);
+      }
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
       this.items?.update(w, this.interp, this.actors!, at);
-      if (this.fx) { this.fx.calm = this.settings.reduceMotion; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
+      if (this.fx) { this.fx.calm = this.settings.reduceMotion; this.fx.screen.w = this.width; this.fx.screen.h = this.height; this.fx.screen.rects = this.hudRects; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
       this.stands?.update(at, adt);
       if (this.show) {
         this.show.beam = this.post ? 1 : 0.4;

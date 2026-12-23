@@ -100,7 +100,10 @@ export class FxGfx {
   private chips: THREE.InstancedMesh; private cp = new Float32Array(MAXC * 3); private cv = new Float32Array(MAXC * 3); private cl = new Float32Array(MAXC); private cs = new Float32Array(MAXC); private cr = new Float32Array(MAXC); private ci = 0;
   private puffs: THREE.InstancedMesh; private pp = new Float32Array(MAXP * 3); private pv = new Float32Array(MAXP * 3); private pl = new Float32Array(MAXP); private pm = new Float32Array(MAXP); private ps = new Float32Array(MAXP); private pi = 0;
   private stars: THREE.InstancedMesh;
-  private words: { sp: THREE.Sprite; t: number; x: number; y: number; z: number; prio: number; life: number; rot: number }[] = [];
+  private words: { sp: THREE.Sprite; t: number; x: number; y: number; z: number; prio: number; life: number; rot: number; side: number }[] = [];
+  /** the picture in CSS pixels, and the parts of it the HUD is using: words keep off those */
+  readonly screen = { w: 1280, h: 720, rects: [] as { x0: number; y0: number; x1: number; y1: number }[] };
+  private scrapAt = -99; private meAt = new THREE.Vector3(1e9, 0, 0);
   private puffA: THREE.InstancedBufferAttribute;
   // impacts (see impacts()): additive glow sprites, shock rings, cardboard debris, squash springs per shopper
   private glow = new GlowPool(360);
@@ -205,7 +208,7 @@ export class FxGfx {
     for (let i = 0; i < 10; i++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false }));
       sp.visible = false; sp.renderOrder = 10;
-      this.words.push({ sp, t: 9, x: 0, y: 0, z: 0, prio: 0, life: 1, rot: 0 }); this.group.add(sp);
+      this.words.push({ sp, t: 9, x: 0, y: 0, z: 0, prio: 0, life: 1, rot: 0, side: 1 }); this.group.add(sp);
     }
   }
 
@@ -411,6 +414,9 @@ export class FxGfx {
   private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1, slot = -1, prio = 2): number {
     // words are local colour: nothing pops for a scuffle three departments away
     if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return -1;
+    // in a scrap of our own, somebody else's is background noise (a knockout still counts)
+    const away = this.meAt.x < 1e8 ? Math.hypot(x - this.meAt.x, z - this.meAt.z) : 0;
+    if (away > 4.5 && prio < 4) { if (this.rclock - this.scrapAt < 3) return -1; scale *= 0.75; }
     let best = slot >= 0 ? this.words[slot] : null;
     if (!best) for (const wd of this.words) {
       if (!wd.sp.visible || Math.hypot(wd.x - x, wd.z - z) > 2 || Math.abs(wd.y - y) > 1.6) continue;
@@ -426,13 +432,35 @@ export class FxGfx {
     best.rot = (Math.random() - 0.5) * 0.28; mat.rotation = best.rot;
     best.t = 0; best.x = x; best.y = y; best.z = z; best.sp.userData.scale = scale;
     best.prio = prio; best.life = 0.78 + 0.1 * prio;
+    best.side = away < 0.6 ? -1 : 1; // over the shoulder: ours to the left of us, theirs to the right of them
     best.sp.visible = true; best.sp.scale.set(0.001, 0.001, 1);
     return this.words.indexOf(best);
+  }
+
+  /** Beside the kid rather than across their face, and off anything the HUD is saying. */
+  private clearOf(sp: THREE.Sprite, side: number, sc: number, d: number, wide: number, cam: THREE.PerspectiveCamera) {
+    const e = cam.matrixWorld.elements, S = this.screen, px = S.w / wide; // pixels to the metre, out there
+    const hw = 0.85 * sc * px, hh = 0.36 * sc * px;
+    _p.copy(sp.position).project(cam);
+    if (_p.z > 1) return;
+    const x0 = (_p.x * 0.5 + 0.5) * S.w, y0 = (0.5 - _p.y * 0.5) * S.h;
+    let x = x0 + side * hw * 0.75, y = y0;
+    x = clamp(x, hw + 8, S.w - hw - 8); y = clamp(y, hh + 8, S.h - hh - 8);
+    for (let k = 0; k < 2; k++) for (const r of S.rects) {
+      if (x + hw < r.x0 || x - hw > r.x1 || y + hh < r.y0 || y - hh > r.y1) continue;
+      // the shortest way out that leads toward the middle
+      const dx = r.x0 + r.x1 < S.w ? r.x1 + hw + 6 - x : r.x0 - hw - 6 - x, dy = r.y0 + r.y1 < S.h ? r.y1 + hh + 6 - y : r.y0 - hh - 6 - y;
+      if (Math.abs(dx) < Math.abs(dy)) x += dx; else y += dy;
+    }
+    const mx = (x - x0) / px, my = (y0 - y) / px;
+    sp.position.x += e[0] * mx + e[4] * my; sp.position.y += e[1] * mx + e[5] * my; sp.position.z += e[2] * mx + e[6] * my;
   }
 
   // ---------- events ----------
   event(ev: SimEvent, w: World, rs: Interp, me: number, fb: Feedback) {
     this.me = me;
+    { const m = me >= 0 ? rs.shoppers[me] : null; if (m) this.meAt.set(m.x, m.z, m.y); else this.meAt.x = 1e9; }
+    if (ev.type === 'hurt' && me >= 0 && (ev.a === me || ev.b === me)) this.scrapAt = this.rclock;
     if (!this.fbShake) this.fbShake = (a: number) => fb.shake(a);
     const S = (id: number | undefined) => (id !== undefined && id >= 0 ? rs.shoppers[id] : null);
     const mine = (id: number | undefined) => id === me;
@@ -487,6 +515,11 @@ export class FxGfx {
           this.stars3(hx, v.z + 1.3, hz, 3, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.28, 0.14, 0xffffff);
           if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7, -1, 1);
         }
+        break;
+      }
+      case 'evade': {
+        const v = S(ev.b); if (!v) break;
+        if (mine(ev.a)) this.word('MISSED!', v.x, v.z + 2.2, v.y, '#ffffff', 0.95, -1, 3); else if (mine(ev.b)) { const o = S(ev.a); if (o) this.word('TOO SLOW!', o.x, o.z + 2.2, o.y, '#ffffff', 0.8, -1, 2); }
         break;
       }
       case 'chargeStart': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 4, 0.8, 0.3); break; }
@@ -909,9 +942,12 @@ export class FxGfx {
       const pop = this.calm ? 0.75 + 0.25 * Math.min(1, t / 0.12) : t < 0.07 ? 0.2 + 1.12 * (t / 0.07) : 1 + 0.32 * Math.exp(-(t - 0.07) * 13) * Math.cos((t - 0.07) * 28);
       const d = cam.position.distanceTo(_p.set(wd.x, wd.y, wd.z));
       // world-sized from 4 m out to 20 m; closer than that it keeps its size on screen, so a push-in does not blow it up
-      const sc = pop * (0.86 + 0.14 * out) * (wd.sp.userData.scale ?? 1) * clamp(d / 9, 0.44, 2.2);
+      // (and never wider than a sixth of the picture)
+      const pc = cam as THREE.PerspectiveCamera, wide = 2 * d * Math.tan(THREE.MathUtils.degToRad(pc.fov || 70) / 2) * pc.aspect;
+      const sc = pop * Math.min((0.86 + 0.14 * out) * (wd.sp.userData.scale ?? 1) * clamp(d / 9, 0.44, 2.2), wide * 0.16 / 1.9);
       wd.sp.scale.set(1.9 * sc, 0.77 * sc, 1);
       wd.sp.position.set(wd.x, wd.y + Math.min(t, 0.25) * 0.6 + (1 - out) * 0.3, wd.z);
+      this.clearOf(wd.sp, wd.side, sc / pop, d, wide, pc);
       const mat = wd.sp.material as THREE.SpriteMaterial;
       mat.rotation = wd.rot + (this.calm ? 0 : Math.sin(t * 34) * 0.08 * Math.exp(-t * 6));
       mat.opacity = out;

@@ -39,6 +39,14 @@ const SHOTS = {
   loose: ['toyrun', `const c=w.carts[1]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,1); } Z.drive(1,${X}+3.2,${Y}+0.4,0.5,0.5); Z.look(0.2); w.carts[1].driver=-1; w.shoppers[1].state='foot'; w.carts[1].loose=w.time+5; w.shoppers[1].downT=3.5; Z.put(0,${X}+1.3,${Y}-0.1,0.4);`, [4, 30, 62, 74, 100], ['KeyE']],
   robbed: ['toyrun', `const c=w.carts[0]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,0); } Z.put(0,${X},${Y},0); c.driver=-1; w.shoppers[0].cartId=-1; w.shoppers[0].lostCart=0; w.shoppers[0].lostT=w.time; const o=w.shoppers[2]; o.cartId=0; c.owner=2; Z.drive(2,${X}+7,${Y}-0.5,0.1,2); Z.look(0);`, [20]],
   mine: ['toyrun', `const c=w.carts[0]; for(const it of w.items){ if(c.items.length>=9) break; if(it.loc===0) w.moveItem(it,3,0); } Z.drive(0,${X}+3,${Y}+0.4,0.4,0); c.driver=-1; Z.put(0,${X},${Y},0); c.loose=w.time+5; Z.look(0);`, [20]],
+  // a six-way scrap round the player, everybody a little hurt, blows landing on a clock
+  brawl: ['toyrun', `Z.put(0,${X},${Y},0); Z.look(0); const at=[[2.0,0.1],[2.6,1.3],[2.9,-1.2],[4.2,0.5],[5.6,-0.4],[-1.8,0.6]]; at.forEach(([x,y],i)=>{ const s=Z.put(i+1,${X}+x,${Y}+y,Math.atan2(-y,-x)); s.comp=88-i*11; }); w.shoppers[0].lastHurt=w.time; w.shoppers[3].gadget={kind:'bat',ammo:9,reload:0}; window.__hit=(b,k)=>w.emit&&w.emit(k,{a:0,b,x:w.shoppers[b].x,y:w.shoppers[b].y,n:3});`, [20, 24, 30, 44], ['tap:mouse', 'tap:mouse', 'hold:mouse:34']],
+  // three rivals squaring up at once: a bat (guard), a charged punch (dodge) and one behind
+  tells: ['toyrun', `Z.put(0,${X},${Y},0); Z.look(0); const a=Z.put(1,${X}+2.4,${Y}+0.9,Math.PI), b=Z.put(2,${X}+2.2,${Y}-0.9,Math.PI), d=Z.put(4,${X}-2.4,${Y}+0.3,0); a.gadget={kind:'bat',ammo:9,reload:0}; const st2=w.step; let n=0; w.step=function(){ n++; for(const s of [a,b,d]){ s.cmd.aimYaw=s.aimYaw=s.yaw=Math.atan2(${Y}-s.y,${X}-s.x); if(s!==b){ s.tellK=s===a?'bat':'jab'; s.tellOn=0; s.tellD=1; s.tellT=Math.max(0.05,1-n/60); } } st2.call(this); b.charge=Math.min(0.5,0.13+n/90); b.stun=0; };`, [6, 24, 40]],
+  // flattened by a flying tackle, and the card that says so
+  downed: ['toyrun', `Z.put(0,${X},${Y},0); Z.look(0); const c=Z.put(3,${X}+3,${Y},Math.PI); w.shoppers[0].comp=70; c.vx=-7; c.tackleT=0.34; c.atkKind='tackle'; c.ddx=-1; c.ddy=0;`, [24, 44]],
+  // knocked out: who did it
+  koed: ['toyrun', `Z.put(0,${X},${Y},0); Z.look(0); const c=Z.put(3,${X}+1.4,${Y},Math.PI), d=Z.put(5,${X}+1.2,${Y}+1,Math.PI); d.gadget={kind:'bat',ammo:9,reload:0}; w.shoppers[0].comp=14; for(const o of [c,d]) o.brain.goal={k:'fight',id:0,x:0,y:0,t:0,step:0}; for(const o of [c,d]){ o.brain.skill=0.9; o.brain.ref=false; }`, [60, 130, 200]],
   map: ['toyrun', `Z.put(0,40,48,0);`, [30], ['KeyM']],
 };
 (async () => {

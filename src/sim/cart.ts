@@ -3,7 +3,7 @@ import { T, TICK, ITEMS, STORE } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Ride } from './state';
 import { clamp, lerp } from './util';
-import { tickTimers, releaseHandle, hurt, exitRide, knockdown, launch, ranOver, shakeTote } from './shopper';
+import { tickTimers, evade, dodging, releaseHandle, hurt, exitRide, knockdown, launch, ranOver, shakeTote } from './shopper';
 import { deptAt } from './map';
 
 const dt = TICK;
@@ -64,9 +64,10 @@ function strikeShoppers(w: World, x: number, y: number, vx: number, vy: number, 
     if (t.id === skip || (t.state !== 'foot' && !driving)) continue;
     if (Math.abs(t.z - z) > 0.9) continue;
     const dx = t.x - x, dy = t.y - y, d = Math.hypot(dx, dy);
-    if (d > r + T.shopperR + 0.05) continue;
+    if (d > r + T.shopperR + 0.05) { if (by >= 0 && !driving && speed >= T.impactSpeed && d < r + T.shopperR + 1.1 && dodging(t)) evade(w, t, by, 'cart'); continue; }
     if (dx * ux + dy * uy < -0.05) continue;
     const pace = driving ? speed - (t.vx * ux + t.vy * uy) : speed; // running down a cart that is already moving takes more
+    if (pace >= T.impactSpeed && t.dodgeT > 0 && by >= 0) evade(w, t, by, 'cart');
     if (pace >= T.impactSpeed && t.downT <= 0 && t.impactImm <= 0 && t.protect <= 0 && t.dodgeT <= 0) {
       const side = dx * -uy + dy * ux >= 0 ? 1 : -1;
       t.impactImm = T.impactImmune;
