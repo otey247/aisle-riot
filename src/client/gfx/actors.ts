@@ -937,12 +937,15 @@ export class ActorsGfx {
       ringM.opacity = s.state === 'ko' ? 0.25 : s.id === me ? 0.95 : 0.7;
       if (r.tag) {
         const d = cam.position.distanceTo(r.root.position);
-        const show = d < 26 && s.state !== 'out';
+        // sized by the distance to the tag itself, so a face full of somebody is not a face full of their name
+        const near = Math.hypot(cam.position.x - r.root.position.x, cam.position.y - r.root.position.y - r.tagY, cam.position.z - r.root.position.z);
+        const show = d < 26 && near > 0.8 && s.state !== 'out';
         r.tag.visible = show;
-        { const k = clamp(d / 7.5, 0.42, 1.5); r.tag.scale.set(1.28 * k, 0.32 * k, 1); }
+        { const k = clamp(near / 7.5, 0.12, 1.5); r.tag.scale.set(1.28 * k, 0.32 * k, 1); }
         const hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
         r.bar!.visible = hurtShow;
         if (hurtShow) {
+          r.bar!.scale.setScalar(clamp(near / 4.5, 0.18, 1.2));
           r.bar!.quaternion.copy(cam.quaternion); // root yaw is undone below by parenting order: bar is a root child
           r.bar!.quaternion.premultiply(_q.setFromAxisAngle(_p.set(0, 1, 0), p.yaw));
           const f = clamp(s.comp / T.composure, 0, 1);

@@ -128,6 +128,12 @@ export class Menus {
       if (sc < bs) { bs = sc; best = e; }
     }
     if (best) { this.setFocus(best, true); this.host.sound('hover'); }
+    // nothing further to land on, but there is more page: a stick or D-pad has to be able to read it too
+    else if (this.sheetOpen && (k === 'up' || k === 'down')) {
+      const b = this.sheetBody, at = b.scrollTop, end = b.scrollHeight - b.clientHeight;
+      const to = clamp(at + (k === 'down' ? 1 : -1) * b.clientHeight * 0.45, 0, Math.max(0, end));
+      if (Math.abs(to - at) > 1) { b.scrollTo({ top: to, behavior: this.host.settings.reduceMotion ? 'auto' : 'smooth' }); this.host.sound('hover'); }
+    }
   }
 
   // ---------- widgets ----------

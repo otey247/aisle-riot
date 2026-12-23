@@ -679,7 +679,7 @@ export class Hud {
     else if (sub.brace) state = 'GUARDING';
     else if (live && w.time - sub.lastHurt > T.regenDelay && comp < T.regenCap) state = 'RECOVERING';
     this.compStateVis.set(state !== ''); if (state) this.compState.set(state);
-    const g = sub.gadget, armed = !!g && !sub.hands;
+    const g = sub.gadget, armed = !!g && !sub.hands && !sub.gold;
     const driving = sub.state === 'cart' || sub.state === 'ride';
     // dodge chip: on wheels the same button is the brake
     const dcd = driving ? 0 : sub.dodgeCd / T.dodgeCd;
@@ -1310,7 +1310,7 @@ export class Hud {
     const g = w.ms.seg;
     let showOn = on && !!g && g.phase !== 'done' && g.holder !== me.id && me.state !== 'out';
     if (showOn && g) {
-      if (g.kind === 'lights' && deptAt(me.x, me.y) === g.dept) showOn = false;
+      if ((g.kind === 'lights' && deptAt(me.x, me.y) === g.dept) || (g.kind === 'cord' && Math.hypot(g.x - me.x, g.y - me.y) < 7)) showOn = false;
       else {
         const who = g.holder >= 0 && g.kind !== 'cord' ? w.shoppers[g.holder] : null;
         const d = Math.hypot(g.x - me.x, g.y - me.y);

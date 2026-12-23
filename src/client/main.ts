@@ -209,7 +209,9 @@ function boot() {
       const d = Math.hypot(t.x - s.x, t.y - s.y);
       const off = Math.abs(wrapAngle(Math.atan2(t.y - s.y, t.x - s.x) - view.camYaw));
       if (off > LOCK_CONE && d > 2.2) continue; // someone right on top of you counts wherever the camera points
-      const sc = off + d / LOCK_RANGE * 0.6;
+      // whoever is carrying the box, wearing the bounty, or owed one by you is who you meant
+      const sg = w.ms.seg, want = (sg && sg.phase === 'live' && sg.kind !== 'cord' && sg.holder === t.id) || s.rival === t.id;
+      const sc = off + d / LOCK_RANGE * 0.6 - (want ? 0.22 : 0);
       if (sc < bs && (d < 1.2 || w.los(s.x, s.y, t.x, t.y))) { bs = sc; best = t.id; }
     }
     return best;
@@ -256,7 +258,7 @@ function boot() {
     const pad = input.device === 'pad', touch = input.touch, helped = pad || touch;
     const canAct = live && s.state !== 'ko' && s.state !== 'out';
     // --- controller help: lock-on while guard is held, aim assist otherwise ---
-    const g0 = s.gadget && !s.hands ? s.gadget.kind : '';
+    const g0 = s.gadget && !s.hands && !s.gold ? s.gadget.kind : '';
     view.projSpeed = g0 === 'blaster' ? T.dartSpeed : g0 === 'balls' ? T.ballSpeed : g0 === 'gunk' ? T.gunkSpeed : 0;
     view.assistRanged = view.projSpeed > 0;
     view.assist = helped && canAct ? settings.aimAssist : 0;

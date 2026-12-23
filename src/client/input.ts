@@ -181,7 +181,7 @@ export class Input {
       root.appendChild(el); btns.push({ a, el });
     }
     const pause = document.createElement('div'); pause.className = 'tch-b'; pause.textContent = 'II';
-    pause.style.cssText = 'left:50%;top:17vmin;width:9vmin;height:9vmin;margin-left:-4.5vmin';
+    pause.style.cssText = 'right:32vmin;top:3vmin;width:9vmin;height:9vmin';
     root.appendChild(pause); btns.push({ a: 'pause', el: pause });
     document.body.appendChild(root);
 

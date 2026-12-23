@@ -225,7 +225,7 @@ export class FxGfx {
     const crownGeo = new THREE.CylinderGeometry(1.3, 0.75, 0.5, 18, 1, true).translate(0, 0.25, 0);
     for (let i = 0; i < NDUMP; i++) {
       const g = new THREE.Group();
-      const pipe = new THREE.Mesh(pipeGeo, metal), nozzle = new THREE.Mesh(nozGeo, metal), col = new THREE.Mesh(colGeo, colM), crown = new THREE.Mesh(crownGeo, crownM);
+      const pipe = new THREE.Mesh(pipeGeo, metal), nozzle = new THREE.Mesh(nozGeo, metal), col = new THREE.Mesh(colGeo, colM.clone()), crown = new THREE.Mesh(crownGeo, crownM);
       (nozzle.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
       g.add(pipe, nozzle, col, crown); g.visible = false; this.group.add(g);
       this.dumps.push({ chase: false, g, pipe, nozzle, col, crown, t: 9, id: -1, x: 0, y: 0, hit: false });
@@ -307,8 +307,10 @@ export class FxGfx {
   private word(text: Word | string, x: number, y: number, z: number, fill = '#f5c400', scale = 1, slot = -1): number {
     // words are local colour: nothing pops for a scuffle three departments away
     if (this.camAt.x < 1e8 && Math.hypot(x - this.camAt.x, z - this.camAt.z) > 19) return -1;
-    let best = this.words[0];
-    if (slot >= 0) best = this.words[slot]; else for (const wd of this.words) if (wd.t > best.t) best = wd;
+    let best = this.words[0], same: (typeof this.words)[number] | null = null;
+    // one word per scrap: a bigger one takes the place of a smaller one, a smaller one waits its turn
+    if (slot < 0) for (const wd of this.words) if (wd.sp.visible && wd.t < 0.5 && Math.abs(wd.x - x) < 1.7 && Math.abs(wd.z - z) < 1.7) { if ((wd.sp.userData.scale ?? 1) > scale) return -1; same = wd; }
+    if (slot >= 0) best = this.words[slot]; else if (same) best = same; else for (const wd of this.words) if (wd.t > best.t) best = wd;
     const key = text + fill;
     let tex = this.wordTex.get(key);
     if (!tex) { tex = wordTex(text, fill); this.wordTex.set(key, tex); }
@@ -1016,6 +1018,9 @@ export class FxGfx {
       const pour = t >= T0 && t < T3 && top - bottom > 0.02;
       d.col.visible = pour;
       if (pour) {
+        // see through it when it lands on you, or between you and everything else
+        const cd = Math.hypot(cam.position.x - d.x, cam.position.z - d.y), cm = d.col.material as THREE.MeshStandardMaterial;
+        cm.opacity = d.id === this.me ? 0.38 : clamp((cd - 1) / 4.5, 0.22, 1); cm.transparent = cm.opacity < 0.99;
         const wb = Math.sin(time * 23) * 0.07, rad = 0.34 * Math.min(1, (t - T0) / 0.1) * (t > T2 ? 1 - 0.5 * (t - T2) / (T3 - T2) : 1);
         d.col.position.y = top; d.col.scale.set(rad * (1 + wb), top - bottom, rad * (1 - wb)); d.col.rotation.y = -time * 11;
       }

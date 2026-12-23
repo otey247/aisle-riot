@@ -1,6 +1,8 @@
 // node tools/segments.cjs <html(dev build)> <outPrefix> <shots, comma separated> [w] [h] [scale]
 // Stages each show segment in a real match and photographs it. Shots: golden-warn golden-loose golden-held golden-mine
-// bounty-warn bounty bounty-me lights-warn lights lights-out cord-warn cord cord-pull dump grudge
+// bounty-warn bounty bounty-me lights-warn lights lights-mine lights-out cord-warn cord cord-pull dump grudge lss table map end.
+// PHONE=1 photographs them on an emulated phone; QUALITY=low|medium|high forces a tier.
+// BURST=n takes n pictures in a row.
 const { chromium } = require('playwright');
 const [html, prefix, list, W = '1280', H = '720', S = '1'] = process.argv.slice(2);
 const LIB = `
@@ -30,23 +32,36 @@ const SHOTS = {
   'lights-out': ['lights', `const g=w.ms.seg; Z.until(w=>w.ms.seg.phase==='live'); Z.ff(90); const cx=(g.dept%3)*28+14, cy=Math.floor(g.dept/3)*28+14; const dx=42-cx, dy=42-cy, L=Math.hypot(dx,dy)||1; const [a,b]=Z.near(42,42,3); Z.stand(a,b,cx,cy); view.camPitch=-0.12;`],
   'cord-warn': ['cord', `Z.until(w=>w.ms.seg.t>7); Z.look(42,42,6);`],
   'cord': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.holder>0,60*12); Z.ff(24); Z.look(42,42,4);`],
-  'cord-pull': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.stand(41.1,42,42,42); w.ms.seg.pull=1.5; Z.ff(1); const s=w.shoppers[0]; s.act={kind:'cord',a:0,t:1.6,dur:5,seq:1};`],
-  'dump': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.dumps.length>0); const d=w.ms.dumps[0]; Z.ff(66); const v=w.shoppers[Math.max(0,d.v)]; Z.look(v.x,v.y,4.5);`],
+  'cord-pull': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); for(const o of w.shoppers) if(o.id&&o.state==='foot'){ o.x=6+o.id*2; o.y=78; o.act=null; } w.ms.seg.holder=-1; Z.stand(41.1,42,42,42); w.ms.seg.pull=0.5; __game.autopilot(false); w.shoppers[0].protect=99;`, 'KeyE'],
+  // the cord pays off on the player: from the follow camera, tank included
+  'dump-me': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); for(const o of w.shoppers) if(o.id&&o.state==='foot'){ o.x=6+o.id*2; o.y=78; o.act=null; } Z.stand(46,47,42,42); w.ms.dumps.push({t:1.1,v:0,by:3,x:46,y:47}); G.dispatch({type:'dump',a:3,b:0,x:46,y:47}); w.shoppers[0].protect=0; __game.autopilot(false);`],
+  'grudge': ['bounty', `const s=w.shoppers[0]; Z.until(w=>w.ms.seg.phase==='live'); const o=w.shoppers.find(o=>o.id&&o.state==='foot'&&o.id!==w.ms.seg.holder); s.heat[o.id]=6; s.rival=o.id; Z.look(o.x,o.y,4); G.dispatch({type:'grudge',a:0,b:o.id,n:6}); __game.autopilot(false);`],
+  'lss': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(30); w.mode='lss'; Z.look(42,42,5);`],
+  'table': ['golden', `w.shoppers.forEach((s,i)=>s.prize=(i*5)%7); Z.ff(30);`, 'Tab'],
+  'map': ['lights', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(20);`, 'KeyM'],
+  'end': ['golden', `w.shoppers.forEach((s,i)=>s.prize=(i*5)%7); for(const r of w.ms.restocks) r.warned=r.done=true; w.ms.leaderCalled=true; w.time=w.ms.duration-0.4; Z.ff(60*4);`],
+  'dump': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.dumps.length>0); const d=w.ms.dumps[0]; const v=w.shoppers[Math.max(0,d.v)]; Z.ff(8); Z.look(v.x,v.y,5.5); view.camPitch=-0.02;`],
 };
 (async () => {
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
-  const p = await b.newPage({ viewport: { width: +W, height: +H }, deviceScaleFactor: +S });
+  const phone = !!process.env.PHONE;
+  const p = await b.newPage(phone ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: { width: +W, height: +H }, deviceScaleFactor: +S });
   const errs = new Set();
   p.on('pageerror', e => errs.add('PAGEERROR ' + e.message + ' ' + (e.stack || '').split('\n')[1]));
   p.on('console', m => { if (m.type() === 'error') errs.add(m.text().slice(0, 600)); });
   await p.goto('file://' + html); await p.waitForTimeout(1500);
+  if (phone) await p.touchscreen.tap(400, 200);
+  if (process.env.QUALITY) await p.evaluate(q => __game.view.setQuality(q), process.env.QUALITY);
   await p.evaluate(LIB);
   for (const name of list.split(',')) {
-    const [kind, code] = SHOTS[name];
+    const [kind, code, hold] = SHOTS[name];
     try {
-      const r = await p.evaluate(([kind, code]) => { const Z = window.__seg, G = __game; const k = Z.start(kind); const w = G.w, view = G.view; new Function('Z', 'w', 'view', code)(Z, w, view); const g = w.ms.seg; return k + ' ' + (g ? `${g.phase} t=${g.t.toFixed(1)} holder=${g.holder} pool=${g.pool} tokens=${g.tokens.length} pull=${g.pull.toFixed(1)}` : 'none'); }, [kind, code]);
+      const r = await p.evaluate(([kind, code]) => { const Z = window.__seg, G = __game; const k = Z.start(kind); const w = G.w, view = G.view; new Function('Z', 'w', 'view', 'G', code)(Z, w, view, G); const g = w.ms.seg; return k + ' ' + (g ? `${g.phase} t=${g.t.toFixed(1)} holder=${g.holder} pool=${g.pool} tokens=${g.tokens.length} pull=${g.pull.toFixed(1)}` : 'none'); }, [kind, code]);
+      if (hold) await p.keyboard.down(hold);
       await p.waitForTimeout(+(process.env.WAIT || 2600));
       await p.screenshot({ path: `${prefix}-${name}.png`, timeout: 180000 });
+      for (let i = 1; i < +(process.env.BURST || 1); i++) await p.screenshot({ path: `${prefix}-${name}-${i}.png`, timeout: 180000 });
+      if (hold) await p.keyboard.up(hold);
       console.log(name, '→', r);
     } catch (e) { console.log(name, 'FAILED', e.message.split('\n')[0]); }
   }

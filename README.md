@@ -6,6 +6,15 @@ A third-person slapstick brawler dressed as an early-1990s kids' TV game show, m
 - **Last Shopper Standing** — one life; departments close in pairs until a final shrinking red carpet.
 - **Practice Aisle** — a guided run through every verb against one rival.
 
+Every minute or so the host calls a show segment that pulls the store to one place:
+
+- **Golden Box** — be the one holding it at the bell. It takes both hands, slows you down, and any fall drops it. You can still swing it at people.
+- **Bounty** — prize boxes on the front-runner's head; every knockdown takes one.
+- **Lights Out** — one department goes dark. Bank the glow boxes you are still carrying when the power comes back.
+- **Pull the Cord** — last hand on it wins, and the gunk tank lands on whoever is in front.
+
+Prizes count toward your Toy Run total and cannot be stolen; in Last Shopper Standing they pay composure instead. Shoppers also hold grudges: hit or rob somebody enough and they come looking for you, and flooring somebody you owe one gives composure back.
+
 This build is offline: one player and fifteen bots. Keyboard and mouse, controller, or touch.
 
 The camera sits over the shoulder. Number keys 1–5 pick hotbar slots (hands, the gadget in hand, kits within reach); the gear wheel still works. The compass at the top carries markers for your cart and bin.
@@ -55,6 +64,6 @@ The output is a single self-contained file, `dist/index.html` (scripts, styles a
 | `src/client/ui` | HUD, menus, gear wheel, minimap, results |
 | `src/client/audio.ts` | Synthesized sound and music |
 | `src/client/input.ts` | Keyboard, mouse, gamepad and touch |
-| `tools` | Build script, bot soak, headless screenshot and play harnesses |
+| `tools` | Build script, bot soak, headless screenshot and play harnesses, controller tests (`pad-test.cjs`, `segments-pad.cjs`), segment staging (`segments.cjs`) |
 
 The simulation takes one command per shopper per tick and emits events; rendering, audio and UI only read from it. That separation is the intended base for networked play, which is not implemented.

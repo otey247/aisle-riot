@@ -499,7 +499,7 @@ export class View implements ViewApi {
       this.items?.update(w, this.interp, this.actors!, at);
       this.fx?.update(w, this.interp, at, adt, cam, me);
       if (this.show) {
-        this.show.update(this.interp, at, adt, me, this.settings.reduceMotion);
+        this.show.update(this.interp, at, adt, me, this.settings.reduceMotion, this.camera);
         const dk = this.show.dark;
         if (this.scenePass) this.scenePass.dark = dk;
         // no post chain on the low tier: turn the house lights down while the camera is in the room instead

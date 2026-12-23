@@ -45,7 +45,19 @@ function pullSign(): THREE.Texture {
   return t;
 }
 
-interface Spot { cone: THREE.Mesh; mat: THREE.MeshBasicMaterial; ox: number; oz: number; }
+// A beam of light is brightest where you look through the most of it: soft at the rim, gone when it is in your face.
+const BEAM_VS = `varying float vV; varying vec3 vN; varying vec3 vW;
+void main() { vV = uv.y; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const BEAM_FS = `uniform vec3 uCol; uniform float uK; varying float vV; varying vec3 vN; varying vec3 vW;
+void main() {
+  vec3 v = cameraPosition - vW; float d = length(v); float f = abs(dot(normalize(vN), v / d));
+  float a = pow(f, 2.4) * (0.16 + 0.84 * vV * vV) * smoothstep(1.2, 5.0, d) * uK;
+  gl_FragColor = vec4(uCol * a, a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+interface Spot { cone: THREE.Mesh; mat: THREE.ShaderMaterial; ox: number; oz: number; }
 
 export class ShowGfx {
   group = new THREE.Group();
@@ -60,10 +72,12 @@ export class ShowGfx {
   constructor(private w: World, private actors: ActorsGfx) {
     const keep = <X extends { dispose(): void }>(x: X) => { this.junk.push(x); return x; };
     // the golden box: polished, with enough light of its own to read in any corner of the store
-    const goldGeo = keep(present(0xffb300, 0xfff6d8));
-    const goldMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.55, roughness: 0.2, envMapIntensity: 1.7, emissive: 0x9a5a00, emissiveIntensity: 0.75 }));
+    const goldGeo = keep(present(0xffc928, 0xc4122a));
+    const goldMat = keep(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.2, envMapIntensity: 1.6 }));
+    // it glows its own colours: gold stays gold and the ribbon stays red, whatever light it is standing in
+    goldMat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vColor.rgb * 0.55;'); };
     this.gold = new THREE.Mesh(goldGeo, goldMat); this.gold.castShadow = true; this.gold.visible = false; this.group.add(this.gold);
-    this.halo = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: keep(softDot()), color: 0xffb52a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
+    this.halo = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: keep(softDot()), color: 0xffcf4a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })));
     this.halo.visible = false; this.group.add(this.halo);
     this.winch = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.018, 0.018, 1, 6).translate(0, 0.5, 0)), keep(new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.5, metalness: 0.6 })));
     this.winch.visible = false; this.group.add(this.winch);
@@ -74,11 +88,8 @@ export class ShowGfx {
     // follow-spots: two crossed cones from the roof and a pool of light where they meet
     {
       const L = CEIL - 0.4, geo = keep(new THREE.CylinderGeometry(0.12, 1.25, L, 28, 6, true).translate(0, -L / 2, 0));
-      const p = geo.getAttribute('position'), col = new Float32Array(p.count * 3);
-      for (let i = 0; i < p.count; i++) { const v = 0.25 + 0.75 * Math.pow(clamp(1 + p.getY(i) / L, 0, 1), 0.8); col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = v; }
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       for (const [ox, oz] of [[4.2, 2.4], [-3.4, 3.4]]) {
-        const mat = keep(new THREE.MeshBasicMaterial({ color: 0xffd98a, vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+        const mat = keep(new THREE.ShaderMaterial({ vertexShader: BEAM_VS, fragmentShader: BEAM_FS, uniforms: { uCol: { value: new THREE.Color(0xffe0a0) }, uK: { value: 0 } }, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthWrite: false, side: THREE.DoubleSide }));
         const cone = new THREE.Mesh(geo, mat); cone.frustumCulled = false; cone.visible = false; cone.renderOrder = 4; this.group.add(cone);
         this.spots.push({ cone, mat, ox, oz });
       }
@@ -100,7 +111,7 @@ export class ShowGfx {
   }
 
   // Runs after the shoppers are posed, so anything carried sits in the hands of this frame, not the last one.
-  update(rs: Interp, time: number, dt: number, me: number, calm: boolean) {
+  update(rs: Interp, time: number, dt: number, me: number, calm: boolean, cam: THREE.Camera) {
     const w = this.w, seg = w.ms.seg, live = !!seg && seg.phase === 'live', warn = !!seg && seg.phase === 'warn';
     // ---------- golden box ----------
     const g = this.gold;
@@ -109,8 +120,9 @@ export class ShowGfx {
     if (goldOn && seg) {
       if (seg.holder >= 0) {
         this.actors.handsPos(seg.holder, _p);
-        g.position.set(_p.x, _p.y + 0.34, _p.z); g.rotation.set(0, -rs.shoppers[seg.holder].yaw, 0);
-        g.scale.setScalar(0.62);
+        const own = seg.holder === me; // your own load rides higher and smaller, so you can still see who is coming
+        g.position.set(_p.x, _p.y + (own ? 0.36 : 0.34), _p.z); g.rotation.set(0, -rs.shoppers[seg.holder].yaw, 0);
+        g.scale.setScalar(own ? 0.5 : 0.62);
       } else {
         const k = seg.tokens[0];
         if (k) {
@@ -161,12 +173,14 @@ export class ShowGfx {
     }
     this.spotK += (want - this.spotK) * Math.min(1, dt * 5);
     const on = this.spotK > 0.02;
+    // standing in the beam yourself: it lights you up, it does not white you out
+    const inside = clamp((Math.hypot(cam.position.x - this.spotAt.x, cam.position.z - this.spotAt.z) - 1.4) / 3, 0.15, 1);
     for (const s of this.spots) {
       s.cone.visible = on;
       if (!on) continue;
       _a.set(this.spotAt.x + s.ox, CEIL - 0.3, this.spotAt.z + s.oz); _d.subVectors(_a, this.spotAt); const L = _d.length();
       s.cone.position.copy(_a); s.cone.quaternion.setFromUnitVectors(UP, _d.divideScalar(L)); s.cone.scale.set(1, L / (CEIL - 0.4), 1);
-      s.mat.opacity = 0.17 * this.spotK;
+      s.mat.uniforms.uK.value = 0.3 * this.spotK * inside;
     }
     this.pool.visible = on;
     if (on) { this.pool.position.set(this.spotAt.x, w.groundAt(this.spotAt.x, this.spotAt.z, this.spotAt.y + 0.3, false) + 0.045, this.spotAt.z); (this.pool.material as THREE.MeshBasicMaterial).opacity = 0.34 * this.spotK; }
