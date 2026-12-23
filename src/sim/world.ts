@@ -9,6 +9,7 @@ import { stepHazards } from './hazards';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
 import { stepInteractions } from './interact';
 import { ModeState, initMode, stepModePre, stepModePost } from './modes';
+import { stepSegments } from './segments';
 import { Nav } from './nav';
 import { botThink, initBot } from './bots';
 
@@ -95,7 +96,7 @@ export class World {
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
-        cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, place: 0, cause: '', outAt: -1,
+        cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
         stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
       };
       s.cmd.aimYaw = sp.yaw;
@@ -344,7 +345,7 @@ export class World {
       s.sCart = s.cartId >= 0 ? this.carts[s.cartId].items.length : 0;
       const b = this.binOf(s.id);
       s.sBin = b ? b.items.length : 0;
-      const total = s.sTote + s.sCart + s.sBin;
+      const total = s.sTote + s.sCart + s.sBin + s.prize;
       if (total !== s.score) { this.emit('score', { a: s.id, n: total, b: total - s.score }); s.score = total; }
     }
   }
@@ -378,6 +379,7 @@ export class World {
       stepHazards(this);
       stepInteractions(this);
       this.stepItems();
+      stepSegments(this);
     }
     stepModePost(this);
     this.snapshotScores();

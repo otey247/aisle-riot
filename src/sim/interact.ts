@@ -7,6 +7,7 @@ import { Bay, deptAt } from './map';
 import { clamp, angleDiff } from './util';
 import { CART_HANDLE, CART_DRIVER } from './cart';
 import { startReload } from './shopper';
+import { cordLive, pullCord, putDownGold, remember, CORD_X, CORD_Y } from './segments';
 
 const dt = TICK;
 const TAP = 0.2;
@@ -86,6 +87,8 @@ export function inReach(w: World, s: Shopper, f: Focus): boolean {
     case 'piece': { const p = w.pieces[f.id]; return !!p && p.alive && Math.hypot(px - clamp(px, p.x0, p.x1), py - clamp(py, p.y0, p.y1)) <= 1.6; }
     case 'rack': { const sp = w.map.spawns[f.id]; return !!sp && Math.hypot(sp.rackX - px, sp.rackY - py) <= 1.9; }
     case 'ride': { const r = w.rides[f.id]; return !!r && Math.hypot(r.x - px, r.y - py) <= 1.8; }
+    case 'cord': return cordLive(w) && s.state === 'foot' && Math.hypot(CORD_X - px, CORD_Y - py) <= 1.5;
+    case 'gold': return s.gold;
   }
   return false;
 }
@@ -93,6 +96,7 @@ export function inReach(w: World, s: Shopper, f: Focus): boolean {
 // ---------- reticle ----------
 export function computeFocus(w: World, s: Shopper): Focus | null {
   const cmd = s.cmd;
+  if (s.gold) return { kind: 'gold', id: 0 }; // both arms full: the only thing to do with it is let go
   if (cmd.target) return inReach(w, s, cmd.target) ? cmd.target : null;
   if (s.state === 'ride' || s.preview) return null;
   const ax = cmd.aimX, ay = cmd.aimY;
@@ -105,6 +109,7 @@ export function computeFocus(w: World, s: Shopper): Focus | null {
     if (sc < bs) { bs = sc; best = { kind, id }; }
   };
   const driving = s.state === 'cart';
+  if (!driving && cordLive(w) && inReach(w, s, { kind: 'cord', id: 0 })) return { kind: 'cord', id: 0 };
   for (const b of w.map.bays) {
     if (Math.abs(b.x - px) > 4.5 || Math.abs(b.y - py) > 4.5 || !b.items.length) continue;
     const f: Focus = { kind: 'bay', id: b.id };
@@ -205,6 +210,12 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
     case 'piece': return { label: '', name: `Your ${PIECES[w.pieces[f.id].kind].name.toLowerCase()}`, alt: 'Hold X to dismantle' };
     case 'rack': return s.cartId < 0 ? { hold: 'rack', dur: T.rackTime, label: 'Pull a cart', name: 'Return rack' } : null;
     case 'ride': return { tap: 'ride', label: 'Climb in', name: 'Ride-on car' };
+    case 'cord': {
+      const on = w.shoppers.find(o => o !== s && o.act && o.act.kind === 'cord');
+      if (on) return { label: '', name: 'Gunk tank', blocked: `${on.name} has it · knock them off` };
+      return { hold: 'cord', dur: T.cordHold, label: 'Pull the cord', name: 'Gunk tank' };
+    }
+    case 'gold': return { tap: 'putdown', label: 'Put it down', name: 'Golden box' };
   }
   return null;
 }
@@ -244,7 +255,7 @@ function pickup(w: World, s: Shopper, it: Item): boolean {
 }
 
 export function gripCart(w: World, s: Shopper, c: Cart): boolean {
-  if (s.state !== 'foot' || c.owner !== s.id || c.driver >= 0 || s.noGrip > 0) return false;
+  if (s.state !== 'foot' || c.owner !== s.id || c.driver >= 0 || s.noGrip > 0 || s.gold) return false;
   // the tagged owner can always reclaim the handle from a thief
   if (c.thief >= 0) { const th = w.shoppers[c.thief]; if (th.act && th.act.kind === 'retag' && th.act.a === c.id) cancelAct(w, th, 'regrip'); c.thief = -1; }
   takeHandle(w, s, c);
@@ -279,6 +290,7 @@ function doTap(w: World, s: Shopper, f: Focus, v: Verb) {
       break;
     }
     case 'grip': gripCart(w, s, w.carts[f.id]); break;
+    case 'putdown': putDownGold(w, s); break;
     case 'ride': {
       const r = w.rides[f.id];
       if (r.driver >= 0 || s.state !== 'foot') break;
@@ -306,6 +318,7 @@ function startHold(w: World, s: Shopper, f: Focus, v: Verb, t0 = 0) {
     case 'snatch': startAct(w, s, 'snatch', f.id, v.dur!); break;
     case 'bintake': startAct(w, s, 'bintake', f.id, v.dur!); break;
     case 'rack': startAct(w, s, 'rack', f.id, v.dur!); break;
+    case 'cord': startAct(w, s, 'cord', 0, v.dur!, w.ms.seg!.pull); break;
   }
 }
 
@@ -335,7 +348,7 @@ function doAction(w: World, s: Shopper, a: WheelAction) {
     case 'cancel': if (s.act && s.act.kind === 'build') cancelAct(w, s, 'cancel'); s.preview = null; return;
   }
   const it = w.items[a.item];
-  if (!it || s.state !== 'foot' || !canUse(w, s, it)) return;
+  if (!it || s.state !== 'foot' || s.gold || !canUse(w, s, it)) return;
   const def = ITEMS[it.kind];
   switch (a.a) {
     case 'open':
@@ -427,7 +440,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const prev = c.owner, n = c.items.length;
       // handle, basket and tag change hands in one transaction; the thief's old cart goes neutral
       if (s.cartId >= 0) { const old = w.carts[s.cartId]; old.owner = -1; old.thief = -1; }
-      if (prev >= 0) { const o = w.shoppers[prev]; o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; }
+      if (prev >= 0) { const o = w.shoppers[prev]; o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
       c.owner = s.id; c.thief = -1; s.cartId = c.id; s.act = null; s.consumed = true;
       takeHandle(w, s, c);
       w.emit('retagDone', { a: s.id, b: c.id, n, k: String(prev) });
@@ -441,7 +454,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const it = w.items[c.items[c.items.length - 1]];
       if (toteFree(w, s) < ITEMS[it.kind].bulk) return;
       w.moveItem(it, Loc.Tote, s.id);
-      if (c.owner >= 0 && c.owner !== s.id) { w.shoppers[c.owner].stat.lost++; s.stat.stolen++; }
+      if (c.owner >= 0 && c.owner !== s.id) { w.shoppers[c.owner].stat.lost++; s.stat.stolen++; remember(w, w.shoppers[c.owner], s.id, 0.8); }
       w.emit('snatch', { a: s.id, b: c.id, n: it.id, k: String(c.owner) });
       return;
     }
@@ -452,7 +465,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const it = w.items[p.items[p.items.length - 1]];
       if (toteFree(w, s) < ITEMS[it.kind].bulk) return;
       w.moveItem(it, Loc.Tote, s.id);
-      if (p.owner !== s.id) { w.shoppers[p.owner].stat.lost++; s.stat.stolen++; }
+      if (p.owner !== s.id) { w.shoppers[p.owner].stat.lost++; s.stat.stolen++; remember(w, w.shoppers[p.owner], s.id, 0.8); }
       w.emit('binTake', { a: s.id, b: p.id, n: it.id, k: String(p.owner) });
       return;
     }
@@ -492,6 +505,7 @@ function complete(w: World, s: Shopper, act: Act) {
       w.emit('buildDone', { a: s.id, b: p.id, x: p.x, y: p.y, k: kind });
       return;
     }
+    case 'cord': s.act = null; s.consumed = true; pullCord(w, s); return;
     case 'dismantle': {
       const p = w.pieces[act.a];
       s.act = null;
@@ -640,6 +654,15 @@ export function stepInteractions(w: World) {
       case 'rack': {
         if (s.cartId >= 0 || !inReach(w, s, { kind: 'rack', id: act.a })) { cancelAct(w, s, 'away'); break; }
         act.t += dt;
+        if (act.t >= act.dur) ready.push({ s, act });
+        break;
+      }
+      case 'cord': {
+        // everybody hauls on the same cord: it stays where the last pair of hands left it, and whoever finishes it wins.
+        // One at a time: the first on it blocks the rest until they let go or are knocked off
+        const seg = w.ms.seg!;
+        if (!inReach(w, s, { kind: 'cord', id: 0 }) || w.shoppers.some(o => o !== s && o.act && o.act.kind === 'cord' && o.act.seq < act.seq)) { cancelAct(w, s, 'away'); break; }
+        act.t = seg.pull = seg.pull + dt;
         if (act.t >= act.dur) ready.push({ s, act });
         break;
       }

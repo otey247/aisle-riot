@@ -5,9 +5,10 @@ import { Shopper, Cart, Loc, Proj, AtkKind } from './state';
 import { angleDiff, turnToward, segCircle, clamp } from './util';
 import { cancelAct } from './interact';
 import { deptAt } from './map';
+import { onFloored, remember } from './segments';
 
 const dt = TICK;
-const meleeArmed = (s: Shopper) => !!s.gadget && !s.hands;
+const meleeArmed = (s: Shopper) => !!s.gadget && !s.hands && !s.gold;
 const alive = (s: Shopper) => (s.state as string) !== 'ko' && (s.state as string) !== 'out';
 
 export function tickTimers(w: World, s: Shopper) {
@@ -86,7 +87,7 @@ export function hurt(w: World, v: Shopper, dmg: number, by: number, cause: strin
   if (v.tauntT > 0) { dmg *= T.tauntVuln; v.tauntT = 0; } // caught showboating
   v.comp -= dmg;
   v.lastHurt = w.time;
-  if (by >= 0 && by !== v.id) { v.lastAttacker = by; w.shoppers[by].stat.dmg += dmg; }
+  if (by >= 0 && by !== v.id) { v.lastAttacker = by; w.shoppers[by].stat.dmg += dmg; remember(w, v, by, dmg / 22); }
   cancelAct(w, v, 'hit');
   // a hit knocks a wound-up charge out of their hands
   if (v.charge > 0 || v.holdT > 0) { v.charge = 0; v.holdT = v.cmd.attack ? -1 : 0; if (v.atkKind === 'homer' || v.atkKind === 'charge') { v.atkKind = ''; v.atkT = 0; } }
@@ -115,6 +116,7 @@ export function knockdown(w: World, v: Shopper, by: number, cause: string, time:
     w.emit('dropItem', { a: v.id, b: it.id, x: v.x, y: v.y });
   }
   w.emit('knockdown', { a: v.id, b: by, k: cause, x: v.x, y: v.y });
+  onFloored(w, v, by, false);
   return true;
 }
 
@@ -140,6 +142,7 @@ export function knockout(w: World, v: Shopper, by: number, cause: string) {
   if (by >= 0 && by !== v.id) w.shoppers[by].stat.kos++;
   v.kx = v.ky = 0; v.vx = v.vy = 0;
   w.emit('ko', { a: by, b: v.id, k: cause, x: v.x, y: v.y });
+  onFloored(w, v, by, true);
   if (w.mode === 'lss') {
     v.state = 'out';
     v.outAt = w.tick;
@@ -427,7 +430,7 @@ function attacks(w: World, s: Shopper) {
   if (s.tackleT > 0) return;
   // the opening half-second of a taunt is a commitment
   if (s.tauntT > 0) { if (T.tauntTime - s.tauntT < 0.5) { s.atkBuf = 0; return; } if (press) s.tauntT = 0; else return; }
-  const armed = !!s.gadget && !s.hands;
+  const armed = meleeArmed(s);
   if (s.atkT > 0) {
     s.atkT -= dt;
     if (s.atkT <= 0) {
@@ -490,6 +493,14 @@ function attacks(w: World, s: Shopper) {
     }
     return;
   }
+  // arms full of golden box: every press is one big two-handed wallop with it
+  if (s.gold) {
+    if (s.atkBuf <= 0 || s.atkCd > 0 || s.shoveCd > 0) return;
+    s.atkBuf = 0; s.combo = 3; s.comboT = 5; s.holdT = cmd.attack ? -1 : 0;
+    begin(w, s, 'haymaker', T.haymakerWind + 0.06, 0);
+    w.emit('jab', { a: s.id, n: 3 });
+    return;
+  }
   // bare hands: a held press winds up the charge
   if (cmd.attack && s.holdT >= T.chargeMin) { s.charge = s.holdT; cancelAct(w, s, 'attack'); w.emit('chargeStart', { a: s.id }); return; }
   if (s.atkBuf <= 0 || s.atkCd > 0 || s.shoveCd > 0) return;
@@ -550,13 +561,13 @@ export function stepShopper(w: World, s: Shopper) {
     s.prevRelease = cmd.release; s.prevDodge = cmd.dodge; s.prevAttack = cmd.attack; s.prevTaunt = cmd.taunt;
     return;
   }
-  const armed = !!s.gadget && !s.hands;
+  const armed = meleeArmed(s);
   const ranged = armed && (s.gadget!.kind === 'blaster' || s.gadget!.kind === 'balls' || s.gadget!.kind === 'gunk');
   const down = s.downT > 0;
   const grounded = s.z - w.groundAt(s.x, s.y, s.z, false) < 0.1;
   s.aiming = cmd.brace && ranged && !down;
   // a guard needs both feet planted and a clear head: no bracing while reeling from a broken guard or flat on the floor
-  s.brace = cmd.brace && !ranged && !down && s.stun <= 0 && s.dodgeT <= 0 && s.atkT <= 0 && s.vaultT <= 0 && s.tackleT <= 0 && s.charge <= 0 && s.tauntT <= 0;
+  s.brace = cmd.brace && !ranged && !down && s.stun <= 0 && s.dodgeT <= 0 && s.atkT <= 0 && s.vaultT <= 0 && s.tackleT <= 0 && s.charge <= 0 && s.tauntT <= 0 && !s.gold;
 
   let mx = cmd.mx, my = cmd.my;
   let mag = Math.hypot(mx, my);
@@ -578,7 +589,7 @@ export function stepShopper(w: World, s: Shopper) {
         if (s.tauntCd <= 0) { s.tauntCd = T.tauntCd; s.comp = Math.min(T.composure, s.comp + T.tauntHeal); w.emit('tauntDone', { a: s.id }); }
       }
     }
-  } else if (tauntPress && !down && grounded && s.stun <= 0 && s.atkT <= 0 && s.charge <= 0 && s.tackleT <= 0 && s.dodgeT <= 0 && s.vaultT <= 0 && !s.act && !s.preview) {
+  } else if (tauntPress && !down && grounded && s.stun <= 0 && s.atkT <= 0 && s.charge <= 0 && s.tackleT <= 0 && s.dodgeT <= 0 && s.vaultT <= 0 && !s.act && !s.preview && !s.gold) {
     s.tauntT = T.tauntTime; s.tauntN = (s.tauntN + 1) & 3;
     mx = my = 0; mag = 0;
     w.emit('taunt', { a: s.id, n: s.tauntN });
@@ -602,6 +613,7 @@ export function stepShopper(w: World, s: Shopper) {
   if (s.stun > 0) speed *= 0.4;
   if (s.vaultT > 0) speed *= 0.8;
   if (gunked) speed *= T.gunkSlow;
+  if (s.gold) speed *= T.goldSpeed;
   if (s.act && (s.act.kind === 'sweep' || s.act.kind === 'load' || s.act.kind === 'binload')) speed = Math.min(speed, 3.2);
   if (s.tackleT > 0) {
     s.tackleT -= dt;

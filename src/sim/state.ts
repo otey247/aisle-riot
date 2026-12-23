@@ -21,10 +21,29 @@ export type AtkKind = '' | 'shove' | 'jab' | 'haymaker' | 'charge' | 'tackle' | 
 // Floor hazards: a gunk puddle (slippery) or scattered marbles (trips runners, spins carts).
 export interface Hazard { id: number; kind: 'gunk' | 'marbles'; x: number; y: number; r: number; life: number; max: number; owner: number; uses: number; dead: boolean; }
 
+// ---------- show segments ----------
+export type SegKind = 'golden' | 'bounty' | 'lights' | 'cord';
+// a prize lying about: the golden box, or one glow box. `from` cannot pick it back up until `lock` runs out
+export interface Token { id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; rest: boolean; alive: boolean; born: number; from: number; lock: number; }
+export interface Segment {
+  kind: SegKind;
+  n: number; // running count of segments called in this match
+  phase: 'warn' | 'live' | 'done';
+  t: number; len: number; // seconds into the phase, and how long it lasts
+  x: number; y: number; z: number; // what everyone should be looking at, updated every tick
+  dept: DeptId; // where it is staged; for 'lights', the dark department
+  holder: number; // golden: who has the box · bounty: whose head it is on · cord: who is hanging on to it (then: who got dumped on) · -1 nobody
+  pool: number; // bounty: prize boxes still on their head
+  pull: number; // cord: seconds of pulling done so far, by anybody. Whoever adds the last of it wins
+  tokens: Token[];
+  won: number; wonN: number; // set in 'done'
+  over: boolean; // golden: the bell has gone and nobody has it
+}
+
 export interface Gadget { kind: GadgetKind; ammo: number; reload: number; }
 export interface Drop { id: number; g: Gadget; x: number; y: number; alive: boolean; }
 
-export type ActKind = 'sweep' | 'retag' | 'snatch' | 'load' | 'binload' | 'bintake' | 'rack' | 'open' | 'build' | 'dismantle';
+export type ActKind = 'sweep' | 'retag' | 'snatch' | 'load' | 'binload' | 'bintake' | 'rack' | 'open' | 'build' | 'dismantle' | 'cord';
 export interface Act {
   kind: ActKind;
   t: number; dur: number;
@@ -33,7 +52,7 @@ export interface Act {
   x: number; y: number; rot: number; sx: number; sy: number;
 }
 
-export type FocusKind = 'bay' | 'item' | 'handle' | 'side' | 'bin' | 'piece' | 'rack' | 'ride' | 'drop';
+export type FocusKind = 'bay' | 'item' | 'handle' | 'side' | 'bin' | 'piece' | 'rack' | 'ride' | 'drop' | 'cord' | 'gold';
 export interface Focus { kind: FocusKind; id: number; }
 export interface Verb {
   tap?: string; hold?: string; dur?: number;
@@ -113,6 +132,9 @@ export interface Shopper {
   dept: DeptId;
   // results
   score: number; sTote: number; sCart: number; sBin: number;
+  prize: number; // show prizes: count as boxes, cannot be stolen
+  gold: boolean; glow: number; // carrying the golden box; glow boxes in hand
+  heat: number[]; rival: number; // how much each other shopper has coming to them, and who tops the list (-1 nobody)
   place: number; cause: string; outAt: number;
   stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number };
   lastAttacker: number;
@@ -183,6 +205,11 @@ export type EvType =
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
   | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
   | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
+  // show: segWarn / segStart {k: SegKind, a: holder, n: dept, x, y} · segOver {k} · segEnd {k, a: winner | -1, b: holder, n: prize}
+  // goldGrab {a} · goldDrop {a: who lost it, b: by} · glowGrab {a, n: now holding} · glowSpill {a, b: by, n} · bountyHit {a: by, b: target, n: left}
+  // cordPull {a, b: target} · dump {a: puller | -1, b: target | -1, x, y} starts falling · dumpHit {same} lands · prize {a, n, k: why}
+  // grudge {a: who remembers, b: whom} · payback {a, b, n: 1 if a knockout}
+  | 'segWarn' | 'segStart' | 'segOver' | 'segEnd' | 'goldGrab' | 'goldDrop' | 'glowGrab' | 'glowSpill' | 'bountyHit' | 'cordPull' | 'dump' | 'dumpHit' | 'prize' | 'grudge' | 'payback'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {

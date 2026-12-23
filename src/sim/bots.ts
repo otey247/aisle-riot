@@ -8,10 +8,11 @@ import { angleDiff, clamp, lerp } from './util';
 import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart } from './interact';
 import { CART_HANDLE, CART_DRIVER, cartLoad } from './cart';
 import { releaseHandle } from './shopper';
+import { cordLive, CORD_X, CORD_Y } from './segments';
 
 const dt = TICK;
 
-type GoalKind = 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover';
+type GoalKind = 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show';
 // step meaning for 'fight': 0 scrap, 1 shake a driver off a cart worth taking, 2 answering an attack
 interface Goal { k: GoalKind; id: number; x: number; y: number; t: number; step: number; }
 
@@ -46,6 +47,8 @@ interface Brain {
   throwD: number; // lob distance for this tick's aim point
   reactRoll: number; // one roll per incoming move: decides whether it gets answered at all
   ramT: number; ramId: number; // an opportunist ram in progress
+  segN: number; segIn: boolean; foe: number; foeT: number; // show segments: the last one weighed up, whether to join, and who is in the way right now
+  grudgeAt: number; // earliest time to go looking for a rival again
   ref?: boolean;
 }
 
@@ -72,6 +75,7 @@ export function initBot(w: World, s: Shopper) {
     stealAt: r.range(25, 70), scrapAt: r.range(30, 80), snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
+    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0,
   };
   s.brain = b;
 }
@@ -468,6 +472,165 @@ function lssPressure(w: World): number {
   return w.aliveCount() - want * (n / 16);
 }
 
+// ---------- show segments ----------
+// Is there something on that is worth leaving the shopping for? One roll per segment, and the odds follow character.
+function wantsShow(w: World, s: Shopper, b: Brain): boolean {
+  const seg = w.ms.seg;
+  if (!seg || seg.phase === 'done') return false;
+  if (seg.kind === 'bounty' && seg.holder === s.id) return false; // being chased is somebody else's plan
+  const lss = w.mode === 'lss';
+  const d = Math.hypot(seg.x - s.x, seg.y - s.y);
+  if (b.segN !== seg.n) {
+    b.segN = seg.n;
+    const keen = lss ? 0.62 + b.aggr * 0.35 : b.persona === 'brawler' ? 1 : b.persona === 'raider' ? 0.95 : b.persona === 'builder' ? 0.7 : 0.78;
+    b.segIn = w.rng.chance(keen * (d > 48 ? 0.75 : d > 30 ? 0.9 : 1) * (0.7 + 0.3 * b.skill));
+  }
+  if (s.gold || s.glow > 0) return true;
+  if (!b.segIn) return false;
+  // walking wounded sit it out (a prize is composure with one life, so there they are braver)
+  if (s.comp < (lss ? 40 : 28)) { if (b.goal.k !== 'show' || s.comp < (lss ? 28 : 16)) return false; }
+  // no point setting off for something that will be over on arrival
+  if (seg.phase === 'live' && b.goal.k !== 'show' && d / 6 > seg.len - seg.t) return false;
+  return openDept(w, seg.dept, 12);
+}
+// Whoever is in the way: the one who just hit us, a rival, else the nearest within reach of the prize.
+function pickFoe(w: World, s: Shopper, b: Brain, r: number, x: number, y: number, xr: number): Shopper | null {
+  if (w.time - b.hurtT < 1.4 && b.hurtBy >= 0) { const o = w.shoppers[b.hurtBy]; if (alive(o) && Math.hypot(o.x - s.x, o.y - s.y) < 5) return o; }
+  let best: Shopper | null = null, bs = 1e9;
+  for (const o of w.shoppers) {
+    if (o === s || !alive(o) || o.protect > 0 || o.state === 'ride') continue;
+    const d = Math.hypot(o.x - s.x, o.y - s.y);
+    if (d > r || Math.hypot(o.x - x, o.y - y) > xr) continue;
+    const sc = d + (o.downT > 0 ? 3 : 0) + (o.state === 'cart' ? 2 : 0) - (s.rival === o.id ? 4 : 0) - o.glow * 0.8 - (o.gold ? 6 : 0) + (o.bot ? 0 : lerp(1.5, -1, w.opts.skill));
+    if (sc < bs) { bs = sc; best = o; }
+  }
+  return best && (Math.hypot(best.x - s.x, best.y - s.y) < 3 || sees(w, s, best.x, best.y, r + 2)) ? best : null;
+}
+// Carrying something everybody wants: keep moving, wallop whoever gets close.
+function keepAway(w: World, s: Shopper, b: Brain, g: Goal, dept: number) {
+  let near: Shopper | null = null, nd = 1e9;
+  for (const o of w.shoppers) { if (o === s || !alive(o) || o.downT > 0.3) continue; const d = Math.hypot(o.x - s.x, o.y - s.y); if (d < nd) { nd = d; near = o; } }
+  if (near && nd < 2.1 && s.shoveCd <= 0 && s.atkCd <= 0 && near.state === 'foot') { fight(w, s, b, near); return; }
+  if (g.t > g.step || Math.hypot(g.x - s.x, g.y - s.y) < 1.5) {
+    // a new spot every couple of seconds: away from the pack, through the emptiest ground
+    let bs = -1e9;
+    for (let k = 0; k < 10; k++) {
+      const a = w.rng.range(0, 6.283), r = w.rng.range(5, 13), x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+      if (x < 1.5 || y < 1.5 || x > 82.5 || y > 82.5 || w.nav.blocked(x, y, false) || !openDept(w, deptAt(x, y), 15) || (dept >= 0 && deptAt(x, y) !== dept)) continue;
+      let sc = 0;
+      for (const o of w.shoppers) {
+        if (o === s || !alive(o)) continue;
+        const d = Math.hypot(o.x - x, o.y - y), od = Math.hypot(o.x - s.x, o.y - s.y);
+        if (d < 12) sc -= 12 - d;
+        if (od < 9 && ((o.x - s.x) * Math.cos(a) + (o.y - s.y) * Math.sin(a)) > 0) sc -= (9 - od) * 1.5;
+      }
+      if (sc > bs) { bs = sc; g.x = x; g.y = y; }
+    }
+    g.step = g.t + 1.3 + w.rng.next() * 1.2;
+  }
+  goTo(w, s, b, g.x, g.y, 0.8);
+}
+
+function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
+  const seg = w.ms.seg, cmd = s.cmd;
+  if (!seg || seg.phase === 'done' || (!s.gold && !s.glow && !wantsShow(w, s, b))) { b.goal = G('none'); return; }
+  if (s.state === 'ride') { cmd.release = true; return; }
+  const tx = seg.x, ty = seg.y, d = Math.hypot(tx - s.x, ty - s.y);
+  // the first look at who is in the way, refreshed a few times a second
+  b.foeT -= dt;
+  const refresh = b.foeT <= 0;
+  if (refresh) b.foeT = 0.25 + (1 - b.skill) * 0.4;
+  if (s.state === 'cart') {
+    // bring the cart as far as the edge of it; a rival with the prize dead ahead gets the front end first
+    const h = seg.phase === 'live' && seg.holder >= 0 && seg.holder !== s.id && seg.kind !== 'cord' ? w.shoppers[seg.holder] : null;
+    if (h && h.state === 'foot' && b.aggr > 0.65 && d < 16 && g.t < 9 && s.comp > 40) { fight(w, s, b, h); return; }
+    if (d > 9 && g.t < 14) goTo(w, s, b, tx, ty, 8.5); else park(w, s, b);
+    return;
+  }
+  if (s.gold) { keepAway(w, s, b, g, -1); return; }
+  const foe = () => (b.foe >= 0 && alive(w.shoppers[b.foe]) && w.shoppers[b.foe].protect <= 0 ? w.shoppers[b.foe] : null);
+  if (seg.phase === 'warn') {
+    // early birds: mill about under it, and settle who gets the good spot
+    if (d > 5.5) { b.foe = -1; const a = s.id * 2.399; goTo(w, s, b, tx + Math.cos(a) * 3, ty + Math.sin(a) * 3, 1.2); return; }
+    if (refresh) { const o = pickFoe(w, s, b, 5, tx, ty, 8); b.foe = o && s.comp > 45 && (b.aggr > 0.35 || w.time - b.hurtT < 2 || s.rival === o.id) ? o.id : -1; }
+    const o = foe();
+    if (o) { fight(w, s, b, o); return; }
+    const a = s.id * 2.399 + w.time * 0.5;
+    goTo(w, s, b, tx + Math.cos(a) * 2.6, ty + Math.sin(a) * 2.6, 0.5, false);
+    return;
+  }
+  switch (seg.kind) {
+    case 'golden': {
+      if (seg.holder < 0) {
+        // loose: first hands on it, but not past somebody swinging at us
+        if (refresh) { const o = pickFoe(w, s, b, 2, tx, ty, 6); b.foe = o && d > 1.6 && w.time - b.hurtT < 1.2 ? o.id : -1; }
+        const o = foe();
+        if (o) fight(w, s, b, o); else goTo(w, s, b, tx, ty, 0.2);
+        return;
+      }
+      const h = w.shoppers[seg.holder];
+      if (refresh) {
+        // everybody wants the carrier; the ones who cannot get near start on each other
+        let crowd = 0;
+        for (const o of w.shoppers) if (o !== s && o !== h && alive(o) && Math.hypot(o.x - h.x, o.y - h.y) < 2.2) crowd++;
+        const o = crowd >= 3 && d > 2.2 || w.time - b.hurtT < 0.8 ? pickFoe(w, s, b, 4, s.x, s.y, 4) : null;
+        b.foe = o ? o.id : h.id;
+      }
+      fight(w, s, b, foe() ?? h);
+      return;
+    }
+    case 'bounty': {
+      const h = w.shoppers[seg.holder];
+      if (h === s) { b.goal = G('none'); return; }
+      if (refresh) {
+        let crowd = 0;
+        for (const o of w.shoppers) if (o !== s && o !== h && alive(o) && Math.hypot(o.x - h.x, o.y - h.y) < 2.2) crowd++;
+        const o = (crowd >= 3 && d > 2.2) || h.downT > 0.3 || w.time - b.hurtT < 0.8 ? pickFoe(w, s, b, 4, s.x, s.y, 4) : null;
+        b.foe = o ? o.id : h.id;
+      }
+      fight(w, s, b, foe() ?? h);
+      return;
+    }
+    case 'lights': {
+      if (seg.t > seg.len - 4 && s.glow >= 2) { keepAway(w, s, b, g, seg.dept); return; }
+      if (refresh) {
+        const o = pickFoe(w, s, b, s.glow >= 2 ? 1.8 : 4.5, s.x, s.y, 5);
+        b.foe = o && o.dept === seg.dept && (o.glow > 0 || w.time - b.hurtT < 1 || s.rival === o.id || (b.aggr > 0.6 && Math.hypot(o.x - s.x, o.y - s.y) < 2)) ? o.id : -1;
+        // nearest glow box nobody else is standing on
+        let bi = -1, bd = 1e9;
+        for (const k of seg.tokens) {
+          if (k.lock > 0 && k.from === s.id) continue;
+          let kd = Math.hypot(k.x - s.x, k.y - s.y);
+          for (const p of w.shoppers) if (p !== s && alive(p) && Math.hypot(p.x - k.x, p.y - k.y) < kd - 1) kd += 4;
+          if (kd < bd) { bd = kd; bi = k.id; }
+        }
+        g.id = bi;
+        if (bi < 0 && b.foe < 0) {
+          // none left lying about: they are all in somebody's hands
+          let r: Shopper | null = null, rs = 0;
+          for (const p of w.shoppers) { if (p === s || !alive(p) || p.glow <= s.glow - 1 || !p.glow) continue; const sc = p.glow / (Math.hypot(p.x - s.x, p.y - s.y) + 4); if (sc > rs) { rs = sc; r = p; } }
+          if (r) b.foe = r.id;
+        }
+      }
+      const o = foe();
+      if (o) { fight(w, s, b, o); return; }
+      const k = seg.tokens.find(q => q.id === g.id);
+      if (k) goTo(w, s, b, k.x, k.y, 0.15); else if (s.glow) keepAway(w, s, b, g, seg.dept); else goTo(w, s, b, tx, ty, 3);
+      return;
+    }
+    case 'cord': {
+      const on = seg.holder >= 0 && seg.holder !== s.id ? w.shoppers[seg.holder] : null;
+      if (on) { fight(w, s, b, on); return; }
+      if (refresh) { const o = pickFoe(w, s, b, 3.2, CORD_X, CORD_Y, 3); b.foe = o && !(s.act && s.act.kind === 'cord' && w.time - b.hurtT > 1) && (o.downT <= 0.6) && Math.hypot(o.x - s.x, o.y - s.y) < 2.6 ? o.id : -1; }
+      const o = foe();
+      if (o && !(s.act && s.act.kind === 'cord')) { fight(w, s, b, o); return; }
+      if (d < 1.2 && cordLive(w)) { cmd.aimYaw = Math.atan2(CORD_Y - s.y, CORD_X - s.x); hold(s, { kind: 'cord', id: 0 }); return; }
+      goTo(w, s, b, CORD_X, CORD_Y, 0.6);
+      return;
+    }
+  }
+}
+
 function decideLss(w: World, s: Shopper, b: Brain) {
   const g = b.goal;
   const time = w.time;
@@ -476,7 +639,8 @@ function decideLss(w: World, s: Shopper, b: Brain) {
   const final = carpet && (time > 548 + (s.id % 5) * 2.5 || w.carpetR < 6.5);
   const P = lssPressure(w);
   // appetite for starting trouble: follows how far the field is ahead of or behind the broadcast's pace
-  const lust = final ? 1 : clamp(0.3 + (carpet ? 0.15 : 0) + P * 0.2 + (b.aggr - 0.5) * 0.4, 0, 1);
+  // (nobody at full composure sits still for long)
+  const lust = final ? 1 : clamp(0.3 + (carpet ? 0.15 : 0) + Math.max(0, s.comp - 65) * 0.006 + P * 0.2 + (b.aggr - 0.5) * 0.4, 0, 1);
   const armed = !!s.gadget;
   const mine = power(s);
 
@@ -542,7 +706,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
       const heat = o.bot ? 1 : lerp(0.45, 1.5, w.opts.skill);
       if (!final && edge * (o.bot ? 1 : lerp(0.6, 1.3, w.opts.skill)) < 1.25 - lust * 0.6) continue;
       if (!o.bot && w.opts.skill < 0.45 && attackersOn(w, o.id, s) >= 1) continue;
-      const sc = edge * heat / (d + 6);
+      const sc = edge * heat * (s.rival === o.id ? 1.8 : 1) / (d + 6);
       if (sc > bs) { bs = sc; best = o; }
     }
     if (best && (final || w.rng.chance(0.25 + lust * 0.75))) { b.goal = G('fight', best.id); return; }
@@ -579,6 +743,9 @@ function decide(w: World, s: Shopper, b: Brain) {
     return;
   }
   if (g.k === 'evac') { b.goal = G('none'); b.flee = false; }
+  // --- the host has called something ---
+  if (g.k === 'show') { if (wantsShow(w, s, b)) return; b.goal = G('none'); }
+  else if (b.persona !== 'dummy' && w.ms.seg && !(c && c.thief >= 0) && !(lss && g.k === 'fight' && g.t < 6) && wantsShow(w, s, b)) { b.goal = G('show'); b.flee = false; b.foe = -1; return; }
   if (lss) { decideLss(w, s, b); return; }
 
   // ---------- Toy Run ----------
@@ -594,6 +761,15 @@ function decide(w: World, s: Shopper, b: Brain) {
   }
   // my cart is plugging a doorway: move it before anything else
   if (c && c.driver < 0 && c.thief < 0 && s.state === 'foot' && time > b.cartBan && g.k !== 'toCart' && g.k !== 'defend' && g.k !== 'fight' && g.t > 1 && inDoorway(w, c.x, c.y, 0.5)) { b.goal = G('toCart'); return; }
+  // --- there is a price on my head: anyone closing in is there for one reason ---
+  const seg = w.ms.seg;
+  if (seg && seg.kind === 'bounty' && seg.phase === 'live' && seg.holder === s.id && g.k !== 'fight') {
+    const o = nearestEnemy(w, s, 6);
+    if (o && s.state === 'foot') {
+      if (s.comp > 40 || b.aggr > 0.7) { b.goal = G('fight', o.id); b.goal.step = 2; } else if (!b.flee) { const p = quietPoint(w, s, o, true); b.goal = G('roam', o.id, p.x, p.y); b.flee = true; }
+      return;
+    }
+  }
   // --- answering an attack: one shove back, not a feud ---
   if (time - b.hurtT < 1.0 && b.hurtBy >= 0 && g.k !== 'fight' && g.k !== 'defend' && s.state === 'foot') {
     const o = w.shoppers[b.hurtBy];
@@ -603,7 +779,7 @@ function decide(w: World, s: Shopper, b: Brain) {
   if (g.k === 'fight') {
     const o = w.shoppers[g.id];
     const d = o ? Math.hypot(o.x - s.x, o.y - s.y) : 99;
-    const limit = g.step === 1 ? 9 : g.step === 2 ? 4 : o && o.comp < 55 && s.comp > 50 ? 16 : 9;
+    const limit = g.step === 1 ? 9 : g.step === 2 ? 4 : g.step === 3 ? 14 : o && o.comp < 55 && s.comp > 50 ? 16 : 9;
     let over = !o || !alive(o) || g.t > limit || d > 22 || o.protect > 0;
     if (!over && g.step === 1 && o.state !== 'cart') over = true; // they let go: execute() already switched to the steal
     if (!over && s.comp < 35 && b.aggr < 0.9) over = true;
@@ -638,6 +814,16 @@ function decide(w: World, s: Shopper, b: Brain) {
   const onFoot = s.state === 'foot';
   const elective = left > 8 && s.comp > 45;
 
+  // --- unfinished business: go and find the one who did it ---
+  if (elective && s.rival >= 0 && time > b.grudgeAt && s.state !== 'ride' && b.aggr + s.heat[s.rival] * 0.06 > 0.45) {
+    const o = w.shoppers[s.rival], d = Math.hypot(o.x - s.x, o.y - s.y);
+    if (alive(o) && o.protect <= 0 && attackersOn(w, o.id, s) < 2) {
+      if (d < 18 && sees(w, s, o.x, o.y, 18)) { b.grudgeAt = time + 22; b.goal = G('fight', o.id); b.goal.step = 3; return; }
+      // not in sight: the hot-headed know roughly where to look
+      if (b.aggr > 0.55 && s.heat[s.rival] > 4 && d < 45 && w.nav.nearestFree(o.x, o.y, s.state === 'cart', hp)) { b.grudgeAt = time + 8; b.goal = G('roam', -1, hp.x, hp.y); return; }
+    }
+    b.grudgeAt = Math.max(b.grudgeAt, time + 2);
+  }
   // --- gear up (the ones who like trouble) ---
   if (b.wantGear && !s.gadget && b.gearTried < 3 && s.state !== 'ride' && time > 20 && left > 60) {
     const bay = gadgetBay(w, s, 20);
@@ -709,7 +895,7 @@ function decide(w: World, s: Shopper, b: Brain) {
       if (d > 16 || !sees(w, s, o.x, o.y, 16) || attackersOn(w, o.id, s) > 0) continue;
       let sc = 0, k = 0;
       if (o.cartId >= 0 && o.state === 'cart' && w.carts[o.cartId].items.length - have >= 3) { sc = (w.carts[o.cartId].items.length - have) / (d + 5); k = 1; }
-      else if (s.gadget && d < 13 && o.state !== 'ride' && (o.tote.length >= 2 || (b.persona === 'brawler' && o.score >= s.score))) { sc = (0.3 + o.tote.length * 0.1) / (d + 5); k = 0; }
+      else if ((s.gadget || b.persona === 'brawler') && d < 13 && o.state !== 'ride' && (o.tote.length >= 2 || (b.persona === 'brawler' && o.score >= s.score))) { sc = (0.3 + o.tote.length * 0.1) / (d + 5); k = 0; }
       if (sc > bs) { bs = sc; best = o; kind = k; }
     }
     if (best) { b.scrapAt = time + lerp(80, 22, b.skill) * (b.persona === 'brawler' ? 0.55 : 1.1) * w.rng.range(0.7, 1.4); b.goal = G('fight', best.id); b.goal.step = kind; return; }
@@ -825,7 +1011,7 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   const dx = o.x - s.x, dy = o.y - s.y, d = Math.hypot(dx, dy);
   const los = d < 3 || w.los(s.x, s.y, o.x, o.y);
   const ux = dx / (d || 1), uy = dy / (d || 1);
-  let g = s.gadget && !s.hands ? s.gadget : null;
+  let g = s.gadget && !s.hands && !s.gold ? s.gadget : null;
   // marbles are a trap, not a weapon: tip them out with someone bearing down, back off, then use fists
   if (s.gadget && s.gadget.kind === 'marbles') {
     const closing = -(o.vx * ux + o.vy * uy);
@@ -1193,6 +1379,7 @@ function execute(w: World, s: Shopper, b: Brain) {
       fight(w, s, b, o);
       return;
     }
+    case 'show': doShow(w, s, b, g); return;
     case 'cover': {
       // throw up a half wall between us and a shooter, then duck behind it
       const o = w.shoppers[g.x];

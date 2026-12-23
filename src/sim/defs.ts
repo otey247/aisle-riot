@@ -75,6 +75,16 @@ export const T = {
   // ramming
   ramDmgPerSpeed: 4, ramDmgMax: 30, ramDown: 1.0, boostSpeed: 4.5, boostCd: 3,
 
+  // show segments (seconds unless noted)
+  segFirst: 36, segGapMin: 24, segGapMax: 34, segWarn: 9, segDone: 4.5,
+  goldTime: 32, goldPrize: 3, goldSpeed: 0.88, goldLock: 0.9, goldOver: 10,
+  bountyTime: 32, bountyPool: 3,
+  lightsTime: 30, glowCount: 9,
+  cordTime: 28, cordHold: 5, cordPrize: 2, dumpDelay: 1.1, dumpDown: 2.0, dumpDmg: 25, dumpSpill: 4, dumpR: 2.4,
+  prizeComp: 14, // composure per prize box in Last Shopper Standing
+  // grudges
+  grudgeAt: 4, grudgeCool: 0.02, paybackComp: 15,
+
   toteCap: 4,
   cartCap: 16,
   binCap: 8,

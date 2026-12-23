@@ -1,7 +1,7 @@
 // The two broadcasts, plus the practice aisle.
 import { T, TICK, DEPT, DEPT_SHORT, ITEMS } from './defs';
 import type { World } from './world';
-import { Shopper } from './state';
+import { Shopper, Segment, SegKind } from './state';
 import { knockout, outsideCarpet } from './shopper';
 import { deptAt } from './map';
 
@@ -22,6 +22,11 @@ export interface ModeState {
   tut: { step: number; t: number; base: number; done: boolean; n: number } | null;
   restockIn: number; // seconds to the next announced restock, or -1
   nextClose: number; // seconds to the next closure, or -1
+  // show segments
+  seg: Segment | null;
+  segAt: number; segN: number; segRoom: number; segLast: SegKind | ''; segFinal: boolean;
+  bag: SegKind[]; tokenId: number;
+  dumps: { t: number; v: number; by: number; x: number; y: number }[]; // gunk on its way down: on shopper v, or on a spot when v is -1
 }
 
 export const INTRO_TIME = 7.5;
@@ -38,6 +43,7 @@ export function initMode(w: World) {
     leaderCalled: false, lastCount: 99, carpetOn: false, finalCalled: false, winners: [], drainTick: 0,
     tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false, n: 0 } : null,
     restockIn: -1, nextClose: -1,
+    seg: null, segAt: T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [],
   };
 }
 
@@ -117,7 +123,7 @@ export function stepModePre(w: World) {
       const top = standings(w);
       const lead = top.filter(s => s.score === top[0].score);
       w.emit('leader', { a: top[0].id, n: top[0].score });
-      w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : `One minute left! ${top[0].name} leads with ${top[0].score}. Everyone else knows where that cart is.`);
+      w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : `One minute left! ${top[0].name} leads with ${top[0].score}, and there are three prize boxes on ${top[0].name}'s head. Go and get them.`);
     }
     const sec = Math.ceil(left);
     if (sec <= 10 && sec !== ms.lastCount && sec > 0) { ms.lastCount = sec; w.emit('count', { n: sec, k: 'end' }); }
