@@ -649,8 +649,9 @@ export class SkinnedKid {
       // building and taking apart: on the feet, leaning in, the right hand working at bench height (post() pumps
       // it); not the held squat of 'pick-up'
       else if (k === 'build' || k === 'dismantle') this.want('interact', 1, undefined, 1.5);
-      // hauling on the cord: braced, sinking into every heave (post() puts both hands on the ring)
-      else if (k === 'cord') { const m = this.meta('power-up'), h = 0.5 + 0.5 * Math.sin(time * 7); this.want('fighting-idle', 0.78 - 0.16 * h); this.want('power-up', 0.22 + 0.16 * h, m.contact * 0.8); }
+      // hauling on the cord: the braced stance of a charge, sinking no deeper than that does, into every heave (post()
+      // puts both hands on the ring)
+      else if (k === 'cord') { const m = this.meta('power-up'), h = 0.5 + 0.5 * Math.sin(time * 7); const sink = 0.14 + 0.16 * h; this.want('fighting-idle', 1 - sink); this.want('power-up', sink, m.contact * 0.8); }
       else this.want('interact', 1);
       return;
     }
@@ -667,6 +668,7 @@ export class SkinnedKid {
     if (s.speed > 0.3) { this.loco(s.speed, wrapAngle(s.moveYaw - s.yaw), dt); return; }
     this.fade = fight ? 10 : 5;
     if (fight) { this.want('fighting-idle', 1); return; }
+    if (s.gold) this.idleVar = ''; // nobody folds their arms with the golden box over their head
     if (this.idleVar) {
       const m = this.meta(this.idleVar);
       if (this.idleVarT < m.dur * (this.idleVar === 'idle-foldarms' ? 1.6 : 1)) { this.want(this.idleVar, 1); return; }
