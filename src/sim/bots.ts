@@ -482,7 +482,8 @@ function wantsShow(w: World, s: Shopper, b: Brain): boolean {
   const d = Math.hypot(seg.x - s.x, seg.y - s.y);
   if (b.segN !== seg.n) {
     b.segN = seg.n;
-    const keen = lss ? 0.62 + b.aggr * 0.35 : b.persona === 'brawler' ? 1 : b.persona === 'raider' ? 0.95 : b.persona === 'builder' ? 0.7 : 0.78;
+    // with one life each, turnout also follows the pace of the show: a field that is thinning too fast stays home
+    const keen = lss ? clamp(0.6 + b.aggr * 0.3 + Math.min(0, lssPressure(w)) * 0.13, 0.15, 1) : b.persona === 'brawler' ? 1 : b.persona === 'raider' ? 0.95 : b.persona === 'builder' ? 0.7 : 0.78;
     b.segIn = w.rng.chance(keen * (d > 48 ? 0.75 : d > 30 ? 0.9 : 1) * (0.7 + 0.3 * b.skill));
   }
   if (s.gold || s.glow > 0) return true;

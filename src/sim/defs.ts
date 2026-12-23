@@ -81,7 +81,7 @@ export const T = {
   bountyTime: 32, bountyPool: 3,
   lightsTime: 30, glowCount: 9,
   cordTime: 28, cordHold: 5, cordPrize: 2, dumpDelay: 1.1, dumpDown: 2.0, dumpDmg: 25, dumpSpill: 4, dumpR: 2.4,
-  prizeComp: 14, // composure per prize box in Last Shopper Standing
+  prizeComp: 18, // composure per prize box in Last Shopper Standing
   // grudges
   grudgeAt: 4, grudgeCool: 0.02, paybackComp: 15,
 
