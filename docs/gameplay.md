@@ -7,7 +7,7 @@ Aisle Riot is one episode of a toy-store game show. You are contestant 01, the y
 | Mode | Goal | Notes |
 | --- | --- | --- |
 | Toy Run | Hold the most sealed boxes at the buzzer, counting your tote, your tagged cart and your display bin. | Knocked-out shoppers return. The match length is set in Settings (10 minutes by default). |
-| Last Shopper Standing | Be the last contestant with composure left. | One life. Departments close in pairs until the final shrinking red carpet. |
+| Last Shopper Standing | Be the last contestant with composure left. | One life. The first minute is a warm-up: you can be floored but not knocked out, and everyone starts the real thing with their breath back. Every shopper you floor pays you composure. Departments close in pairs until the final shrinking red carpet. |
 | Practice Aisle | Learn every verb against one rival. | About three minutes, no clock pressure. Recommended first. |
 
 New players see short coaching cards during their first episodes of each show. They stop once the lessons are learned.
@@ -24,6 +24,10 @@ About once a minute the host calls a segment and the store heads for one place. 
 | Pull the Cord | The last hand on it wins, and the gunk tank lands on whoever is in front. |
 
 In Toy Run, prizes add to your total and cannot be stolen. In Last Shopper Standing they pay composure instead. Practice Aisle has no segments.
+
+## Scraps in Last Shopper Standing
+
+Most scraps end with somebody on the floor, not out of the show. While the field is thinning on time, contestants stop once their point is made and look for somebody else to bother; when the show falls behind, and on the red carpet, they finish the job. Difficulty sets how often they spare you. Keeping out of everybody's way draws attention instead of avoiding it.
 
 ## Grudges
 

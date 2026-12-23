@@ -43,7 +43,7 @@ export function initMode(w: World) {
     leaderCalled: false, lastCount: 99, carpetOn: false, finalCalled: false, winners: [], drainTick: 0,
     tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false, n: 0 } : null,
     restockIn: -1, nextClose: -1,
-    seg: null, segAt: T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [],
+    seg: null, segAt: w.mode === 'lss' ? T.segFirstLss : T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [],
   };
 }
 
@@ -130,6 +130,11 @@ export function stepModePre(w: World) {
     // only ticks strictly before the buzzer admit actions
     if (left <= 0) endMatch(w);
   } else if (w.mode === 'lss') {
+    if (time >= T.warmUp && time - dt < T.warmUp) {
+      // the warm-up costs nobody the show: everybody starts the real thing with their breath back
+      for (const s of w.shoppers) if (s.state !== 'out') s.comp = Math.max(s.comp, T.regenCap);
+      w.emit('warmUpOver');
+    }
     ms.nextClose = -1;
     for (let d = 0; d < 9; d++) w.warn[d] = -1;
     for (const c of ms.closures) {

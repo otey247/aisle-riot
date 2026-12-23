@@ -564,6 +564,10 @@ export class FxGfx {
         if (mine(ev.a)) this.word('+' + T.tauntHeal, v.x, v.z + 2.3, v.y, '#f5c400', 0.8);
         break;
       }
+      case 'crowdPay': {
+        const v = S(ev.a); if (v && mine(ev.a)) this.word('+' + ev.n, v.x, v.z + 2.3, v.y, '#f5c400', 0.8);
+        break;
+      }
       case 'noodleHit': {
         const v = S(ev.b); if (!v) break;
         this.burst(v.x, v.z + 1.25, v.y, 5, 2.6, 0xff6fbd, 0.05); this.puff(v.x, v.z + 1.25, v.y, 0, 0.3, 0, 0.32, 0.16, 0xffffff);

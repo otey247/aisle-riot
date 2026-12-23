@@ -145,7 +145,7 @@ export class Hud {
   private threats: { root: HTMLElement; vis: Vis; rot: Sty; lab: Txt; labRot: Sty }[] = [];
   private cdX: Sty; private cdXReady: Flag; private cdXKey: Txt; private cdXLab: Txt; private cdXVis: Vis; private cdDodgeLab: Txt;
   private mapSide: Vis; private mapScoreHead: HTMLElement; private mapScoreBody: HTMLElement; private mapScores = false;
-  private tipAt = -99; private tipSeen = new Set<string>();
+  private tipAt = -99; private tipSeen = new Set<string>(); private paidOnce = false;
 
   constructor(parent: HTMLElement, private host: UiHost) {
     const r = this.root = div('hud off', parent);
@@ -377,7 +377,7 @@ export class Hud {
     this.koCallUntil = -99; this.elimLine = ''; this.tipLater = ''; (this.koTitle.el as HTMLElement).classList.remove('slam'); this.standAcc = this.alertAcc = this.miniAcc = this.scoreAcc = this.hotAcc = 1;
     this.hotKinds[0] = this.hotKinds[1] = this.hotKinds[2] = null;
     this.bigTxt.set(''); this.bigSub.set('');
-    this.comboUntil = -9; this.tipAt = -99; this.goldAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
+    this.paidOnce = false; this.comboUntil = -9; this.tipAt = -99; this.goldAt = -99; this.tipSeen = new Set(this.host.profile.seenHints.filter(h => h.startsWith('mv-')).map(h => h.slice(3)));
     this.setScores(false); this.setMap(false);
     this.tlMode.set(up(MODE_INFO[w.mode].name));
     this.root.dataset.mode = w.mode;
@@ -574,6 +574,11 @@ export class Hud {
         if (ev.a === me) this.pushAlert('gunked', ev.b !== undefined && ev.b >= 0 && ev.b !== me ? `GUNKED BY ${this.name(ev.b)} · NO SPRINT` : 'GUNKED · NO SPRINT', 2, 'gunk', 2.4, 3);
         else if (ev.b === me) this.pushFeed(`${this.who(me)}<span>GUNKED</span>${this.who(ev.a!)}`);
         break;
+      case 'crowdPay':
+        // said once a match; after that the number over their head is enough
+        if (ev.a === me && !this.paidOnce) { this.paidOnce = true; this.pushAlert('crowdpay', `THE CROWD PAYS FOR A FLOOR · +${ev.n} COMPOSURE`, 1, 'star', 3.2, 3); }
+        break;
+      case 'warmUpOver': this.pushAlert('warmup', 'WARM-UP IS OVER · A KNOCKOUT NOW MEANS OUT', 0, 'fist', 4, 2); break;
       case 'tauntDone':
         if (ev.a === me) this.pushAlert('taunt', `THE CROWD LOVES IT · +${T.tauntHeal} COMPOSURE`, 1, 'star', 2.4, 4);
         break;
@@ -919,6 +924,7 @@ export class Hud {
     else if (sub.stun > 0.05) state = 'STAGGERED';
     else if (sub.brace) state = 'GUARDING';
     else if (live && w.time - sub.lastHurt > T.regenDelay && comp < T.regenCap) state = 'RECOVERING';
+    else if (live && w.mode === 'lss' && w.time < T.warmUp) state = 'WARM-UP 0:' + String(Math.ceil(T.warmUp - w.time)).padStart(2, '0');
     this.compStateVis.set(state !== ''); if (state) this.compState.set(state);
     const g = sub.gadget, armed = !!g && !sub.hands && !sub.gold;
     const driving = sub.state === 'cart' || sub.state === 'ride';

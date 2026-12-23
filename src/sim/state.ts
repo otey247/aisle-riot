@@ -209,7 +209,7 @@ export type EvType =
   // goldGrab {a} · goldDrop {a: who lost it, b: by} · glowGrab {a, n: now holding} · glowSpill {a, b: by, n} · bountyHit {a: by, b: target, n: left}
   // cordPull {a, b: target} · dump {a: puller | -1, b: target | -1, x, y} starts falling · dumpHit {same} lands · prize {a, n, k: why}
   // grudge {a: who remembers, b: whom} · payback {a, b, n: 1 if a knockout}
-  | 'segWarn' | 'segStart' | 'segOver' | 'segEnd' | 'goldGrab' | 'goldDrop' | 'glowGrab' | 'glowSpill' | 'bountyHit' | 'cordPull' | 'dump' | 'dumpHit' | 'prize' | 'grudge' | 'payback'
+  | 'segWarn' | 'segStart' | 'segOver' | 'segEnd' | 'goldGrab' | 'goldDrop' | 'glowGrab' | 'glowSpill' | 'bountyHit' | 'cordPull' | 'dump' | 'dumpHit' | 'prize' | 'grudge' | 'payback' | 'crowdPay' | 'warmUpOver'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {

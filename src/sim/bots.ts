@@ -49,6 +49,7 @@ interface Brain {
   ramT: number; ramId: number; // an opportunist ram in progress
   segN: number; segIn: boolean; foe: number; foeT: number; // show segments: the last one weighed up, whether to join, and who is in the way right now
   grudgeAt: number; // earliest time to go looking for a rival again
+  fists: boolean; // this scrap is bare hands, whatever is on their back
   ref?: boolean;
 }
 
@@ -72,10 +73,11 @@ export function initBot(w: World, s: Shopper) {
     wantGear: lss ? r.chance(0.92) : persona === 'brawler' ? true : persona === 'raider' ? r.chance(0.75) : r.chance(0.15), gearTried: 0,
     hurtBy: -1, hurtT: -99, strafe: r.chance(0.5) ? 1 : -1, strafeT: 0, reactT: 0, binTried: 0, wallTried: 0, stole: false, lastSeen: -99, hurtSeen: -99, hesT: 0, hesOn: false,
     aimX: s.x, aimY: s.y, aimErr: 0, aimErrT: 0, avoid: -1,
-    stealAt: r.range(25, 70), scrapAt: r.range(30, 80), snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
+    stealAt: r.range(25, 70), scrapAt: lss ? r.range(14, 45) : r.range(30, 80), // (the warm-up is there to be used)
+    snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
-    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0,
+    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, fists: false,
   };
   s.brain = b;
 }
@@ -464,12 +466,34 @@ function quietPoint(w: World, s: Shopper, from: Shopper | null, far: boolean): {
 }
 
 // The broadcast wants a steady thinning of the field: this is how many shoppers "should" be left by now.
-const LSS_CURVE = [[0, 16], [50, 15.5], [180, 12.5], [270, 10], [360, 7.5], [450, 5.2], [540, 3.4], [600, 1]];
+const LSS_CURVE = [[0, 16], [80, 15.6], [180, 12.5], [270, 10], [360, 7.5], [450, 5.2], [540, 3.4], [600, 1]];
 function lssPressure(w: World): number {
   const t = w.time, n = w.shoppers.length;
   let want = 1;
   for (let i = 1; i < LSS_CURVE.length; i++) if (t <= LSS_CURVE[i][0]) { const a = LSS_CURVE[i - 1], c = LSS_CURVE[i]; want = lerp(a[1], c[1], (t - a[0]) / (c[0] - a[0])); break; }
   return w.aliveCount() - want * (n / 16);
+}
+// One life each does not have to mean a quiet store. While the field is thinning on time, a scrap ends with somebody on
+// the floor: whoever put them there struts off and the loser gets their breath back. Behind schedule, or on the carpet,
+// they finish the job. On Normal the player gets the same deal as everybody else, on Easy a better one, on Hard a worse one.
+const SPARE = 38; // composure at which a beaten shopper is left alone
+function finishing(w: World, o: Shopper): boolean {
+  if (w.time < T.warmUp + 12) return false;
+  return w.carpetR !== Infinity || lssPressure(w) > 0.5 - (o.bot ? 0 : (w.opts.skill - 0.62) * 1.2);
+}
+// How long since anybody laid a hand on them, 0 to 1: keeping out of it is not a way to win a television programme.
+const wallflower = (w: World, o: Shopper) => clamp((w.time - Math.max(0, o.lastHurt) - 15) / 40, 0, 1);
+// Somebody to go and stand too close to: the nearest shopper fit for a scrap, a rival before anybody else.
+function company(w: World, s: Shopper): Shopper | null {
+  let best: Shopper | null = null, bs = 70;
+  for (const o of w.shoppers) {
+    if (o === s || !alive(o) || !openDept(w, o.dept, 30) || (o.comp < SPARE + 8 && !finishing(w, o))) continue;
+    const d = Math.hypot(o.x - s.x, o.y - s.y);
+    if (d < 6) continue; // already here, and nothing came of it
+    const sc = d + attackersOn(w, o.id, s) * 14 - (s.rival === o.id ? 18 : 0) - wallflower(w, o) * 14 + ((o.id * 7 + s.id * 3) % 5);
+    if (sc < bs) { bs = sc; best = o; }
+  }
+  return best;
 }
 
 // ---------- show segments ----------
@@ -485,6 +509,7 @@ function wantsShow(w: World, s: Shopper, b: Brain): boolean {
     // with one life each, turnout also follows the pace of the show: a field that is thinning too fast stays home
     const keen = lss ? clamp(0.6 + b.aggr * 0.3 + Math.min(0, lssPressure(w)) * 0.13, 0.15, 1) : b.persona === 'brawler' ? 1 : b.persona === 'raider' ? 0.95 : b.persona === 'builder' ? 0.7 : 0.78;
     b.segIn = w.rng.chance(keen * (d > 48 ? 0.75 : d > 30 ? 0.9 : 1) * (0.7 + 0.3 * b.skill));
+    if (lss) b.fists = w.rng.chance(0.6);
   }
   if (s.gold || s.glow > 0) return true;
   if (!b.segIn) return false;
@@ -496,10 +521,11 @@ function wantsShow(w: World, s: Shopper, b: Brain): boolean {
 }
 // Whoever is in the way: the one who just hit us, a rival, else the nearest within reach of the prize.
 function pickFoe(w: World, s: Shopper, b: Brain, r: number, x: number, y: number, xr: number): Shopper | null {
-  if (w.time - b.hurtT < 1.4 && b.hurtBy >= 0) { const o = w.shoppers[b.hurtBy]; if (alive(o) && Math.hypot(o.x - s.x, o.y - s.y) < 5) return o; }
+  if (w.time - b.hurtT < 1.4 && b.hurtBy >= 0) { const o = w.shoppers[b.hurtBy]; if (alive(o) && (w.mode !== 'lss' || o.comp >= SPARE || finishing(w, o)) && Math.hypot(o.x - s.x, o.y - s.y) < 5) return o; }
   let best: Shopper | null = null, bs = 1e9;
   for (const o of w.shoppers) {
     if (o === s || !alive(o) || o.protect > 0 || o.state === 'ride') continue;
+    if (w.mode === 'lss' && o.comp < SPARE && !o.gold && !finishing(w, o)) continue;
     const d = Math.hypot(o.x - s.x, o.y - s.y);
     if (d > r || Math.hypot(o.x - x, o.y - y) > xr) continue;
     const sc = d + (o.downT > 0 ? 3 : 0) + (o.state === 'cart' ? 2 : 0) - (s.rival === o.id ? 4 : 0) - o.glow * 0.8 - (o.gold ? 6 : 0) + (o.bot ? 0 : lerp(1.5, -1, w.opts.skill));
@@ -641,10 +667,17 @@ function decideLss(w: World, s: Shopper, b: Brain) {
   const P = lssPressure(w);
   // appetite for starting trouble: follows how far the field is ahead of or behind the broadcast's pace
   // (nobody at full composure sits still for long)
-  const lust = final ? 1 : clamp(0.3 + (carpet ? 0.15 : 0) + Math.max(0, s.comp - 65) * 0.006 + P * 0.2 + (b.aggr - 0.5) * 0.4, 0, 1);
+  const lethal = carpet || P > 0.5;
+  const lust = final ? 1 : lethal ? clamp(0.3 + (carpet ? 0.15 : 0) + Math.max(0, s.comp - 65) * 0.006 + P * 0.2 + (b.aggr - 0.5) * 0.4, 0, 1)
+    : clamp(0.5 + b.aggr * 0.3 + (s.comp - 55) * 0.008, 0, 1); // nobody is going home over it: a scrap is just something to do
   const armed = !!s.gadget;
   const mine = power(s);
 
+  // --- put on the floor in a scrap: walk it off, unless it is personal ---
+  if (!lethal && s.downT > 0 && b.scrapAt < time + 8) {
+    b.scrapAt = time + 8 + w.rng.range(0, 10);
+    if (b.aggr < 0.8 && s.rival !== b.hurtBy && b.hurtBy >= 0) { const o = w.shoppers[b.hurtBy], p = quietPoint(w, s, o, true); b.goal = G('roam', o.id, p.x, p.y); b.flee = true; b.hurtBy = -1; return; }
+  }
   // --- answering an attack ---
   if (time - b.hurtT < 1.5 && b.hurtBy >= 0 && !(g.k === 'fight' && g.id === b.hurtBy) && !(g.k === 'cover' && g.t < 7)) {
     const o = w.shoppers[b.hurtBy];
@@ -697,24 +730,25 @@ function decideLss(w: World, s: Shopper, b: Brain) {
     let best: Shopper | null = null, bs = 0;
     const cap = final ? 3 : P > 2.5 ? 2 : 1;
     for (const o of w.shoppers) {
-      if (o === s || !alive(o) || o.protect > 0) continue;
+      if (o === s || !alive(o) || o.protect > 0 || (o.comp < SPARE + 8 && !finishing(w, o))) continue;
       const d = Math.hypot(o.x - s.x, o.y - s.y);
       if (d > 24 || !sees(w, s, o.x, o.y, 24)) continue;
       if (attackersOn(w, o.id, s) >= cap) continue; // no pile-ons
+      if (!lethal && time - o.lastHurt < 5) continue; // let them get up first
       const theirs = power(o);
       const edge = mine / Math.max(20, theirs) * (1 + (w.rng.next() - 0.5) * (1 - b.skill) * 0.9); // poor judges misread the odds
       // difficulty is how the floor treats the player: rookies are mostly left alone, a ruthless field hunts them
       const heat = o.bot ? 1 : lerp(0.45, 1.5, w.opts.skill);
       if (!final && edge * (o.bot ? 1 : lerp(0.6, 1.3, w.opts.skill)) < 1.25 - lust * 0.6) continue;
       if (!o.bot && w.opts.skill < 0.45 && attackersOn(w, o.id, s) >= 1) continue;
-      const sc = edge * heat * (s.rival === o.id ? 1.8 : 1) / (d + 6);
+      const sc = edge * heat * (s.rival === o.id ? 1.8 : 1) * (1 + wallflower(w, o)) / (d + 6);
       if (sc > bs) { bs = sc; best = o; }
     }
-    if (best && (final || w.rng.chance(0.25 + lust * 0.75))) { b.goal = G('fight', best.id); return; }
-    if (!best) b.scrapAt = time + 1.5;
+    if (best && (final || w.rng.chance(0.25 + lust * 0.75))) { b.goal = G('fight', best.id); b.fists = w.rng.chance(lethal ? 0.35 : 0.6); return; }
+    if (!best) b.scrapAt = time + (lethal ? 1.5 : 0.5);
   }
   // --- keep away from someone who would win ---
-  if (e && ed < 6 + b.skill * 7 && power(e) > mine * 1.1 && !final && (ed < 6 || sees(w, s, e.x, e.y, 20))) { const p = quietPoint(w, s, e, true); b.goal = G('roam', e.id, p.x, p.y); b.flee = true; return; }
+  if (e && ed < 6 + b.skill * 7 && power(e) > mine * 1.1 && !final && (lethal || s.comp < SPARE + 8) && (ed < 6 || sees(w, s, e.x, e.y, 20))) { const p = quietPoint(w, s, e, true); b.goal = G('roam', e.id, p.x, p.y); b.flee = true; return; }
 
   // --- kit ---
   if (!armed && b.wantGear && b.gearTried < 10 && ed > 6) {
@@ -724,6 +758,11 @@ function decideLss(w: World, s: Shopper, b: Brain) {
   if (b.persona === 'builder' && !final && ed > 8 && b.wallTried < 4 && w.pieceCount(s.id) < 2 && toteFree(w, s) >= 2 && !s.tote.some(id => ITEMS[w.items[id].kind].build === 'wall')) {
     const bay = kitBay(w, s, k => k.kind === 'bricks', 40);
     if (bay) { b.wallTried++; b.goal = G('gear', bay.id, 1); return; }
+  }
+  // --- fit and at a loose end: go and find somebody to bother ---
+  if (s.comp > 52 && time > b.scrapAt - 3) {
+    const o = company(w, s);
+    if (o) { const a = s.id * 2.399; b.goal = G('roam', o.id, o.x + Math.cos(a) * 3, o.y + Math.sin(a) * 3); b.goal.step = 1; return; }
   }
   // --- prowl: drift between quiet spots, recovering composure ---
   const p = quietPoint(w, s, null, false);
@@ -1012,6 +1051,11 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   const dx = o.x - s.x, dy = o.y - s.y, d = Math.hypot(dx, dy);
   const los = d < 3 || w.los(s.x, s.y, o.x, o.y);
   const ux = dx / (d || 1), uy = dy / (d || 1);
+  if (lss && s.gadget && s.gadget.kind !== 'marbles') {
+    // nobody gets shot out of the show by accident: a beaten shopper is worth a shove, not a clip of foam
+    const bare = b.fists || (o.comp < SPARE + 10 && !finishing(w, o));
+    if (s.hands !== bare) { cmd.actions.push({ a: 'hands', v: bare }); return; }
+  }
   let g = s.gadget && !s.hands && !s.gold ? s.gadget : null;
   // marbles are a trap, not a weapon: tip them out with someone bearing down, back off, then use fists
   if (s.gadget && s.gadget.kind === 'marbles') {
@@ -1188,8 +1232,8 @@ function execute(w: World, s: Shopper, b: Brain) {
     }
     case 'roam': {
       if (lss && !b.flee) {
-        // prowling: walk, do not jog into trouble
-        if (goTo(w, s, b, g.x, g.y, 2, s.comp > 70) || g.t > 22 || (!b.pathOk && g.t > 2)) b.goal = G('none');
+        // prowling: walk, do not jog into trouble (unless trouble is the idea)
+        if (goTo(w, s, b, g.x, g.y, 2, s.comp > 70 || g.step === 1) || g.t > 22 || (!b.pathOk && g.t > 2)) b.goal = G('none');
         return;
       }
       if (goTo(w, s, b, g.x, g.y, 2.5, s.state !== 'cart' || b.flee) || g.t > 25 || (!b.pathOk && g.t > 2)) { b.goal = G('none'); b.flee = false; }
@@ -1370,6 +1414,14 @@ function execute(w: World, s: Shopper, b: Brain) {
         // put them on the floor ourselves? a moment for the cameras
         if (o && o.lastAttacker === s.id && s.state === 'foot' && w.rng.chance(b.persona === 'brawler' ? 0.6 : b.persona === 'raider' ? 0.35 : 0.15)) b.tauntAt = w.time + 0.25;
         b.goal = G('none'); b.chargeHold = 0; return;
+      }
+      if (lss) {
+        if (!finishing(w, o) && ((o.downT > 0 && o.lastAttacker === s.id) || o.comp < SPARE)) {
+          // point made: take a bow, leave them there, and find something else to do for a bit
+          if (o.downT > 0 && w.rng.chance(0.35 + b.aggr * 0.4)) b.tauntAt = w.time + 0.9;
+          const p = quietPoint(w, s, o, false);
+          b.goal = G('roam', -1, p.x, p.y); b.flee = false; b.chargeHold = 0; b.scrapAt = w.time + w.rng.range(12, 24); return;
+        }
       }
       // a shaken-off driver leaves a cart for the taking
       if (!lss && o.state === 'foot' && o.cartId >= 0 && s.state === 'foot' && (g.step === 1 || o.noGrip > 0.4)) {

@@ -81,6 +81,9 @@ function clearMoves(v: Shopper) {
   v.combo = 0; v.comboT = 0; v.tauntT = 0; v.tackleT = 0;
 }
 
+// With one life each, nobody goes home in the first minute: they can be floored, not knocked out.
+export const warmUp = (w: World) => w.mode === 'lss' && w.time < T.warmUp;
+
 export function hurt(w: World, v: Shopper, dmg: number, by: number, cause: string, dx: number, dy: number, stun = 0.28): boolean {
   if (v.state === 'ko' || v.state === 'out' || v.protect > 0 || w.ms.phase !== 'play') return false;
   if (v.downT > 0) dmg *= T.downDmgScale; // already on the floor
@@ -95,7 +98,10 @@ export function hurt(w: World, v: Shopper, dmg: number, by: number, cause: strin
   if (stun >= 0.28) { v.combo = 0; v.comboT = 0; } // a solid hit breaks their rhythm
   v.bump = w.time;
   w.emit('hurt', { a: by, b: v.id, n: dmg, x: dx, y: dy, k: cause });
-  if (v.comp <= 0) knockout(w, v, by, cause);
+  if (v.comp <= 0) {
+    if (warmUp(w)) { v.comp = 1; knockdown(w, v, by, cause, T.downTime, true, dx, dy); }
+    else knockout(w, v, by, cause);
+  }
   return true;
 }
 

@@ -149,6 +149,11 @@ export function onFloored(w: World, v: Shopper, by: number, ko: boolean) {
     w.emit('bountyHit', { a: o.id, b: v.id, n: seg.pool, x: v.x, y: v.y });
     if (seg.pool <= 0) end(w, seg, o.id, n, say(o, `That is the lot! ${o.name} takes the last of the bounty. `, 'That is the lot! You take the last of the bounty. ') + say(v, `${v.name}, you may get up now.`, 'You may get up now.'));
   }
+  // one life each: putting somebody on the floor is what the audience came for, and they pay in composure
+  if (o && w.mode === 'lss' && o.state !== 'out' && o.comp < T.composure) {
+    o.comp = Math.min(T.composure, o.comp + T.floorComp);
+    w.emit('crowdPay', { a: o.id, b: v.id, n: T.floorComp });
+  }
   // settling a score
   if (o) {
     const paid = o.rival === v.id;
@@ -286,7 +291,7 @@ export function stepSegments(w: World) {
     return;
   }
   if (seg.phase === 'done') {
-    if (seg.t >= seg.len) { ms.seg = null; ms.segAt = w.time + w.rng.range(T.segGapMin, T.segGapMax); }
+    if (seg.t >= seg.len) { ms.seg = null; ms.segAt = w.time + (w.mode === 'lss' ? w.rng.range(T.segGapLssMin, T.segGapLssMax) : w.rng.range(T.segGapMin, T.segGapMax)); }
     return;
   }
   const bell = seg.t >= seg.len;

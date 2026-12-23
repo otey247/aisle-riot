@@ -77,7 +77,7 @@ const part = process.argv[3] || 'all';
   if (part === 'all' || part === 'lock') {
     await stage('bounty');
     await G(() => { const w = __game.w, s = w.shoppers[0], h = w.ms.seg.holder === 0 ? 7 : w.ms.seg.holder; w.ms.seg.holder = h; const o = w.shoppers[h === 5 ? 6 : 5], t = w.shoppers[h]; window.__want = h;
-      s.x = 42; s.y = 50; s.yaw = 0; for (const [q, x, y] of [[o, 45, 50.2], [t, 45.2, 49.2]]) { q.state = 'foot'; q.downT = 0; q.stun = 0; q.x = x; q.y = y; } __game.view.camYaw = 0; __game.view.interp.reset(w); });
+      s.x = 42; s.y = 50; s.yaw = 0; s.rival = -1; /* a grudge would count for as much as the bounty */ for (const [q, x, y] of [[o, 45, 50.2], [t, 45.2, 49.5]]) { q.state = 'foot'; q.downT = 0; q.stun = 3; /* and neither wanders off first */ q.x = x; q.y = y; } __game.view.camYaw = 0; __game.view.interp.reset(w); });
     await set(LT, true); await frames(2); const [id, want] = await G(() => [__game.view.lockId, __want]); await set(LT, false);
     ok(id === want, 'lock-on prefers the bounty over a nearer kid', [id, want]);
   }
