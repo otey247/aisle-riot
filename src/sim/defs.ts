@@ -106,6 +106,9 @@ export const T = {
   sweepInterval: 0.5,
   loadInterval: 0.28,
   retagTime: 2.0,
+  // a loose cart: the driver was knocked off the handle a moment ago, so the tag comes off in half the time
+  looseWindow: 5, looseTime: 1.0,
+  robbedTime: 45, // how long a shopper keeps after the cart that was taken from them
   neutralTagTime: 0.6,
   snatchTime: 1.0,
   rackTime: 2.0,

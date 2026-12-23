@@ -1,7 +1,7 @@
 // In-match HUD: type and pictograms laid straight over the floor, anchored to the four corners, with a compass
 // strip up top. Nothing here owns a slab of the screen. Every write to the DOM is diffed.
 import type { World } from '../../sim/world';
-import type { SimEvent, Shopper, WheelAction, Focus, SegKind } from '../../sim/state';
+import type { SimEvent, Shopper, Cart, WheelAction, Focus, SegKind } from '../../sim/state';
 import { Loc } from '../../sim/state';
 import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../sim/defs';
 import { deptAt } from '../../sim/map';
@@ -46,6 +46,7 @@ const MOVE_TIPS: Record<string, string> = {
   stand: 'TRY ME STANDS · FREE WEAPONS · {interact} GRABS ONE, EVEN FROM A CART',
   rattled: 'THEY ARE SEEING STARS · ONE MORE WEAPON HIT FLOORS THEM',
   caught: 'GUARD JUST BEFORE A DODGEBALL LANDS · CATCH IT AND IT IS YOURS',
+  loose: 'DRIVER DOWN · HOLD {interact} ON THE HANDLE · THEIR CART IN ONE SECOND',
   gold: 'HANDS FULL · {attack} SWINGS THE BOX · {interact} PUTS IT DOWN',
 };
 
@@ -407,6 +408,13 @@ export class Hud {
     this.pushAlert('tip', MOVE_TIPS[id].replace(/\{(\w+)\}/g, (_m, a) => this.glyph(a)), 0, 'bolt', 6, 7);
   }
 
+  /** the cart that was taken from us a moment ago, while whoever took it still has it */
+  private lostCart(w: World, me: Shopper): Cart | null {
+    if (me.lostCart < 0 || w.time - me.lostT > T.robbedTime || w.mode !== 'toyrun') return null;
+    const c = w.carts[me.lostCart];
+    return c.owner >= 0 && c.owner !== me.id && c.items.length ? c : null;
+  }
+
   private name(id: number): string { const s = this.w!.shoppers[id]; return id === this.me ? 'YOU' : s ? up(s.name) : 'RIVAL'; }
   private chip(id: number): string { return `<i class="chip" style="background:${chipCss(id)}"></i>`; }
   private who(id: number, poss = false): string { return this.chip(id) + '<b>' + esc(this.name(id)) + (poss ? (id === this.me ? 'R' : "'S") : '') + '</b>'; }
@@ -473,7 +481,7 @@ export class Hud {
           this.stolenBy = ev.a!; this.stolenAt = this.now;
           this.pushAlert('stolen', `${this.name(ev.a!)} STOLE YOUR CART${ev.n ? ` · ${ev.n} ${ev.n === 1 ? 'BOX' : 'BOXES'} GONE` : ''}`, 2, 'cart', 6, 1);
         }
-        if (prev >= 0 && (ev.n! > 0 || prev === me || ev.a === me)) this.pushFeed(`${this.who(ev.a!)}<span>TOOK</span>${this.who(prev, true)}<span>CART${ev.n ? ' · ' + ev.n : ''}</span>`);
+        if (prev >= 0 && (ev.n! > 0 || prev === me || ev.a === me)) this.pushFeed(`${this.who(ev.a!)}<span>${ev.s === 'back' ? 'TOOK BACK' : ev.s === 'loose' ? 'JACKED' : 'TOOK'}</span>${this.who(prev, true)}<span>CART${ev.n ? ' · ' + ev.n : ''}</span>`);
         break;
       }
       case 'snatch': {
@@ -1171,6 +1179,8 @@ export class Hud {
       if (sg && sg.phase !== 'done' && sg.holder !== me.id && !(sg.kind === 'lights' && deptAt(me.x, me.y) === sg.dept)) put(SEG_ICON[sg.kind], sg.x, sg.y, false, true, true);
       const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
       if (c && me.state !== 'cart' && Math.hypot(c.x - me.x, c.y - me.y) > 3) put('cart', c.x, c.y, c.thief >= 0 && c.thief !== me.id);
+      const lost = this.lostCart(w, me);
+      if (lost) put('hands', lost.x, lost.y, true);
       const bin = w.binOf(me.id);
       if (bin && Math.hypot(bin.x - me.x, bin.y - me.y) > 3) put('bin', bin.x, bin.y, false);
       const ms = w.ms, d = deptAt(me.x, me.y);
@@ -1256,6 +1266,8 @@ export class Hud {
           const th = w.shoppers[c.thief];
           const pr = th.act && th.act.kind === 'retag' ? th.act.t / th.act.dur : 0;
           list.push({ key: 'thief', text: `${this.name(th.id)} IS RETAGGING YOUR CART`, tone: 2, icon: 'cart', val: '', meter: pr, until: 0, pri: 0 });
+        } else if (w.mode === 'toyrun' && c.driver < 0 && c.items.length && c.loose > w.time && me.state !== 'ko') {
+          list.push({ key: 'loose', text: 'YOUR CART IS UP FOR GRABS · GET BACK ON IT', tone: 2, icon: 'cart', val: '', meter: (c.loose - w.time) / T.looseWindow, until: 0, pri: 1 });
         }
       }
       const d = deptAt(me.x, me.y);
@@ -1272,7 +1284,8 @@ export class Hud {
       if (a >= 0 && !(w.warn[d] > 0)) list.push({ key: 'closing', text: `${up(DEPT_SHORT[a])}${b >= 0 ? ' + ' + up(DEPT_SHORT[b]) : ''} CLOSING`, tone: 0, icon: 'lock', val: mmss(t), meter: -1, until: 0, pri: 4 });
       if (ms.restockIn >= 0) list.push({ key: 'restock-in', text: 'RESTOCK INCOMING · DEMO COURT', tone: 1, icon: 'rocket', val: mmss(ms.restockIn), meter: -1, until: 0, pri: 3 });
       // (not while the practice aisle is teaching you to take your own cart back)
-      if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6 && !(ms.tut && ms.tut.step <= 2)) list.push({ key: 'nocart', text: 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
+      const chase = me.cartId < 0 && w.time - me.lostT < 20 ? this.lostCart(w, me) : null;
+      if (me.cartId < 0 && me.state === 'foot' && now - this.stolenAt > 6 && !(ms.tut && ms.tut.step <= 2)) list.push({ key: 'nocart', text: chase ? `CATCH ${this.name(chase.owner)} · KNOCK THEM OFF AND TAKE IT BACK` : 'NO CART · PULL ONE FROM ANY RETURN RACK', tone: 0, icon: 'cart', val: '', meter: -1, until: 0, pri: 8 });
     }
     // (a move tip steps aside while our own knockout is being called out: see koCall)
     for (const a of this.timed) if (a.key !== 'tip' || now >= this.koCallUntil) list.push(a);
@@ -1430,6 +1443,8 @@ export class Hud {
 
     if (active && !spectating && !me.gadget && me.state !== 'ride' && !this.tipSeen.has('stand')) for (const st of w.stands) if (st.drop >= 0 && Math.abs(st.x - me.x) < 6 && Math.abs(st.y - me.y) < 6) { this.tip('stand'); break; }
 
+    if (active && !spectating && w.mode === 'toyrun' && me.state !== 'ride' && !this.tipSeen.has('loose')) for (const c of w.carts) if (c.owner >= 0 && c.owner !== me.id && c.driver < 0 && c.loose - w.time > 2 && c.items.length > 1 && Math.hypot(c.x - me.x, c.y - me.y) < 7) { this.tipAt = -99; this.tip('loose'); break; } // (now or never)
+
     // threats: someone committed to hitting you from where you cannot see
     let n = 0;
     if (active && !spectating && me.downT <= 0) {
@@ -1489,6 +1504,7 @@ export class Hud {
       bad = true;
       status = own && this.stolenBy >= 0 && this.now - this.stolenAt < 20 ? `STOLEN BY ${this.name(this.stolenBy)}` : 'NO CART';
     } else if (c.thief >= 0 && c.thief !== s.id) { status = 'BEING RETAGGED'; bad = true; }
+    else if (w.mode === 'toyrun' && c.driver < 0 && c.items.length && c.loose > w.time) { status = 'UP FOR GRABS'; bad = true; }
     else status = '';
     this.cartStatus.set(status); this.cartBad.set(bad); this.cartFull.set(!!c && cb >= T.cartCap);
     // bin + pieces
@@ -1617,6 +1633,12 @@ export class Hud {
       if (c.thief >= 0 && c.thief !== me.id) { const th = w.shoppers[c.thief]; this.mThief.vis.set(true); this.place(this.mThief, f, th.x, th.y, th.z + 2.25); this.mThief.label.set('THIEF'); }
       else this.mThief.vis.set(false);
     } else { this.mCart.vis.set(false); this.mThief.vis.set(false); }
+    // the cart somebody drove off with, for as long as it is worth going after
+    const lost = on ? this.lostCart(w, me) : null;
+    if (lost && !(c && c.thief >= 0 && c.thief !== me.id)) {
+      this.mThief.vis.set(true); this.place(this.mThief, f, lost.x, lost.y, lost.z + 1.75);
+      this.mThief.label.set(`STOLEN · ${Math.round(Math.hypot(lost.x - me.x, lost.y - me.y))} M`);
+    }
     this.cartCue.set(on && this.coach.cartCue);
     const goal = on ? this.coach.goal : null;
     if (goal) {

@@ -124,6 +124,7 @@ export interface Shopper {
   runN: number; runT: number; // shoppers floored by one ram run, and until when it counts
   holdT: number; atkBuf: number; // attack held since the press that began a move (<0: ignored until released); buffered press
   prevTaunt: boolean;
+  lostCart: number; lostTo: number; lostT: number; // the cart somebody took from them, who, and when (-1: none)
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
   vaultT: number; vaultSolid: number; vaultPiece: number; pushT: number; airT: number;
@@ -158,6 +159,7 @@ export interface Cart {
   items: number[];
   spillProt: number;
   thief: number; // reserved retag attempt
+  loose: number; // match time until which it is up for grabs (its driver was knocked off)
   steer: number; rattle: number; skid: number; speed: number;
   home: number; // spawn bay
   doorT: number; // seconds parked in a doorway with nobody on the handle

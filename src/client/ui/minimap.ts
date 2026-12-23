@@ -1,7 +1,7 @@
 // Store schematic drawn on canvas: a compact corner map and the full-store overlay.
 // Only information the shopper legitimately has: own position, own cart, own bin, closures, restocks.
 import type { World } from '../../sim/world';
-import { DEPT_SHORT, DEPT_HUE, D, STORE } from '../../sim/defs';
+import { T, DEPT_SHORT, DEPT_HUE, D, STORE } from '../../sim/defs';
 
 const ORG = -7.5, SPAN = 99; // world metres shown
 const MINI_NAME = ['GAMES', 'PLUSH', 'WHEELS', 'BUILD', '', 'SPORTS', 'DOLLS', 'TILLS', 'PARTY'];
@@ -174,6 +174,14 @@ export class StoreMapView {
       const c = w.carts[s.cartId], r = big ? 1.2 : 2.3;
       g.strokeStyle = INK; g.lineWidth = lw * 3; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
       g.strokeStyle = '#fff'; g.lineWidth = lw * 1.6; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
+    }
+    // the one somebody drove off with
+    if (s.lostCart >= 0 && w.mode === 'toyrun' && w.time - s.lostT < T.robbedTime) {
+      const c = w.carts[s.lostCart], r = big ? 1.2 : 2.3;
+      if (c.owner >= 0 && c.owner !== me && c.items.length) {
+        g.strokeStyle = INK; g.lineWidth = lw * 3; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
+        g.strokeStyle = '#ff4136'; g.lineWidth = lw * 1.8; g.beginPath(); g.arc(c.x, c.y, r, 0, 7); g.stroke();
+      }
     }
     // camera wedge + self
     const sub = w.shoppers[watch] ?? s;

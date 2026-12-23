@@ -52,6 +52,8 @@ function bayDist(w: World, b: Bay, px: number, py: number) {
 export function handlePos(c: Cart, out: { x: number; y: number }) { out.x = c.x + Math.cos(c.yaw) * CART_HANDLE; out.y = c.y + Math.sin(c.yaw) * CART_HANDLE; return out; }
 const hp = { x: 0, y: 0 };
 
+/** Its driver was knocked off a moment ago and nobody has the handle: half the time to take. */
+export const isLoose = (w: World, c: Cart) => c.owner >= 0 && c.driver < 0 && w.time < c.loose;
 const retagHeld = (w: World, s: Shopper, c: Cart) => { handlePos(c, hp); return Math.abs(c.z - s.z) <= 0.7 && Math.hypot(hp.x - s.x, hp.y - s.y) <= 1.7 && w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1; };
 
 export function inReach(w: World, s: Shopper, f: Focus): boolean {
@@ -187,6 +189,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
       if (c.driver >= 0) return { label: '', name: `${w.shoppers[c.owner]?.name ?? 'Rival'}'s cart`, blocked: 'Tag locked — hit them from the side' };
       if (c.thief >= 0 && c.thief !== s.id) return { label: '', name: 'Cart', blocked: 'Handle reserved' };
       if (c.owner < 0) return { hold: 'retag', dur: T.neutralTagTime, label: 'Tag cart', name: `Neutral cart · ${c.items.length} boxes` };
+      if (isLoose(w, c)) return { hold: 'retag', dur: T.looseTime, label: 'Take it', name: `${w.shoppers[c.owner].name}'s cart · ${c.items.length} boxes · loose` };
       return { hold: 'retag', dur: T.retagTime, label: 'Retag', name: `${w.shoppers[c.owner].name}'s cart · ${c.items.length} boxes` };
     }
     case 'side': {
@@ -262,6 +265,7 @@ export function gripCart(w: World, s: Shopper, c: Cart): boolean {
   if (s.state !== 'foot' || c.owner !== s.id || c.driver >= 0 || s.noGrip > 0 || s.gold) return false;
   // the tagged owner can always reclaim the handle from a thief
   if (c.thief >= 0) { const th = w.shoppers[c.thief]; if (th.act && th.act.kind === 'retag' && th.act.a === c.id) cancelAct(w, th, 'regrip'); c.thief = -1; }
+  c.loose = -1;
   takeHandle(w, s, c);
   w.emit('grip', { a: s.id, b: c.id });
   return true;
@@ -445,10 +449,13 @@ function complete(w: World, s: Shopper, act: Act) {
       const prev = c.owner, n = c.items.length;
       // handle, basket and tag change hands in one transaction; the thief's old cart goes neutral
       if (s.cartId >= 0) { const old = w.carts[s.cartId]; old.owner = -1; old.thief = -1; }
-      if (prev >= 0) { const o = w.shoppers[prev]; o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
-      c.owner = s.id; c.thief = -1; s.cartId = c.id; s.act = null; s.consumed = true;
+      // taken off somebody who was just knocked off it, or taken back from whoever took it: both worth a mention
+      const how = prev < 0 ? '' : s.lostCart === c.id && s.lostTo === prev && w.time - s.lostT < T.robbedTime ? 'back' : isLoose(w, c) || act.dur < T.retagTime ? 'loose' : '';
+      if (how === 'back' || s.lostCart === c.id) s.lostCart = -1;
+      if (prev >= 0) { const o = w.shoppers[prev]; o.lostCart = c.id; o.lostTo = s.id; o.lostT = w.time; s.boostCd = 0; /* the getaway kick-off is ready */ o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
+      c.owner = s.id; c.thief = -1; c.loose = -1; s.cartId = c.id; s.act = null; s.consumed = true;
       takeHandle(w, s, c);
-      w.emit('retagDone', { a: s.id, b: c.id, n, k: String(prev) });
+      w.emit('retagDone', { a: s.id, b: c.id, n, k: String(prev), s: how });
       if (prev >= 0 && n > 0) w.log.push(`${w.time.toFixed(2)} retag cart ${c.id}: ${w.shoppers[prev].name} -> ${s.name}, ${n} boxes`);
       return;
     }
@@ -478,7 +485,7 @@ function complete(w: World, s: Shopper, act: Act) {
       s.act = null; s.consumed = true;
       if (s.cartId >= 0) return; // the rack checks ownership on completion
       const sp = w.map.spawns[act.a];
-      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
       // nudge clear of anything already parked in the bay
       for (const o of w.carts) if (Math.hypot(o.x - c.x, o.y - c.y) < 1) { c.x += Math.cos(sp.yaw) * 1.3; c.y += Math.sin(sp.yaw) * 1.3; }
       w.carts.push(c);
@@ -598,6 +605,8 @@ export function stepInteractions(w: World) {
       s.pressT += dt;
       // running at a weapon with the button already down: a press a moment early still counts
       if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && s.pressT < 0.35 && f && v && f.kind === 'drop' && v.tap && !v.blocked) { doTap(w, s, f, v); s.consumed = true; }
+      // and running at somebody's cart with it held down: the hold starts when the hands get there
+      else if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && f && v && v.hold === 'retag' && !v.blocked) { s.pressFocus = f; startHold(w, s, f, v); }
       if (!s.consumed && !s.act && s.pressT >= TAP && s.pressFocus && !stunned) {
         const pf = s.pressFocus;
         const pvb = inReach(w, s, pf) ? verbFor(w, s, pf) : null;

@@ -72,6 +72,14 @@ A solid weapon hit leaves a contestant **seeing stars** for a couple of seconds.
 
 A guard stops a weapon hit from the front.
 
+## Stealing carts
+
+- Hold on the handle of a parked cart for two seconds and it is yours, with every box inside.
+- A contestant knocked off their cart leaves it **loose** for five seconds. A clock runs down above it, and it takes one second instead of two. Contestants go for these as well, and yours is no exception.
+- The kick-off boost is ready the moment you take a cart.
+- If somebody takes yours, a marker and a red ring on the map follow it for 45 seconds. Knock them off and take it back.
+- Any hit makes a thief let go.
+
 ## Ramming
 
 - A cart at a dash flattens whoever it hits, on foot or pushing a cart of their own. The faster you go, the further they fly.

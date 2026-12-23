@@ -433,6 +433,26 @@ const L: Record<string, string[]> = {
     'You sent {b} to the showers. Green showers.',
     'That is a KO on {b}. Your parents are pretending not to be proud.',
   ],
+  me_cartJack: [
+    'Knocked {b} off and kept the cart. {n} boxes, one second, no remorse.',
+    'You took the driver out and the cart with it. {n} boxes!',
+    '{b} is on the floor and {b}\'s cart is leaving with you.',
+    'That is not how you ask to borrow a cart. {n} boxes all the same!',
+  ],
+  me_cartBack: [
+    'You got your cart back! {b} was only looking after it.',
+    'Order is restored. The cart is yours again, {n} boxes and all.',
+    'You want something done, you chase it across a toy store. Cart recovered!',
+  ],
+  cartJack: [
+    '{b} is off, {a} is on, and {n} boxes just changed families.',
+    '{a} did not even wait for {b} to land. That cart is gone.',
+    'Finders keepers! {a} rolls off with {b}\'s cart.',
+  ],
+  cartBack: [
+    '{a} has taken the cart back from {b}. There is some justice in this store.',
+    '{a} chased {b} down and got the lot back.',
+  ],
   me_cartSteal: [
     'You retagged {b}\'s cart. {n} boxes, new management.',
     'That cart is yours now. {b} will find out shortly.',
@@ -834,8 +854,8 @@ export class Commentary {
         const prev = Number(ev.k ?? -1), n = ev.n ?? 0;
         if (!A || !(prev >= 0) || prev === a || !S[prev]) break;
         if (prev === me) this.say('you_cartStolen', 3, { a: na, n }, 5);
-        else if (mine) this.say('me_cartSteal', 3, { b: S[prev].name, n }, 5);
-        else if (n >= 3 && this.chance(0.5)) this.say('cartSteal', 1, { a: na, b: S[prev].name, n });
+        else if (mine) this.say(ev.s === 'back' ? 'me_cartBack' : ev.s === 'loose' && n >= 2 ? 'me_cartJack' : 'me_cartSteal', 3, { b: S[prev].name, n }, 5);
+        else if (n >= 3 && this.chance(0.35)) this.say(ev.s === 'back' ? 'cartBack' : ev.s === 'loose' ? 'cartJack' : 'cartSteal', 1, { a: na, b: S[prev].name, n });
         break;
       }
       case 'snatch': {

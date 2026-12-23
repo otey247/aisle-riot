@@ -5,7 +5,7 @@ import type { World } from './world';
 import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand } from './state';
 import { Bay, deptAt } from './map';
 import { angleDiff, clamp, lerp } from './util';
-import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart } from './interact';
+import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart, isLoose } from './interact';
 import { CART_HANDLE, CART_DRIVER, cartLoad } from './cart';
 import { releaseHandle } from './shopper';
 import { cordLive, CORD_X, CORD_Y } from './segments';
@@ -49,6 +49,7 @@ interface Brain {
   ramT: number; ramId: number; // an opportunist ram in progress
   segN: number; segIn: boolean; foe: number; foeT: number; // show segments: the last one weighed up, whether to join, and who is in the way right now
   grudgeAt: number; // earliest time to go looking for a rival again
+  looseAt: number; backAt: number; // the same for pouncing on a loose cart, and for going after the one who took theirs
   standAt: number; ramAt: number; // earliest time to detour for a TRY ME stand, and to line somebody up with the cart
   diveBy: number; diveT: number; // the runaway cart or ball already weighed up, and when to look again
   fists: boolean; // this scrap is bare hands, whatever is on their back
@@ -79,7 +80,7 @@ export function initBot(w: World, s: Shopper) {
     snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
-    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
+    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
   };
   s.brain = b;
 }
@@ -433,7 +434,7 @@ function stealTarget(w: World, s: Shopper, b: Brain): Cart | null {
   let best: Cart | null = null, bs = 0;
   for (const c of w.carts) {
     if (c.owner === s.id || c.driver >= 0 || (c.thief >= 0 && c.thief !== s.id)) continue;
-    if (w.closed[deptAt(c.x, c.y)]) continue;
+    if (w.closed[deptAt(c.x, c.y)] || spared(w, s, c)) continue;
     const gain = c.items.length - have;
     // a tagged cart must be clearly better than your own to be worth the two exposed seconds
     const need = c.owner < 0 ? 1 : 4.6 - b.aggr * 2;
@@ -447,6 +448,26 @@ function stealTarget(w: World, s: Shopper, b: Brain): Cart | null {
     if (sc > bs) { bs = sc; best = c; }
   }
   return best && bs > 0.12 ? best : null;
+}
+
+// Robbed only a moment ago: somebody else's turn (unless it is their own cart they are after).
+const spared = (w: World, s: Shopper, c: Cart) => { const o = c.owner >= 0 ? w.shoppers[c.owner] : null; return !!o && w.time - o.lostT < 75 && s.lostCart !== c.id; };
+
+// A cart whose driver has just been knocked off, close enough to reach before they are back on it.
+function looseCart(w: World, s: Shopper, b: Brain): Cart | null {
+  const mine = myCart(w, s), have = mine ? mine.items.length : -2;
+  let best: Cart | null = null, bs = 0;
+  for (const c of w.carts) {
+    if (c.owner === s.id || !isLoose(w, c) || c.loose - w.time < 1.3 || (c.thief >= 0 && c.thief !== s.id) || w.closed[deptAt(c.x, c.y)] || spared(w, s, c)) continue;
+    const o = w.shoppers[c.owner], ours = o.lastAttacker === s.id && w.time - o.lastHurt < 4;
+    const gain = c.items.length - have;
+    if (gain < (ours ? 2 : 5 - b.aggr * 2)) continue;
+    const d = Math.hypot(c.x - s.x, c.y - s.y);
+    if (d > 4.5 + b.aggr * 5 + (ours ? 3 : 0) || !sees(w, s, c.x, c.y, 12)) continue;
+    const sc = gain * (ours ? 1.6 : 1) / (d + 4);
+    if (sc > bs) { bs = sc; best = c; }
+  }
+  return best;
 }
 
 function nearestEnemy(w: World, s: Shopper, range: number): Shopper | null {
@@ -853,6 +874,31 @@ function decide(w: World, s: Shopper, b: Brain) {
       return;
     }
   }
+  // --- a driver on the floor and a full cart rolling free: drop everything ---
+  if (left > 8 && time > b.looseAt && s.state !== 'ride' && b.skill > 0.2 && !s.act && !s.gold && s.comp > 30 && g.k !== 'steal' && g.k !== 'defend' && g.k !== 'run') {
+    const t = looseCart(w, s, b);
+    if (t) {
+      const o = w.shoppers[t.owner], thief = b.persona === 'raider' || b.persona === 'brawler';
+      // (how often a player gets this treatment follows the difficulty)
+      const keen = (thief ? 0.8 : 0.1 + b.greed * 0.35) * (o.bot ? 1 : lerp(0.35, 1.15, w.opts.skill));
+      b.looseAt = time + 6;
+      if (w.rng.chance(keen)) { b.looseAt = time + lerp(80, 40, b.skill) * w.rng.range(0.7, 1.3); b.goal = G('steal', t.id); return; }
+    }
+  }
+  // --- somebody drove off with my cart: go and get it back ---
+  if (left > 8 && s.lostCart >= 0 && time - s.lostT < T.robbedTime * (0.1 + b.aggr * 0.5) && time > b.backAt && s.state !== 'ride' && s.comp > 40 && b.skill > 0.2 && !s.act && g.k !== 'steal' && g.k !== 'fight') {
+    const t = w.carts[s.lostCart], have = c ? c.items.length : -2;
+    if (t.owner < 0 || t.owner === s.id || t.items.length <= have + 1 || w.closed[deptAt(t.x, t.y)]) s.lostCart = -1;
+    else {
+      const d = Math.hypot(t.x - s.x, t.y - s.y);
+      if (d < 22 && sees(w, s, t.x, t.y, 22)) {
+        const o = t.driver >= 0 ? w.shoppers[t.driver] : null;
+        if (!o) { b.backAt = time + 5; b.goal = G('steal', t.id); return; }
+        if (o.protect <= 0 && (o.bot ? attackersOn(w, o.id, s) < 2 : attackersOn(w, o.id, s) < 1)) { b.backAt = time + 5; b.goal = G('fight', o.id); b.goal.step = 1; return; }
+      } else if (d < 42 && w.nav.nearestFree(t.x, t.y, false, hp)) { b.backAt = time + 4; b.goal = G('roam', -1, hp.x, hp.y); b.goal.step = 2; return; }
+      b.backAt = time + 1.5;
+    }
+  }
   // --- answering an attack: one shove back, not a feud ---
   if (time - b.hurtT < 1.0 && b.hurtBy >= 0 && g.k !== 'fight' && g.k !== 'defend' && s.state === 'foot') {
     const o = w.shoppers[b.hurtBy];
@@ -955,9 +1001,9 @@ function decide(w: World, s: Shopper, b: Brain) {
   }
   // --- theft: an unattended cart clearly better than mine ---
   const thief = b.persona === 'raider' || b.persona === 'brawler';
-  if (elective && time > b.stealAt && (thief ? b.skill > 0.3 : b.skill > 0.8 && b.greed > 0.7)) {
+  if (elective && time > b.stealAt && b.skill > (thief ? 0.3 : 0.5)) {
     const t = stealTarget(w, s, b);
-    if (t) { b.stealAt = time + lerp(120, 28, b.skill) * (thief ? 1 : 2) * w.rng.range(0.7, 1.4); b.goal = G('steal', t.id); return; }
+    if (t) { b.stealAt = time + lerp(150, 60, b.skill) * (thief ? 1 : 2.5) * w.rng.range(0.7, 1.4); b.goal = G('steal', t.id); return; }
     b.stealAt = time + 2;
   }
   // a neutral cart with boxes in it is anyone's
@@ -1433,13 +1479,15 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (t.driver >= 0) { b.goal = G('none'); return; }
       if (g.k === 'snatch' && (!t.items.length || toteFree(w, s) < ITEMS[w.items[t.items[t.items.length - 1]].kind].bulk || g.step >= 2)) { b.goal = G('none'); return; }
       const f: Focus = { kind: g.k === 'steal' ? 'handle' : 'side', id: t.id };
+      // hands on it already: hang on, whatever the cart does (the rules say when it has got away)
+      if (g.k === 'steal' && s.act && s.act.kind === 'retag' && s.act.a === t.id) { cmd.aimYaw = Math.atan2(t.y - s.y, t.x - s.x); hold(s, f); return; }
       if (inReach(w, s, f)) {
         cmd.aimYaw = Math.atan2(t.y - s.y, t.x - s.x);
         // deal with the owner first if they are right on top of us
-        if (t.owner >= 0) { const o = w.shoppers[t.owner]; if (o.state === 'foot' && Math.hypot(o.x - s.x, o.y - s.y) < 1.6 && s.shoveCd <= 0 && !s.act) { cmd.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); cmd.attack = true; return; } }
+        if (t.owner >= 0) { const o = w.shoppers[t.owner]; if (o.state === 'foot' && o.downT <= 0 && o.protect <= 0 && o.noGrip <= 0.3 && Math.hypot(o.x - s.x, o.y - s.y) < 1.6 && s.shoveCd <= 0 && !s.act) { cmd.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); cmd.attack = true; return; } }
         if (g.k === 'snatch') { const had = g.x; g.x = s.tote.length + 1; if (g.x > had && had > 0) g.step++; }
         // a rolling cart shakes the hold off: let it settle (an attempt already running keeps going)
-        if (g.k === 'steal' && !s.act && Math.hypot(t.vx, t.vy) > 0.9) return;
+        if (g.k === 'steal' && !s.act && Math.hypot(t.vx, t.vy) > (isLoose(w, t) ? 2 : 0.9)) return;
         hold(s, f);
         return;
       }
@@ -1490,9 +1538,9 @@ function execute(w: World, s: Shopper, b: Brain) {
         }
       }
       // a shaken-off driver leaves a cart for the taking
-      if (!lss && o.state === 'foot' && o.cartId >= 0 && s.state === 'foot' && (g.step === 1 || o.noGrip > 0.4)) {
+      if (!lss && o.state === 'foot' && o.cartId >= 0 && s.state === 'foot' && (g.step === 1 || o.noGrip > 0.4 || isLoose(w, w.carts[o.cartId]))) {
         const oc = w.carts[o.cartId];
-        if (oc.driver < 0 && oc.items.length > (c ? c.items.length : -1) + 1 && Math.hypot(oc.x - s.x, oc.y - s.y) < 6) { b.goal = G('steal', oc.id); return; }
+        if (oc.driver < 0 && oc.items.length > (c ? c.items.length : -1) + (s.lostCart === oc.id ? 1 : 3) && Math.hypot(oc.x - s.x, oc.y - s.y) < 6 && !spared(w, s, oc)) { b.goal = G('steal', oc.id); return; }
         if (g.step === 1 && g.t > 1) { b.goal = G('none'); return; }
       }
       fight(w, s, b, o);

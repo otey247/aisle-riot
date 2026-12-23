@@ -596,7 +596,7 @@ export class Menus {
     blk(left, 'TONIGHT\'S FIRST GAME', 'TOY RUN', 'Ten minutes. Every sealed box in your tote, your tagged cart and your display bin counts at the buzzer. Knocked out? You are back in five seconds. Your tote is not.');
     blk(left, 'TONIGHT\'S SECOND GAME', 'LAST SHOPPER STANDING', 'One composure bar, no returns. The first minute is a warm-up: falls, but no knockouts. Floor somebody and the crowd tops you up. Departments close in pairs, and the last red carpet shrinks right below the gunk tank.');
     const trio = div('how-trio', left);
-    blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Shove a driver from the side to shake them off first.');
+    blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Knock the driver off first and it takes one.');
     blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. Miss it and the audience will let you know.');
     blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
     const duo = div('how-trio how-duo', left);

@@ -1,4 +1,4 @@
-// Rules checks for weapons and rams (src/sim/shopper.ts, cart.ts, stands.ts): the simulation alone, no browser.
+// Rules checks for weapons, rams and stealing carts (src/sim/shopper.ts, cart.ts, stands.ts): the simulation alone, no browser.
 //   npx esbuild tools/selftest-scraps.ts --bundle --platform=node --outfile=out/selftest-scraps.cjs --log-level=error && node out/selftest-scraps.cjs
 import { World } from '../src/sim/world';
 import { CONTESTANTS, T, Mode, GadgetKind, freshGadget } from '../src/sim/defs';
@@ -104,5 +104,33 @@ ok(stage('practice').w.stands.length === 0, 'no stands in the Practice Aisle');
   ok(has('broadside') && has('spill') && c.items.length < 6, 'a head-on crash at speed spills the other cart');
   ok(has('knockdown', 1, 0), 'and throws the driver');
 }
-console.log(fails ? `${fails} FAILED` : 'all weapon and ram checks passed');
+{ // stealing: two seconds on a parked cart, one on a loose one, and winning it back
+  const fill = (g: ReturnType<typeof stage>, id: number, n: number) => { const c = g.w.carts[id]; for (const it of g.w.items) { if (c.items.length >= n) break; if (it.loc === Loc.Bay) g.w.moveItem(it, Loc.Cart, id); } return c; };
+  // stand someone at the handle and hold until it is theirs; how long that took
+  const take = (g: ReturnType<typeof stage>, id: number, cart: number, limit = 180) => {
+    const c = g.w.carts[cart], s = g.w.shoppers[id]; c.vx = c.vy = 0; g.put(id, c.x - Math.cos(c.yaw) * 0.95, c.y - Math.sin(c.yaw) * 0.95, c.yaw); s.state = 'foot'; s.noGrip = s.downT = s.stun = 0; s.kx = s.ky = 0;
+    let n = 0; s.cmd.target = { kind: 'handle', id: cart }; s.cmd.interact = true;
+    while (c.owner !== id && n < limit) { g.run(1); n++; }
+    s.cmd.interact = false; s.cmd.target = null; g.run(2); return n / 60;
+  };
+  const g = stage(), c = fill(g, 1, 8); c.x = X; c.y = Y; c.yaw = 0;
+  const slow = take(g, 0, 1); ok(c.owner === 0 && Math.abs(slow - T.retagTime) < 0.15, `a parked cart takes two seconds (${slow.toFixed(2)})`);
+  ok(g.w.shoppers[1].cartId === -1 && g.w.shoppers[1].lostCart === 1 && g.w.shoppers[1].lostTo === 0, 'and its owner knows who has it');
+  ok(g.w.shoppers[0].score === 8, 'every box inside counts for the thief');
+  const h = stage(), d = fill(h, 1, 8); h.drive(1, X + 6, Y, Math.PI, 4); h.drive(0, X, Y, 0, 11.4);
+  h.run(50, () => { h.w.shoppers[0].cmd.throttle = 1; h.w.shoppers[0].cmd.sprint = true; });
+  h.w.shoppers[0].cmd.throttle = 0; h.w.shoppers[0].cmd.sprint = false;
+  ok(d.driver < 0 && d.loose > h.w.time, 'knocking a driver off leaves the cart loose');
+  const quick = take(h, 2, 1); ok(d.owner === 2 && Math.abs(quick - T.looseTime) < 0.15 && h.seen.some(e => e.type === 'retagDone' && e.a === 2 && e.s === 'loose'), `a loose cart takes one second (${quick.toFixed(2)})`);
+  h.w.shoppers[2].state = 'foot'; d.driver = -1; h.run(30); take(h, 1, 1);
+  ok(d.owner === 1 && h.seen.some(e => e.type === 'retagDone' && e.a === 1 && e.s === 'back') && h.w.shoppers[1].lostCart === -1, 'taking it back counts as taking it back');
+  const k = stage(), e = fill(k, 1, 8); k.drive(1, X, Y, 0, 0); k.w.shoppers[1].cmd.release = true; k.run(3); k.w.shoppers[1].cmd.release = false;
+  ok(e.driver < 0 && e.loose < k.w.time, 'letting go on purpose does not make it loose');
+  const p = stage(), q = fill(p, 1, 8); q.x = X + 4; q.y = Y; q.yaw = 0; q.vx = q.vy = 0; p.put(0, X, Y); p.run(2);
+  p.run(200, () => { const s = p.w.shoppers[0]; s.cmd.interact = true; s.cmd.mx = s.x < X + 2.9 ? 1 : 0; s.cmd.my = 0; s.cmd.aimYaw = 0; s.cmd.aimX = s.x + 2; s.cmd.aimY = s.y; });
+  ok(q.owner === 0, 'holding the button on the way there still counts');
+  const m = stage(), f = fill(m, 1, 8); m.drive(1, X, Y, 0, 0); f.loose = m.w.time + T.looseWindow; f.driver = -1; m.w.shoppers[1].state = 'foot'; m.run(Math.ceil(T.looseWindow * 60) + 5);
+  const late = take(m, 0, 1); ok(Math.abs(late - T.retagTime) < 0.15, 'five seconds later it is back to two');
+}
+console.log(fails ? `${fails} FAILED` : 'all weapon, ram and stealing checks passed');
 process.exit(fails ? 1 : 0);

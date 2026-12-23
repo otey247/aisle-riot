@@ -87,7 +87,7 @@ export class World {
     if (opts.mode === 'practice') { bays.length = 0; bays.push(0, 1); }
     for (let i = 0; i < n; i++) {
       const sp = this.map.spawns[bays[i]];
-      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
       this.carts.push(c);
       const s: Shopper = {
         id: i, name: opts.names?.[i] ?? CONTESTANTS[i % CONTESTANTS.length].name, bot: !opts.humans.includes(i),
@@ -95,7 +95,7 @@ export class World {
         comp: T.composure, lastHurt: -99, state: 'foot', cartId: i, rideId: -1, tote: [], gadget: null, hands: false,
         shoveCd: 0, dodgeCd: 0, dodgeT: 0, ddx: 0, ddy: 0, atkT: 0, atkKind: '', atkCd: 0, fireCd: 0,
         combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: i & 3, tauntCd: 0, boostCd: 0, tackleCd: 0, rattle: 0, darts: 0, dartT: 0, braceT: 0, flyT: 0, flyBy: -1, runN: 0, runT: -9, holdT: 0, atkBuf: 0, prevTaunt: false,
-        stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
+        lostCart: -1, lostTo: -1, lostT: -99, stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,

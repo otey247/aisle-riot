@@ -60,6 +60,7 @@ export function releaseHandle(w: World, s: Shopper, forced: boolean) {
   s.state = 'foot';
   s.vx = c.vx * 0.5; s.vy = c.vy * 0.5;
   if (forced && s.noGrip <= 0) s.noGrip = T.forcedRelease; // repeated shoves cannot extend the recovery
+  if (forced) c.loose = w.time + T.looseWindow; // and for a moment it is anybody's
   w.emit('release', { a: s.id, b: c.id, n: forced ? 1 : 0 });
 }
 

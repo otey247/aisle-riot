@@ -673,7 +673,7 @@ export class FxGfx {
       case 'pieceBreak': { this.burst(ev.x!, 0.8, ev.y!, 12, 5.5, 0xc9a26f, 0.12); this.board.burst(ev.x!, 0.8, ev.y!, 14, 4.6, 5); this.dust(ev.x!, 0.4, ev.y!, 8, 2.6, 0.9); if (ev.s === 'break') this.word('SMASH!', ev.x!, 2.2, ev.y!, '#f5c400', 1.2, -1, 3); break; }
       case 'retagDone': {
         const c = rs.carts[ev.b!];
-        if (c) { const col = contestantColor(ev.a!); for (let i = 0; i < 14; i++) { const a = Math.random() * 6.283; this.chip(c.x, c.z + 1.4, c.y, Math.cos(a) * 2.5, 2 + Math.random() * 2.5, Math.sin(a) * 2.5, 0.07, col, 1.3); } this.word('TAGGED!', c.x, c.z + 2.3, c.y, ev.k === String(me) ? '#ff4136' : '#ffffff', 1.1); }
+        if (c) { const col = contestantColor(ev.a!); for (let i = 0; i < 14; i++) { const a = Math.random() * 6.283; this.chip(c.x, c.z + 1.4, c.y, Math.cos(a) * 2.5, 2 + Math.random() * 2.5, Math.sin(a) * 2.5, 0.07, col, 1.3); } this.word(ev.s === 'back' ? 'GOT IT BACK!' : ev.s === 'loose' ? 'JACKED!' : 'TAGGED!', c.x, c.z + 2.3, c.y, ev.k === String(me) ? '#ff4136' : ev.s && mine(ev.a) ? '#f5c400' : '#ffffff', ev.s ? 1.3 : 1.1, -1, ev.s ? 3 : 2); if (ev.s && mine(ev.a)) this.ringFx(c.x, 0.06, c.y, 0.4, 2.4, 0.4, 0xffd24a, true); }
         if (ev.k === String(me) && ev.a !== me) fb.shake(0.4);
         break;
       }
@@ -1059,6 +1059,18 @@ export class FxGfx {
       const mat = d.material as THREE.ShaderMaterial;
       mat.uniforms.uK.value = clamp(th.act.t / th.act.dur, 0, 1);
       (mat.uniforms.uCol.value as THREE.Color).copy(c.owner === me ? _c.setRGB(1, 0.2, 0.16) : contestantColor(c.thief));
+    }
+    // and a clock running down over a cart whose driver has just been knocked off it: white to take, red when it is yours
+    const my = w.shoppers[me];
+    if (my && w.mode === 'toyrun') for (const c of w.carts) {
+      const left = c.loose - w.time;
+      if (dn >= this.dials.length) break;
+      if (left <= 0 || c.driver >= 0 || c.thief >= 0 || c.owner < 0 || !c.items.length || Math.hypot(c.x - my.x, c.y - my.y) > 14) continue;
+      const d = this.dials[dn++], p = rs.carts[c.id];
+      d.visible = true; d.position.set(p.x, p.z + (c.owner === me ? 2.35 : 1.75), p.y); d.quaternion.copy(camQ); // (ours has its label under it)
+      const mat = d.material as THREE.ShaderMaterial;
+      mat.uniforms.uK.value = clamp(left / T.looseWindow, 0, 1);
+      (mat.uniforms.uCol.value as THREE.Color).setRGB(1, c.owner === me ? 0.2 : 1, c.owner === me ? 0.16 : 1);
     }
     for (; dn < this.dials.length; dn++) this.dials[dn].visible = false;
     void UP; void T;
