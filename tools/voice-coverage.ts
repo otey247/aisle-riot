@@ -53,6 +53,7 @@ function slotValues(slot: string, voice: string): (string | number)[] {
   if (slot === 'a' || slot === 'b' || slot === 'name') return voice === 'host' ? [...OTHERS, 'Somebody'] : OTHERS;
   if (slot === 'n' || slot === 'score') return [...Array(100).keys()];
   if (slot === 'p') return ORD;
+  if (slot === 'm') return [...Array(220).keys()].map(i => ((i + 60) / 10).toFixed(1)); // 6.0 .. 27.9 metres
   if (slot === 'count') return [...Array(15).keys()].map(i => i + 2);
   return [];
 }
@@ -88,7 +89,7 @@ for (const id of lineIds) {
 // ---------- 2. the game's host lines ----------
 let hostN = 0, hostOk = 0;
 const hostMiss: string[] = [];
-const fill = (t: string, v: Slots) => t.replace(/\{a\}/g, String(v.a)).replace(/\{b\}/g, String(v.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, String(v.p ?? '')).replace(/\{d\}/g, String(v.d ?? ''));
+const fill = (t: string, v: Slots) => t.replace(/\{a\}/g, String(v.a)).replace(/\{b\}/g, String(v.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{m\}/g, String(v.m ?? '')).replace(/\{p\}/g, String(v.p ?? '')).replace(/\{d\}/g, String(v.d ?? ''));
 function host(id: string, text: string, v: Slots = {}) {
   hostN++;
   if (bank.lineFor(id, v) && check(id, v, fill(text, v))) hostOk++; else hostMiss.push(id + (v.d ? ' d=' + v.d : '') + (v.p ? ' p=' + v.p : ''));
@@ -96,7 +97,7 @@ function host(id: string, text: string, v: Slots = {}) {
 const FIRST_OF_PAIR = ['Games', 'Wheels', 'Party', 'Dolls'];
 for (const key in __LINES) __LINES[key].forEach((t, i) => {
   const id = `host.${key}.${i}`;
-  const base: Slots = { a: 'Lux', b: 'Gus', n: 12 };
+  const base: Slots = { a: 'Lux', b: 'Gus', n: 12, m: '18.6' };
   if (/\{d\}/.test(t)) for (const d of FIRST_OF_PAIR) host(id, t, { ...base, d });
   else if (key === 'me_break') for (const p of ['noodle', 'bat']) host(id, t, { ...base, p });
   else if (/\{p\}/.test(t)) for (const p of ORD) host(id, t, { ...base, p });
@@ -149,6 +150,18 @@ for (let k = 2; k <= 16; k++) {
   }
   if (k <= 4) seen(`One minute left! ${k} shoppers tied on 9. Somebody be selfish.`);
 }
+// the Big Jump (sim/segments.ts): every call in every room it is run from, and every way it ends
+for (const d of ['the Building Yard', 'Plush', 'Sports', 'Checkouts']) {
+  seen(`The Big Jump! There is a ramp going up between ${d} and the Demo Court. Bring a cart. Longest jump wins.`);
+  seen(`Clear the aisle out of ${d}. It is the Big Jump, and the insurance people have gone home.`);
+  seen(`Get on something with wheels and get to ${d}. One very large ramp, one very hard floor. It is the Big Jump!`);
+  seen(`The Big Jump! The crew have wheeled your carts round to ${d}, and there is a very large ramp in front of them. Longest jump wins.`);
+  seen(`Somebody has parked your carts in ${d}, pointing at a ramp. It is the Big Jump, and yes, it still counts if you land on somebody.`);
+  seen(`Carts at the ready over in ${d}! One ramp, one very hard floor, one life each. It is the Big Jump!`);
+}
+seen('That is the bell, and not one of you got off the ground. The ramp is very hurt.');
+for (const n of CONTESTANTS.map(c => c.name)) for (const bell of ['That is the bell!', 'It came down after the bell and it counts!']) for (const prize of ['3 prize boxes', 'a big breath of composure'])
+  seen(`${bell} ${n} ${n === 'You' ? 'take' : 'takes'} the Big Jump with 18.6 metres. That is ${prize}, and a word with the insurers.`);
 const simMs = Date.now() - t0;
 let paOk = 0, paReworded = 0;
 const paRewordedEx: string[] = [];

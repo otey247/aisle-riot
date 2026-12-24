@@ -8,7 +8,7 @@ Level, two ways:
     each part (scripts/joins.py, the measure the index's per-take `lv` uses);
   * rms150: plain RMS over the last 150 ms of sound before the gap and the first 150 ms after it (the live measure in
     tools/voice-timeline.cjs, which counts a phrase's falling tail).
-Join kinds come from the parts' clip kinds: frag, name, num, ord, count ("frag>num" is a fragment into a number).
+Join kinds come from the parts' clip kinds: frag, name, num, ord, count, met ("frag>num" is a fragment into a number).
 
   python -I tools/voice-joins.py <dir> <tag> [<tag2> ...] [--png out.png] [--json out.json] [--title "..."]
 Prints a summary per tag (all host joins, the host's number / place joins, the host's name joins, the PA) and, with
@@ -30,7 +30,7 @@ D, TAGS = args[0], args[1:]
 
 def kind(pid):
     h = pid.split('.')[0]
-    return h if h in ('name', 'num', 'ord', 'count') else 'frag'
+    return h if h in ('name', 'num', 'ord', 'count', 'met') else 'frag'
 
 
 def f0_track(y, sr):
