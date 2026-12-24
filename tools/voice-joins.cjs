@@ -79,6 +79,7 @@ function writeWav(file, data, sr) {
         const slots = t.slots ? { ...t.slots } : {};
         if (!t.slots) for (const p of l.parts) if (p.slot && slots[p.slot] === undefined) {
           if (p.slot === 'n' || p.slot === 'score') slots[p.slot] = (rnd() * 100) | 0;
+          else if (p.slot === 'm') slots[p.slot] = (12 + rnd() * 14).toFixed(1);
           else if (p.slot === 'p') slots[p.slot] = pick(ORD);
           else if (p.slot === 'count') slots[p.slot] = 2 + ((rnd() * 15) | 0);
           else if (p.slot === 'names') slots[p.slot] = pick(NAMES) + ' and ' + pick(NAMES);

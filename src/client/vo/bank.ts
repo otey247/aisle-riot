@@ -189,6 +189,8 @@ export class VoBank {
   slotClip(voice: VoVoice, slot: string, infl: string | undefined, value: string | number | undefined): string | null {
     if (value === undefined || value === null || value === '') return null;
     if (slot === 'n' || slot === 'score') { const n = +value; return Number.isInteger(n) && n >= 0 && n <= 99 ? this.clipOk(`num.${voice}.${n}`) : null; }
+    // a distance, always to one decimal ("18.6", "20.0")
+    if (slot === 'm') return this.clipOk(`met.${voice}.${(+value).toFixed(1)}`);
     if (slot === 'count') { const n = +value; return Number.isInteger(n) ? this.clipOk(`count.pa.${n}`) : null; }
     if (slot === 'p') return this.clipOk(`ord.host.${String(value).toLowerCase()}`);
     // 'co' is the name mid-sentence ("Ren and... Bram share first place!"): a name without such a take is said in
@@ -213,6 +215,7 @@ export class VoBank {
       let txt = v === undefined ? (p.slot === 'a' || p.slot === 'b' || p.slot === 'name' ? 'Somebody' : '') : String(v);
       if (p.slot === 'n' || p.slot === 'score') txt = `${txt} ${+txt === 1 ? 'box' : 'boxes'}`;
       if (p.slot === 'count') txt = `${txt} shoppers`;
+      if (p.slot === 'm') txt = `${txt} metres`;
       if (p.slot === 'p') txt = `${txt} place`;
       const m = MARK[p.infl ?? 'st'] ?? '.';
       cap = cap.replace('{' + p.slot + m + '}', () => txt + m).replace('{' + p.slot + '}', () => txt);

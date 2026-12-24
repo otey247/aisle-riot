@@ -68,6 +68,12 @@ Asset files made by other people are credited in `assets/_meta/credits.<area>.js
 
 The sixteen skinned contestants live in `assets/characters/`: one glTF and textures per kid under `kids/<name>/`, a shared clip library under `anims/`, and shared skin, eye, hair and cloth textures under `shared/`. `node tools/chars-sync.mjs` mirrors packs from the art pipeline, applies the costume trims and seat panel, and runs `tools/chars-safety.mjs`, which must pass for every pack before it ships. A kid without a pack falls back to the procedural cast in `gfx/charkit.ts`.
 
+### Recorded voice
+
+The host and the store PA are synthetic voices designed for the game. Their clips sit end to end in the MP3 banks of `assets/voice/`; `vo-index.json` holds each clip's byte range, its word times for the captions, the lines built from clips and the table that matches the simulation's announcements to a line. A line can leave a space for a contestant's name, a box count, a place or a distance, and the bank fills it with that clip. A line or value without a recording is shown as a caption only.
+
+`tools/voice-record.py` records new host lines from a sheet such as `tools/voice-sheets/big-jump.json`: it renders several takes with an open voice model on an ordinary CPU, cloning the host's own earlier clips, drops every take that does not read back word for word or does not match the host, and writes the bank, the index and the credits. `tools/voice-coverage.ts` then lists what is voiced and what is not.
+
 ## Identity and trust boundaries
 
 There are no identities or privileged operations. The page loads code only from itself and data only from its own origin. Saved settings and progress are plain JSON in `localStorage` under `aisle-riot.settings` and `aisle-riot.profile`; a corrupt or older entry is replaced by defaults.

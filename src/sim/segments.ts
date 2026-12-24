@@ -100,7 +100,7 @@ function call(w: World, kind: SegKind, quiet = false): boolean {
   else if (kind === 'jump') w.pa(lss ? [
     `The Big Jump! The crew have wheeled your carts round to ${room}, and there is a very large ramp in front of them. Longest jump wins.`,
     `Somebody has parked your carts in ${room}, pointing at a ramp. It is the Big Jump, and yes, it still counts if you land on somebody.`,
-    `Carts at the ready in ${room}! One ramp, one very hard floor, one life each. It is the Big Jump!`][r] : [
+    `Carts at the ready over in ${room}! One ramp, one very hard floor, one life each. It is the Big Jump!`][r] : [
     `The Big Jump! There is a ramp going up between ${room} and the Demo Court. Bring a cart. Longest jump wins.`,
     `Clear the aisle out of ${room}. It is the Big Jump, and the insurance people have gone home.`,
     `Get on something with wheels and get to ${room}. One very large ramp, one very hard floor. It is the Big Jump!`][r], 'show');

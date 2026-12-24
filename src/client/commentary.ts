@@ -333,34 +333,34 @@ const L: Record<string, string[]> = {
     'Four ramps for {a}. The card is full, and so is the first aid tent.',
   ],
   bigJump: [
-    '{n} metres for {a}! That is the one to beat.',
-    '{a} goes {n} metres and into the lead. The floor is fine. We checked the floor first.',
-    'The tape measure says {n}. The doctor says nothing, the doctor is looking away. {a} leads!',
-    '{a}, {n} metres. We had to move a table.',
+    '{m} metres for {a}! That is the one to beat.',
+    '{a} goes {m} metres and into the lead. The floor is fine. We checked on the floor first.',
+    'The tape measure says {m}. The doctor says nothing, the doctor is looking away. {a} leads!',
+    '{a}, {m} metres. We had to move a table.',
   ],
   bigStyle: [
-    '{n} metres with the trimmings! The judges reward poor decisions, and {a} leads.',
-    'Style points for {a}, who had none to begin with. {n} metres!',
+    '{m} metres with the trimmings! The judges reward poor decisions, and {a} leads.',
+    'Style points for {a}, who had none to begin with. {m} metres!',
   ],
   bigShort: [
     'Not far enough for {a}, but beautifully meant.',
-    '{a} comes up short. The cart has asked not to go again.',
+    '{a} comes up short. The shopping cart has asked not to go again.',
   ],
   bop: [
     'A bop bag takes one for the show. Look at that smile. Nothing going on in there.',
     'You cannot hurt a bop bag\'s feelings. We have tried.',
   ],
   me_bigJump: [
-    '{n} metres, and you lead the Big Jump! Try to look like you meant it.',
-    '{n} metres! You are in front, and possibly in shock.',
-    'That is {n} metres and the lead. Somebody tell your ankles.',
+    '{m} metres, and you lead the Big Jump! Try to look like you meant it.',
+    '{m} metres! You are in front, and possibly in shock.',
+    'That is {m} metres and the lead. Somebody tell your ankles.',
   ],
   me_bigShort: [
-    '{n} metres. Respectable. Nobody ever won anything with respectable.',
-    '{n} metres. Kick off on the ramp, not before it, and we will talk.',
+    '{m} metres. Respectable. Nobody ever won anything with respectable.',
+    '{m} metres. Kick off on the ramp, not before it, and we will talk.',
   ],
   you_bigLost: [
-    '{a} has gone past you with {n} metres. Rude, but measurable.',
+    '{a} has gone past you with {m} metres. Rude, but measurable.',
   ],
   me_slam: [
     'You landed on {b}. In a cart. From above. We are so proud.',
@@ -803,7 +803,7 @@ export class Commentary {
     }
     return bag.pop()!;
   }
-  private say(key: string, pri: number, v: { a?: string; b?: string; n?: number | string; p?: string; d?: string } = {}, ttl = 3.5) {
+  private say(key: string, pri: number, v: { a?: string; b?: string; n?: number | string; m?: string; p?: string; d?: string } = {}, ttl = 3.5) {
     if (this.quiet) return;
     if (this.pend && this.pend.until > this.now && this.pend.pri > pri) return;
     if (key === this.lastKey && pri < 3 && this.now - this.last < 14) return; // not the same gag twice running
@@ -812,8 +812,8 @@ export class Commentary {
     // spoken play-by-play is only worth saying while it is fresh: a reaction (not a set piece, not the after-PA
     // lines or the standings) that cannot start within about 1.5 s of its event is dropped
     if (pri < 3 && ttl <= 4 && voice.on()) ttl = Math.min(ttl, 1.5);
-    const slots: Slots = { a: v.a ?? 'somebody', b: v.b ?? 'somebody', n: v.n, p: v.p, d: v.d };
-    const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
+    const slots: Slots = { a: v.a ?? 'somebody', b: v.b ?? 'somebody', n: v.n, m: v.m, p: v.p, d: v.d };
+    const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{m\}/g, v.m ?? '').replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
     this.pend = { text, pri, until: this.now + ttl, key, id: `host.${key}.${i}`, slots };
   }
   private raw(text: string, pri: number, ttl = 4) {
@@ -975,9 +975,9 @@ export class Commentary {
       case 'wipeout': if (mine) this.say('me_wipeout', 2); else if (this.chance(0.4)) this.say('wipeout', 1, { a: na }); break;
       case 'jumpScore': {
         if (!A) break;
-        const n = ((ev.n ?? 0) / 10).toFixed(1), lead = ev.k === 'lead', was = this.jumpLed; if (lead) this.jumpLed = a;
-        if (mine) this.say(lead ? 'me_bigJump' : 'me_bigShort', lead ? 3 : 1, { n }, 3);
-        else if (lead) { if (was === me) this.say('you_bigLost', 2, { a: na, n }, 4); else if ((ev.b ?? 0) > 0) this.say('bigStyle', 2, { a: na, n }); else if (this.chance(0.7)) this.say('bigJump', 2, { a: na, n }); }
+        const m = ((ev.n ?? 0) / 10).toFixed(1), lead = ev.k === 'lead', was = this.jumpLed; if (lead) this.jumpLed = a;
+        if (mine) this.say(lead ? 'me_bigJump' : 'me_bigShort', lead ? 3 : 1, { m }, 3);
+        else if (lead) { if (was === me) this.say('you_bigLost', 2, { a: na, m }, 4); else if ((ev.b ?? 0) > 0) this.say('bigStyle', 2, { a: na, m }); else if (this.chance(0.7)) this.say('bigJump', 2, { a: na, m }); }
         else if (this.chance(0.15)) this.say('bigShort', 1, { a: na });
         break;
       }
