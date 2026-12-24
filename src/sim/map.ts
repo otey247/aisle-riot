@@ -285,7 +285,7 @@ export function buildMap(): StoreMap {
   wallShelf(0, 21, 0.8, 25, 0, mix('noodle', S));
   lowRack(9.5, 10.5, 15.5, 11.7, mix(G, _, S), mix(_, G, _), 'counter', 1.0);
   lowRack(20.5, 10.5, 26.5, 11.7, mix(_, G, _), mix(S, _, G), 'counter', 1.0);
-  solid(10, 16, 13.2, 19.5, 0.9, 'platform', { walk: true, vault: true, tall: false });
+  solid(10, 16, 13.05, 19.5, 0.9, 'platform', { walk: true, vault: true, tall: false });
   const gp = solid(14, 16, 27.5, 19.5, 0.9, 'platform', { walk: true, vault: true, tall: false });
   slopes.push({ x0: 17, y0: 13.6, x1: 20, y1: 16, dir: 1, h0: 0, h1: 0.9, cart: false, piece: -1 });
   slopes.push({ x0: 17, y0: 19.5, x1: 20, y1: 21.9, dir: 3, h0: 0, h1: 0.9, cart: false, piece: -1 });
@@ -326,7 +326,7 @@ export function buildMap(): StoreMap {
   wallShelf(0, 29.5, 0.8, 39.5, 0, mix('bricks', _, 'playhouse', _, 'track'));
   wallShelf(0, 44.5, 0.8, 54.5, 0, mix('track', _, 'tent', _, 'bricks'));
   wallShelf(11, 28.5, 27, 29.3, 1, mix('bricks', _, 'playhouse', _, 'track', _, 'bricks', 'tent'));
-  solid(11, 32.5, 14.2, 36, 0.9, 'platform', { walk: true, vault: true, tall: false });
+  solid(11, 32.5, 14.05, 36, 0.9, 'platform', { walk: true, vault: true, tall: false });
   const bp = solid(15, 32.5, 27.5, 36, 0.9, 'platform', { walk: true, vault: true, tall: false });
   slopes.push({ x0: 8.6, y0: 33.1, x1: 11, y1: 35.4, dir: 0, h0: 0, h1: 0.9, cart: false, piece: -1 });
   slopes.push({ x0: 18, y0: 36, x1: 21, y1: 38.4, dir: 3, h0: 0, h1: 0.9, cart: false, piece: -1 });

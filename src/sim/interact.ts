@@ -3,9 +3,10 @@
 import { T, TICK, ITEMS, PIECES, PieceKind, STORE, freshGadget } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Focus, Verb, Loc, Act, ActKind, WheelAction, Item, Piece } from './state';
-import { Bay, deptAt } from './map';
+import { Bay, deptAt, type StoreMap } from './map';
 import { clamp, angleDiff } from './util';
 import { CART_HANDLE, CART_DRIVER } from './cart';
+import { freshFlight } from './ramps';
 import { startReload } from './shopper';
 import { standTaken } from './stands';
 import { cordLive, pullCord, putDownGold, remember, CORD_X, CORD_Y } from './segments';
@@ -413,25 +414,34 @@ export function footprint(kind: PieceKind, x: number, y: number, rot: number, ou
 }
 const fp = { x0: 0, y0: 0, x1: 0, y1: 0 };
 
-// '' when the footprint is legal, otherwise the reason shown on the preview.
-export function placeCheck(w: World, s: Shopper, kind: PieceKind, x: number, y: number, rot: number): string {
-  footprint(kind, x, y, rot, fp);
-  const { x0, y0, x1, y1 } = fp;
-  if (Math.hypot(x - s.x, y - s.y) > 5.2) return 'Too far';
+/** The part of the answer that never changes: fixtures, doors and the marked aisles. */
+export function siteCheck(map: StoreMap, kind: PieceKind, x: number, y: number, rot: number): string {
+  const { x0, y0, x1, y1 } = footprint(kind, x, y, rot, fp);
   if (x0 < 0.05 || y0 < 0.05 || x1 > STORE - 0.05 || y1 > STORE - 0.05) return 'Off the sales floor';
-  if (w.closed[deptAt(x, y)]) return 'Department closed';
-  if (w.pieceCount(s.id) >= T.maxPieces) return 'Four pieces in play — dismantle one';
-  if (kind === 'bin' && w.binOf(s.id)) return 'One bin per shopper';
-  for (const r of w.map.pads) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Contestant bay';
-  for (const r of w.map.doorZones) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Doorway';
-  for (const r of w.map.lanes) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Main aisle — keep clear';
+  for (const r of map.pads) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Contestant bay';
+  for (const r of map.doorZones) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Doorway';
+  for (const r of map.lanes) if (overlap(x0, y0, x1, y1, r.x0, r.y0, r.x1, r.y1)) return 'Main aisle — keep clear';
   if (Math.hypot(x - 42, y - 42) < 3.2) return 'Main aisle — keep clear';
   const e = 0.02;
-  for (const so of w.map.solids) {
+  for (const so of map.solids) {
     if (!overlap(x0 + e, y0 + e, x1 - e, y1 - e, so.x0, so.y0, so.x1, so.y1)) continue;
     return so.walk ? 'No stacking on displays' : 'Occupied';
   }
-  for (const sl of w.map.slopes) if (overlap(x0 + e, y0 + e, x1 - e, y1 - e, sl.x0, sl.y0, sl.x1, sl.y1)) return 'Occupied';
+  for (const sl of map.slopes) if (overlap(x0 + e, y0 + e, x1 - e, y1 - e, sl.x0, sl.y0, sl.x1, sl.y1)) return 'Occupied';
+  return '';
+}
+
+// '' when the footprint is legal, otherwise the reason shown on the preview.
+export function placeCheck(w: World, s: Shopper, kind: PieceKind, x: number, y: number, rot: number): string {
+  if (Math.hypot(x - s.x, y - s.y) > 5.2) return 'Too far';
+  const site = siteCheck(w.map, kind, x, y, rot);
+  const { x0, y0, x1, y1 } = fp;
+  if (site === 'Off the sales floor') return site;
+  if (w.closed[deptAt(x, y)]) return 'Department closed';
+  if (w.pieceCount(s.id) >= T.maxPieces) return 'Four pieces in play — dismantle one';
+  if (kind === 'bin' && w.binOf(s.id)) return 'One bin per shopper';
+  if (site) return site;
+  const e = 0.02;
   for (const p of w.pieces) if (p.alive && overlap(x0 + e, y0 + e, x1 - e, y1 - e, p.x0, p.y0, p.x1, p.y1)) return 'Occupied';
   for (const o of w.shoppers) {
     if (o.state === 'out' || o.state === 'ko') continue;
@@ -496,7 +506,7 @@ function complete(w: World, s: Shopper, act: Act) {
       s.act = null; s.consumed = true;
       if (s.cartId >= 0) return; // the rack checks ownership on completion
       const sp = w.map.spawns[act.a];
-      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9, ...freshFlight() };
       // nudge clear of anything already parked in the bay
       for (const o of w.carts) if (Math.hypot(o.x - c.x, o.y - c.y) < 1) { c.x += Math.cos(sp.yaw) * 1.3; c.y += Math.sin(sp.yaw) * 1.3; }
       w.carts.push(c);

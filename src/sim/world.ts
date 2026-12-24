@@ -7,6 +7,7 @@ import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, Stand, SimEv
 import { stepShopper, stepProjectiles, respawnTick } from './shopper';
 import { stepHazards } from './hazards';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
+import { freshFlight, rampSites } from './ramps';
 import { stepInteractions } from './interact';
 import { ModeState, initMode, stepModePre, stepModePost } from './modes';
 import { stepSegments } from './segments';
@@ -77,7 +78,7 @@ export class World {
       } else { b.px = b.ax; b.py = b.ay; b.cartOk = false; }
     }
     for (const st of this.map.startStock) this.spawnItemInBay(st.kind, st.bay);
-    this.map.rideSpots.forEach((r, i) => this.rides.push({ id: i, x: r.x, y: r.y, z: 0, vz: 0, vx: 0, vy: 0, yaw: r.yaw, driver: -1, steer: 0, speed: 0 }));
+    this.map.rideSpots.forEach((r, i) => this.rides.push({ id: i, x: r.x, y: r.y, z: 0, vz: 0, vx: 0, vy: 0, yaw: r.yaw, driver: -1, steer: 0, speed: 0, air: false, ...freshFlight() }));
     const n = opts.shoppers;
     // contestants spread across doors: pick bays so each door fills before any doubles up only when needed
     const order = this.rng.shuffle([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -87,7 +88,7 @@ export class World {
     if (opts.mode === 'practice') { bays.length = 0; bays.push(0, 1); }
     for (let i = 0; i < n; i++) {
       const sp = this.map.spawns[bays[i]];
-      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9 };
+      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9, ...freshFlight() };
       this.carts.push(c);
       const s: Shopper = {
         id: i, name: opts.names?.[i] ?? CONTESTANTS[i % CONTESTANTS.length].name, bot: !opts.humans.includes(i),
@@ -99,8 +100,8 @@ export class World {
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0, penT: 0, penX: 0, penY: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
-        cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
-        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0, strikes: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
+        cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, flown: [], gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
+        stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0, strikes: 0, jumps: 0, air: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
       };
       s.cmd.aimYaw = sp.yaw;
       this.shoppers.push(s);
@@ -108,6 +109,7 @@ export class World {
     }
     initStands(this);
     initMode(this);
+    rampSites(this.map, this.nav); // (worked out on the first match only, while nothing is moving)
   }
 
   emit(type: EvType, e: Omit<SimEvent, 'type'> = {}) { this.events.push({ type, ...e }); }

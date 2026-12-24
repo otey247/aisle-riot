@@ -136,6 +136,16 @@ export const T = {
   spillMax: 2,
   broadsideSpeed: 7.6,
 
+  // launch ramps: the booster strip, the flight and the landing
+  rampCatch: 2.2, rampBoost: 9, rampTop: 11.6, rampRail: 1.8, // speed the strip bites at, its pull, what it tops out at, how hard the rails straighten
+  launchMin: 4.6, launchKick: 0.7, launchVz: 8.2, launchLoad: 0.12, launchGravity: 15, // slower than this over the lip is just a drop
+  airTurn: 1.1, airGrip: 6, airBrake: 6, // leaning and dragging a foot
+  skimLip: 0.42, skimHop: 3.4, // near enough over a shelf top to bounce off it
+  splatSpeed: 6.5, // flat into a wall this fast throws the driver
+  slamR: 1.9, slamDmg: 20, slamPush: 11, slamPiece: 60,
+  trickTime: 0.55, trickEarly: 0.45, trickMax: 1,
+  bigAir: 7.5, flyerStamps: 4, flyerBonus: 2, // metres that count; ramps on the Frequent Flyer card; boxes for filling it
+
   rideMax: 12.6,
   rideAccel: 9.5,
   rideTurn: 2.5,
@@ -201,7 +211,7 @@ export interface PieceDef {
 }
 export const PIECES: Record<PieceKind, PieceDef> = {
   wall: { kind: 'wall', name: 'Half Wall', time: 2, hp: 60, w: 3, d: 0.6, top: 1.0 },
-  ramp: { kind: 'ramp', name: 'Low Ramp', time: 2, hp: 50, w: 2, d: 3, top: 1.0 },
+  ramp: { kind: 'ramp', name: 'Launch Ramp', time: 2, hp: 80, w: 2.4, d: 3, top: 1.0 },
   screen: { kind: 'screen', name: 'Tall Screen', time: 3, hp: 100, w: 3, d: 0.7, top: 2.5 },
   bin: { kind: 'bin', name: 'Display Bin', time: 3, hp: 60, w: 2, d: 1.6, top: 1.0 },
 };

@@ -5,6 +5,7 @@ import { Shopper, Cart, Loc, Proj, AtkKind } from './state';
 import { angleDiff, turnToward, segCircle, clamp } from './util';
 import { cancelAct } from './interact';
 import { deptAt } from './map';
+import { wantTrick } from './ramps';
 import { award, onFloored, remember } from './segments';
 
 const dt = TICK;
@@ -655,6 +656,7 @@ export function stepShopper(w: World, s: Shopper) {
   s.aimYaw = cmd.aimYaw;
   if (s.state === 'ride') {
     if (cmd.release && !s.prevRelease) exitRide(w, s, false);
+    else if (cmd.taunt && !s.prevTaunt) wantTrick(w, w.rides[s.rideId]);
     s.prevRelease = cmd.release; s.prevDodge = cmd.dodge; s.prevAttack = cmd.attack; s.prevTaunt = cmd.taunt;
     return;
   }

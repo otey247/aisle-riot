@@ -26,6 +26,8 @@ export interface ModeState {
   seg: Segment | null;
   segAt: number; segN: number; segRoom: number; segLast: SegKind | ''; segFinal: boolean;
   bag: SegKind[]; tokenId: number;
+  /** the longest jump of the show so far, metres, and whose it is */
+  airBest: number; airBy: number;
   dumps: { t: number; v: number; by: number; x: number; y: number }[]; // gunk on its way down: on shopper v, or on a spot when v is -1
 }
 
@@ -43,7 +45,7 @@ export function initMode(w: World) {
     leaderCalled: false, lastCount: 99, carpetOn: false, finalCalled: false, winners: [], drainTick: 0,
     tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false, n: 0 } : null,
     restockIn: -1, nextClose: -1,
-    seg: null, segAt: w.mode === 'lss' ? T.segFirstLss : T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [],
+    seg: null, segAt: w.mode === 'lss' ? T.segFirstLss : T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [], airBest: 0, airBy: -1,
   };
 }
 

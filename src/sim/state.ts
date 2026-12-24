@@ -144,10 +144,11 @@ export interface Shopper {
   // results
   score: number; sTote: number; sCart: number; sBin: number;
   prize: number; // show prizes: count as boxes, cannot be stolen
+  flown: number[]; // ramps stamped on their Frequent Flyer card
   gold: boolean; glow: number; // carrying the golden box; glow boxes in hand
   heat: number[]; rival: number; // how much each other shopper has coming to them, and who tops the list (-1 nobody)
   place: number; cause: string; outAt: number;
-  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number; strikes: number };
+  stat: { swept: number; stolen: number; lost: number; kos: number; falls: number; built: number; dmg: number; rams: number; combos: number; taunts: number; slips: number; downs: number; strikes: number; jumps: number; air: number /* longest jump, metres */ };
   lastAttacker: number;
   speed: number; // for animation
   moveYaw: number;
@@ -170,12 +171,17 @@ export interface Cart {
   doorT: number; // seconds parked in a doorway with nobody on the handle
   air: boolean;
   lastHit: number;
+  // launch ramps (ramps.ts): the ramp under the wheels or the one just left (-1 none), seconds in flight since it
+  // (0: not flying), where the wheels left it, seconds left of a trick, tricks landed so far, shelf tops clipped, and
+  // when a trick was last asked for on the way up
+  ramp: number; fly: number; jx: number; jy: number; trick: number; tricks: number; hops: number; want: number;
 }
 
 export interface Ride {
   id: number;
   x: number; y: number; z: number; vz: number; vx: number; vy: number; yaw: number;
   driver: number; steer: number; speed: number;
+  air: boolean; ramp: number; fly: number; jx: number; jy: number; trick: number; tricks: number; hops: number; want: number; // as Cart
 }
 
 export interface Piece {
@@ -192,6 +198,7 @@ export interface Piece {
   dept: DeptId;
   ox: number; oy: number; // bin opening direction
   slope: number; // index into dynamic slope list or -1
+  paid?: boolean; // a ramp: its builder has had their cut
 }
 
 export interface Proj {
@@ -225,6 +232,10 @@ export type EvType =
   // cordPull {a, b: target} · dump {a: puller | -1, b: target | -1, x, y} starts falling · dumpHit {same} lands · prize {a, n, k: why}
   // grudge {a: who remembers, b: whom} · payback {a, b, n: 1 if a knockout}
   | 'segWarn' | 'segStart' | 'segOver' | 'segEnd' | 'goldGrab' | 'goldDrop' | 'glowGrab' | 'glowSpill' | 'bountyHit' | 'cordPull' | 'dump' | 'dumpHit' | 'prize' | 'grudge' | 'payback' | 'crowdPay' | 'warmUpOver'
+  // ramps: launch {a: driver | -1, b: ramp, n: speed x 10, k: cart id | ''} · trickGo {a} · trick {a} finished · cartLand also {b: driver, n: metres x 10}
+  // slam {a: driver, b: victim, n: speed x 10, x, y} came down on somebody · smash {a, b: piece, k} went through it · wipeout {a, k: 'trick' | 'wall'}
+  // bigAir {a, b: ramp, n: metres x 10, z: stamps on the card now (0: no new one), k: 'trick' | '', s: 'record' | ''}
+  | 'launch' | 'trickGo' | 'trick' | 'slam' | 'smash' | 'wipeout' | 'bigAir'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {

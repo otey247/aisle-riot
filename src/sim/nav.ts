@@ -84,11 +84,27 @@ export class Nav {
     this.version++;
   }
 
+  /** Could a cart still get from one spot to another with a piece standing in this rectangle? */
+  routeWith(r: { x0: number; y0: number; x1: number; y1: number }, sx: number, sy: number, tx: number, ty: number, closed: boolean[], out: number[]): boolean {
+    const v = this.version;
+    this.setPiece(r as Piece, true);
+    const ok = this.findPath(sx, sy, tx, ty, true, closed, out);
+    this.setPiece(r as Piece, false);
+    this.version = v; // (nothing has changed)
+    return ok;
+  }
+
   blocked(x: number, y: number, cart: boolean): boolean {
     const c = Math.floor((x - ORG) / CELL), r = Math.floor((y - ORG) / CELL);
     if (c < 0 || r < 0 || c >= N || r >= N) return true;
     const i = idx(c, r);
     return cart ? (this.cart[i] | this.dynCart[i]) !== 0 : (this.ped[i] | this.dynPed[i]) !== 0;
+  }
+
+  /** the store as built: nothing anybody has put up since */
+  blockedStatic(x: number, y: number, cart: boolean): boolean {
+    const c = Math.floor((x - ORG) / CELL), r = Math.floor((y - ORG) / CELL);
+    return c < 0 || r < 0 || c >= N || r >= N || (cart ? this.cart : this.ped)[idx(c, r)] !== 0;
   }
 
   private free(i: number, cart: boolean) { return cart ? (this.cart[i] | this.dynCart[i]) === 0 : (this.ped[i] | this.dynPed[i]) === 0; }
