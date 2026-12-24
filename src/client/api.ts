@@ -4,6 +4,7 @@ import type { World } from '../sim/world';
 import type { SimEvent, WheelAction } from '../sim/state';
 import type { Mode } from '../sim/defs';
 import type { Settings, Profile, Action, Rewards } from './settings';
+import type { FinaleUi } from './ui/finale';
 
 export interface ViewApi {
   // Sim-space point (x east, y south, z up) → CSS pixels. Returns false when the point is behind the camera.
@@ -64,6 +65,7 @@ export type NavKey = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'tab
 
 export interface Ui {
   readonly screen: Screen;
+  readonly finale: FinaleUi; // what is written over the staged ending (driven by finale.ts)
   // --- shell ---
   showTitle(): void; // main menu over the attract camera
   showPlay(w: World, me: number): void; // match starts: build per-match HUD state
@@ -75,6 +77,7 @@ export interface Ui {
   frame(f: FrameInfo): void;
   event(ev: SimEvent, f: FrameInfo): void; // every sim event, in order, before frame()
   caption(text: string, kind: string): void; // PA line (kind: host | closure | alert | tutorial)
+  captionsClear(): void; // the floor's lines are old news once the show has cut away
   toast(text: string): void; // short system line, e.g. 'Controller connected'
   // --- gear wheel (hold Q): radial pick of a box from tote / own cart in reach / own bin in reach ---
   wheelOpen(f: FrameInfo): void;
@@ -92,6 +95,8 @@ export interface Ui {
   setScores(open: boolean): void;
 }
 
+export type ShowSound = 'wipe' | 'slam' | 'roll' | 'place' | 'cannon';
+
 export interface AudioCtl {
   unlock(): void; // call inside a user gesture
   apply(s: Settings): void; // volumes, announcer on/off
@@ -101,6 +106,9 @@ export interface AudioCtl {
   music(track: 'menu' | 'match' | 'final' | 'results' | 'off'): void;
   ui(id: UiSound): void;
   warn(answer: 'guard' | 'dodge' | 'none', pan: number): void;
+  /** the staged ending: its own sounds, and the end-of-match stinger held back until the podium calls the winner */
+  show(id: ShowSound): void;
+  holdEnd(on: boolean): void;
   stopAll(): void;
 }
 

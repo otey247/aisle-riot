@@ -60,7 +60,7 @@ function wordTex(text: string, fill: string): THREE.Texture {
 
 const MAXC = 520, MAXP = 220;
 // brawling pools
-const MAXPUD = 56, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 120, NDUMP = 3, NSPILL = 28;
+const MAXPUD = 56, MARB_PER = 16, MAXMARB = MARB_PER * 12, MAXGUNKP = 24, MAXSTREAK = 56, MAXSKID = 120, NDUMP = 4, NSPILL = 28;
 const NOZZLE_Y = 5.4;
 const MAXDEB = 8, DEB_LIFE = 1.1, BAT_FOAM = 0x7fd13b, NOODLE_FOAM = 0xff3fa4;
 const MARBLE_COLS = [0x7fe3ff, 0xff5a4f, 0xf5f5f5, 0xffd23a, 0x8dff7a, 0xc48bff];
@@ -304,6 +304,28 @@ export class FxGfx {
   }
   // the show's signature: whoever goes down gets gunked from the ceiling
   // chase: the whole tank, called down by the cord. It follows its victim until it lands, on the simulation's cue.
+  /** the staged ending: pours are solid (nobody has to see through them), and only the show's own confetti falls */
+  staged = false;
+  /** A jump cut: words, pours and everything thrown in the air belong to the last shot. */
+  cut() {
+    for (const w of this.words) { w.sp.visible = false; w.t = 9; }
+    for (const d of this.dumps) { d.g.visible = false; d.t = 9; }
+    this.dumpAt.clear(); this.cl.fill(0); this.pl.fill(0);
+  }
+  /** One confetti cannon: a cone of paper fired up from (x, y) at height z, leaning (ux, uy). */
+  cannon(x: number, y: number, z: number, ux: number, uy: number, n = 70) {
+    if (this.calm) n = Math.round(n * 0.5);
+    for (let i = 0; i < n; i++) {
+      const sp = 6.5 + Math.random() * 5, a = Math.random() * 6.283, r = Math.random() * 1.7;
+      _c.setHSL(Math.random(), 0.9, 0.55);
+      this.chip(x, z, y, ux * sp * 0.4 + Math.cos(a) * r, sp, uy * sp * 0.4 + Math.sin(a) * r, 0.09 + Math.random() * 0.07, _c, 1.8 + Math.random() * 1.4);
+    }
+    this.puff(x, z + 0.2, y, ux, 2.2, uy, 0.7, 0.4, 0xffffff);
+  }
+  /** Paper drifting down over (x, y): call it every frame it should fall. */
+  rain(x: number, y: number, z: number, r: number, n: number) {
+    for (let i = 0; i < n; i++) { _c.setHSL(Math.random(), 0.9, 0.55); this.chip(x + (Math.random() - 0.5) * r * 2, z + Math.random(), y + (Math.random() - 0.5) * r * 2, (Math.random() - 0.5), -0.6, (Math.random() - 0.5), 0.09 + Math.random() * 0.06, _c, 2.2); }
+  }
   private startDump(id: number, x: number, y: number, chase = false) {
     if (id < 0 && !chase) return;
     const last = this.dumpAt.get(id);
@@ -932,7 +954,7 @@ export class FxGfx {
         }
       }
     }
-    if (w.ms.phase === 'ended' && tick) for (const id of w.ms.winners) {
+    if (w.ms.phase === 'ended' && tick && !this.staged) for (const id of w.ms.winners) {
       const p = rs.shoppers[id];
       for (let i = 0; i < 3; i++) { _c.setHSL(Math.random(), 0.9, 0.55); this.chip(p.x + (Math.random() - 0.5) * 5, p.z + 4.5 + Math.random(), p.y + (Math.random() - 0.5) * 5, (Math.random() - 0.5), -0.5, (Math.random() - 0.5), 0.09, _c, 2.6); }
       if (Math.random() < 0.5) this.glow.spawn(GLINT, p.x + (Math.random() - 0.5) * 3, p.z + 1 + Math.random() * 2.5, p.y + (Math.random() - 0.5) * 3, 0, 0.2, 0, 0.2 + Math.random() * 0.12, 0.5, 2.4, 2.1, 0.9);
@@ -1239,7 +1261,7 @@ export class FxGfx {
       if (pour) {
         // see through it when it lands on you, or between you and everything else
         const cd = Math.hypot(cam.position.x - d.x, cam.position.z - d.y), cm = d.col.material as THREE.MeshStandardMaterial;
-        cm.opacity = d.id === this.me ? 0.38 : clamp((cd - 1) / 4.5, 0.22, 1); cm.transparent = cm.opacity < 0.99;
+        cm.opacity = this.staged ? 1 : d.id === this.me ? 0.38 : clamp((cd - 1) / 4.5, 0.22, 1); cm.transparent = cm.opacity < 0.99;
         const wb = Math.sin(time * 23) * 0.07, rad = 0.34 * Math.min(1, (t - T0) / 0.1) * (t > T2 ? 1 - 0.5 * (t - T2) / (T3 - T2) : 1);
         d.col.position.y = top; d.col.scale.set(rad * (1 + wb), top - bottom, rad * (1 - wb)); d.col.rotation.y = -time * 11;
       }

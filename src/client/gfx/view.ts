@@ -12,6 +12,7 @@ import { buildStore, storeOccluders, storeHeaders, HEADER, StoreGfx, CEIL } from
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
+import { Podium } from './podium';
 import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
 import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
@@ -288,6 +289,7 @@ export class View implements ViewApi {
   // a winner's orbit keeps its subject in sight: shelves and standing build pieces count too (set orbit.sight before
   // setMode('orbit'); the flag is taken by that call)
   private orbitSight = false;
+  private lens: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
   private tall: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
   private near: { x0: number; y0: number; x1: number; y1: number; top: number }[] = [];
   // whoever goes down is gunked from the ceiling (fx.ts): for a second and a half a column of it stands over their
@@ -348,6 +350,10 @@ export class View implements ViewApi {
     this.mirror.setHeaders(storeHeaders(this.map), HEADER.y0, HEADER.y1);
     for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
     for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
+
+    // what stands between a replay's camera and the play, with the toys that are heaped on it (gfx/toybox.ts)
+    const heaped: Record<string, number> = { softbin: 0.65, table: 1.05, season: 1.7 };
+    for (const s of this.map.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.top > 0.5) this.lens.push({ x0: s.x0 - 0.1, y0: s.y0 - 0.1, x1: s.x1 + 0.1, y1: s.y1 + 0.1, top: s.top + (heaped[s.kind] ?? 0.12) });
 
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
@@ -658,6 +664,7 @@ export class View implements ViewApi {
     if (this.show) { this.scene.remove(this.show.group); this.show.dispose(); this.show = null; this.dim(0); }
     if (this.stands) { this.scene.remove(this.stands.group); this.stands.dispose(); this.stands = null; }
     this.studio.setWorld(w, me);
+    this.stagedK = false; this.rate = 1; this.podium(false);
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
@@ -671,7 +678,7 @@ export class View implements ViewApi {
   }
 
   event(ev: SimEvent, w: World, me: number) {
-    this.impact.note(ev, w, me);
+    this.impact.note(ev, w, this.stagedK ? -1 : me); // (the ending's replay is slowed by its own clock)
     this.actors?.tags.note(ev, w, me);
     // landings: the lens drops with the shopper (or the cart they ride) and springs back
     if (me >= 0 && this.mode === 'chase') {
@@ -769,6 +776,50 @@ export class View implements ViewApi {
     return best;
   }
   snapBehind(yaw: number) { this.camYaw = yaw; this.camPitch = 0.15; }
+  /** The staged ending drives the picture itself: its own clock (rate: how fast poses and effects run), its own
+   *  cameras (`still`), no name tags, no show rigging, no hit-stop and no knockout beats. */
+  rate = 1;
+  private stagedK = false;
+  get staged() { return this.stagedK; }
+  set staged(on: boolean) {
+    this.stagedK = on; this.rate = 1;
+    if (this.actors) this.actors.staged = on;
+    if (this.fx) this.fx.staged = on;
+    if (this.show) { this.show.group.visible = !on; if (on) { this.dim(0); this.show.dark.k = 0; } }
+    if (on) this.impact.reset();
+  }
+  /** A jump cut to another time and place: nothing in motion carries over. */
+  cutTo(w: World) { this.actors?.cut(); this.fx?.cut(); this.impact.reset(); this.feel.reset(); this.interp.reset(w); this.setMode('still', 0); }
+  /** The set for the staged ending, built the first time it is wanted. */
+  private set: Podium | null = null;
+  podium(on: boolean) {
+    if (on && !this.set) { this.set = new Podium(); this.scene.add(this.set.group); }
+    if (this.set) this.set.group.visible = on;
+  }
+  direct(id: number, clip: string, mood = '') { this.actors?.direct(id, clip, mood); }
+  coat(id: number, seconds: number) { this.actors?.coat(id, seconds); }
+  cannon(x: number, y: number, z: number, ux: number, uy: number, n?: number) { this.fx?.cannon(x, y, z, ux, uy, n); }
+  rain(x: number, y: number, z: number, r: number, n: number) { this.fx?.rain(x, y, z, r, n); }
+  /** How much of the straight line between two points is clear of walls, tall fixtures and anything built, 0..1. */
+  sight(w: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
+    let best = this.hardHit(x0, y0, z0, x1, y1, z1);
+    const under = (t: number, x0b: number, y0b: number, x1b: number, y1b: number, top: number) => { // the line is lowest at one end of the box or the other
+      if (t < 0 || t >= best) return;
+      const back = segAabb(x1, y1, x0, y0, x0b, y0b, x1b, y1b), u = back < 0 ? t : Math.max(t, 1 - back);
+      if (Math.min(z0 + (z1 - z0) * t, z0 + (z1 - z0) * u) < top) best = t;
+    };
+    for (const b of this.lens) under(segAabb(x0, y0, x1, y1, b.x0, b.y0, b.x1, b.y1), b.x0, b.y0, b.x1, b.y1, b.top);
+    for (const c of w.carts) if (c.z > -1 && Math.hypot(c.x - x1, c.y - y1) > 1.1) under(segAabb(x0, y0, x1, y1, c.x - 0.45, c.y - 0.45, c.x + 0.45, c.y + 0.45), c.x - 0.45, c.y - 0.45, c.x + 0.45, c.y + 0.45, c.z + 0.95 + c.items.length * 0.04);
+    for (const p of w.pieces) if (p.alive) { const t = segAabb(x0, y0, x1, y1, p.x0, p.y0, p.x1, p.y1); if (t >= 0 && t < best && z0 + (z1 - z0) * t < p.top + 0.1) best = t; }
+    return best;
+  }
+  /** Whether a camera can stand here: not inside or up against a wall, a fixture or a piece. */
+  roomFor(w: World, x: number, y: number, z: number, r = 0.35): boolean {
+    for (const c of w.carts) if (Math.hypot(c.x - x, c.y - y) < 0.95) return false;
+    for (const l of [this.hard, this.lens]) for (const b of l) if (x > b.x0 - r && x < b.x1 + r && y > b.y0 - r && y < b.y1 + r && z < b.top + 0.3) return false;
+    for (const p of w.pieces) if (p.alive && x > p.x0 - r && x < p.x1 + r && y > p.y0 - r && y < p.y1 + r && z < p.top + 0.3) return false;
+    return true;
+  }
   /** A cut to a fixed wide shot of the centre court from its south side, under the scoreboard: the Last Shopper
    *  fast-forward is watched from here (main.ts), where the red carpet's last stand is played out. */
   courtShot() {
@@ -1089,7 +1140,7 @@ export class View implements ViewApi {
     if (w) {
       // hit-stop holds poses and effects; slow motion runs them at the sim's pace. heldT is the animation time
       // lost to both, so poses resume where they left off.
-      const frozen = paused || this.hold, ts = this.impact.timeScale;
+      const frozen = paused || this.hold, ts = this.impact.timeScale * this.rate;
       if (!paused) this.heldT += this.hold ? dt : dt * (1 - ts);
       const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
       if (this.actors) {
@@ -1097,10 +1148,10 @@ export class View implements ViewApi {
         this.actors.tags.update(w, this.interp, this.camera, chase ? watch : me, chase, chase ? this.lockId : -1, this.assistId, id => this.threatened(id), id => (w.shoppers[id].state === 'ko' ? 1.25 : rigs[id]?.tagY ?? 2.2), paused ? 0 : dt);
       }
       this.actors?.update(w, this.interp, at, adt, cam, me, watch);
-      this.items?.update(w, this.interp, this.actors!, at);
+      this.items?.update(w, this.interp, this.actors!, at, cam);
       if (this.fx) { this.fx.calm = this.settings.reduceMotion; this.fx.screen.w = this.width; this.fx.screen.h = this.height; this.fx.screen.rects = this.hudRects; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
       this.stands?.update(at, adt);
-      if (this.show) {
+      if (this.show && !this.stagedK) {
         this.show.beam = this.post ? 1 : 0.4;
         this.show.update(this.interp, at, adt, me, this.settings.reduceMotion, this.camera);
         const dk = this.show.dark;

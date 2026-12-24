@@ -28,8 +28,8 @@ export const SHOWS: ToyKind[][] = [
 type Place = 'giant' | 'top' | 'loose';
 const DETAIL: Record<Place, Detail> = { giant: 1, top: 0, loose: 0 };
 const CELL: Record<Place, number> = { giant: D, top: D, loose: D / 2 };
-// how far the small stuff is drawn, by tier: low, medium, high, ultra
-const FAR: Record<Place, number[]> = { giant: [0, 0, 0, 0], top: [26, 44, 64, 0], loose: [11, 18, 26, 40] };
+// how far the small stuff is drawn, and how far off a giant changes to its lighter shape, by tier: low, medium, high, ultra
+const FAR: Record<Place, number[]> = { giant: [12, 26, 40, 60], top: [26, 38, 60, 0], loose: [11, 16, 26, 40] };
 
 // ---------- the railway ----------
 const RAIL_Y = 5.55, RAIL_IN = 9.5, RAIL_R = 4.2, WAGONS = 5;
@@ -52,7 +52,7 @@ function rng(seed: number) { let a = seed | 0; return () => { a = (a + 0x6d2b79f
 
 export class ToyBox {
   group = new THREE.Group();
-  private cells = new Map<string, { place: Place; cx: number; cz: number; b: Batch }>();
+  private cells = new Map<string, { place: Place; cx: number; cz: number; b: Batch; far: Batch }>();
   private lods: { lod: THREE.LOD; place: Place }[] = [];
   private casters: THREE.Mesh[] = [];
   private own: { dispose(): void }[] = [];
@@ -71,8 +71,9 @@ export class ToyBox {
   put(place: Place, kind: ToyKind, x: number, y: number, z: number, yaw: number, s: number, tint = 1, q: Detail = DETAIL[place]) {
     const c = CELL[place], i = Math.floor(x / c), j = Math.floor(z / c), key = place + i + ',' + j;
     let e = this.cells.get(key);
-    if (!e) this.cells.set(key, e = { place, cx: (i + 0.5) * c, cz: (j + 0.5) * c, b: new Batch() });
+    if (!e) this.cells.set(key, e = { place, cx: (i + 0.5) * c, cz: (j + 0.5) * c, b: new Batch(), far: new Batch() });
     stamp(e.b, toy(kind, q), x - e.cx, y, z - e.cz, yaw, s, tint);
+    if (place === 'giant') stamp(e.far, toy(kind, 0), x - e.cx, y, z - e.cz, yaw, s, tint);
   }
   /** the largest scale at which a toy fits a space `w` wide, `d` deep and `h` high */
   fit(kind: ToyKind, w: number, d: number, h: number) { const t = toy(kind, 0); return Math.min(w / t.w, d / t.d, h / t.h); }
@@ -119,7 +120,7 @@ export class ToyBox {
       const cx = (s.x0 + s.x1) / 2, cz = (s.y0 + s.y1) / 2;
       if (s.kind === 'softbin') this.heap(s, cx, cz);
       else if (s.kind === 'table') { const k: ToyKind = cx < 42 ? (cz < 42 ? 'robot' : 'cube') : cz < 42 ? 'rex' : 'yoyo', q = 1; this.put('giant', k, cx, s.top + 0.56, cz, Math.atan2(42 - cx, 42 - cz) + Math.PI, 0.78 / toy(k, q).h); }
-      else if (s.kind === 'season') { const k: ToyKind = (['gift', 'donkey', 'drum', 'jack'] as const)[(cx > 66 ? 1 : 0) + (cz > 66 ? 2 : 0)]; this.put('giant', k, cx + 0.5, s.top + 0.35, cz, cx > 66 ? -0.5 : 0.5, 1.75 / toy(k, 1).h); }
+      else if (s.kind === 'season') { const k: ToyKind = (['gift', 'donkey', 'drum', 'rings'] as const)[(cx > 66 ? 1 : 0) + (cz > 66 ? 2 : 0)]; this.put('giant', k, cx + 0.5, s.top + 0.35, cz, cx > 66 ? -0.5 : 0.5, 1.75 / toy(k, 1).h); }
     }
     this.railway();
     this.moving();
@@ -180,9 +181,10 @@ export class ToyBox {
     const cut = applyCutout(toyMaterial()); this.own.push(cut);
     for (const c of this.cells.values()) {
       const m = c.b.mesh(c.place === 'giant' ? this.solid : cut, c.place === 'giant'); this.own.push(m.geometry);
-      if (c.place === 'giant') { m.position.set(c.cx, 0, c.cz); m.updateMatrix(); this.casters.push(m); this.group.add(m); continue; }
       const lod = new THREE.LOD(); lod.position.set(c.cx, 2, c.cz); m.position.y = -2; m.updateMatrix();
-      lod.addLevel(m, 0); lod.addLevel(new THREE.Object3D(), 60); this.lods.push({ lod, place: c.place }); this.group.add(lod);
+      let far = new THREE.Object3D();
+      if (c.place === 'giant') { const f = c.far.mesh(this.solid, true); this.own.push(f.geometry); f.position.y = -2; f.updateMatrix(); this.casters.push(m, f); far = f; }
+      lod.addLevel(m, 0); lod.addLevel(far, 60); this.lods.push({ lod, place: c.place }); this.group.add(lod);
     }
     this.cells.clear();
     this.unsub = MT.onTier(q => { const l = Math.min(3, MT.levelOf(q)); for (const e of this.lods) e.lod.levels[1].distance = FAR[e.place][l] || 1e4; });

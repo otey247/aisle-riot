@@ -9,7 +9,7 @@ import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, XP_PER_LEVEL } from '
 import { div, span, mmssFloor } from './dom';
 import { chipCss } from './hud';
 import { castCard } from '../cast';
-import { GRAND_PRIZES, CONSOLATION_PRIZES, pickBy } from '../sponsors';
+import { grandPrize, consolationPrize } from '../sponsors';
 
 const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
@@ -146,9 +146,7 @@ export class Results {
     if (lss) ord.sort((a, b) => (a.place || 99) - (b.place || 99) || a.id - b.id); else ord.sort((a, b) => b.score - a.score || a.id - b.id);
     const nameOf = (s: Shopper) => (s.id === meId ? 'YOU' : s.name.toUpperCase());
     const seed = w.opts.seed | 0;
-    const grand = pickBy(GRAND_PRIZES, seed);
-    const off = ((seed % CONSOLATION_PRIZES.length) + CONSOLATION_PRIZES.length) % CONSOLATION_PRIZES.length;
-    const consolation = (s: Shopper) => CONSOLATION_PRIZES[(off + s.id * 4) % CONSOLATION_PRIZES.length]; // 4 is coprime with the list: no repeats in a row of the table
+    const grand = grandPrize(seed), consolation = (s: Shopper) => consolationPrize(seed, s.id);
 
     // ---- closing segment: podium, prize package, honours ----
     if (!practice && ord.length >= 3) {
@@ -162,7 +160,7 @@ export class Results {
         const chip = span('chip', who); chip.style.background = chipCss(s.id);
         span('pod-n', who, nameOf(s));
         const blk = div('pod-blk', c);
-        div('pod-p', blk, String(k + 1));
+        div('pod-p', blk, String(s.place || k + 1)); // (a tie shares its number)
         div('pod-s', blk, lss ? (k === 0 ? 'LAST STANDING' : `${s.stat.kos} KO`) : `${s.score} ${s.score === 1 ? 'BOX' : 'BOXES'}`);
       }
       const champ = ord[0], card = castCard(champ.id);

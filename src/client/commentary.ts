@@ -5,6 +5,7 @@
 // Every line has an id (host.<list>.<index>, host.cast.<name>, host.sponsor.<id>.<index>) and its slot values, so the
 // voice director (vo/director.ts) can speak it with the recorded host; its caption then comes from the recording.
 // Without the recordings (or with the announcer setting off) the line goes to onLine() as text, as before.
+import type { Blow } from './replay';
 import type { World } from '../sim/world';
 import type { SimEvent, Shopper } from '../sim/state';
 import { DEPT_SHORT, T } from '../sim/defs';
@@ -1011,6 +1012,31 @@ export class Commentary {
     return this.fillBag.pop()!;
   }
   /** Say a line: the voice director speaks it (and captions it) when it can, else it goes out as text. */
+  /** The replay's call: a line about this blow, said now (the desk is otherwise quiet once the buzzer has gone). */
+  replay(b: Blow, w: World, me: number) {
+    if (this.quiet) return;
+    const A = b.a >= 0 ? w.shoppers[b.a] : null, B = w.shoppers[b.b], mine = b.a === me, onMe = b.b === me;
+    const pick = (m: string, y: string, o: string) => (mine ? m : onMe ? y : o);
+    let key = '';
+    switch (b.kind) {
+      case 'ram': case 'ride': key = pick('me_ramBig', 'you_ramBig', 'ramBig'); break;
+      case 'tackle': key = pick('me_tackleHit', 'you_tackle', 'tackleHit'); break;
+      case 'haymaker': key = pick('me_haymaker', 'you_haymaker', 'haymaker'); break;
+      case 'strike': key = pick('me_strike', 'you_bowl', 'strike'); break;
+      case 'dump': key = onMe ? 'you_dumped' : 'dumped'; break;
+      case 'marbles': key = mine ? 'me_trap' : onMe ? 'you_slipMarbles' : 'slipMarbles'; break;
+      case 'gunk': key = mine ? 'me_trap' : onMe ? 'you_slipGunk' : 'slipGunk'; break;
+      default: key = b.ko ? pick('me_ko', 'you_ko', 'ko') : pick('me_knockdown', 'you_knockdown', 'knockdown');
+    }
+    const i = this.pickI(key);
+    if (i < 0) return;
+    // (a trap's line is about the kid who found it)
+    const trip = b.kind === 'marbles' || b.kind === 'gunk';
+    const slots: Slots = { a: (trip ? B : A)?.name ?? 'somebody', b: B.name, n: b.victims.length };
+    const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(slots.n));
+    this.pend = null;
+    this.emit(text, `host.${key}.${i}`, slots, 3);
+  }
   private emit(text: string, id?: string, slots: Slots = {}, pri = 1) {
     if (!text) return;
     const dur = id ? voice.host({ id, slots, text, pri }) : null;

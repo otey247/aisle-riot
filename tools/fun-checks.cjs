@@ -27,10 +27,7 @@
 //   finalcard the lesson card steps aside while FINAL MINUTE is up and comes back after it
 //   ffcalm    the fast-forward's picture as the screen shows it: a held time-lapse that changes a few times a
 //             second at most (not at all with Reduce Motion), against normal spectating
-//   winface   the Last Shopper ending shows the winner's face: seconds of the first five after the buzzer with the
-//             lens in front of the winner, behind them, and blocked, skipped and unskipped (FUN_SEEDS)
-//   endcut    the ending camera: a far winner is cut to, a near one moved to, and a skipped Last Shopper cuts
-//             straight to the winner
+// (the staged ending after the buzzer has its own: tools/ending-check.cjs)
 // Test-only pokes at the world (teleports, composure top-ups, synthetic standings) are marked where they happen.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -769,134 +766,6 @@ async function finalcard() {
   await page.close();
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// (fix round 2, R2-6) the ending: a far winner is cut to (no travel over the floor), a near one is still moved to,
-// and a fast-forward that ran to the buzzer cuts straight to the winner
-async function endcut() {
-  const sampler = (page) => page.evaluate(() => {
-    const R = window.__ec = [];
-    const f = () => {
-      requestAnimationFrame(f);
-      const g = window.__game, w = g.w, p = g.view.camera.position;
-      let near = 1e9; for (const s of w.shoppers) if (s.state !== 'out') near = Math.min(near, Math.hypot(p.x - s.x, p.z - s.y, p.y - (s.z + 1.2)));
-      // a gunk pour that is being drawn (fx.ts, test-only peek): between the lens and the orbit's subject, and within
-      // 0.6 m of that line?
-      let pour = false;
-      if (g.view.mode === 'orbit') for (const d of g.view.fx.dumps) {
-        if (!d.g.visible || !d.col.visible) continue;
-        const o = g.view.orbit, L = Math.hypot(p.x - o.x, p.z - o.y) || 1, ux = (p.x - o.x) / L, uy = (p.z - o.y) / L, dx = d.x - o.x, dy = d.y - o.y, along = dx * ux + dy * uy;
-        if (along > 0.3 && along < L - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) pour = true;
-      }
-      R.push({ t: performance.now(), x: p.x, y: p.y, z: p.z, mode: g.view.mode, blend: g.view.blendDur > 0, phase: w.ms.phase, state: g.state, near, pour });
-    };
-    requestAnimationFrame(f);
-  });
-  // frames after the buzzer in which the lens moves faster than 8 m/s (an orbit turns at 2.7 m/s; a cut is one frame).
-  // jump: the longest move in one frame; drag: the rest of the fast travel (a blend across the store drags the lens
-  // tens of metres over many frames; a cut leaves next to nothing, whatever the frame pacing)
-  const travel = (R) => {
-    const i0 = R.findIndex((x) => x.phase === 'ended'); if (i0 < 0) return null;
-    const t0 = R[i0].t, E = R.slice(i0).filter((x) => x.t - t0 < 4500), res = R.find((x) => x.state === 'results');
-    let fast = 0, ms = 0, path = 0, jump = 0;
-    for (let i = 1; i < E.length; i++) { const d = Math.hypot(E[i].x - E[i - 1].x, E[i].y - E[i - 1].y, E[i].z - E[i - 1].z), dt = (E[i].t - E[i - 1].t) / 1000; if (dt > 0 && d / dt > 8) { fast++; ms += dt * 1000; path += d; jump = Math.max(jump, d); } }
-    const orbit = E.find((x) => x.mode === 'orbit'), blendMs = E.filter((x) => x.mode === 'orbit' && x.blend).length ? E.filter((x) => x.mode === 'orbit' && x.blend).slice(-1)[0].t - orbit.t : 0;
-    let pourMs = 0;
-    for (let i = 1; i < E.length; i++) if (E[i].pour) pourMs += E[i].t - E[i - 1].t;
-    return { pourMs: Math.round(pourMs), fast, ms: Math.round(ms), path: +path.toFixed(1), jump: +jump.toFixed(1), drag: +(path - jump).toFixed(1), resultsAt: res ? +((res.t - t0) / 1000).toFixed(1) : -1, orbitAt: orbit ? Math.round(orbit.t - t0) : -1, blendMs: Math.round(blendMs), near: +Math.min(...E.filter((x) => x.t - t0 < 1300).map((x) => x.near)).toFixed(2) };
-  };
-  const vet = { ...NEW, matches: 3, bestToyRun: 14 };
-  // 1. a Toy Run the bots play while the player stands at the start: the winner is across the store
-  let page = await open({ profile: vet });
-  await start(page, 'toyrun', 2468);
-  let dur = await page.evaluate(() => window.__game.w.ms.duration);
-  await stepTo(page, dur - 2.5, false);
-  await sampler(page);
-  await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' });
-  let t0 = Date.now();
-  // (a screenshot stalls the page: each label is the earliest its frame can be from)
-  for (const ms of [1350, 1650, 1950, 2300, 2800, 4000]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-far-${ms}ms`); }
-  await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 20000, polling: 'raf' }).catch(() => {});
-  await sleep(300);
-  let far = await page.evaluate(() => { const g = window.__game, w = g.w, a = w.shoppers[g.me], b = w.shoppers[w.ms.winners[0]]; return { winner: b.name, d: Math.hypot(a.x - b.x, a.y - b.y) }; });
-  const tf = travel(await page.evaluate(() => window.__ec));
-  note(`far: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tf.orbitAt} ms, blending for ${tf.blendMs} ms; the lens moved faster than 8 m/s in ${tf.fast} frames (${tf.ms} ms, ${tf.path} m: one jump of ${tf.jump} m, ${tf.drag} m besides); results ${tf.resultsAt} s after the buzzer`);
-  ok(far.d > 15 && tf.jump > 15 && tf.drag < 2 && tf.blendMs === 0, 'a winner across the store is cut to: no travel over the floor', `${far.d.toFixed(1)} m away; one jump of ${tf.jump} m and ${tf.drag} m of other fast travel in ${tf.fast} frames, blend ${tf.blendMs} ms`);
-  await page.close();
-  // 2. the same buzzer with the player standing by the leader (test-only teleport): the move is still a move
-  page = await open({ profile: vet });
-  await start(page, 'toyrun', 2468);
-  await stepTo(page, dur - 2.5, false);
-  await page.evaluate(() => { const g = window.__game, w = g.w, me = w.shoppers[g.me]; const top = w.shoppers.filter((s) => s.id !== g.me).sort((a, b) => b.score - a.score)[0]; me.x = top.x + 2.5; me.y = top.y + 1.5; me.vx = me.vy = 0; w.step(); g.view.interp.reset(w); g.view.snapBehind(me.yaw); });
-  await sampler(page);
-  await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' });
-  t0 = Date.now();
-  for (const ms of [1350, 1950, 2800]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-near-${ms}ms`); }
-  await sleep(1800);
-  far = await page.evaluate(() => { const g = window.__game, w = g.w, a = w.shoppers[g.me], b = w.shoppers[w.ms.winners[0]]; return { winner: b.name, d: Math.hypot(a.x - b.x, a.y - b.y) }; });
-  const tn = travel(await page.evaluate(() => window.__ec));
-  note(`near: ${far.winner} wins ${far.d.toFixed(1)} m from the player; orbit from ${tn.orbitAt} ms, blending for ${tn.blendMs} ms`);
-  ok(far.d < 12 && tn.blendMs > 1000, 'a winner close by is still moved to over 1.4 s', `${far.d.toFixed(1)} m away; blend ${tn.blendMs} ms`);
-  await page.close();
-  // 3. Last Shopper Standing, out, skipped to the buzzer: straight to the winner
-  for (const seed of [4321, 777]) {
-    page = await open();
-    await start(page, 'lss', seed, { auto: true });
-    await page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); });
-    await sleep(1900);
-    await sampler(page);
-    await page.keyboard.down('KeyE'); await sleep(1000); await page.keyboard.up('KeyE');
-    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 60000, polling: 'raf' });
-    t0 = Date.now();
-    for (const ms of [60, 250, 500, 900, 1500, 2500]) { const d = ms - (Date.now() - t0); if (d > 0) await sleep(d); await shot(page, `endcut-skip-${seed}-${ms}ms`); }
-    await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 20000, polling: 'raf' }).catch(() => {});
-    await sleep(300);
-    const ts = travel(await page.evaluate(() => window.__ec));
-    note(`skip, seed ${seed}: orbit from ${ts.orbitAt} ms after the buzzer, blending for ${ts.blendMs} ms; nearest the lens came to a shopper's head in the first 1.3 s: ${ts.near} m; results ${ts.resultsAt} s after the buzzer`);
-    ok(ts.orbitAt >= 0 && ts.orbitAt <= 120 && ts.blendMs === 0, `seed ${seed}: the skip's buzzer cuts straight to the winner`, `orbit from ${ts.orbitAt} ms; nearest head ${ts.near} m`);
-    ok(ts.pourMs <= 120, `seed ${seed}: the gunk pour over the last one out is not between the lens and the winner`, `in the way for ${ts.pourMs} ms of the 1.5 s it stands`);
-    await page.close();
-  }
-  // 4. the same pick, swept (test-only: a shopper is put down around a winner on open floor, facing every way, and
-  //    reported out; then the ending's orbit is asked for as main.ts asks). The pour lands on the head of the one
-  //    who fell: 0.95 m behind where they faced with this branch's rig, nearer their feet with a rig that falls
-  //    differently, so three points along that line are tried. None may stand between the lens and the winner at
-  //    any time in the pour's 1.5 s
-  page = await open({ profile: vet });
-  await start(page, 'lss', 777);
-  const sweep = await page.evaluate(() => {
-    const g = window.__game, w = g.w, v = g.view, win = w.shoppers[1], los = w.shoppers[2];
-    let n = 0, bad = 0, worst = 0, turned = 0; const fails = [];
-    for (const [wx, wy] of [[42, 42], [30, 52], [14, 70]]) for (const d of [0.8, 1.3, 2, 3.5]) for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) for (const face of [0, 2.4]) {
-      const th = i / 12 * Math.PI * 2, yaw = j / 8 * Math.PI * 2;
-      win.x = wx; win.y = wy; win.yaw = th + face; // (facing the one who fell, or turned well away)
-      los.x = wx + Math.cos(th) * d; los.y = wy + Math.sin(th) * d; los.yaw = yaw; los.state = 'out';
-      for (const p of v.pours) p.t = 0;
-      v.event({ type: 'eliminated', b: los.id, n: 2 }, w, g.me);
-      const o = v.orbit;
-      o.x = win.x; o.y = win.y; o.z = 1.3; o.r = 5.4; o.h = 2.6; o.speed = 0.5; o.fov = 50; o.collide = true; o.sight = true; o.a = win.yaw + 0.4;
-      const asked = o.a;
-      v.setMode('orbit', 0);
-      let ms = 0;
-      for (const back of [0.05, 0.4, 0.95]) {
-        const cx = los.x - Math.cos(yaw) * back, cy = los.y - Math.sin(yaw) * back;
-        let m = 0;
-        for (let t = 0.3; t < 1.8; t += 0.05) {
-          const a = o.a + o.speed * t, ux = Math.cos(a), uy = Math.sin(a), dx = cx - o.x, dy = cy - o.y, along = dx * ux + dy * uy;
-          if (along > 0.3 && along < o.r - 0.2 && Math.abs(dy * ux - dx * uy) < 0.6) m += 50;
-        }
-        ms = Math.max(ms, m);
-      }
-      let da = Math.abs(o.a - asked) % (Math.PI * 2); if (da > Math.PI) da = Math.PI * 2 - da;
-      n++; turned += da; if (ms > 0) { bad++; worst = Math.max(worst, ms); if (fails.length < 4) fails.push({ d, th: +th.toFixed(2), yaw: +yaw.toFixed(2), ms }); }
-    }
-    v.setMode('chase', 0);
-    return { n, bad, worst, turned: +(turned / n * 180 / Math.PI).toFixed(0), fails };
-  });
-  note(`pick sweep: ${sweep.n} set-ups (3 places, 4 distances, 12 bearings, 8 facings, winner facing them or not; the pour tried at 0.05, 0.4 and 0.95 m behind the one who fell); the pour in the way in ${sweep.bad}, worst ${sweep.worst} ms; the start angle moved ${sweep.turned} degrees from the one asked for on average${sweep.fails.length ? '; e.g. ' + JSON.stringify(sweep.fails) : ''}`);
-  ok(sweep.bad === 0, 'wherever the last one out fell and faced, the orbit starts clear of their pour', `${sweep.bad} of ${sweep.n} set-ups had it in the way (worst ${sweep.worst} ms)`);
-  await page.close();
-}
-
 // The Last Shopper fast-forward must not strobe. Followed and drawn every frame, each frame of it was a different
 // place in the store. Now the lens holds where it was and the picture is a time-lapse (ui/skip.ts SKIP_FRAME).
 // Measured from page screenshots, which show what the screen shows: a frame that is held is not drawn again, so the
@@ -1019,78 +888,10 @@ async function ffcalm() {
   await dec.close();
 }
 
-// The ending is the winner's shot: the lens should be in front of them for most of it, and on their face as the PA
-// names them (about 2.6 s after the buzzer), not on their back.
-async function winface() {
-  const seeds = (process.env.FUN_SEEDS || '4321,777,2024,31337').split(',').map(Number);
-  const out1 = (page) => page.evaluate(() => { const g = window.__game, w = g.w, s = w.shoppers[g.me]; let i = 0; while (s.state !== 'out' && w.ms.phase === 'play' && i < 60 * 900) { w.step(); i++; } g.view.interp.reset(w); return w.time; });
-  // every frame after the buzzer: the angle between the winner's facing and the lens (0: face on)
-  const sampler = (page) => page.evaluate(() => {
-    const R = window.__wf = [];
-    const f = () => {
-      requestAnimationFrame(f);
-      const g = window.__game, w = g.w; if (w.ms.phase !== 'ended') return;
-      const s = w.shoppers[w.ms.winners.length ? w.ms.winners[0] : g.me], p = g.view.camera.position;
-      let d = Math.abs(Math.atan2(p.z - s.y, p.x - s.x) - s.yaw) % (Math.PI * 2); if (d > Math.PI) d = Math.PI * 2 - d;
-      R.push({ t: performance.now(), d: d * 180 / Math.PI, mode: g.view.mode, dist: Math.hypot(p.x - s.x, p.z - s.y) });
-    };
-    requestAnimationFrame(f);
-  });
-  const sum = (R) => {
-    const t0 = R[0].t, E = R.filter((x) => x.t - t0 <= 5000); let front = 0, behind = 0;
-    for (let i = 1; i < E.length; i++) { const dt = (E[i].t - E[i - 1].t) / 1000; if (E[i].d < 75) front += dt; else if (E[i].d > 110) behind += dt; }
-    const at = (ms) => { const e = E.find((x) => x.t - t0 >= ms); return e ? Math.round(e.d) : -1; };
-    return { front, behind, at26: at(2600), at40: at(4000) };
-  };
-  const all = { skip: [], full: [] };
-  for (const seed of seeds) {
-    // skipped to the buzzer
-    let page = await open();
-    await start(page, 'lss', seed, { auto: true });
-    await out1(page); await sleep(1900);
-    await sampler(page);
-    await page.keyboard.down('KeyE'); await sleep(1000); await page.keyboard.up('KeyE');
-    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 60000, polling: 'raf' });
-    await sleep(2600); await shot(page, `winface-skip-${seed}-2600ms`);
-    await sleep(2600);
-    const tEnd = await page.evaluate(() => window.__game.w.time);
-    let m = sum(await page.evaluate(() => window.__wf)); all.skip.push(m);
-    note(`skipped, seed ${seed}: in front ${m.front.toFixed(2)} s, behind ${m.behind.toFixed(2)} s of the first 5; ${m.at26} deg off the face at 2.6 s, ${m.at40} deg at 4 s`);
-    await page.close();
-    // watched to the end (run in place to 2.5 s before the same buzzer)
-    page = await open();
-    await start(page, 'lss', seed, { auto: true });
-    await out1(page);
-    const end = await page.evaluate(() => { const g = window.__game, w = g.w; const c = () => w.ms.phase === 'play'; let i = 0; const ticks = []; while (c() && i < 60 * 1200) { w.step(); i++; } return w.time; });
-    await page.close();
-    page = await open();
-    await start(page, 'lss', seed, { auto: true });
-    await out1(page);
-    await page.evaluate((to) => { const g = window.__game, w = g.w; let i = 0; while (w.time < to && w.ms.phase === 'play' && i < 60 * 1200) { w.step(); i++; } g.view.interp.reset(w); }, end - 2.5);
-    await sampler(page);
-    await page.waitForFunction(() => window.__game.w.ms.phase === 'ended', null, { timeout: 30000, polling: 'raf' }).catch(() => {});
-    await sleep(2600); await shot(page, `winface-full-${seed}-2600ms`);
-    await sleep(2600);
-    const R = await page.evaluate(() => window.__wf);
-    if (!R.length) { ok(false, `seed ${seed}: the watched ending was reached`, `buzzer expected at sim ${end.toFixed(1)} s`); await page.close(); continue; }
-    m = sum(R); all.full.push(m);
-    note(`watched, seed ${seed}: in front ${m.front.toFixed(2)} s, behind ${m.behind.toFixed(2)} s of the first 5; ${m.at26} deg off the face at 2.6 s, ${m.at40} deg at 4 s`);
-    await page.close();
-    void tEnd;
-  }
-  for (const k of ['skip', 'full']) {
-    const A = all[k]; if (!A.length) continue;
-    const mean = (f) => A.reduce((a, b) => a + f(b), 0) / A.length, lab = k === 'skip' ? 'skipped' : 'watched';
-    const fr = mean((x) => x.front), be = mean((x) => x.behind), worst = Math.min(...A.map((x) => x.front));
-    ok(fr >= 3 && worst >= 2.5, `${lab}: the winner's face is in shot for most of the first five seconds`, `in front ${fr.toFixed(2)} s on average (least ${worst.toFixed(2)} s), behind ${be.toFixed(2)} s, over ${A.length} seeds`);
-    ok(A.every((x) => x.at26 >= 0 && x.at26 < 75), `${lab}: the lens is in front of the winner as the PA names them`, A.map((x) => x.at26 + ' deg').join(', '));
-  }
-}
-
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   browser = await chromium.launch({ headless: true, args: ARGS });
-  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, endcut, ffcalm, winface }[check];
+  const fn = { banner, lessons, cardtime, rebind, skip, tie, spectate, lineup, leadcalls, veteran, leadwindow, buzzerstamp, finalcard, ffcalm }[check];
   if (!fn) { console.log('unknown check ' + check); process.exit(1); }
   try { await fn(); } catch (e) { ok(false, 'driver error', String(e && e.stack || e).slice(0, 400)); }
   const errs = out.console.filter((l) => /\[(error|pageerror)\]/.test(l));

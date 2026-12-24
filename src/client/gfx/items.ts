@@ -14,7 +14,6 @@ import type { ActorsGfx } from './actors';
 const _m = new THREE.Matrix4(), _l = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _from = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const slot = { x: 0, y: 0, z: 0, yaw: 0 };
 const FACE_BACK = new THREE.Quaternion().setFromAxisAngle(UP, -Math.PI / 2); // box front (+z) → local −x
 
@@ -53,12 +52,14 @@ export function prewarmPackaging(): () => void {
   });
 }
 
+const _fr = new THREE.Frustum(), _vp = new THREE.Matrix4();
+
 export class ItemsGfx {
   group = new THREE.Group();
   private mesh = {} as Record<ItemKind, THREE.InstancedMesh>;
   private cap = {} as Record<ItemKind, number>;
-  private used = {} as Record<ItemKind, number>;
-  private inst: number[] = []; // item id → instance index
+  private used = {} as Record<ItemKind, number>; // instances placed this frame
+  private planes: THREE.Plane[] = [];
   private mats: THREE.Material[] = [];
   private texs: THREE.Texture[] = [];
   private art = {} as Record<ItemKind, BoxTex>;
@@ -81,8 +82,7 @@ export class ItemsGfx {
       const cap = count[k] + (def.bulk === 1 ? 40 : 4);
       const im = new THREE.InstancedMesh(geo, this.packMats(k, coated(MT.getTier())), cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
-      for (let i = 0; i < cap; i++) im.setMatrixAt(i, ZERO);
+      im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.count = 0;
       this.mesh[k] = im; this.cap[k] = cap; this.used[k] = 0;
       this.group.add(im);
     }
@@ -121,11 +121,6 @@ export class ItemsGfx {
   }
 
   private set(w: World, it: Item, px: number, py: number, pz: number, q: THREE.Quaternion, sc: number, parent: THREE.Matrix4 | null) {
-    let idx = this.inst[it.id];
-    if (idx === undefined) {
-      if (this.used[it.kind] >= this.cap[it.kind]) return;
-      idx = this.inst[it.id] = this.used[it.kind]++;
-    }
     _p.set(px, py, pz); _s.set(sc, sc, sc);
     _m.compose(_p, q, _s);
     if (parent) _m.premultiply(parent);
@@ -143,11 +138,16 @@ export class ItemsGfx {
       _m.elements[14] = _from.z + (tz - _from.z) * e;
       if (!far) { k = 1 - k; _l.makeRotationY(k * 2.2); const x = _m.elements[12], y = _m.elements[13], z = _m.elements[14]; _m.elements[12] = _m.elements[13] = _m.elements[14] = 0; _m.premultiply(_l); _m.elements[12] = x; _m.elements[13] = y; _m.elements[14] = z; }
     }
-    this.mesh[it.kind].setMatrixAt(idx, _m);
+    // only what the camera has in view, and a little round it for the shadows that fall into the picture
+    const e = _m.elements, R = -3;
+    for (const p of this.planes) if (p.normal.x * e[12] + p.normal.y * e[13] + p.normal.z * e[14] + p.constant < R) return;
+    if (this.used[it.kind] < this.cap[it.kind]) this.mesh[it.kind].setMatrixAt(this.used[it.kind]++, _m);
   }
 
-  update(w: World, rs: Interp, actors: ActorsGfx, time: number) {
+  update(w: World, rs: Interp, actors: ActorsGfx, time: number, cam: THREE.Camera) {
     const items = w.items;
+    this.planes = _fr.setFromProjectionMatrix(_vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).planes;
+    for (const k of ITEM_KINDS) this.used[k] = 0;
     // shelves
     for (const b of w.map.bays) {
       const n = b.items.length;
@@ -227,12 +227,9 @@ export class ItemsGfx {
           const a = rs.alpha - 1; // extrapolate back to the render instant
           this.set(w, it, it.x + it.vx * a / 60, it.z + Math.max(def.size[0], def.size[1]) * 0.4, it.y + it.vy * a / 60, _q, 1, null);
         }
-      } else if (it.loc === Loc.Gone) {
-        const idx = this.inst[it.id];
-        if (idx !== undefined) this.mesh[it.kind].setMatrixAt(idx, ZERO);
       }
     }
-    for (const k of ITEM_KINDS) this.mesh[k].instanceMatrix.needsUpdate = true;
+    for (const k of ITEM_KINDS) { const im = this.mesh[k]; im.count = this.used[k]; im.instanceMatrix.needsUpdate = true; }
   }
 
   dispose() {

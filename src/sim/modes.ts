@@ -82,8 +82,8 @@ function endMatch(w: World) {
   }
   w.emit('end');
   const names = ms.winners.map(i => w.shoppers[i].name);
-  if (w.mode === 'toyrun') w.pa(names.length > 1 ? `That is the buzzer! ${names.join(' and ')} share first place with ${w.shoppers[ms.winners[0]].score}. Split the prize nicely.` : `That is the buzzer! ${names[0]} takes the Toy Run with ${w.shoppers[ms.winners[0]].score} boxes.`);
-  else if (w.mode === 'lss') w.pa(names.length > 1 ? `${names.join(' and ')} go down together and share the win. The lawyers will sort it out.` : `${names[0]} is the last shopper standing! Somebody get that kid a towel.`);
+  if (w.mode === 'toyrun') w.pa(names.length > 1 ? `That is the buzzer! ${names.join(' and ')} share first place with ${w.shoppers[ms.winners[0]].score}. Split the prize nicely.` : `That is the buzzer! ${names[0]} ${names[0] === 'You' ? 'take' : 'takes'} the Toy Run with ${w.shoppers[ms.winners[0]].score} boxes.`);
+  else if (w.mode === 'lss') w.pa(names.length > 1 ? `${names.join(' and ')} go down together and share the win. The lawyers will sort it out.` : `${names[0]} ${names[0] === 'You' ? 'are' : 'is'} the last shopper standing! Somebody get that kid a towel.`);
 }
 
 export function stepModePre(w: World) {

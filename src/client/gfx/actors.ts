@@ -151,6 +151,8 @@ class Rig {
   // the skinned body, once its pack has loaded (null: procedural)
   kid: SkinnedKid | null = null; kidMeshes: THREE.Mesh[] = []; far = false;
   hurtK = ''; // what hit them last (picks the flinch)
+  /** a part in the staged ending (finale.ts): the clip they play, how long for, and the face that goes with it */
+  act = ''; actT = 0; mood = '';
   numberM: THREE.Material; look: Look; col: THREE.Color; id: number;
 
   constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
@@ -680,8 +682,24 @@ export class ActorsGfx {
     void me;
   }
 
+  /** the staged ending: full bodies for everyone near the lens, no name tags and no floor rings */
+  staged = false;
+  /** A jump cut: everything still in motion on the kids and the carts is dropped, so the next frame starts clean. */
+  cut() {
+    for (const r of this.rigs) {
+      r.anim = ''; r.animT = r.hurtT = r.grabT = r.landT = r.staggerT = r.boostT = r.lurchT = r.upT = 9; r.hurtK = ''; r.lastAtk = ''; r.lastState = '';
+      r.prone = r.downAge = r.spin = r.spinV = r.flex = r.flexV = r.coat = r.gunk = r.recoil = r.chargeHeld = r.prevCharge = 0; r.wasDown = false; r.tauntT = -1; r.vis = 1;
+      r.act = ''; r.actT = 0; r.mood = ''; r.cur.fill(0);
+      r.kid?.cut();
+    }
+    for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0;
+  }
+  /** Give somebody a part: a clip from its start, and a face. '' hands them back to themselves. */
+  direct(id: number, clip: string, mood = '') { const r = this.rigs[id]; if (r) { r.act = clip; r.actT = 0; r.mood = mood; } }
+
   private pose(s: Shopper, r: Rig, w: World, time: number, dt: number) {
     const t = r.tgt; t.fill(0);
+    r.actT += dt;
     const speed = s.speed;
     const ended = w.ms.phase === 'ended';
     const armedKind = s.gadget && !s.hands && !s.gold ? s.gadget.kind : '';
@@ -1029,12 +1047,12 @@ export class ActorsGfx {
       t[LLS] = 0.8 + Math.sin(time * 6) * 0.35; t[LRS] = 0.8 - Math.sin(time * 6) * 0.35; t[KL] = 0.9 + Math.cos(time * 6) * 0.4; t[KR] = 0.9 - Math.cos(time * 6) * 0.4; t[HP] = -0.25;
       t[HY] = Math.sin(time * 2.2) * 0.3;
       rate = 12;
-    } else if (ended && s.state !== 'ride') {
-      const win = w.ms.winners.includes(s.id);
+    } else if ((ended || r.act) && s.state !== 'ride') {
+      const win = r.act ? /^(victory|cheer|dance)/.test(r.act) : w.ms.winners.includes(s.id);
       if (win) {
         const hop = Math.abs(Math.sin(time * 6.5 + r.idleSeed));
         t[BY] = hop * 0.28; t[ALS] = t[ARS] = 2.9; t[ALA] = t[ARA] = 0.35; t[EL] = t[ER] = 0.2 + 0.3 * hop; t[KL] = t[KR] = 0.6 * (1 - hop); t[HP] = -0.25; t[LEAN] = -0.05;
-      } else if (s.place > 0 && s.place <= 3) {
+      } else if (r.act ? r.act === 'clapping' : s.place > 0 && s.place <= 3) {
         const cl = Math.sin(time * 14);
         t[ALS] = t[ARS] = 1.25; t[ALA] = t[ARA] = -0.5 - 0.12 * cl; t[EL] = t[ER] = 1.1; t[LEAN] = 0.05;
       } else { t[TP] = 0.35; t[HP] = 0.45; t[ALA] = t[ARA] = 0.05; t[EL] = t[ER] = 0.1; t[LEAN] = 0.08; }
@@ -1151,7 +1169,7 @@ export class ActorsGfx {
         f.s = s; f.r = r; f.w = w; f.time = time; f.dt = dt;
         // (outside play, the title's attract orbit and the results' winner shot, a kid near the lens shows the
         // full mesh and face on every tier)
-        const closeUp = camD < 8 && (me < 0 || w.ms.phase === 'ended');
+        const closeUp = camD < 8 && (me < 0 || this.staged || w.ms.phase === 'ended');
         this.lodD.push(camD);
         r.far = closeUp ? false : low || (camD > Math.min(r.far ? 9.5 : 11, this.lod0Cut + (r.far ? 0 : 0.2)) && s.id !== watch);
         if (this.forceLod !== null) r.far = this.forceLod > 0;
@@ -1199,14 +1217,14 @@ export class ActorsGfx {
       const bodyOn = !inLens && (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
       if (sk) sk.holder.visible = bodyOn; else r.body.visible = bodyOn; // (a live kid's body is the shell round its holder)
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
-      r.ring.visible = s.state !== 'ride';
+      r.ring.visible = s.state !== 'ride' && !this.staged;
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));
       ringM.opacity = s.state === 'ko' ? 0.25 : s.id === me ? 0.95 : 0.7;
       if (r.tag) {
         const d = cam.position.distanceTo(r.root.position);
         // sized by the distance to the tag itself, so a face full of somebody is not a face full of their name
         const near = Math.hypot(cam.position.x - r.root.position.x, cam.position.y - r.root.position.y - r.tagY, cam.position.z - r.root.position.z);
-        const al = this.tags.alpha[s.id], show = al > 0.02 && d < 30 && near > 0.8 && s.state !== 'out' && !inLens;
+        const al = this.staged ? 0 : this.tags.alpha[s.id], show = al > 0.02 && d < 30 && near > 0.8 && s.state !== 'out' && !inLens;
         const k = tagScale(near), hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
         const y = (s.state === 'ko' ? 1.25 : r.tagY) + this.tags.lift[s.id] + (hurtShow ? 0.06 * k : 0);
         r.tag.visible = show; r.bar!.visible = r.barFill!.visible = hurtShow;

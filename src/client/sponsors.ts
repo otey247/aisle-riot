@@ -121,3 +121,10 @@ export function pickBy<T>(list: T[], seed: number): T {
   let x = (seed | 0) * 374761393 + 668265263; x = (x ^ (x >>> 13)) * 1274126177;
   return list[((x ^ (x >>> 16)) >>> 0) % list.length];
 }
+
+/** Tonight's prizes, the same on the podium (finale.ts) as on the receipt (ui/results.ts). */
+export const grandPrize = (seed: number) => pickBy(GRAND_PRIZES, seed | 0);
+export function consolationPrize(seed: number, id: number): string {
+  const n = CONSOLATION_PRIZES.length, off = (((seed | 0) % n) + n) % n;
+  return CONSOLATION_PRIZES[(off + id * 4) % n]; // 4 is coprime with the list: no repeats in a row of the table
+}

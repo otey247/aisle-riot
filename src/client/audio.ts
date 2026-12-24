@@ -18,6 +18,7 @@ import { voHooks } from './vo/hooks';
 
 type TrackName = 'menu' | 'match' | 'final' | 'results' | 'off';
 type Dest = AudioNode;
+import type { ShowSound } from './api';
 type CrowdKind = 'cheer' | 'ooh' | 'laugh' | 'groan' | 'clap' | 'gasp' | 'chant' | 'roar' | 'boo' | 'clapalong';
 
 const HEAR = 30; // metres: positional one-shots beyond this are dropped (faded out over the last 30 %)
@@ -1042,6 +1043,49 @@ class Engine {
     }
     if (ms.phase === 'play') this.mus.setIntensity(eff === 'final' ? 1 : this.inten);
   }
+  /** The staged ending (finale.ts): the bed stops with the buzzer, and the winner's or loser's stinger waits for the
+   *  podium ('end' sent again once this is off). */
+  holdEnd = false;
+  hold4show(on: boolean) {
+    this.holdEnd = on;
+    if (!on) return;
+    const now = this.ctx.currentTime;
+    if (this.prod === 'match' || this.prod === 'final') { this.mus.stop(0.3, now); this.prod = null; }
+    if (this.track && (this.track.name === 'match' || this.track.name === 'final')) this.stopSynth(0.15);
+    this.armed = false; this.swellTo = 0; this.swellBase = 0;
+  }
+  /** The ending's own sounds: a wipe, the slowed-down blow of the replay, a drum roll, a place called, a confetti cannon. */
+  showSound(id: ShowSound) {
+    const now = this.ctx.currentTime;
+    switch (id) {
+      case 'wipe': {
+        const f = this.flat(0.8, 1);
+        this.noise(f, now, false, 0.42, 0.2, 'bandpass', 420, 5200, 1.1, 0.2); this.noise(f, now + 0.2, true, 0.34, 0.16, 'lowpass', 2600, 300, 0.8, 0.05);
+        this.tone(f, now, 'sine', 180, 720, 0.3, 0.07, 0.1);
+        break;
+      }
+      case 'slam': {
+        const f = this.flat(1.6, 1);
+        this.tone(f, now, 'sine', 96, 27, 1.2, 0.75, 0.004); this.tone(f, now, 'triangle', 170, 40, 0.5, 0.25, 0.003);
+        this.noise(f, now, true, 0.7, 0.5, 'lowpass', 900, 90, 0.8, 0.004); this.noise(f, now, false, 0.05, 0.25, 'bandpass', 1500, 600, 0.9, 0.001);
+        this.duck(0.35, 1.0); this.last['cr:ooh'] = -99; this.crowd('ooh', 0.9, 0.12);
+        break;
+      }
+      case 'roll': {
+        const f = this.flat(1.7, 1);
+        for (let i = 0; i < 30; i++) { const t = now + i * 0.042, v = 0.16 + 0.5 * (i / 30); this.noise(f, t, false, 0.07, 0.2 * v, 'bandpass', 1900, 1500, 0.7, 0.001); this.tone(f, t, 'triangle', 200, 150, 0.05, 0.12 * v, 0.001); }
+        this.crowd('gasp', 0.6, 0.1);
+        break;
+      }
+      case 'place': { const f = this.flat(1, 0.7); this.orch(f, now, 53, 0.8); this.orch(f, now + 0.16, 58, 0.9); this.crowd('clap', 0.8, 0.1); break; }
+      case 'cannon': {
+        const f = this.flat(1, 1);
+        for (const t of [now, now + 0.07]) { this.noise(f, t, false, 0.16, 0.5, 'lowpass', 3200, 300, 0.8, 0.001); this.tone(f, t, 'sine', 160, 45, 0.18, 0.5, 0.002); }
+        this.noise(f, now + 0.1, false, 0.6, 0.06, 'highpass', 4000, 6500, 0.7, 0.05);
+        break;
+      }
+    }
+  }
   /** The buzzer / end of a match: the bed stops on the hit, winner or loser stinger, results from its tail. Returns
    *  whether a produced stinger plays; a Toy Run asks twice (buzzer, then end in the same tick) and gets the same answer. */
   endMusic(w: World, me: number): boolean {
@@ -1559,7 +1603,7 @@ class Engine {
         }
         this.duck(0.25, 1.4);
         // the end of a match; the tutorial also sounds the buzzer mid-lesson, and there the music plays on
-        if (w.ms.phase === 'ended') { this.swellTo = 0; this.swellBase = 0; this.endMusic(w, me); }
+        if (w.ms.phase === 'ended') { this.swellTo = 0; this.swellBase = 0; if (!this.holdEnd) this.endMusic(w, me); }
         break;
       }
       case 'eliminated':
@@ -2226,7 +2270,9 @@ export function createAudio(settings: Settings): AudioCtlEx {
     },
     ui(id) { safe(e => { if (e.ctx.state === 'running') e.ui(id); }); },
     warn(answer, pan) { safe(e => { if (e.ctx.state === 'running') e.warn(answer, pan); }); },
-    stopAll() { safe(e => e.stopAll()); },
+    show(id) { safe(e => { if (e.ctx.state === 'running') e.showSound(id); }); },
+    holdEnd(on) { safe(e => e.hold4show(on)); },
+    stopAll() { safe(e => { e.holdEnd = false; e.stopAll(); }); },
     voice() { return eng ? eng.voiceOut() : null; },
     stats() { return eng ? eng.stats() : null; },
     __tap: () => (eng ? { ctx: eng.ctx, out: eng.out, voices: () => eng!.chains.length + eng!.sb.count(), stats: () => eng!.stats(), buses: { master: eng.mx.master, fx: eng.mx.fx, mus: eng.mx.mus, sfx: eng.mx.sfx, crowd: eng.mx.voCrowd, amb: eng.mx.amb, vox: eng.mx.vox }, mus: eng.mus } : null),

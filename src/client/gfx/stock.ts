@@ -79,13 +79,13 @@ export function stockShape(kind: ItemKind): THREE.BufferGeometry {
     case 'balls': {
       card(); // four in a net, stacked against the card
       const r = 0.108, C = [0xd5202c, 0xd5202c, 0x2f7de0, 0xffd23a, 0xd5202c];
-      p.kit(k => { [[-0.115, -Y + r, -0.02], [0.115, -Y + r, -0.02], [0, -Y + r, 0.105], [0, -Y + r + 0.135, 0.0]].forEach(([x, y, z], i) => { k.ball(x, y, z, r, r, r, C[i + 1], 0, 0, 0, 26); k.tor(x, y, z, r + 0.002, 0.005, 0xf4f2ec, 0.4, 0.6 + i, 0, Math.PI * 2, 26); k.tor(x, y, z, r + 0.002, 0.005, 0xf4f2ec, 1.4, 0.3 + i, 0, Math.PI * 2, 26); }); });
+      p.kit(k => { [[-0.115, -Y + r, -0.02], [0.115, -Y + r, -0.02], [0, -Y + r, 0.105], [0, -Y + r + 0.135, 0.0]].forEach(([x, y, z], i) => { k.ball(x, y, z, r, r, r, C[i + 1], 0, 0, 0, 24); k.tor(x, y, z, r + 0.002, 0.005, 0xf4f2ec, 0.4, 0.6 + i, 0, Math.PI * 2, 26); k.tor(x, y, z, r + 0.002, 0.005, 0xf4f2ec, 1.4, 0.3 + i, 0, Math.PI * 2, 26); }); });
       break;
     }
     case 'marbles':
       // the bag hangs from a folded header: the title half of the print
       p.box(-X, Y - 0.13, -0.012, X, Y, 0.012, [0, 0.56, 1, 1], 2); p.box(-X, -Y, -0.012, X, -Y + 0.05, 0.012, [0, 0, 1, 0.17], 2);
-      p.kit(k => { k.ball(0, -0.03, 0, 0.108, 0.105, 0.066, 0x27408f, 0, 0, 0, 24); let j = 0; for (let r = -2; r <= 2; r++) { const n = 5 - Math.abs(r) + (r & 1 ? 0 : 0); for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const x = (i - (n - 1) / 2) * 0.043, y = -0.03 + r * 0.038, q = Math.max(0, 1 - (x / 0.115) ** 2 - ((y + 0.03) / 0.112) ** 2); k.ball(x, y, s * 0.066 * Math.sqrt(q), 0.022, 0.022, 0.022, MARBLES[(j++ * 3 + i) % 7], 0, 0, 0, 13); } } });
+      p.kit(k => { k.ball(0, -0.03, 0, 0.108, 0.105, 0.066, 0x27408f, 0, 0, 0, 24); let j = 0; for (let r = -2; r <= 2; r++) { const n = 5 - Math.abs(r) + (r & 1 ? 0 : 0); for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const x = (i - (n - 1) / 2) * 0.043, y = -0.03 + r * 0.038, q = Math.max(0, 1 - (x / 0.115) ** 2 - ((y + 0.03) / 0.112) ** 2); if (s > 0 || (i + r) & 1) k.geo(new THREE.IcosahedronGeometry(s > 0 ? 0.023 : 0.028, 0), new THREE.Matrix4().makeRotationY(i + r * 2).setPosition(x, y, s * 0.066 * Math.sqrt(q)), MARBLES[(j++ * 3 + i) % 7]); } } });
       break;
     case 'gunk':
       // an open tray of five, print on the front, balloons sitting up in it
@@ -107,7 +107,7 @@ export function stockShape(kind: ItemKind): THREE.BufferGeometry {
     case 'pillow':
       // a stack-me cushion with a face, in a printed band
       p.box(-X, -Y, -0.05, X, -Y + 0.15, 0.08, [0, 0, 1, 0.27], 2); p.box(-0.12, Y - 0.05, -0.02, 0.12, Y, 0.02, [0, 0.8, 0.5, 1], 2);
-      p.kit(k => { k.ball(0, 0.02, 0, X, X - 0.03, Z - 0.02, PINK, 0, 0, 0, 40); k.tor(0, 0.02, 0, X - 0.022, 0.016, 0xff8fd0, 0, 0, 0, Math.PI * 2, 40); for (const f of [-1, 1]) k.group(0, 0.02, 0, 0, f > 0 ? 0 : Math.PI, 0, () => { for (const s of [-1, 1]) k.ball(s * 0.075, 0.06, 0.088, 0.018, 0.036, 0.014, INK, 0, 0, 0, 14); k.tor(0, 0.015, 0.09, 0.09, 0.011, INK, 0.12, 0, Math.PI, Math.PI, 26); }); });
+      p.kit(k => { k.ball(0, 0.02, 0, X, X - 0.03, Z - 0.02, PINK, 0, 0, 0, 30); k.tor(0, 0.02, 0, X - 0.022, 0.016, 0xff8fd0, 0, 0, 0, Math.PI * 2, 32); for (const f of [-1, 1]) k.group(0, 0.02, 0, 0, f > 0 ? 0 : Math.PI, 0, () => { for (const s of [-1, 1]) k.ball(s * 0.075, 0.06, 0.088, 0.018, 0.036, 0.014, INK, 0, 0, 0, 14); k.tor(0, 0.015, 0.09, 0.09, 0.011, INK, 0.12, 0, Math.PI, Math.PI, 26); }); });
       break;
     default: {
       const g = new THREE.BoxGeometry(w, h, d);

@@ -36,6 +36,7 @@ export interface RigState {
   hurtT: number; hurtK: string; grabT: number; grabArm: number; landT: number; staggerT: number; boostT: number; lurchT: number;
   spin: number; tauntT: number; tauntN: number; recoil: number; gunk: number; side: number; chargeHeld: number;
   cur: Float32Array;
+  act: string; actT: number; mood: string; // a part in the staged ending (ActorsGfx.direct)
 }
 
 export interface KidFrame {
@@ -482,6 +483,7 @@ export class SkinnedKid {
     // then rewrites only what changed
     if (this.cleanOk) for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.fromArray(this.clean, i * 4);
     this.choose(c, dt);
+    if (this.snapIn) { this.snapIn = false; this.fade = 1000; }
     this.wasLying = this.lying;
     this.hip.to(this.hipTgt, 11, dt, 6); // keeps up with a steadily turning travel direction (no lag, no skate)
     this.blend(dt);
@@ -548,6 +550,13 @@ export class SkinnedKid {
         this.fade = 5; this.want('sleeping', 1); this.onBack = true;
         this.koLying = s.state === 'ko' && t > (fell ? 0.35 : fall.dur + 0.25);
       } else { this.fade = 3; this.lying = false; this.want('sit-ground-crying', 1); }
+      return;
+    }
+    // a part in the staged ending: the clip once through and held, or round and round
+    if (r.act && s.state === 'foot') {
+      const m = this.meta(r.act);
+      this.fade = 7;
+      this.want(r.act, 1, m.loop ? (r.actT + this.id * 0.13) % m.dur : Math.min(m.dur - 1e-3, r.actT));
       return;
     }
     // results: winners celebrate, the podium claps, everyone else sulks
@@ -1093,6 +1102,7 @@ export class SkinnedKid {
     const effort = !!s.act || s.speed > 6.2 || s.charge > 0 || s.comboT > 0 || s.tackleT > 0 || (r.anim in ATTACK && r.animT < 0.5);
     let name = 'rest', wobL = 0, wobR = 0;
     if (this.forceFace) name = this.forceFace;
+    else if (r.mood) name = r.mood;
     else if (s.state === 'ko') { name = 'out'; const wob = Math.sin(c.time * 3 + this.id); wobL = 0.12 * wob; wobR = -0.1 * wob; }
     else if (s.state === 'out' || (ended && !w.ms.winners.includes(s.id) && !(s.place > 0 && s.place <= 3))) name = 'sad';
     else if (ended) name = w.ms.winners.includes(s.id) ? 'cheer' : 'happy';
@@ -1143,6 +1153,19 @@ export class SkinnedKid {
   snapFace(name: string) {
     this.faceTarget(FACE_PRESETS[name] ?? FACE_PRESETS.rest, 0, 0, 0);
     this.faceCur.set(this.faceTgt); this.faceWrite();
+  }
+
+  private snapIn = false;
+  /** A jump cut: the next frame is posed from scratch, with nothing easing in from the last shot. */
+  cut() {
+    this.posed = false; this.snapIn = true;
+    for (const s of this.slots.values()) { s.w = 0; s.tgt = 0; }
+    for (const a of this.flinch.values()) a.weight = 0;
+    this.flinchOn.clear(); this.dyn.reset();
+    this.lastState = ''; this.stateT = 0; this.endT = -1; this.shotT = 9; this.lastRecoil = 0; this.happyT = 9; this.squash = 0; this.dtAcc = 0;
+    this.hipTgt = 0; this.wasLying = false; this.koFromFloor = false; this.holder.position.set(0, 0, 0);
+    for (const sp of [this.hip, this.lookS, this.wChest, this.wAim, this.wFist, this.wCart, this.wGuard, this.wLoad, this.wCord, this.wReach, this.wTrudge, this.wWobble, this.wPedal, this.wSwing]) sp.set(0);
+    this.wBack.set(1);
   }
 
   /** Ready for the next match: nothing playing, nothing attached, shaders still built. */

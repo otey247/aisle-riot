@@ -9,6 +9,7 @@ import { publishIcons } from './icons';
 import { Hud, Captions } from './hud';
 import { Wheel } from './wheel';
 import { Menus } from './menus';
+import { FinaleUi } from './finale';
 import { Results } from './results';
 
 export function createUi(root: HTMLElement, host: UiHost): Ui {
@@ -27,6 +28,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
 
   const hud = new Hud(layer, host);
   const wheel = new Wheel(layer, host);
+  const finale = new FinaleUi(layer, () => host.settings.reduceMotion);
   const caps = new Captions(layer, host);
   const menus = new Menus(layer, host);
   const results = new Results(layer, host);
@@ -45,6 +47,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
 
   const ui: Ui = {
     get screen() { return screen; },
+    finale,
     showTitle() {
       setScreen('title');
       if (wheel.isOpen) wheel.close();
@@ -93,6 +96,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
     },
     event(ev: SimEvent, f: FrameInfo) { if (screen === 'play' || screen === 'pause') hud.event(ev, f); },
     caption(text: string, kind: string) { caps.push(text, kind); },
+    captionsClear() { caps.clear(); },
     toast(text: string) { caps.toast(text); },
     wheelOpen(f: FrameInfo) { if (screen === 'play') wheel.open(f); },
     wheelMove(dx: number, dy: number) { wheel.move(dx, dy); },
