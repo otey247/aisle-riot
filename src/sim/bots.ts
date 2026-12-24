@@ -5,7 +5,7 @@ import type { World } from './world';
 import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand, type TellKind } from './state';
 import { Bay, deptAt } from './map';
 import { angleDiff, clamp, lerp } from './util';
-import { inReach, toteFree, cartFree, binFree, handlePos, placeCheck, gripCart, isLoose } from './interact';
+import { inReach, toteFree, cartFree, binFree, handlePos, handleWalled, placeCheck, gripCart, isLoose } from './interact';
 import { CART_HANDLE, CART_DRIVER, cartLoad } from './cart';
 import { releaseHandle } from './shopper';
 import { cordLive, CORD_X, CORD_Y } from './segments';
@@ -52,7 +52,7 @@ interface Brain {
   looseAt: number; backAt: number; // the same for pouncing on a loose cart, and for going after the one who took theirs
   standAt: number; ramAt: number; // earliest time to detour for a TRY ME stand, and to line somebody up with the cart
   diveBy: number; diveT: number; // the runaway cart or ball already weighed up, and when to look again
-  burstAt: number; // free to keep firing at a player until then
+  burstAt: number; shunId: number; shunT: number; // free to keep firing at a player until then
   fists: boolean; // this scrap is bare hands, whatever is on their back
   ref?: boolean;
 }
@@ -79,7 +79,7 @@ export function initBot(w: World, s: Shopper) {
     aimX: s.x, aimY: s.y, aimErr: 0, aimErrT: 0, avoid: -1,
     stealAt: r.range(25, 70), scrapAt: lss ? r.range(14, 45) : r.range(30, 80), // (the warm-up is there to be used)
     snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
-    ram: false, flee: false, cartBan: -1, burstAt: -1, upgrading: false, ignore: [],
+    ram: false, flee: false, cartBan: -1, burstAt: -1, shunId: -1, shunT: 0, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
     segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
   };
@@ -123,6 +123,12 @@ function plan(w: World, s: Shopper, b: Brain, x: number, y: number, wheels: bool
   b.segX = ox; b.segY = oy; b.planAt = w.time; b.navKey = navKey(w);
 }
 function navKey(w: World) { let k = w.nav.version * 16; for (let d = 0; d < 9; d++) if (w.closed[d]) k++; return k; }
+
+/** Round to where the handle can be taken from: behind the cart, or alongside it when its back is to a wall. */
+function toHandle(w: World, s: Shopper, b: Brain, c: Cart): boolean {
+  if (handleWalled(w, c)) return goTo(w, s, b, c.x, c.y, w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1 ? 1.15 : 0.3); // (not from the other side of the wall)
+  return goTo(w, s, b, c.x + Math.cos(c.yaw) * (CART_HANDLE - 0.35), c.y + Math.sin(c.yaw) * (CART_HANDLE - 0.35), 0.35);
+}
 
 // Head for (x,y). Returns true once within arriveR.
 function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: number, run = true, cap = 99): boolean {
@@ -434,7 +440,7 @@ function stealTarget(w: World, s: Shopper, b: Brain): Cart | null {
   const have = mine ? mine.items.length : -2;
   let best: Cart | null = null, bs = 0;
   for (const c of w.carts) {
-    if (c.owner === s.id || c.driver >= 0 || (c.thief >= 0 && c.thief !== s.id)) continue;
+    if (c.owner === s.id || c.driver >= 0 || (c.thief >= 0 && c.thief !== s.id) || (c.id === b.shunId && w.time < b.shunT)) continue;
     if (w.closed[deptAt(c.x, c.y)] || spared(w, s, c)) continue;
     const gain = c.items.length - have;
     // a tagged cart must be clearly better than your own to be worth the two exposed seconds
@@ -1009,7 +1015,7 @@ function decide(w: World, s: Shopper, b: Brain) {
   }
   // a neutral cart with boxes in it is anyone's
   if (elective && onFoot) for (const t of w.carts) {
-    if (t.owner >= 0 || t.driver >= 0 || t.thief >= 0 || t.items.length <= c.items.length + 1) continue;
+    if (t.owner >= 0 || t.driver >= 0 || t.thief >= 0 || t.items.length <= c.items.length + 1 || (t.id === b.shunId && time < b.shunT)) continue;
     if (Math.hypot(t.x - s.x, t.y - s.y) < 12 && sees(w, s, t.x, t.y, 14) && !w.closed[deptAt(t.x, t.y)]) { b.goal = G('steal', t.id); return; }
   }
   // --- snatch from a parked cart or raid an open bin on the way past ---
@@ -1475,7 +1481,7 @@ function execute(w: World, s: Shopper, b: Brain) {
         return;
       }
       // the handle is behind the cart; approach from there
-      goTo(w, s, b, c.x + Math.cos(c.yaw) * (CART_HANDLE - 0.35), c.y + Math.sin(c.yaw) * (CART_HANDLE - 0.35), 0.35);
+      toHandle(w, s, b, c);
       if (g.t > 30 || (!b.pathOk && g.t > 3 && Math.hypot(c.x - s.x, c.y - s.y) > 3)) {
         // cannot get to it right now (boxed in or wedged): work from the tote for a while
         b.cartBan = w.time + 20; b.goal = G('none');
@@ -1521,9 +1527,9 @@ function execute(w: World, s: Shopper, b: Brain) {
         hold(s, f);
         return;
       }
-      if (g.k === 'steal') goTo(w, s, b, t.x + Math.cos(t.yaw) * (CART_HANDLE - 0.35), t.y + Math.sin(t.yaw) * (CART_HANDLE - 0.35), 0.35);
-      else goTo(w, s, b, t.x, t.y, 1.3);
-      if (!b.pathOk && g.t > 2) b.goal = G('none');
+      const there = g.k === 'steal' ? toHandle(w, s, b, t) : goTo(w, s, b, t.x, t.y, 1.3);
+      // as near as it gets and still out of reach (the far side of a shelf): forget that one for a while
+      if ((!b.pathOk && g.t > 2) || (there && g.t > 3)) { b.shunId = t.id; b.shunT = w.time + 45; b.goal = G('none'); }
       return;
     }
     case 'raid': {
@@ -1549,7 +1555,7 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (th && Math.hypot(th.x - s.x, th.y - s.y) < 9) { fight(w, s, b, th); return; }
       handlePos(c, hp);
       if (inReach(w, s, { kind: 'handle', id: c.id })) { if (s.noGrip <= 0) gripCart(w, s, c); return; }
-      goTo(w, s, b, c.x + Math.cos(c.yaw) * (CART_HANDLE - 0.35), c.y + Math.sin(c.yaw) * (CART_HANDLE - 0.35), 0.35);
+      toHandle(w, s, b, c);
       return;
     }
     case 'fight': {

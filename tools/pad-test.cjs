@@ -297,14 +297,20 @@ const wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI)
   ok(st.cue && !st.bar && st.r === 1, 'weapon break: HUD cue, wear bar gone, one rumble tick', st);
   await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me]; s.gunkT = 0; g.w.hazards.push({ id: 0, kind: 'gunk', x: s.x + 3, y: s.y, r: 2.2, life: 9, max: 10, owner: 1, uses: 0, dead: false }, { id: 1, kind: 'marbles', x: s.x - 3, y: s.y, r: 1.5, life: 9, max: 14, owner: 1, uses: 3, dead: false }); });
   await frames(p, 3);
-  // threat indicator: a rival tackling from behind
+  // attack warnings: a flying tackle wants a guard, a wound-up punch wants a dodge
   await place(p, 1, 3, Math.PI);
-  await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me], t = g.w.shoppers[1]; t.tackleT = 0.3; t.moveYaw = Math.atan2(s.y - t.y, s.x - t.x); });
+  await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me], t = g.w.shoppers[1]; t.tackleT = 0.3; const a = t.moveYaw = t.aimYaw = Math.atan2(s.y - t.y, s.x - t.x); t.ddx = Math.cos(a); t.ddy = Math.sin(a); });
   await frames(p, 2);
-  st = await G(p, () => { const e = document.querySelector('.threat:not(.off) .threat-l'); return e ? e.textContent : null; });
-  ok(st === 'TACKLE', 'off-screen tackle raises a threat marker', st);
+  const badge = () => G(p, () => { const e = document.querySelector('.tell:not(.off)'); return e ? [e.dataset.a, e.textContent] : null; });
+  st = await badge();
+  ok(st && st[0] === 'guard' && /GUARD/.test(st[1]), 'a flying tackle raises the guard badge', st);
   await shot(p, 'threat');
-  await G(p, () => { const g = window.__game; g.w.shoppers[1].tackleT = 0; g.w.hazards.length = 0; g.w.step = g.__step; });
+  await place(p, 1, 1.8, Math.PI);
+  await G(p, () => { const g = window.__game, s = g.w.shoppers[g.me], t = g.w.shoppers[1]; t.tackleT = 0; t.aimYaw = t.yaw = Math.atan2(s.y - t.y, s.x - t.x); t.charge = 0.35; });
+  await frames(p, 2);
+  st = await badge();
+  ok(st && st[0] === 'dodge' && /DODGE/.test(st[1]), 'a wound-up punch raises the dodge badge', st);
+  await G(p, () => { const g = window.__game; g.w.shoppers[1].tackleT = 0; g.w.shoppers[1].charge = 0; g.w.hazards.length = 0; g.w.step = g.__step; });
 
   // rumble
   await G(p, () => { window.__rumbles.length = 0; const g = window.__game; g.dispatch({ type: 'jabHit', a: g.me, b: 1, n: 1 }); });

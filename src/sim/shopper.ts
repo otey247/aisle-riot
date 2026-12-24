@@ -759,7 +759,10 @@ export function stepShopper(w: World, s: Shopper) {
   }
   for (const r of w.rides) {
     const dx = nx - r.x, dy = ny - r.y, d2 = dx * dx + dy * dy, rr = R + T.rideR;
-    if (d2 < rr * rr && d2 > 1e-8) { const d = Math.sqrt(d2); nx += (dx / d) * (rr - d); ny += (dy / d) * (rr - d); }
+    if (d2 < rr * rr && d2 > 1e-8) { const d = Math.sqrt(d2), push = rr - d;
+      nx += (dx / d) * push; ny += (dy / d) * push;
+      // heavier than a cart, but a parked one gives way: nobody is penned in against a wall by one
+      if (r.driver < 0) { r.vx -= (dx / d) * push * 3; r.vy -= (dy / d) * push * 3; } }
   }
 
   // --- fixtures, vaulting ---
@@ -778,6 +781,9 @@ export function stepShopper(w: World, s: Shopper) {
   } else s.pushT = 0;
   nx = w.cx; ny = w.cy;
   s.x = clamp(nx, -6.6, 90.6); s.y = clamp(ny, -6.6, 90.6);
+
+  if (mag > 0.3 && !down && !s.act && s.vaultT <= 0 && Math.hypot(s.x - s.penX, s.y - s.penY) < 0.5) { if ((s.penT += dt) > 1.2) { s.penT = 0.6; hopOut(w, s); } }
+  else { s.penT = 0; s.penX = s.x; s.penY = s.y; }
 
   if (s.flyT > 0) { s.flyT -= dt; if (!flying) s.flyT = Math.min(s.flyT, 0.12); bowl(w, s); }
 
@@ -802,6 +808,23 @@ export function stepShopper(w: World, s: Shopper) {
   if (!down && s.tauntT <= 0) s.yaw = turnToward(s.yaw, targetYaw, 14 * dt);
 
   attacks(w, s);
+}
+
+/**
+ * Knocked into a gap between fixtures with no way out (the corner where two wall shelves meet): over the top, to the nearest
+ * open floor. Leaning on a shelf is not that: there is somewhere to go.
+ */
+function hopOut(w: World, s: Shopper) {
+  const R = T.shopperR;
+  const clear = (x: number, y: number) => { w.collide(x, y, R, 0, false); return !w.hit; };
+  for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, c = Math.cos(a), n = Math.sin(a); if (clear(s.x + c * 0.3, s.y + n * 0.3) && clear(s.x + c * 0.6, s.y + n * 0.6)) return; }
+  for (let r = 0.8; r < 3.6; r += 0.2) for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2, x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
+    if (w.nav.blocked(x, y, false) || !clear(x, y) || w.carts.some(c => Math.hypot(c.x - x, c.y - y) < 0.85)) continue;
+    s.x = x; s.y = y; s.z = 0.8; s.vz = 0; s.kx = s.ky = 0; s.penT = 0;
+    w.emit('vault', { a: s.id });
+    return;
+  }
 }
 
 export function gunkOn(w: World, v: Shopper, by: number, time: number) {

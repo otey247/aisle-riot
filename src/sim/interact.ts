@@ -51,10 +51,17 @@ function bayDist(w: World, b: Bay, px: number, py: number) {
 }
 export function handlePos(c: Cart, out: { x: number; y: number }) { out.x = c.x + Math.cos(c.yaw) * CART_HANDLE; out.y = c.y + Math.sin(c.yaw) * CART_HANDLE; return out; }
 const hp = { x: 0, y: 0 };
+/** Shoved back to a wall, handle first: nobody can get round behind it, so it is taken hold of from any side (and swings round). */
+export function handleWalled(w: World, c: Cart) {
+  const x = c.x + Math.cos(c.yaw) * CART_HANDLE, y = c.y + Math.sin(c.yaw) * CART_HANDLE;
+  if (w.rayHit(c.x, c.y, x, y, c.z + 0.35) < 1) return true;
+  w.collide(x, y, T.shopperR, c.z, true);
+  return w.hit && Math.hypot(w.cx - x, w.cy - y) > 0.25;
+}
 
 /** Its driver was knocked off a moment ago and nobody has the handle: half the time to take. */
 export const isLoose = (w: World, c: Cart) => c.owner >= 0 && c.driver < 0 && w.time < c.loose;
-const retagHeld = (w: World, s: Shopper, c: Cart) => { handlePos(c, hp); return Math.abs(c.z - s.z) <= 0.7 && Math.hypot(hp.x - s.x, hp.y - s.y) <= 1.7 && w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1; };
+const retagHeld = (w: World, s: Shopper, c: Cart) => { handlePos(c, hp); return Math.abs(c.z - s.z) <= 0.7 && (Math.hypot(hp.x - s.x, hp.y - s.y) <= 1.7 || (Math.hypot(c.x - s.x, c.y - s.y) <= 1.7 && handleWalled(w, c))) && w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1; };
 
 export function inReach(w: World, s: Shopper, f: Focus): boolean {
   const px = s.x, py = s.y;
@@ -78,7 +85,7 @@ export function inReach(w: World, s: Shopper, f: Focus): boolean {
     }
     case 'drop': { const d = w.drops.find(o => o.id === f.id && o.alive); if (!d) return false; let r = Math.hypot(d.x - px, d.y - py); if (s.state === 'cart') { const c = w.carts[s.cartId]; r = Math.min(r, Math.hypot(d.x - c.x, d.y - c.y)) - 0.3; } return r <= 1.7; }
     // reach never passes through a wall or a tall fixture
-    case 'handle': { const c = w.carts[f.id]; if (!c || Math.abs(c.z - s.z) > 0.7) return false; handlePos(c, hp); return Math.hypot(hp.x - px, hp.y - py) <= 1.3 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
+    case 'handle': { const c = w.carts[f.id]; if (!c || Math.abs(c.z - s.z) > 0.7) return false; handlePos(c, hp); return (Math.hypot(hp.x - px, hp.y - py) <= 1.3 || (Math.hypot(c.x - px, c.y - py) <= 1.45 && handleWalled(w, c))) && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
     case 'side': { const c = w.carts[f.id]; return !!c && Math.abs(c.z - s.z) <= 0.7 && Math.hypot(c.x - px, c.y - py) <= 1.75 && w.rayHit(px, py, c.x, c.y, s.z + 1.25) >= 1; }
     case 'bin': {
       const p = w.pieces[f.id];
@@ -134,7 +141,8 @@ export function computeFocus(w: World, s: Shopper): Focus | null {
     for (const c of w.carts) {
       if (Math.abs(c.x - px) > 3 || Math.abs(c.y - py) > 3) continue;
       handlePos(c, hp);
-      if (inReach(w, s, { kind: 'handle', id: c.id })) consider('handle', c.id, hp.x, hp.y, Math.hypot(hp.x - ax, hp.y - ay) - 0.25, c.owner === s.id ? -0.15 : 0);
+      const far = Math.hypot(hp.x - px, hp.y - py) > 1.3; // (within reach only because its handle is against a wall)
+      if (inReach(w, s, { kind: 'handle', id: c.id })) { if (far) { hp.x = c.x; hp.y = c.y; } consider('handle', c.id, hp.x, hp.y, Math.hypot(hp.x - ax, hp.y - ay) - 0.25, c.owner === s.id ? -0.15 : 0); }
       if (inReach(w, s, { kind: 'side', id: c.id })) consider('side', c.id, c.x, c.y, Math.hypot(c.x - ax, c.y - ay), c.owner === s.id ? 0.1 : 0.12);
     }
     for (const p of w.pieces) {

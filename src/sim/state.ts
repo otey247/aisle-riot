@@ -132,6 +132,7 @@ export interface Shopper {
   stun: number; noGrip: number; impactImm: number; protect: number; koT: number;
   brace: boolean; aiming: boolean;
   vaultT: number; vaultSolid: number; vaultPiece: number; pushT: number; airT: number;
+  penT: number; penX: number; penY: number; // trying to walk and getting nowhere since, and where
   act: Act | null;
   focus: Focus | null;
   verb: Verb | null;

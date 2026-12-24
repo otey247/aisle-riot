@@ -96,7 +96,7 @@ export class World {
         shoveCd: 0, dodgeCd: 0, dodgeT: 0, ddx: 0, ddy: 0, atkT: 0, atkKind: '', atkCd: 0, fireCd: 0,
         combo: 0, comboT: 0, charge: 0, tackleT: 0, downT: 0, downImm: 0, gunkT: 0, slipImm: 0, tauntT: 0, tauntN: i & 3, tauntCd: 0, boostCd: 0, tackleCd: 0, rattle: 0, darts: 0, dartT: 0, braceT: 0, flyT: 0, flyBy: -1, runN: 0, runT: -9, holdT: 0, atkBuf: 0, prevTaunt: false,
         tellK: '', tellT: 0, tellD: 0, tellOn: -1, evadeT: 0, lostCart: -1, lostT: -99, stun: 0, noGrip: 0, impactImm: 0, protect: 0, koT: 0, brace: false, aiming: false,
-        vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0,
+        vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0, penT: 0, penX: 0, penY: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
         cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
