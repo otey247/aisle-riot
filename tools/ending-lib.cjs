@@ -26,10 +26,10 @@ async function open(b, url, { w = 900, h = 506, touch = false, errors = [] } = {
 }
 
 /** A match on autopilot, `seconds` in, with its buzzer due within the second. place: where the player finishes (0: as it falls). */
-const run = (p, { mode = 'toyrun', quality = 'medium', seconds = 30, place = 0, calm = false, scores = null, noBest = false } = {}) => p.evaluate(async ([mode, quality, seconds, place, calm, scores, noBest]) => {
+const run = (p, { mode = 'toyrun', quality = 'low', seconds = 30, place = 0, calm = false, scores = null, noBest = false, seed = 0.31 } = {}) => p.evaluate(async ([mode, quality, seconds, place, calm, scores, noBest, seed]) => {
   const g = window.__game, V = g.view; window.__free(); window.__draw = true;
   g.settings.quality = quality; g.settings.reduceMotion = calm; g.host.applySettings();
-  g.startMatch({ mode, minutes: 10, difficulty: 1 }); g.autopilot(true);
+  const rnd = Math.random; Math.random = () => seed; g.startMatch({ mode, minutes: 10, difficulty: 1 }); Math.random = rnd; g.autopilot(true); // (the same match every time)
   for (let i = 0; i < 4 || V.busy; i++) await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
   window.__own(); window.__draw = false;
   const w = g.w; let ms = 0, n = 0; const t0 = performance.now();
@@ -45,6 +45,6 @@ const run = (p, { mode = 'toyrun', quality = 'medium', seconds = 30, place = 0, 
     let k = 0; const step = w.step.bind(w); w.step = () => { step(); if (w.ms.phase === 'play' && w.tick % 4 === 0 && k < seq.length) { const s = seq[k++]; g.knockout(s.id); s.outAt = w.tick + 1; } };
   }
   return { sim: +w.time.toFixed(1), tapeMsPerTick: +(ms / n).toFixed(3), wall: Math.round(performance.now() - t0), best: g.tape.best && { ...g.tape.best.blow, frames: g.tape.best.frames.length } };
-}, [mode, quality, seconds, place, calm, scores, noBest]);
+}, [mode, quality, seconds, place, calm, scores, noBest, seed]);
 
 module.exports = { launch, open, run };

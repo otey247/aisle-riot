@@ -78,7 +78,7 @@ export class Finale {
 
   /** quick: the player fast-forwarded to this buzzer, so there is no shot worth holding */
   begin(w: World, me: number, rec: Recorder, quick: boolean) {
-    this.w = w; this.me = me; this.rec = rec; this.part = 'beat'; this.t = quick ? BEAT - 0.35 : 0;
+    this.w = w; this.me = me; this.rec = rec; this.part = 'beat'; this.t = quick ? BEAT - 0.35 : 0; this.h.view.seal(true);
     this.world = null; this.cutting = false; this.called = false; this.tape = null; this.cues = [];
     this.h.ui.open();
   }
@@ -86,7 +86,7 @@ export class Finale {
   stop() {
     if (this.part === 'off') return;
     this.part = 'off'; this.world = null; this.tape = null; this.cues = []; this.cutting = false;
-    this.h.ui.close(); this.h.view.podium(false); this.h.view.staged = false;
+    this.h.ui.close(); this.h.view.podium(false); this.h.view.staged = false; this.h.view.seal(false);
   }
   /** The receipt is up: the set stays lit behind it. */
   hold() {
@@ -94,18 +94,20 @@ export class Finale {
     if (this.part === 'off') return;
     if (this.part === 'beat' || this.part === 'replay') this.openPodium();
     this.world!.ms.phase = 'ended';
+    for (const id of this.on.keys()) this.rise(id);
     this.part = 'hold'; this.t = 0; this.cues = []; this.cutting = false;
     this.h.ui.close();
   }
 
   skip() {
-    if (this.cutting || this.t < 0.35) return;
+    // the buzzer lands mid-fight, on thumbs that are still going: each part has its moment before a press counts
+    if (this.cutting || this.t < (this.part === 'beat' ? 0.9 : 0.7) || (this.part === 'podium' && this.called && this.t < this.winAt + 1.5)) return;
     if (this.part === 'beat' || this.part === 'replay') { this.cut(() => { this.h.hush(); this.openPodium(); }); return; }
     if (this.part === 'podium' && !this.called) { this.t = this.winAt; for (const c of this.cues) if (c.t < this.winAt) c.t = -1; this.cues = this.cues.filter(c => c.t >= 0); return; }
     if (this.part === 'podium' || this.part === 'you') this.h.finish();
   }
 
-  private call() { if (!this.called) { this.called = true; this.h.reveal(); } }
+  private call() { if (!this.called) { this.called = true; this.h.view.seal(false); this.h.reveal(); } }
   private cut(fn: () => void) {
     this.cutting = true; this.h.audio.show('wipe'); this.h.ui.skip(null, '');
     this.h.ui.wipe(() => { if (this.part === 'off' || this.part === 'hold') return; this.cutting = false; fn(); });
@@ -250,7 +252,7 @@ export class Finale {
     this.world = this.dress(ord);
     v.staged = true; v.podium(true);
     v.cutTo(this.world);
-    // everybody waits for their name
+    // everybody waits on the floor for their name
     for (const s of this.world.shoppers) v.direct(s.id, '', 'rest');
 
     const up = [...this.on.keys()];
@@ -267,8 +269,8 @@ export class Finale {
       cams.push({ t: at, f: q => ({ px: x + Math.sign(x - CX || 1) * (0.95 - 0.25 * ease((q - at) / 1.8)), py: CY + 3.5 + wide, pz: h + 0.75, lx: x, ly: CY, lz: h + 0.86, fov: 34 }) });
       this.cues.push({ t: at, fn: () => {
         this.h.audio.show('place'); v.event({ type: 'segEnd', a: on[0], n: 1, k: '' }, this.world!, this.me);
-        for (const i of on) { v.direct(i, 'cheer-two-arms', 'cheer'); }
-        for (const o of up) if (!on.includes(o)) v.direct(o, 'clapping', 'happy');
+        for (const i of on) { this.rise(i); v.direct(i, 'cheer-two-arms', 'cheer'); }
+        for (const o of this.order) if (!on.includes(o.id)) v.direct(o.id, 'clapping', this.on.has(o.id) ? 'happy' : 'rest');
         ui.plate(this.plateFor(ids, false));
       } });
       t += 1.75;
@@ -282,6 +284,7 @@ export class Finale {
     this.cues.push({ t: win, fn: () => {
       this.call();
       this.world!.ms.phase = 'ended';
+      for (const i of up) this.rise(i);
       ui.plate(this.plateFor(this.groups[0], true)); ui.skip(this.h.key(), 'RESULTS');
       W.forEach((i, n) => v.direct(i, n % 2 ? 'victory-fist-pump' : 'victory', 'cheer'));
       for (const o of this.order) if (!W.includes(o.id)) v.direct(o.id, this.on.has(o.id) ? 'clapping' : 'idle-foldarms', this.on.has(o.id) ? 'happy' : 'sad');
@@ -349,15 +352,24 @@ export class Finale {
       return d;
     });
     this.seat.clear();
-    this.on.forEach((p, id) => { const o = w.shoppers[id], d = s.shoppers[id]; d.x = CX + STEPS[p.step].x + p.dx; d.y = CY; d.z = stepTop(p.step); d.yaw = d.aimYaw = Math.PI / 2; this.seat.set(o.id, { x: d.x, y: d.y }); });
-    // the player stands nearest the steps
+    // two rows either side of the steps. A player who will be staying there stands nearest them; whoever is about to be
+    // called waits in among the rest, and the steps are empty until they are (rise)
     const rest = ord.filter(o => !this.on.has(o.id)).sort((a, b) => +(b.id === this.me) - +(a.id === this.me));
+    [...this.on.keys()].forEach((id, n) => rest.splice(Math.min(rest.length, 3 + n * 3), 0, w.shoppers[id]));
     rest.forEach((o, i) => {
       const d = s.shoppers[o.id], side = i & 1 ? 1 : -1, k = i >> 1;
       d.x = CX + side * (3.85 + k * 0.84); d.y = CY + 0.75 + (k & 1) * 0.28 + k * 0.1; d.z = 0;
       d.yaw = d.aimYaw = Math.atan2(CY + 11 - d.y, CX - d.x); this.seat.set(o.id, { x: d.x, y: d.y });
     });
     return s;
+  }
+
+  /** Up onto their step (between two shots: nobody is seen climbing it). */
+  private rise(id: number) {
+    const p = this.on.get(id)!, d = this.world!.shoppers[id];
+    if (d.z > 0) return;
+    d.x = CX + STEPS[p.step].x + p.dx; d.y = CY; d.z = stepTop(p.step); d.yaw = d.aimYaw = Math.PI / 2;
+    this.seat.set(id, { x: d.x, y: d.y }); this.h.view.moved(id);
   }
 
   // ---------- the player's own ----------

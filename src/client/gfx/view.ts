@@ -664,7 +664,7 @@ export class View implements ViewApi {
     if (this.show) { this.scene.remove(this.show.group); this.show.dispose(); this.show = null; this.dim(0); }
     if (this.stands) { this.scene.remove(this.stands.group); this.stands.dispose(); this.stands = null; }
     this.studio.setWorld(w, me);
-    this.stagedK = false; this.rate = 1; this.podium(false);
+    this.stagedK = false; this.rate = 1; this.podium(false); this.studio.seal(false);
     if (!w) return;
     this.interp.reset(w);
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
@@ -797,6 +797,10 @@ export class View implements ViewApi {
     if (this.set) this.set.group.visible = on;
   }
   direct(id: number, clip: string, mood = '') { this.actors?.direct(id, clip, mood); }
+  /** One contestant has been moved to another mark between two shots. */
+  moved(id: number) { this.actors?.cut(id); }
+  /** the studio scoreboard keeps the result to itself */
+  seal(on: boolean) { this.studio.seal(on); }
   coat(id: number, seconds: number) { this.actors?.coat(id, seconds); }
   cannon(x: number, y: number, z: number, ux: number, uy: number, n?: number) { this.fx?.cannon(x, y, z, ux, uy, n); }
   rain(x: number, y: number, z: number, r: number, n: number) { this.fx?.rain(x, y, z, r, n); }

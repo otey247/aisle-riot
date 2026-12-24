@@ -103,6 +103,16 @@ A guard stops a weapon hit from the front.
 
 Finish a taunt without getting hit and the audience gives you composure back.
 
+## The ending
+
+When the buzzer goes, nobody is told who won. The show plays it out on the set first:
+
+1. **Hit of the night.** The best blow of the match, yours counting for a little more, runs again in slow motion from two cameras.
+2. **The podium.** Third, second, a drum roll, then the winner, with the prize package behind them. A tie shares a step.
+3. **The gunk.** Everybody who is not on a step gets it. If that includes you, you get a shot of your own, your place and something to take home.
+
+Then comes the receipt, with the set still lit behind it. Press A, Enter or tap to skip ahead one step at a time. Practice Aisle goes straight to its receipt.
+
 ## Settings worth knowing
 
 Controller aim assist, rumble strength, a 1994 tube-television picture, caption size, reduced motion and colour assist are all in Settings. See [Configuration](configuration.md) for the full list.

@@ -1,16 +1,16 @@
 // The staged ending, looked at: runs an autopiloted match ahead to its last second, then plays the ending through the real
 // frame loop on a clock of its own (nothing is drawn but the frames that are photographed, so it is quick even in software).
-//   node tools/finale-shots.cjs <url> <prefix> [mode=toyrun|lss] [quality=medium] [w=900] [h=506] [--place N] [--sim S] [--at a,b,c] [--calm]
+//   node tools/finale-shots.cjs <url> <prefix> [mode=toyrun|lss] [quality=medium] [w=900] [h=506] [--place N] [--sim S] [--seed 0..1] [--at a,b,c] [--calm]
 // --place N puts the player in that place. --at takes photos at those seconds after the buzzer instead of the usual ones.
 // Prints what was replayed, when each part came, and any page error.
 const lib = require('./ending-lib.cjs');
 const [, , url, prefix, ...rest] = process.argv;
-const opts = ['place', 'sim', 'at', 'every'], flag = (n, d) => { const i = rest.indexOf('--' + n); return i < 0 ? d : rest[i + 1]; };
+const opts = ['place', 'sim', 'at', 'seed'], flag = (n, d) => { const i = rest.indexOf('--' + n); return i < 0 ? d : rest[i + 1]; };
 const pos = rest.filter((a, i) => !a.startsWith('--') && !(i && opts.includes(rest[i - 1].slice(2))));
 const mode = pos[0] || 'toyrun', quality = pos[1] || 'medium', W = +(pos[2] || 900), H = +(pos[3] || 506), place = +flag('place', 0), seconds = +flag('sim', 30), at = flag('at', ''), calm = rest.includes('--calm'), touch = rest.includes('--touch');
 (async () => {
   const b = await lib.launch(), errors = [], p = await lib.open(b, url, { w: W, h: H, touch, errors });
-  const ran = await lib.run(p, { mode, quality, seconds, place, calm });
+  const ran = await lib.run(p, { mode, quality, seconds, place, calm, seed: +flag('seed', 0.31) });
   console.log('ran', JSON.stringify(ran));
   await p.evaluate(() => { __pump(20, () => __game.w.ms.phase === 'ended'); window.__t = 0; });
   let n = 0, last = ''; const log = [], want = at ? at.split(',').map(Number) : null;

@@ -104,6 +104,9 @@ export class StudioGfx {
   private beams: THREE.Mesh; private beamOp = { value: 0.2 };
   private applauseMat: THREE.MeshBasicMaterial; private onAirMat: THREE.MeshBasicMaterial;
   private board = new Scoreboard(); private boardT = 0;
+  private sealed = false;
+  /** The board keeps the result to itself (the staged ending, until the winner is called). */
+  seal(on: boolean) { if (on !== this.sealed) { this.sealed = on; this.boardT = 0; } }
   private jib = new THREE.Group();
   private liquid: THREE.Mesh; private level = 0.82; private levelTo = 0.82;
   private pop = 0; private hold = 0; private applause = 0;
@@ -487,6 +490,7 @@ export class StudioGfx {
     if (this.boardT <= 0) {
       this.boardT = 1;
       if (!w) this.board.draw('AISLE RIOT', '', 'STAND BY', []);
+      else if (this.sealed) this.board.draw(w.mode === 'lss' ? 'LAST SHOPPER STANDING' : 'TOY RUN', '', 'WHO WON?', []);
       else {
         const ms = w.ms, lss = w.mode === 'lss';
         const mm = (s: number) => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); };

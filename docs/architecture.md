@@ -22,6 +22,8 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 | `src/client/commentary.ts`, `src/client/vo` | The host's lines from match events, and the voice director that plays recorded host and PA clips with word-timed captions |
 | `src/client/assets.ts` | Asset loader: manifest, load groups, typed getters that resolve to `null` when a file is missing |
 | `src/client/settings.ts` | Settings, key bindings, progression and unlocks, saved in `localStorage` |
+| `src/client/replay.ts` | Keeps the last seconds of the match on tape, scores each blow, and plays the best one back on a stand-in for the world |
+| `src/client/finale.ts` | Directs the staged ending: replay, podium, gunk, the player's own shot; set in `gfx/podium.ts`, graphics in `ui/finale.ts` |
 | `src/client/credits.ts` | Bundled credits and the reader for `assets/credits.json` |
 | `tools` | Build script, static server, bot soak, self-tests, headless capture, parity and play harnesses, and the character pack tools |
 

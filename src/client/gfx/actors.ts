@@ -685,14 +685,14 @@ export class ActorsGfx {
   /** the staged ending: full bodies for everyone near the lens, no name tags and no floor rings */
   staged = false;
   /** A jump cut: everything still in motion on the kids and the carts is dropped, so the next frame starts clean. */
-  cut() {
-    for (const r of this.rigs) {
+  cut(only = -1) {
+    for (const r of only < 0 ? this.rigs : [this.rigs[only]]) {
       r.anim = ''; r.animT = r.hurtT = r.grabT = r.landT = r.staggerT = r.boostT = r.lurchT = r.upT = 9; r.hurtK = ''; r.lastAtk = ''; r.lastState = '';
       r.prone = r.downAge = r.spin = r.spinV = r.flex = r.flexV = r.coat = r.gunk = r.recoil = r.chargeHeld = r.prevCharge = 0; r.wasDown = false; r.tauntT = -1; r.vis = 1;
       r.act = ''; r.actT = 0; r.mood = ''; r.cur.fill(0);
       r.kid?.cut();
     }
-    for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0;
+    if (only < 0) for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0;
   }
   /** Give somebody a part: a clip from its start, and a face. '' hands them back to themselves. */
   direct(id: number, clip: string, mood = '') { const r = this.rigs[id]; if (r) { r.act = clip; r.actT = 0; r.mood = mood; } }

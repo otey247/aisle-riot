@@ -1,5 +1,5 @@
 // The staged ending after the buzzer (src/client/finale.ts), checked on the dev build without drawing it:
-//   node tools/ending-check.cjs <url> [toyrun|skips|lss|ties]   (no group: all of them, one after the other)
+//   node tools/ending-check.cjs <url> [toyrun|skips|lss|ties|cams]   (no group: all of them, one after the other)
 // The order and length of its parts, that nobody is told who won before the podium says so, that the replay's cameras have
 // the blow in plain view, who stands where, that the match it is made from is not touched, and every way of skipping it.
 const lib = require('./ending-lib.cjs');
@@ -28,11 +28,14 @@ const watch = (p) => p.evaluate(() => {
 const go = (p, sec, stop) => p.evaluate(([sec, stop]) => { const hit = __go(sec, stop ? new Function('g', 'f', 'return ' + stop).bind(null, __game, __game.finale) : null); const f = __game.finale; return { hit, part: f.part, t: f.t, called: f.called, state: __game.state, log: __log }; }, [sec, stop]);
 const stage = (p) => p.evaluate(() => {
   const g = __game, f = g.finale, s = f.world, w = g.w;
-  return { on: [...f.on].map(([id, o]) => ({ id, ...o, place: w.shoppers[id].place, z: +s.shoppers[id].z.toFixed(2) })), groups: f.groups, all: s.shoppers.map(o => ({ id: o.id, x: +o.x.toFixed(2), y: +o.y.toFixed(2), z: o.z, state: o.state })), places: w.shoppers.map(o => o.place), me: g.me };
+  return { on: [...f.on].map(([id, o]) => ({ id, ...o, place: w.shoppers[id].place, z: +s.shoppers[id].z.toFixed(2) })), groups: f.groups, all: s.shoppers.map(o => ({ id: o.id, x: +o.x.toFixed(2), y: +o.y.toFixed(2), z: o.z, state: o.state })), places: w.shoppers.map(o => o.place), me: g.me, sealed: g.view.studio.sealed };
 });
 const near = (all) => { let m = 9; for (const a of all) for (const b of all) if (a.id < b.id) m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y)); return m; };
 
-function standing(st) {
+async function standing(p) {
+  const early = await stage(p);
+  ok(early.all.every(o => o.z === 0) && early.sealed, 'until the names are called the steps are empty and the scoreboard says nothing', `${early.all.filter(o => o.z > 0).length} up`);
+  await go(p, 20, 'f.called'); const st = await stage(p);
   const should = st.places.map((pl, id) => ({ pl, id })).filter(o => o.pl <= 3), per = [0, 0, 0];
   ok(st.on.every(o => o.step === o.place - 1), 'everybody on a step stands on their own place\'s', st.on.map(o => `#${o.id} ${o.place}→step ${o.step + 1}`).join(', '));
   for (const o of st.on) per[o.step]++;
@@ -40,6 +43,7 @@ function standing(st) {
   if (st.places[st.me] <= 3) ok(st.on.some(o => o.id === st.me), 'the player has a step of their own');
   ok(st.all.length === 16 && st.all.every(o => o.state === 'foot' && o.x > 32 && o.x < 52 && o.y > 40 && o.y < 45), 'all sixteen are on the set, on their feet');
   ok(near(st.all) > 0.4, 'nobody stands in anybody', near(st.all).toFixed(2) + ' m at the closest');
+  return st;
 }
 function replay(log) {
   ok(log.shots.length === 2, 'the replay shows the blow from two cameras', log.shots.map(s => `${s.kind} at ${s.dist} m`).join(', '));
@@ -57,7 +61,7 @@ const groups = {
     const r = await lib.run(p, { place: 9 }); await watch(p);
     const before = await p.evaluate(() => [__sum(), __game.host.profile.matches]);
     let s = await go(p, 14, "f.part === 'podium'"); replay(s.log);
-    const st = await stage(p); standing(st);
+    await standing(p);
     s = await go(p, 30, "g.state === 'results'");
     const names = s.log.parts.map(x => x[0]).join(' ');
     ok(/^(off )?beat replay podium you hold$/.test(names), 'its parts, in order', s.log.parts.map(x => `${x[0]} ${x[1].toFixed(1)} s`).join(', '));
@@ -74,14 +78,14 @@ const groups = {
     await lib.run(p, { place: 12 }); await watch(p);
     const press = async () => { await p.keyboard.down('Enter'); await go(p, 0.05); await p.keyboard.up('Enter'); };
     let s = await go(p, 0.1); await press(); s = await go(p, 0.1); ok(s.part === 'beat', 'a press on the buzzer itself does not skip', s.part);
-    s = await go(p, 8, "f.part === 'replay' && f.t > 0.6"); await press(); s = await go(p, 0.6); ok(s.part === 'podium' && !s.called, 'a press skips the replay, to the podium', s.part);
-    s = await go(p, 0.4); await press(); s = await go(p, 0.2); ok(s.part === 'podium' && s.called, 'the next goes to the winner'); told(s.log);
-    s = await go(p, 0.6); await press(); s = await go(p, 0.2); ok(s.state === 'results' && s.part === 'hold', 'and the next to the receipt', s.state);
+    s = await go(p, 8, "f.part === 'replay' && f.t > 0.8"); await press(); s = await go(p, 0.6); ok(s.part === 'podium' && !s.called, 'a press skips the replay, to the podium', s.part);
+    s = await go(p, 0.6); await press(); s = await go(p, 0.2); ok(s.part === 'podium' && s.called, 'the next goes to the winner'); told(s.log);
+    s = await go(p, 0.4); await press(); s = await go(p, 0.1); ok(s.state !== 'results', 'but not before the winner has had a moment', s.state); s = await go(p, 1.2); await press(); s = await go(p, 0.2); ok(s.state === 'results' && s.part === 'hold', 'and the next to the receipt', s.state);
     // held down or mashed all the way: every part still gets its moment, and the winner is still called
     await lib.run(p, { place: 5, seconds: 12 }); await watch(p);
     for (let i = 0; i < 60 && s.state !== 'ending'; i++) s = await go(p, 0.03);
-    for (let i = 0; i < 60; i++) { await press(); s = await go(p, 0.03); if (s.state === 'results') break; }
-    ok(s.state === 'results' && s.log.t > 1.4, 'mashing gets there without missing the winner', `${s.log.t.toFixed(1)} s, ${s.log.parts.map(x => x[0]).join(' ')}`); told(s.log);
+    for (let i = 0; i < 90; i++) { await press(); s = await go(p, 0.03); if (s.state === 'results') break; }
+    ok(s.state === 'results' && s.log.t > 3, 'mashing gets there without missing the winner', `${s.log.t.toFixed(1)} s, ${s.log.parts.map(x => x[0]).join(' ')}`); told(s.log);
     // straight to the receipt from the middle of the replay (the shell can)
     await lib.run(p, { place: 5, seconds: 14 }); await watch(p); await go(p, 9, "f.part === 'replay'"); await p.evaluate(() => __game.finish()); s = await go(p, 0.3);
     ok(s.state === 'results' && s.part === 'hold', 'finishing from the replay leaves the podium lit behind the receipt', s.part); told(s.log);
@@ -93,20 +97,29 @@ const groups = {
     ok(clean.part === 'off' && !clean.staged && !clean.best && !clean.set, 'the next episode starts clean', JSON.stringify(clean));
   },
   async lss(p) {
-    await lib.run(p, { mode: 'lss', place: 1 }); await watch(p); let s = await go(p, 14, "f.part === 'podium'"); if (s.log.shots.length) replay(s.log); standing(await stage(p));
+    await lib.run(p, { mode: 'lss', place: 1 }); await watch(p); let s = await go(p, 14, "f.part === 'podium'"); if (s.log.shots.length) replay(s.log); await standing(p);
     s = await go(p, 30, "g.state === 'results'"); told(s.log);
     ok(/^(off )?beat (replay )?podium hold$/.test(s.log.parts.map(x => x[0]).join(' ')), 'Last Shopper, won: its parts, in order', s.log.parts.map(x => `${x[0]} ${x[1].toFixed(1)} s`).join(', '));
-    await lib.run(p, { mode: 'lss', place: 7, seconds: 25 }); await watch(p); await go(p, 14, "f.part === 'podium'"); const st = await stage(p); standing(st);
+    await lib.run(p, { mode: 'lss', place: 7, seconds: 25 }); await watch(p); await go(p, 14, "f.part === 'podium'"); const st = await standing(p);
     ok(st.places[0] === 7, 'the player went out seventh', st.places[0]);
     s = await go(p, 30, "g.state === 'results'"); told(s.log); ok(s.log.parts.some(x => x[0] === 'you'), 'and gets a shot of their own');
     // practice keeps its short ending
-    const pr = await p.evaluate(() => { __free(); __draw = true; __game.startMatch({ mode: 'practice', minutes: 10, difficulty: 1 }); __own(); __draw = false; const w = __game.w; w.ms.winners = [0]; w.ms.phase = 'ended'; w.ms.t = 0; __pump(1); const a = __game.finale.part, st = __game.state; __pump(4, () => __game.state === 'results'); return [a, st, __game.state]; });
+    const pr = await p.evaluate(async () => { __free(); __draw = true; __game.startMatch({ mode: 'practice', minutes: 10, difficulty: 1 }); for (let i = 0; i < 4 || __game.view.busy; i++) await new Promise(r => requestAnimationFrame(() => setTimeout(r))); __own(); __draw = false; await new Promise(r => { const c = new MessageChannel(); let n = 0; c.port1.onmessage = () => (++n > 400 ? r() : c.port2.postMessage(0)); c.port2.postMessage(0); }); const w = __game.w; w.ms.winners = [0]; w.ms.phase = 'ended'; w.ms.t = 0; __pump(1); const a = __game.finale.part, st = __game.state; __pump(4, () => __game.state === 'results'); return [a, st, __game.state]; });
     ok(pr[0] === 'off' && pr[2] === 'results', 'practice keeps its short ending', pr.join(' '));
+  },
+  async cams(p) { // the replay's cameras over eight different matches
+    let seen = 0, all = 0; const rows = [];
+    for (let i = 0; i < 8; i++) {
+      await lib.run(p, { seconds: 14 + i * 3, seed: 0.05 + i * 0.117, mode: i & 1 ? 'lss' : 'toyrun', place: 6 }); await watch(p);
+      const s = await go(p, 14, "f.part === 'podium'");
+      for (const k of s.log.shots) { all++; const good = k.victim < k.half && k.clear > 0.95; if (good) seen++; rows.push(`${k.kind} ${k.key === 'shot0' ? 'wide' : 'close'} ${k.dist} m${good ? '' : ' MISSED ' + JSON.stringify(k)}`); }
+    }
+    ok(all >= 8 && seen === all, 'whatever was hit, both cameras see it land', `${seen} of ${all}: ${rows.join(', ')}`);
   },
   async ties(p) {
     const base = {}; for (let i = 0; i < 16; i++) base[i] = 3 + (i % 5);
     for (const [label, sc] of [['two share first', { 0: 30, 5: 30, 7: 21 }], ['the player shares third with two more', { 3: 40, 4: 30, 0: 20, 8: 20, 9: 20 }], ['five share second', { 3: 40, 0: 20, 1: 20, 2: 20, 6: 20, 10: 20 }], ['all sixteen level', Object.fromEntries(Object.keys(base).map(k => [k, 9]))]]) {
-      await lib.run(p, { seconds: 8, scores: { ...base, ...sc } }); await watch(p); let s = await go(p, 14, "f.part === 'podium'"); console.log('  ' + label); standing(await stage(p));
+      await lib.run(p, { seconds: 8, scores: { ...base, ...sc } }); await watch(p); let s = await go(p, 14, "f.part === 'podium'"); console.log('  ' + label); await standing(p);
       s = await go(p, 30, "g.state === 'results'"); told(s.log); ok(s.state === 'results', 'ends on the receipt', s.log.parts.map(x => x[0]).join(' '));
     }
   },
