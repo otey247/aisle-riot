@@ -12,11 +12,11 @@ Sixteen kid contestants are let loose in one oversized toy store, taped before a
 
 ![A Toy Run in progress: the player, in a yellow jersey numbered 01, leaves the lip of a yellow and black launch ramp with a loaded cart, over the plush bins of Plush Parade. Rivals Mika, Nell and Odette stand where the cart is about to land, Wren runs through a puddle of green gunk, and a giant teddy bear watches from its shelf. The HUD shows the clock at 6:22 and the player in 5th place with 18 boxes.](docs/readme/assets/hero.webp)
 
-![Five seconds of a Toy Run: the player pushes a loaded cart out of the Demo Court into Plush Parade, up a yellow and black launch ramp and into the air, and lands on two rivals at once. The words FLATTENED and STRIKE come up and both of them go down.](docs/readme/assets/gameplay.gif)
+![Six seconds of a Toy Run: the player unfolds a launch ramp beside the shelves of Sports and Foam, backs off with a cart, runs it up the ramp and barrel-rolls through the air. The landing is called as 11.0 metres with a trick, and pays two prize boxes.](docs/readme/assets/gameplay.gif)
 
 [Watch 26 seconds of highlights from four matches at 1280 × 720 (MP4, no sound)](docs/readme/assets/gameplay.mp4)
 
-![The staged ending: the player stands on the top step of a podium in the middle of the store, second and third either side, a giant teddy bear and other prizes behind them and confetti in the air. The caption reads "That is the buzzer! You take the Toy Run with 18 boxes."](docs/readme/assets/feature-ending.webp)
+![The staged ending: the player stands on the top step of a podium in the middle of the store, second and third either side, a giant teddy bear and other prizes behind them and confetti in the air. The caption reads "That is the buzzer! You take the Toy Run with 20 boxes."](docs/readme/assets/feature-ending.webp)
 
 All of these are from the current build at the high quality tier, with the game's own autopilot playing the local contestant. The clips were filmed frame by frame with `tools/clips.cjs`, so they show how the game looks, not how fast it runs on a given machine.
 
