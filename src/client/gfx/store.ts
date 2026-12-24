@@ -10,6 +10,8 @@ import * as TX from './textures';
 import type { FloorMirror, Occluder } from './mirror';
 import * as MT from './materials';
 import { copyPatches } from './patch';
+import { ToyBox } from './toybox';
+import { toy } from './toys';
 import { setFixtureBars, alcoveBars, FIX_SIGNS } from './lighting';
 import { PropsGfx, type RackSpot } from './props';
 import { prewarmPackaging } from './items';
@@ -141,6 +143,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const rackSpots: RackSpot[] = [];
   const ownExtra: { dispose(): void }[] = []; // upgrades made here (posters, printed decor), freed with the store
   const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
+  const toys = new ToyBox(wall, CEIL);
 
   // powder-coated and painted steel is a dielectric: metalness 0 (the old 0.12 only greyed the colour)
   const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }));
@@ -482,6 +485,14 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
             const ci = (r() * 30) | 0, run = 1 + ((r() * 3) | 0);
             const w = 0.26 + r() * 0.2, hh = Math.min(room - 0.03, w * (0.9 + r() * 0.5)), dd = Math.min(e.depth - 0.14, 0.2 + r() * 0.12);
             if (r() < 0.07) { t += w * 0.8; continue; }
+            // some runs are the toy itself, out of its box
+            if (r() < 0.3) {
+              const kind = toys.next(s.dept), k = Math.min(1, toys.fit(kind, 0.5, e.depth - 0.15, room - 0.06)), tw = toy(kind, 0).w * k + 0.05;
+              const yaw = Math.atan2(e.nx, e.ny);
+              for (let q = 0; q < Math.min(run, 3) && t + tw < h - 0.03; q++) { const p = onFace(e, t + tw / 2, 0.07 + (e.depth - 0.1) / 2, z); toys.put('loose', kind, p[0], p[1], p[2], yaw + (r() - 0.5) * 0.5, k, 0.84); t += tw; }
+              if (t + 0.3 > h) break;
+              continue;
+            }
             for (let k = 0; k < run && t + w < h - 0.03; k++) { pack(e, t, w - 0.012, z, hh, 0.09 + r() * 0.012, dd, ci, 0.8); t += w; }
             if (t + 0.3 > h) break;
           }
@@ -505,10 +516,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         if (z1 - z0 > 0.2) slotB.plane([sx - rx, z0, sy - rz], [sx + rx, z0, sy + rz], [sx + rx, z1, sy + rz], [sx - rx, z1, sy - rz], 0xffffff, [0, z0 / 0.05, 1, z1 / 0.05]);
       }
     }
-    if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.6, s.id);
+    if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.72, s.id, s.dept);
+  }
+  function bigPack(x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, ci: number) {
+    const uv = cell(ci), W = 0xf2f2f2, S = 0xd9d9d9, top = hslc(packHue(ci), 66, 42);
+    decor.plane([x0, z0, y1], [x1, z0, y1], [x1, z1, y1], [x0, z1, y1], W, uv); decor.plane([x1, z0, y0], [x0, z0, y0], [x0, z1, y0], [x1, z1, y0], W, uv);
+    decor.plane([x1, z0, y1], [x1, z0, y0], [x1, z1, y0], [x1, z1, y1], S, uv); decor.plane([x0, z0, y0], [x0, z0, y1], [x0, z1, y1], [x0, z1, y0], S, uv);
+    decor.plane([x0, z1, y1], [x1, z1, y1], [x1, z1, y0], [x0, z1, y0], top, FLAT);
   }
   // shipping cartons live up top only: overstock above the selling height
-  function overstock(x0: number, y0: number, x1: number, y1: number, z: number, maxH: number, fill: number, seed: number) {
+  // (and most of what is up there is what the place sells: toys on show and big printed packs, among the plain cartons)
+  function overstock(x0: number, y0: number, x1: number, y1: number, z: number, maxH: number, fill: number, seed: number, dept: number, toward = 0) {
     const r = rnd(seed * 7919 + 17);
     const alongX = x1 - x0 >= y1 - y0, len = alongX ? x1 - x0 : y1 - y0, dep = alongX ? y1 - y0 : x1 - x0;
     const tones = [0xc9a26f, 0xbd9460, 0xd3b184, 0xc4a070, 0xcfc7b6];
@@ -518,6 +536,20 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       if (w < 0.3) break;
       if (r() > fill) { t += w; continue; }
       const d = Math.min(dep, 0.4 + r() * 0.4), off = (dep - d) * r();
+      const what = r();
+      if (what < (toward ? 0.34 : 0.5)) {
+        // a display model facing out: into the store from the racking, to either side from the top of an aisle
+        const kind = toys.next(dept), wide = Math.min(len - t, Math.max(w, 0.62)), k = Math.min(1.05, toys.fit(kind, wide, dep, maxH)), side = toward || (r() < 0.5 ? -1 : 1);
+        const u = t + wide / 2, v = dep / 2;
+        toys.put('top', kind, alongX ? x0 + u : x0 + v, z, alongX ? y0 + v : y0 + u, (alongX ? (side > 0 ? 0 : Math.PI) : side * Math.PI / 2) + (r() - 0.5) * 0.4, k);
+        t += wide; continue;
+      }
+      if (what < (toward ? 0.72 : 0.85)) {
+        // an outer the size of a crate, printed like what is in it
+        const hgt = Math.min(maxH, w * (0.8 + r() * 0.3)), ci = (r() * 30) | 0;
+        if (alongX) bigPack(x0 + t, y0 + off, x0 + t + w - 0.03, y0 + off + d, z, z + hgt, ci); else bigPack(x0 + off, y0 + t, x0 + off + d, y0 + t + w - 0.03, z, z + hgt, ci);
+        t += w; continue;
+      }
       let zz = z;
       const stack = r() < 0.4 ? 2 : 1;
       for (let k = 0; k < stack; k++) {
@@ -567,8 +599,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
           PB(p0, p1, z + 0.1, z + 0.14, WOOD);
           for (const q of [p0, p1 - 0.1]) PB(q, q + 0.1, z, z + 0.1, 0x9a784c);
           const maxH = (z > 3 ? TOP + 0.55 : Z2 - 0.14) - (z + 0.14);
-          if (onX) overstock(p0 + 0.03, v0 + 0.03, p1 - 0.03, v1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0));
-          else overstock(v0 + 0.03, p0 + 0.03, v1 - 0.03, p1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0));
+          if (onX) overstock(p0 + 0.03, v0 + 0.03, p1 - 0.03, v1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), s.dept, s.y0 < 1 ? 1 : -1);
+          else overstock(v0 + 0.03, p0 + 0.03, v1 - 0.03, p1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), s.dept, s.x0 < 1 ? 1 : -1);
         }
       }
     }
@@ -626,14 +658,13 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         shelving(s, { body: dc, header: YELLOW });
         // stepped crown with a bunch of balloons
         bx(fix, s.x0 + 1.1, s.y0 + 0.9, s.x1 - 1.1, s.y1 - 0.9, s.top, s.top + 0.35, WHITE);
-        bx(fix, s.x0 + 1.6, s.y0 + 1.15, s.x1 - 1.6, s.y1 - 1.15, s.top + 0.35, s.top + 1.0, dcDark);
-        const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2, r = rnd(s.id * 53 + 9);
+        const cx = s.x0 + 1.5, cy = (s.y0 + s.y1) / 2, r = rnd(s.id * 53 + 9);
         const hues = [356, 48, 208, 142, 268, 28, 322];
         for (let k = 0; k < 7; k++) {
           const a = k * 0.9 + r() * 0.5, rad = k ? 0.42 + r() * 0.3 : 0, hgt = s.top + 2.3 + r() * 1.1 + (k ? 0 : 0.5);
           const bxp = cx + Math.cos(a) * rad, byp = cy + Math.sin(a) * rad;
           prop.add(new THREE.SphereGeometry(0.3, 14, 10), mA.makeTranslation(bxp, hgt, byp).multiply(mB.makeScale(1, 1.18, 1)), hslc(hues[(k + s.id) % 7], 82, 54));
-          beam(prop, cx, s.top + 1.0, cy, bxp, hgt - 0.34, byp, 0.012, 0xdfe3e9);
+          beam(prop, cx, s.top + 0.35, cy, bxp, hgt - 0.34, byp, 0.012, 0xdfe3e9);
         }
         break;
       }
@@ -1020,6 +1051,9 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   carpetOut.rotation.x = -Math.PI / 2; carpetOut.position.set(42, 0.03, 42); carpetOut.visible = false; carpetOut.renderOrder = 2;
   group.add(carpet, carpetOut);
 
+  // ---------- toys out of their boxes, and the railway (toybox.ts) ----------
+  toys.dressMap(map);
+
   // ---------- topper cards: printed both sides, in a steel frame on two legs ----------
   const topT = topperSpots.length ? TX.topperAtlas() : null;
   if (topT) {
@@ -1041,6 +1075,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     });
   }
 
+  // sponsor posters blown up on the cladding, two either side of each wall's landmark, between it and the banners
+  const huge: { x: number; y: number; nx: number; ny: number; pw: number; z0: number }[] = [];
+  for (const [i, a] of [31.4, 35.4, 48.6, 52.6].entries()) for (let side = 0; side < 4; side++) {
+    const nx = side === 1 ? -1 : side === 3 ? 1 : 0, ny = side === 0 ? 1 : side === 2 ? -1 : 0, u = side > 1 ? STORE - a : a, e = 0.05;
+    huge[side * 4 + i] = { x: nx ? (nx > 0 ? e : STORE - e) : u, y: ny ? (ny > 0 ? e : STORE - e) : u, nx, ny, pw: 2.9, z0: 6.35 };
+    const w = 1.45 + 0.1, z0 = 6.25, z1 = 6.35 + 2.9 * 4 / 3 + 0.1;
+    if (nx) bx(wall, nx > 0 ? 0 : STORE - 0.04, u - w, nx > 0 ? 0.04 : STORE, u + w, z0, z1, STEEL_DK); else bx(wall, u - w, ny > 0 ? 0 : STORE - 0.04, u + w, ny > 0 ? 0.04 : STORE, z0, z1, STEEL_DK);
+  }
+
   // ---------- assemble ----------
   const fixMesh = fix.mesh(fixMat); group.add(fixMesh);
   const wallMesh = wall.mesh(wallMat, false); group.add(wallMesh);
@@ -1058,6 +1101,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const pegMesh = peg.mesh(pegMat, false); group.add(pegMesh);
   const decorMesh = decor.mesh(decorMat, false); group.add(decorMesh);
   const propMesh = prop.mesh(propMat); group.add(propMesh);
+  toys.build(); group.add(toys.group);
   const glowMesh = glow.mesh(glowMat, false); glowMesh.receiveShadow = false; group.add(glowMesh);
   if (topT) {
     const m = applyCutout(new THREE.MeshStandardMaterial({ map: topT.tex, roughness: 0.42, metalness: 0 }));
@@ -1175,7 +1219,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     // ten on fixture ends, eight on department walls: each of the six prints shows three times
     const onWalls: Spot[] = [];
     for (const w of walls.sort(nearCourt)) if (onWalls.length < 8 && onWalls.every(o => Math.hypot(o.x - w.x, o.y - w.y) > 9)) onWalls.push(w);
-    const use = [...spots.slice(0, 10), ...onWalls];
+    const use = [...spots.slice(0, 10), ...onWalls, ...huge];
     let n = 0;
     const place = (uv: (i: number) => [number, number, number, number]) => {
       for (const sp of use) {
@@ -1220,7 +1264,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   return {
     group,
     update(w, time) {
-      props.update();
+      props.update(); toys.update(time);
       rocket.rotation.y = time * 0.25;
       rocket.position.y = ROCKET_Y + Math.sin(time * 0.8) * 0.08;
       const fl = rocket.getObjectByName('flame')!; fl.scale.set(1 + Math.sin(time * 31) * 0.12, 1 + Math.sin(time * 23) * 0.2, 1 + Math.sin(time * 31) * 0.12);
@@ -1256,11 +1300,11 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       if (showCarpet) { carpet.scale.setScalar(cr); carpetOut.scale.setScalar(cr); (carpet.material as THREE.MeshBasicMaterial).opacity = 0.75 + 0.25 * pulse; }
     },
     // the blurred floor reflection does not need roof steel, pegboard, cartons, props or shafts
-    mirrorHide: (MIRROR_HIDE.length = 0, MIRROR_HIDE.push(floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, furMesh, props.group, ...(shaftMesh ? [shaftMesh] : [])), MIRROR_HIDE),
+    mirrorHide: (MIRROR_HIDE.length = 0, MIRROR_HIDE.push(floor, carpet, carpetOut, roofMesh, pegMesh, dressMesh, propMesh, furMesh, props.group, toys.group, ...(shaftMesh ? [shaftMesh] : [])), MIRROR_HIDE),
     // shadows are off on the low tier: the light shafts go with them
-    setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; furMesh.castShadow = on; props.setShadows(on); shaftG.visible = on; },
+    setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; furMesh.castShadow = on; props.setShadows(on); toys.setShadows(on); shaftG.visible = on; },
     ready: () => MT.settledAll().then(() => props.ready()),
-    dispose() { gone = true; unwarm(); unPosters(); for (const s of slots) s.dispose(); props.dispose(); MT.cancelSwaps(owner); for (const o of ownExtra) o.dispose(); group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
+    dispose() { gone = true; unwarm(); unPosters(); for (const s of slots) s.dispose(); props.dispose(); toys.dispose(); MT.cancelSwaps(owner); for (const o of ownExtra) o.dispose(); group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
   };
 }
 

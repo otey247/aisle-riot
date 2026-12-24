@@ -1,4 +1,4 @@
-// Every sealed box in the store: one instanced mesh per product, placed by where the item currently lives.
+// Every product in the store: one instanced mesh per product, placed by where the item currently lives.
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import { Loc, Item } from '../../sim/state';
@@ -7,6 +7,7 @@ import { baySlot } from '../../sim/map';
 import { applyCutout } from './batch';
 import { boxArt, BoxTex } from './textures';
 import * as MT from './materials';
+import { stockShape, SHOWN } from './stock';
 import type { Interp } from './interp';
 import type { ActorsGfx } from './actors';
 
@@ -76,10 +77,8 @@ export class ItemsGfx {
       const art = this.art[k] = boxArt(k, MT.levelOf(MT.getTier()) >= 2 ? 512 : 320);
       art.front.anisotropy = aniso;
       this.texs.push(art.front, art.side, art.top);
-      const geo = new THREE.BoxGeometry(def.size[0], def.size[1], def.size[2]);
+      const geo = stockShape(k);
       const cap = count[k] + (def.bulk === 1 ? 40 : 4);
-      // three draw groups instead of six: faces that share a material are adjacent in the index buffer
-      geo.clearGroups(); geo.addGroup(0, 12, 0); geo.addGroup(12, 12, 1); geo.addGroup(24, 12, 2);
       const im = new THREE.InstancedMesh(geo, this.packMats(k, coated(MT.getTier())), cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
@@ -116,7 +115,9 @@ export class ItemsGfx {
         : new THREE.MeshStandardMaterial({ map: t, roughness: r, metalness: 0 });
       applyCutout(m); this.mats.push(m); return m;
     };
-    return [mk(art.side, 0.42), mk(art.top, 0.42), mk(art.front, 0.34)];
+    const out: THREE.Material[] = [mk(art.side, 0.42), mk(art.top, 0.42), mk(art.front, 0.34)];
+    if (SHOWN.has(k)) { const m = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: k === 'gunk' || k === 'marbles' ? 0.16 : k === 'plush' || k === 'pillow' ? 0.8 : 0.5, metalness: 0 })); this.mats.push(m); out.push(m); }
+    return out;
   }
 
   private set(w: World, it: Item, px: number, py: number, pz: number, q: THREE.Quaternion, sc: number, parent: THREE.Matrix4 | null) {
