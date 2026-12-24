@@ -1112,9 +1112,10 @@ export class ActorsGfx {
     // the packs turned out to be missing (no clip files): back to the cartoon cast's own size
     if (this.mixed && kidLib.failed) { this.mixed = false; for (const r of this.rigs) r.setScale(1); }
     const blob = this.blob;
-    const blobAt = (x: number, y: number, z: number, sx: number, sz: number, yaw: number) => {
+    // (up: how far above the floor its owner is — a shadow draws in as they leave it)
+    const blobAt = (x: number, y: number, z: number, sx: number, sz: number, yaw: number, up = 0) => {
       if (bi >= blob.instanceMatrix.count) return;
-      _e.set(0, -yaw, 0); _q.setFromEuler(_e); _p.set(x, z + 0.025, y); _s.set(sx, 1, sz); _m.compose(_p, _q, _s); blob.setMatrixAt(bi++, _m);
+      _e.set(0, -yaw, 0); _q.setFromEuler(_e); _p.set(x, z + 0.025, y); const k = 1 / (1 + 0.5 * Math.max(0, up)); _s.set(sx * k, 1, sz * k); _m.compose(_p, _q, _s); blob.setMatrixAt(bi++, _m);
     };
     // ----- carts (before the kids: hands go onto this frame's handle) -----
     this.fitCarts(w.carts.length);
@@ -1144,7 +1145,7 @@ export class ActorsGfx {
         if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = c.owner >= 0 ? this.numberFlag(c.owner) : null; fm.color.copy(col); }
         fm.needsUpdate = true;
       }
-      blobAt(p.x, p.y, w.groundAt(c.x, c.y, c.z, true), 1.5, 1.05, p.yaw);
+      { const gz = w.groundAt(c.x, c.y, c.z, true); blobAt(p.x, p.y, gz, 1.5, 1.05, p.yaw, p.z - gz); }
     }
     this.cartChrome.instanceMatrix.needsUpdate = true; this.cartPlastic.instanceMatrix.needsUpdate = true;
     // ----- shoppers -----
@@ -1269,7 +1270,7 @@ export class ActorsGfx {
       const bodyOn = !inLens && (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
       if (sk) sk.holder.visible = bodyOn; else r.body.visible = bodyOn; // (a live kid's body is the shell round its holder)
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
-      r.ring.visible = s.state !== 'ride' && !this.staged;
+      r.ring.visible = s.state !== 'ride' && !this.staged && !(s.state === 'cart' && w.carts[s.cartId].fly > 0); // (it lies on the floor, not on the air)
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));
       ringM.opacity = s.state === 'ko' ? 0.25 : s.id === me ? 0.95 : 0.7;
       if (r.tag) {
@@ -1292,7 +1293,7 @@ export class ActorsGfx {
           fm.color.setRGB(1, f > 0.35 ? 1 : 0.18, f > 0.35 ? 1 : 0.15);
         }
       }
-      blobAt(p.x, p.y, w.groundAt(s.x, s.y, s.z, false), s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw);
+      { const gz = w.groundAt(s.x, s.y, s.z, false); blobAt(p.x, p.y, gz, s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw, p.z - gz); }
       refreshRoot(r.root);
       if (sk) sk.updateBounds();
     }
@@ -1302,7 +1303,7 @@ export class ActorsGfx {
       const fl = this.rideFlights[rd.id] ??= newFlight(); fly(w, rd, fl, dt, rd.id + 40);
       g.position.set(p.x, p.z, p.y); g.rotation.set(0, -p.yaw, 0);
       if (fl.on) { g.position.applyMatrix4(attitude(fl, p.x, p.y, p.z, p.yaw)); g.quaternion.premultiply(fl.q); }
-      blobAt(p.x, p.y, w.groundAt(rd.x, rd.y, rd.z, true), 1.9, 1.3, p.yaw);
+      { const gz = w.groundAt(rd.x, rd.y, rd.z, true); blobAt(p.x, p.y, gz, 1.9, 1.3, p.yaw, p.z - gz); }
     }
     blob.count = bi; blob.instanceMatrix.needsUpdate = true;
     void watch;

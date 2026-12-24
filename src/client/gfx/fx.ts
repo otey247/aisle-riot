@@ -124,7 +124,7 @@ export class FxGfx {
   private haloMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.1), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
   private pieces = new Map<number, { g: THREE.Group; hitT: number }>();
   private pieceMat: THREE.Material;
-  private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostArrow: THREE.Mesh;
+  private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostGeo: THREE.BufferGeometry[] = []; private ghostArrow: THREE.Mesh;
   // a jump drawn out: the flight as a dotted line and a ring where it comes down
   private arc = newArc(); private arcDots: THREE.InstancedMesh; private landRing: THREE.Mesh;
   private ring: THREE.Mesh; private frame: THREE.Mesh;
@@ -179,6 +179,10 @@ export class FxGfx {
     // build ghost
     this.ghost = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0xf5c400, transparent: true, opacity: 0.28, depthWrite: false, toneMapped: false }));
     this.ghostEdge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)), new THREE.LineBasicMaterial({ color: 0xf5c400, toneMapped: false }));
+    { // the ramp's own ghost: a wedge, low end at +z, so which way it throws is plain before it is built
+      const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), a = g.getAttribute('position'); for (let i = 0; i < a.count; i++) if (a.getZ(i) > 0 && a.getY(i) > 0.5) a.setY(i, 0.04);
+      this.ghostGeo = [this.ghost.geometry, this.ghostEdge.geometry, g, new THREE.EdgesGeometry(g)];
+    }
     this.ghostArrow = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.5, 4).rotateZ(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
     this.ghost.visible = this.ghostEdge.visible = this.ghostArrow.visible = false; this.ghost.renderOrder = 8;
     // focus highlight
@@ -1132,6 +1136,9 @@ export class FxGfx {
         const k = building ? clamp(s.act!.t / s.act!.dur, 0.02, 1) : 1;
         this.ghost.position.set((fp.x0 + fp.x1) / 2, 0.01, (fp.y0 + fp.y1) / 2); this.ghost.scale.set(fp.x1 - fp.x0, h * k, fp.y1 - fp.y0);
         this.ghostEdge.position.copy(this.ghost.position); this.ghostEdge.scale.set(fp.x1 - fp.x0, h, fp.y1 - fp.y0);
+        const wedge = kind === 'ramp'; this.ghost.geometry = this.ghostGeo[wedge ? 2 : 0]; this.ghostEdge.geometry = this.ghostGeo[wedge ? 3 : 1]; this.ghost.rotation.y = 0;
+        if (wedge) { const P = PIECES.ramp, d = (rot + 1) % 4; this.ghost.scale.set(P.w, h * k, P.d); this.ghostEdge.scale.set(P.w, h, P.d); this.ghost.rotation.y = -Math.atan2([0, 1, 0, -1][d], [1, 0, -1, 0][d]) - Math.PI / 2; }
+        this.ghostEdge.rotation.y = this.ghost.rotation.y;
         const gm = this.ghost.material as THREE.MeshBasicMaterial, em = this.ghostEdge.material as THREE.LineBasicMaterial;
         gm.color.setHex(building ? 0xffffff : ok ? 0xf5c400 : 0xd5202c); gm.opacity = building ? 0.55 : 0.24 + 0.06 * Math.sin(time * 8);
         em.color.setHex(ok ? 0xf5c400 : 0xd5202c);
@@ -1398,7 +1405,7 @@ export class FxGfx {
     // the build ghost, the focus ring and frame, the steering chevron and the retag dials are this match's own
     for (const m of [this.ghost, this.ghostEdge, this.ghostArrow, this.ring, this.steer, this.frame, ...this.dials]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); }
     (this.frame.material as THREE.MeshBasicMaterial).map?.dispose(); // a material does not dispose its map
-    this.haloGeo.dispose(); this.haloMat.dispose();
+    this.haloGeo.dispose(); this.haloMat.dispose(); for (const g of this.ghostGeo) g.dispose();
     this.glow.dispose(); this.ringP.dispose(); this.board.dispose();
     this.pieceMat.dispose();
   }

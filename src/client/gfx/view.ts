@@ -20,7 +20,7 @@ import { ActorsGfx } from './actors';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
-import { LightRig, LOOK, GRADE_GLSL, installLowToneCurve, updateFixtureLight, markActor } from './lighting';
+import { LightRig, LOOK, FIX_SIGNS, GRADE_GLSL, installLowToneCurve, updateFixtureLight, markActor } from './lighting';
 import { tierRender } from './quality';
 import { StudioGfx, studioOccluders } from './studio';
 import { ShowGfx } from './show';
@@ -270,6 +270,7 @@ export class View implements ViewApi {
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
   private airK = 0; // wheels off the floor
+  private airDip = 0; // the lens ducking a hanging sign
   private crowdK = 0; // how many of them there are: a pile of kids needs a wider picture than a duel
   private fightK = 0; // in a scrap at arm's length: a little more boom and lens so both fighters stay in the picture
   /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
@@ -947,7 +948,15 @@ export class View implements ViewApi {
       }
     }
     this.pitchBoost += (want - this.pitchBoost) * Math.min(1, dt * (want > this.pitchBoost ? 7 : 3));
-    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost + (aiming ? 0 : this.crowdK * 0.09) + this.airK * 0.1));
+    const pitch = Math.min(1.4, this.camPitch + this.pitchBoost + (aiming ? 0 : this.crowdK * 0.09) + this.airK * 0.1);
+    // a jump carries the lens up to where the department signs hang: it ducks under them
+    let dip = 0;
+    if (this.airK > 0.02 && wheels) for (const ahead of [0, 0.4]) {
+      const cx = px - Math.cos(this.camYaw) * this.dist + wheels.vx * ahead, cz = pz - Math.sin(this.camYaw) * this.dist + wheels.vy * ahead, off = (v: number) => Math.abs(((v % FIX_SIGNS.d) + FIX_SIGNS.d) % FIX_SIGNS.d - FIX_SIGNS.d / 2);
+      if (off(cx) < FIX_SIGNS.w / 2 + 2.2 && off(cz) < FIX_SIGNS.w / 2 + 2.2) dip = Math.min(dip, Math.asin(clamp((FIX_SIGNS.y - FIX_SIGNS.h / 2 - FIX_SIGNS.rail - 0.3 - py) / wantDist, -0.1, 1)) - pitch);
+    }
+    this.airDip += (dip - this.airDip) * (1 - Math.exp(-dt * (dip < this.airDip ? 9 : 4)));
+    const d = solve(pitch + this.airDip);
     this.dist += (d - this.dist) * Math.min(1, dt * (d < this.dist ? 30 : 5));
     pos.set(px - fx * this.dist, py - fy * this.dist, pz - fz * this.dist);
     look.set(pos.x + fx * 10, pos.y + fy * 10, pos.z + fz * 10);
