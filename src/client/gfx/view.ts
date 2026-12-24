@@ -55,8 +55,9 @@ const FxShader = {
         vec2 st = c * uBlur * r2 * 0.75;
         float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         vec3 acc = vec3(0.0);
-        for (int i = 0; i < 8; i++) acc += texture2D(tDiffuse, uv - st * (float(i) + j) / 8.0).rgb;
-        col = acc / 8.0;
+        // (averaged in a compressed range: one tap in a lamp is not to outshine the other seven)
+        for (int i = 0; i < 8; i++) { vec3 s = texture2D(tDiffuse, uv - st * (float(i) + j) / 8.0).rgb; acc += s / (1.0 + s); }
+        acc /= 8.0; col = acc / max(vec3(1e-3), 1.0 - acc);
       } else col = texture2D(tDiffuse, uv).rgb;
       // lateral colour: a broadcast zoom shows a pixel or two at the corners, not a smear (and none in a streak: red
       // and blue off the sharp picture over a streaked green is a green and magenta one)

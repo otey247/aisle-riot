@@ -10,15 +10,15 @@ Sixteen kid contestants are let loose in one oversized toy store, taped before a
 
 ## See it in action
 
-![A Toy Run in progress: the player in a yellow jersey runs a cart of toy boxes along a shelf, sweeping it as they pass, with rivals Wren and Tavi pushing carts in the next aisles. Giant toys hang from the roof. The HUD shows the clock at 9:29 and the player in 9th place with 9 boxes.](docs/readme/assets/hero.webp)
+![A Toy Run in progress: the player, in a yellow jersey numbered 01, leaves the lip of a yellow and black launch ramp with a loaded cart, over the plush bins of Plush Parade. Rivals Mika, Nell and Odette stand where the cart is about to land, Wren runs through a puddle of green gunk, and a giant teddy bear watches from its shelf. The HUD shows the clock at 6:22 and the player in 5th place with 18 boxes.](docs/readme/assets/hero.webp)
 
-![Seven seconds of a Toy Run: the player loads toys into a cart at the bay, pushes it out past the Wheels and Rides track, and races Odette for the aisle.](docs/readme/assets/gameplay.gif)
+![Five seconds of a Toy Run: the player pushes a loaded cart out of the Demo Court into Plush Parade, up a yellow and black launch ramp and into the air, and lands on two rivals at once. The words FLATTENED and STRIKE come up and both of them go down.](docs/readme/assets/gameplay.gif)
 
-[Watch 28 seconds of gameplay at 1280 × 720 (MP4)](docs/readme/assets/gameplay.mp4)
+[Watch 26 seconds of highlights from four matches at 1280 × 720 (MP4, no sound)](docs/readme/assets/gameplay.mp4)
 
 ![The staged ending: the player stands on the top step of a podium in the middle of the store, second and third either side, a giant teddy bear and other prizes behind them and confetti in the air. The caption reads "That is the buzzer! You take the Toy Run with 18 boxes."](docs/readme/assets/feature-ending.webp)
 
-The game's own autopilot plays the local contestant in all of them. The stills are from the current build; the two gameplay clips were recorded before the store was filled with loose toys.
+All of these are from the current build at the high quality tier, with the game's own autopilot playing the local contestant. The clips were filmed frame by frame with `tools/clips.cjs`, so they show how the game looks, not how fast it runs on a given machine.
 
 ## Key capabilities
 
