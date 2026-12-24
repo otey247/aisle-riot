@@ -949,7 +949,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     {
       const X = 42, Z = 2.95, Y = 1.35; // render: x, height of the seat, distance out from the wall
       plinth(X - 2.5, 0.0, X + 2.5, 2.6, Z);
-      for (const o of [-2.2, 2.2]) beam(wall, X + o, Z - 0.3, 2.5, X + o, Z - 1.6, 0.3, 0.1, ROYAL_DK);
+      // (short brackets: they stay over the shelf, out of the way of heads and of the camera behind them)
+      for (const o of [-2.2, 2.2]) beam(wall, X + o, Z - 0.3, 1.5, X + o, Z - 1.25, 0.3, 0.1, ROYAL_DK);
       const furC = 0xc98a3c, cream = 0xf0dcb4, dark = 0x3a2a1e, pad = 0xe7b98a;
       ell(X, Z + 1.2, Y, 1.3, 1.25, 1.12, furC, undefined, fur); ell(X, Z + 1.1, Y + 0.62, 0.86, 0.9, 0.62, cream, undefined, fur);
       ell(X, Z + 3.0, Y + 0.1, 1.02, 0.95, 0.95, furC, undefined, fur);

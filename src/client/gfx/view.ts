@@ -50,16 +50,21 @@ const FxShader = {
       if (uTube > 0.5) { uv = 0.5 + c * (0.972 + r2 * 0.085); c = uv - 0.5; r2 = dot(c, c); }
       vec3 col;
       if (uBlur > 0.002) {
+        // speed: a streak toward the middle that is nothing there and grows outward. Every pixel starts it at a point
+        // of its own, so that eight taps read as one streak and not as eight pictures
+        vec2 st = c * uBlur * r2 * 0.75;
+        float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         vec3 acc = vec3(0.0);
-        for (int i = 0; i < 8; i++) { float t = float(i) / 7.0; acc += texture2D(tDiffuse, uv - c * uBlur * t * r2 * 3.2).rgb; }
+        for (int i = 0; i < 8; i++) acc += texture2D(tDiffuse, uv - st * (float(i) + j) / 8.0).rgb;
         col = acc / 8.0;
       } else col = texture2D(tDiffuse, uv).rgb;
-      // lateral colour: a broadcast zoom shows a pixel or two at the corners, not a smear
-      float ca = uCA * r2 * 0.35;
+      // lateral colour: a broadcast zoom shows a pixel or two at the corners, not a smear (and none in a streak: red
+      // and blue off the sharp picture over a streaked green is a green and magenta one)
+      float ca = uCA * r2 * 0.35, caK = 0.6 * (1.0 - clamp(uBlur * 12.0, 0.0, 1.0));
       // fringes are mixed in a compressed range, so a lamp 50x brighter than the floor does not throw a 50x fringe
       vec3 cc = col / (1.0 + col);
       float fr = texture2D(tDiffuse, uv + c * ca).r, fb = texture2D(tDiffuse, uv - c * ca).b;
-      cc.r = mix(cc.r, fr / (1.0 + fr), 0.6); cc.b = mix(cc.b, fb / (1.0 + fb), 0.6);
+      cc.r = mix(cc.r, fr / (1.0 + fr), caK); cc.b = mix(cc.b, fb / (1.0 + fb), caK);
       col = cc / max(vec3(1e-3), 1.0 - cc);
       if (uTube > 0.5) {
         // colour smears sideways the way a composite signal does; brightness stays sharp so type remains readable
@@ -1204,7 +1209,7 @@ export class View implements ViewApi {
       if (this.composer && this.fxPass) {
         const u = this.fxPass.uniforms;
         u.uTime.value = time % 100; u.uBlur.value = blur; u.uDanger.value = this.danger; u.uFlash.value = this.flash * 0.35; u.uSat.value = this.sat; u.uFade.value = this.fade;
-        u.uCA.value = calm ? 0 : 0.012 + blur * 0.03;
+        u.uCA.value = calm ? 0 : 0.012;
         u.uTube.value = this.settings.tube ? 1 : 0; (u.uRes.value as THREE.Vector2).set(this.width * this.dpr, this.height * this.dpr);
         this.composer.render(dt);
       } else this.renderer.render(this.scene, cam);
