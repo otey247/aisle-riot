@@ -13,9 +13,12 @@ minute on four cores, longer batches faster. A take ships only if a recogniser r
 voice match, pace, pitch and pauses are inside the range of the clips already shipped.
 
 Sheet: `clips` id -> {text (the caption), say (the words to read, when they differ), kind ("frag": part of a line;
-otherwise the clip is a line of its own)}; `{d}` in an id or a text takes every value in `each.d`; `metres` adds the
+otherwise the clip is a line of its own), cue (an announcement that comes in this many seconds after its call, without
+the store chime)}; `{d}` in an id or a text takes every value in `each.d`; `metres` adds the
 distances ("18.6 metres."). `lines` id -> parts: a clip id or a slot, {a!} {a.} {a?} by the name's inflection, {m.} the
-distance. `calls` the simulation's own strings -> the line that speaks them (`you`: when the name is "You").
+distance. {n.} a box
+count; {parts, cue} for a line with a cue. `calls` the simulation's own strings -> the line that speaks them (`you`: when
+the name is "You"; {*} is any words, and a letter before ? may be missing).
 """
 import sys, os, re, json, glob, subprocess, hashlib, time
 import numpy as np
@@ -41,7 +44,7 @@ def clips():
     for cid, c in SHEET['clips'].items():
         for d in (SHEET['each']['d'] if '{d}' in cid else [None]):
             f = (lambda s: s.replace('{d}', d)) if d else (lambda s: s)
-            out[cid.replace('{d}', slug(d)) if d else cid] = {'text': f(c['text']), 'say': f(c.get('say', c['text'])), 'kind': c.get('kind', 'line')}
+            out[cid.replace('{d}', slug(d)) if d else cid] = {'text': f(c['text']), 'say': f(c.get('say', c['text'])), 'kind': c.get('kind', 'line'), **({'cue': c['cue']} if 'cue' in c else {})}
     m = SHEET.get('metres')
     if m:
         for t in range(round(m['from'] * 10), round(m['to'] * 10) + 1):
@@ -101,22 +104,25 @@ def spectrum(y):
 # ---------- words ----------
 def words(s):
     say = lambda n: number(n).replace('-', ' ')
-    s = s.lower().replace('\u2019', "'").replace('-', ' ')
+    s = s.lower().replace('\u2019', "'").replace('-', ' ').replace('2004', 'two thousand and four')
     s = re.sub(r'(\d)\s*m\b', r'\1 metres', s)  # "22.7 m"
     s = re.sub(r'(\d+)\s*\.\s*(\d)\b', lambda m: say(int(m[1])) + ' point ' + say(int(m[2])), s)
+    s = re.sub(r'\b([1-9])00\b', lambda m: say(int(m[1])) + ' hundred', s)
     s = re.sub(r'\d+', lambda m: say(int(m[0])) if int(m[0]) < 100 else m[0], s)
     s = re.sub(r"[^a-z' ]+", ' ', s).replace("'", '')
-    for heard, same in ((r'meter', 'metre'), (r'kart', 'cart')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
+    for heard, same in ((r'meter', 'metre'), (r'liter', 'litre'), (r'kart', 'cart'), (r'cheque', 'check'), (r'bye', 'by')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
+    s = re.sub(r'\b(front|glow|loose)(runner|box)', r'\1 \2', s).replace('box is', 'boxes')
     return s.split()
 class Ears:
     def __init__(self):
         from faster_whisper import WhisperModel
         p = glob.glob(os.path.join(os.environ.get('HF_HOME', os.path.expanduser('~/.cache/huggingface')), 'hub/models--Systran--faster-whisper-small.en/snapshots/*'))[0]
         self.w = WhisperModel(p, device='cpu', compute_type='int8', cpu_threads=4)
-    def __call__(self, y):
+    def __call__(self, y, glossary=None):
+        """[word, start, end, confidence]. glossary: the names a player would know (the store's departments)."""
         import librosa
         z = librosa.resample(np.concatenate([y, np.zeros(SR // 4, np.float32)]), orig_sr=SR, target_sr=16000)
-        segs, _ = self.w.transcribe(z, beam_size=5, word_timestamps=True, language='en', condition_on_previous_text=False)
+        segs, _ = self.w.transcribe(z, beam_size=5, word_timestamps=True, language='en', condition_on_previous_text=False, initial_prompt=glossary)
         out = []
         for x in (x for s in segs for x in s.words):
             t = x.word.strip()
@@ -125,16 +131,25 @@ class Ears:
         return out
 def caption_words(text, heard, dur):
     """The caption's own words with the recogniser's times: both split into spoken words and walked side by side."""
+    # how many spoken words each token adds, counted on the text so far: "glowbox", "is" are "glow", "boxes" (2, 0)
+    def adds(tokens):
+        n = [len(words(' '.join(tokens[:k]))) for k in range(len(tokens) + 1)]
+        return [max(0, b - a) for a, b in zip(n, n[1:])]
     at = []
-    for t, a, b, _ in heard:
-        n = max(1, len(words(t)))
-        at += [(a + (b - a) * i / n, a + (b - a) * (i + 1) / n) for i in range(n)]
-    out, i = [], 0
-    for t in text.split():
-        n = len(words(t))
-        out.append([t, round(at[i][0], 3), round(at[i + n - 1][1], 3)]); i += n
+    for (t, a, b, _), n in zip(heard, adds([h[0] for h in heard])):
+        if n: at += [[a + (b - a) * i / n, a + (b - a) * (i + 1) / n] for i in range(n)]
+        elif at: at[-1][1] = b
+    out, i, toks = [], 0, text.split()
+    for t, n in zip(toks, adds(toks)):
+        if n: a, b = at[i][0], at[min(i + n, len(at)) - 1][1]
+        else:  # its sound is the end of the word before ("box is")
+            a = b = (out[-1][1] + out[-1][2]) / 2; b, out[-1][2] = out[-1][2], a
+        out.append([t, round(a, 3), round(b, 3)]); i += n
     out[0][1] = 0.04; out[-1][2] = round(max(out[-1][1] + 0.08, dur - 0.05), 3)
     for x, z in zip(out, out[1:]): x[2] = min(x[2], z[1])
+    for k, x in enumerate(out):  # a word the recogniser gave no length: up to the next one, or back towards the last
+        if x[2] - x[1] < .04: x[2] = min(x[1] + .4, out[k + 1][1] if k + 1 < len(out) else dur)
+        if x[2] - x[1] < .04: x[1] = round(max(x[2] - .25, out[k - 1][2] if k else .04), 3)
     return out
 
 # ---------- render ----------
@@ -163,9 +178,13 @@ def raw(cid, k): return os.path.join(RAW, f'{cid}#{k}.wav')
 def render():
     import torch, soundfile as sf
     m, only, t0 = model(), opt('--only', ''), time.time()
+    # --until N: another take only for the clips with fewer than N good ones so far (after a `pick`)
+    rp = os.path.join(WORK, 'report.json'); rep = json.load(open(rp)) if '--until' in args and os.path.exists(rp) else {}
+    good = lambda c: sum(k.rsplit('#', 1)[0] == c and r['ok'] for k, r in rep.items() if k[0] != '_')
+    done = {c for c in CLIPS if good(c) >= int(opt('--until', 99))}
     for k in range(int(opt('--takes', 4))):
         for met in (False, True):  # the distances are a breath each: one reference clip is enough for them
-            todo = [c for c in CLIPS if c.startswith(only) and (CLIPS[c]['kind'] == 'met') == met and not os.path.exists(raw(c, k))]
+            todo = [c for c in CLIPS if c.startswith(only) and c not in done and (CLIPS[c]['kind'] == 'met') == met and not os.path.exists(raw(c, k))]
             if not todo: continue
             ref, txt = reference(k, 1 if met else 9); prompt = m.create_voice_clone_prompt(ref_audio=(ref, SR), ref_text=txt)
             few_at_a_time(m, len(prompt[0].ref_code)); todo.sort(key=lambda c: len(CLIPS[c]['say']))
@@ -195,6 +214,9 @@ def pick():
         if key in rep or cid not in CLIPS or not cid.startswith(only): continue
         c = CLIPS[cid]; y = trim(sf.read(f, dtype='float32')[0]); dur = len(y) / SR; heard = ears(y)
         want, got = words(c['say']), words(' '.join(h[0] for h in heard))
+        if want != got and 'glossary' in SHEET:
+            again = ears(y, SHEET['glossary'])
+            if words(' '.join(h[0] for h in again)) == want: heard, got = again, want
         db = frames_db(y, 240); quiet = db < db.max() - 34; run = best = 0
         for q in quiet[6:-6]: run = run + 1 if q else 0; best = max(best, run)
         sim, (p, lv, med), wps = float(emb(y) @ cen), edges(y), len(want) / dur
@@ -231,8 +253,10 @@ def pack():
     # the parts that meet: names from the pack, this sheet's own clips and distances
     names = {i: [t for k, c in I['clips'].items() if k.startswith('name.host.') and k.endswith('.' + i) for t in [c, *c.get('alt', [])]] for i in ('ex', 'st', 'q')}
     near = {}
-    pool = lambda p: ([r for c in CLIPS if CLIPS[c]['kind'] == 'met' for _, r in ok[c]] if p == '{m.}' else names[INFL[PART.match(p)[2]]] if PART.match(p) else [r for _, r in ok[p]])
-    for parts in SHEET['lines'].values():
+    nums = [t for k, c in I['clips'].items() if k.startswith('num.host.') for t in [c, *c.get('alt', [])]]
+    pool = lambda p: ([r for c in CLIPS if CLIPS[c]['kind'] == 'met' for _, r in ok[c]] if p == '{m.}' else nums if p == '{n.}' else names[INFL[PART.match(p)[2]]] if PART.match(p) else [r for _, r in ok[p]])
+    lines = {k: v if isinstance(v, dict) else {'parts': v} for k, v in SHEET['lines'].items()}
+    for parts in (l['parts'] for l in lines.values()):
         for a, b in zip(parts, parts[1:]): near.setdefault(a, ([], []))[1].append(b); near.setdefault(b, ([], []))[0].append(a)
     pools = {p: pool(p)[::max(1, len(pool(p)) // 60)] for p in near}
     def score(cid, r):
@@ -240,6 +264,7 @@ def pack():
         j = [np.mean([join_cost(x, r) for x in pools[p]]) for p in pre] + [np.mean([join_cost(r, x) for x in pools[p]]) for p in post]
         return (np.mean(j) if j else 0) - 120 * r['sim'] - 6 * r['conf']
     chosen = {c: sorted(ok[c], key=lambda kr: score(c, kr[1]))[:2 if CLIPS[c]['kind'] == 'frag' else 1] for c in CLIPS}
+    json.dump({c: [k for k, _ in v] for c, v in chosen.items()}, open(os.path.join(WORK, 'chosen.json'), 'w'), indent=1)  # which takes shipped
     # the takes come out a little duller than the shipped host (they were cloned from compressed clips): one gentle
     # treble correction for the whole bank, 7 dB at most
     d = old - np.mean([r['spec'] for v in chosen.values() for _, r in v if r['dur'] > 1.6], 0)
@@ -269,19 +294,20 @@ def pack():
             else: entry.setdefault('alt', []).append(t)
         if c['say'] != c['text']: entry['spoken'] = c['say']
         I['clips'][cid] = entry
-        if c['kind'] == 'line': I['lines'][cid] = {'voice': 'host', 'caption': c['text'], 'parts': [{'clip': cid}]}
-    for lid, parts in SHEET['lines'].items():
-        out, cap = [], []
+        if c['kind'] == 'line': I['lines'][cid] = {'voice': 'host', 'caption': c['text'], 'parts': [{'clip': cid}], **({'cue': c['cue']} if 'cue' in c else {})}
+    for lid, l in lines.items():
+        out, cap, parts = [], [], l['parts']
         for i, p in enumerate(parts):
             m = PART.match(p); e = {'slot': m[1], 'infl': INFL[m[2]]} if m else {'clip': p}
             if i < len(parts) - 1: e['gap'] = .2 if (m and m[2] == '!') or (not m and CLIPS[p]['text'].endswith('...')) else .298
             out.append(e); cap.append(p if m else CLIPS[p]['text'])
-        I['lines'][lid] = {'voice': 'host', 'caption': ' '.join(cap), 'parts': out}
+        I['lines'][lid] = {'voice': 'host', 'caption': ' '.join(cap), 'parts': out, **({'cue': l['cue']} if 'cue' in l else {})}
     mine = {c['line'] for c in SHEET['calls']}
     I['pa']['patterns'] = [p for p in I['pa']['patterns'] if p['line'] not in mine]; I['pa']['exact'] = {k: v for k, v in I['pa']['exact'].items() if v not in mine}
     for c in SHEET['calls']:
         if '{' not in c['text']: I['pa']['exact'][c['text']] = c['line']; continue
-        r = re.sub(r'([.()+*\[\]^$|\\])', r'\\\1', c['text']).replace('{d}', '(?<d>.+?)').replace('{name}', '(?<name>.+?)').replace('{m}', r'(?<m>\d+\.\d)')
+        r = re.sub(r'([.()+*\[\]^$|\\])', r'\\\1', c['text']).replace('{m}', r'(?<m>\d+\.\d)').replace('{n}', r'(?<n>\d+)').replace('{\\*}', '.+?').replace('{*}', '.+?')
+        r = re.sub(r'\{(\w+)\}', r'(?<\1>.+?)', r)
         I['pa']['patterns'].append({'re': '^' + r + '$', 'line': c['line'], 'slots': re.findall(r'\{(\w+)\}', c['text']), **({'you': c['you']} if 'you' in c else {})})
     I['slots']['m'] = 'met.<voice>.<metres to one decimal>, 6.0 .. 27.9 ("18.6 metres."). Outside that: no voice for that line (caption only).'
     I['banks'][bank] = {'json': bank.replace('.mp3', '.json'), 'bytes': len(data), 'clips': len(chosen), 'takes': n, 'dur': round(len(data) / 168 * .024, 2), 'sha1': hashlib.sha1(data).hexdigest()}

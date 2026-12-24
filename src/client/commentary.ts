@@ -702,7 +702,7 @@ const L: Record<string, string[]> = {
   ],
   you_dumped: [
     'That was the entire tank. You are now mostly gunk.',
-    'Four hundred litres, and every litre had your name on it.',
+    'Four hundred litres of gunk, and all of it had your name on it.',
     'The leader gets the gunk. You were the leader. I do not make the rules. I do enjoy them.',
   ],
   dumped: [

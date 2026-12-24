@@ -324,7 +324,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
         ['Games and Plush close in thirty seconds. Follow the arrows. Walk, do not... no, run.', 'closure'],
         ['Cleanup in Wheels. One display bin, slightly used. Gary, we are sorry.', 'host'],
         ['8 shoppers remain. The gunk tank is filling up.', 'host'], // (the sim calls 12, 8, 5, 4, 3 and 2)
-        ['One minute left! You leads with 31. Everyone else knows where that cart is.', 'host'],
+        ['One minute left! You lead with 31. Everyone else knows where that cart is.', 'host'],
       ];
       for (const [s, k] of lines) {
         await idle(20, 0.8);

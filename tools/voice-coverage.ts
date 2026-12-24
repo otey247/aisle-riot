@@ -134,14 +134,15 @@ for (let d = 0; d < DEPT_SHORT.length; d++) {
 }
 // the end calls for every contestant and the ties the sim can make (two to four names)
 for (const n of CONTESTANTS.map(c => c.name)) { // "You" included: the .you lines
-  seen(`That is the buzzer! ${n} takes the Toy Run with 47 boxes.`);
-  seen(`${n} is the last shopper standing! Somebody get that kid a towel.`);
-  seen(`One minute left! ${n} leads with 31. Everyone else knows where that cart is.`);
+  const you = n === 'You';
+  seen(`That is the buzzer! ${n} ${you ? 'take' : 'takes'} the Toy Run with 47 boxes.`);
+  seen(`${n} ${you ? 'are' : 'is'} the last shopper standing! Somebody get that kid a towel.`);
+  seen(`One minute left! ${n} ${you ? 'lead' : 'leads'} with 31. Everyone else knows where that cart is.`);
 }
 // the longest score the PA can say (by its longest take)
 const takeDurs = (id: string) => { const c = idx.clips[id]; return c ? [c.dur, ...(c.alt ?? []).map(t => t.dur)] : [0]; };
 const longScore = [...Array(100).keys()].sort((a, b) => Math.max(...takeDurs(`num.pa.${b}`)) - Math.max(...takeDurs(`num.pa.${a}`)))[0];
-for (const n of CONTESTANTS.map(c => c.name)) seen(`That is the buzzer! ${n} takes the Toy Run with ${longScore} boxes.`);
+for (const n of CONTESTANTS.map(c => c.name)) seen(`That is the buzzer! ${n} ${n === 'You' ? 'take' : 'takes'} the Toy Run with ${longScore} boxes.`);
 for (let k = 2; k <= 16; k++) {
   for (const off of k === 2 ? [0, 1, 3, 7, 11] : [0, 1]) { // shopper 0 is "You": with and without the player
     const ns = [...CONTESTANTS, ...CONTESTANTS].slice(off, off + k).map(c => c.name);
@@ -162,6 +163,38 @@ for (const d of ['the Building Yard', 'Plush', 'Sports', 'Checkouts']) {
 seen('That is the bell, and not one of you got off the ground. The ramp is very hurt.');
 for (const n of CONTESTANTS.map(c => c.name)) for (const bell of ['That is the bell!', 'It came down after the bell and it counts!']) for (const prize of ['3 prize boxes', 'a big breath of composure'])
   seen(`${bell} ${n} ${n === 'You' ? 'take' : 'takes'} the Big Jump with 18.6 metres. That is ${prize}, and a word with the insurers.`);
+// the other four segments (sim/segments.ts), the same way
+for (const d of ['Games', 'Plush', 'Wheels', 'the Building Yard', 'the Demo Court', 'Sports', 'Dolls', 'Checkouts', 'the Party aisle']) {
+  seen(`Golden box, coming down in ${d}. Whoever is holding it at the bell keeps it. Hug it like rent money.`);
+  seen(`Eyes up in ${d}. One golden box, one winner, thirty seconds of poor decisions.`);
+  seen(`There is a golden box over ${d}. Carry it, defend it, and do not trust your friends.`);
+  seen(`Lights out in ${d} in ten seconds. Glow boxes on the floor. Mind the elbows, you will not see them.`);
+  seen(`We did not pay the electric in ${d}. Glow boxes for anyone brave or badly supervised.`);
+  seen(`Somebody is about to trip a breaker in ${d}. Get in, grab the glow boxes, stay on your feet.`);
+}
+for (const n of CONTESTANTS.map(c => c.name)) {
+  const you = n === 'You', v = n === 'Lux' ? 'Gus' : 'Lux';
+  for (const prize of ['3 prize boxes', 'a big breath of composure']) {
+    seen(`And that is the bell! ${n} ${you ? 'keep' : 'keeps'} the golden box. That is ${prize}.`);
+    seen(`The bell went ages ago and ${n} still ${you ? 'want' : 'wants'} it! Golden box, ${prize}.`);
+  }
+  seen(you ? 'New segment! There is a price on you. Every time you hit the floor, somebody gets paid.' : `New segment! There is a price on ${n}. Every time ${n} hits the floor, somebody gets paid.`);
+  seen(you ? 'You are having far too nice a day. Prizes for anybody who puts you on the floor.' : `${n} is having far too nice a day. Prizes for anybody who puts ${n} on the floor.`);
+  seen(`Let us talk about ${you ? 'you' : n}. In front, unbothered, and now worth money horizontal.`);
+  seen(you ? 'Three prize boxes on your head. Everybody heard that.' : `Three prize boxes on ${n}'s head. Go and get them.`);
+  for (const w of [v, 'You']) if (w !== n) seen(`That is the lot! ${n} ${you ? 'take' : 'takes'} the last of the bounty. ${w === 'You' ? 'You may' : w + ', you may'} get up now.`);
+  seen(`${you ? 'You did that all on your own.' : `${n} managed that without any help.`} The bounty goes back in the drawer.`);
+  seen(`Not a mark on ${you ? 'you' : n}! The whole bounty stays right where it was.`);
+  seen(you ? 'Time! And you are still upright, more or less. You keep what is left of the bounty.' : `Time! ${n} is still upright, more or less, and keeps what is left of the bounty.`);
+  for (const k of [1, 4, 9]) seen(`Lights up! ${n} ${you ? 'come' : 'comes'} out with ${k} glow ${k === 1 ? 'box' : 'boxes'}. Everybody else, check your pockets.`);
+  for (const w of [v, 'You']) if (w !== n) seen(`${n} ${you ? 'pull' : 'pulls'} it! ${w === 'You' ? 'Now' : w + ','} look up. Actually, do not look up.`);
+  seen(`${n} ${you ? 'pull' : 'pulls'} it! And nobody is standing under it. Wasteful.`);
+}
+for (const t of ['That is the bell and nobody is holding it! Next hand on the box wins.', 'Nobody? Really? A golden box, just sitting there. Take it away, Gary.',
+  'Lights up! It is a tie for best burglar. Everybody banks what they are holding.', 'Lights up! And nobody is holding anything. A triumph of cooperation.',
+  'The pull cord is coming down in the Demo Court. Haul it all the way and the gunk tank lands on whoever is winning.', 'Who wants to pull the cord? Demo Court. The leader does not want you to. That is the appeal.',
+  'The gunk tank is full and the pull cord is dropping in the Demo Court. The leader may wish to intervene.', 'The pull cord is dropping in the Demo Court. Last hand on it sends the gunk tank to whoever is in front.',
+  'Stand clear of the cord! Time is up, nobody pulled it, and the tank does not care.']) seen(t);
 const simMs = Date.now() - t0;
 let paOk = 0, paReworded = 0;
 const paRewordedEx: string[] = [];
