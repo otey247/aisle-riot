@@ -81,7 +81,7 @@ function writeWav(file, data, sr) {
           if (p.slot === 'n' || p.slot === 'score') slots[p.slot] = (rnd() * 100) | 0;
           else if (p.slot === 'm') slots[p.slot] = (12 + rnd() * 14).toFixed(1);
           else if (p.slot === 'p') slots[p.slot] = pick(ORD);
-          else if (p.slot === 'count') slots[p.slot] = 2 + ((rnd() * 15) | 0);
+          else if (p.slot === 'count') slots[p.slot] = 2 + ((rnd() * (l.voice === 'host' ? 8 : 15)) | 0);
           else if (p.slot === 'names') slots[p.slot] = pick(NAMES) + ' and ' + pick(NAMES);
           else slots[p.slot] = pick(NAMES);
         }

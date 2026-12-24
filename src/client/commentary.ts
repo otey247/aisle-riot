@@ -324,9 +324,9 @@ const L: Record<string, string[]> = {
     'And {a} arrives slightly before the cart does.',
   ],
   record: [
-    '{n} metres! {a} has the longest jump of the show.',
-    '{a} goes {n} metres. That is a new house record, and a broken house rule.',
-    'Mark it down: {n} metres for {a}. The tape measure was from aisle nine.',
+    '{m} metres! {a} has the longest jump of the show.',
+    '{a} goes {m} metres. That is a new house record, and a broken house rule.',
+    'Mark it down: {m} metres for {a}. The tape measure was from aisle nine.',
   ],
   flyer: [
     '{a} has filled a Frequent Flyer card. It is not valid on any airline.',
@@ -380,8 +380,8 @@ const L: Record<string, string[]> = {
     'The cart landed. You landed. Not together, but you both landed.',
   ],
   me_record: [
-    '{n} metres! That is the longest jump of the show, and it is yours.',
-    'You just flew {n} metres in a shopping cart. The record is yours.',
+    '{m} metres! That is the longest jump of the show, and it is yours.',
+    'You just flew {m} metres in a shopping cart. The record is yours.',
   ],
   me_flyer: [
     'Four ramps! Your Frequent Flyer card is full. Boxes on the house.',
@@ -812,7 +812,7 @@ export class Commentary {
     // spoken play-by-play is only worth saying while it is fresh: a reaction (not a set piece, not the after-PA
     // lines or the standings) that cannot start within about 1.5 s of its event is dropped
     if (pri < 3 && ttl <= 4 && voice.on()) ttl = Math.min(ttl, 1.5);
-    const slots: Slots = { a: v.a ?? 'somebody', b: v.b ?? 'somebody', n: v.n, m: v.m, p: v.p, d: v.d };
+    const slots: Slots = { a: v.a ?? 'somebody', b: v.b ?? 'somebody', n: v.n, count: v.n, m: v.m, p: v.p, d: v.d };
     const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(v.n ?? '')).replace(/\{m\}/g, v.m ?? '').replace(/\{p\}/g, v.p ?? '').replace(/\{d\}/g, v.d ?? '');
     this.pend = { text, pri, until: this.now + ttl, key, id: `host.${key}.${i}`, slots };
   }
@@ -983,10 +983,10 @@ export class Commentary {
       }
       case 'bop': if ((ev.n ?? 0) > 50 && this.chance(0.06)) this.say('bop', 1); break;
       case 'bigAir': {
-        const m = Math.round((ev.n ?? 0) / 10);
+        const m = ((ev.n ?? 0) / 10).toFixed(1);
         if ((ev.z ?? 0) >= T.flyerStamps) { this.say(mine ? 'me_flyer' : 'flyer', 3, { a: na }, 4); break; }
         // (the first few jumps of a night are all records: only a real one is worth a call)
-        if (ev.s === 'record' && w.time > 60 && !w.pieces[ev.b ?? -1]?.show && (mine || this.chance(0.5))) this.say(mine ? 'me_record' : 'record', 2, { a: na, n: m });
+        if (ev.s === 'record' && w.time > 60 && !w.pieces[ev.b ?? -1]?.show && (mine || this.chance(0.5))) this.say(mine ? 'me_record' : 'record', 2, { a: na, m });
         break;
       }
       case 'restock': this.say('restockAfter', 1, {}, 9); break;
@@ -1123,7 +1123,7 @@ export class Commentary {
       case 'ram': case 'ride': key = pick('me_ramBig', 'you_ramBig', 'ramBig'); break;
       case 'tackle': key = pick('me_tackleHit', 'you_tackle', 'tackleHit'); break;
       case 'haymaker': key = pick('me_haymaker', 'you_haymaker', 'haymaker'); break;
-      case 'strike': key = pick('me_strike', 'you_bowl', 'strike'); break;
+      case 'strike': key = b.victims.length > 1 ? pick('me_strike', 'you_bowl', 'strike') : pick('me_ramBig', 'you_ramBig', 'ramBig'); break;
       case 'slam': key = pick('me_slam', 'you_slam', 'slam'); break;
       case 'dump': key = onMe ? 'you_dumped' : 'dumped'; break;
       case 'marbles': key = mine ? 'me_trap' : onMe ? 'you_slipMarbles' : 'slipMarbles'; break;
@@ -1134,7 +1134,7 @@ export class Commentary {
     if (i < 0) return;
     // (a trap's line is about the kid who found it)
     const trip = b.kind === 'marbles' || b.kind === 'gunk';
-    const slots: Slots = { a: (trip ? B : A)?.name ?? 'somebody', b: B.name, n: b.victims.length };
+    const slots: Slots = { a: (trip ? B : A)?.name ?? 'somebody', b: B.name, n: b.victims.length, count: b.victims.length };
     const text = L[key][i].replace(/\{a\}/g, String(slots.a)).replace(/\{b\}/g, String(slots.b)).replace(/\{n\}/g, String(slots.n));
     this.pend = null;
     this.emit(text, `host.${key}.${i}`, slots, 3);

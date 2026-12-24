@@ -54,7 +54,7 @@ function slotValues(slot: string, voice: string): (string | number)[] {
   if (slot === 'n' || slot === 'score') return [...Array(100).keys()];
   if (slot === 'p') return ORD;
   if (slot === 'm') return [...Array(220).keys()].map(i => ((i + 60) / 10).toFixed(1)); // 6.0 .. 27.9 metres
-  if (slot === 'count') return [...Array(15).keys()].map(i => i + 2);
+  if (slot === 'count') return [...Array(voice === 'host' ? 8 : 15).keys()].map(i => i + 2);
   return [];
 }
 function check(lineId: string, slots: Slots, want?: string, short = false): boolean {
@@ -97,7 +97,7 @@ function host(id: string, text: string, v: Slots = {}) {
 const FIRST_OF_PAIR = ['Games', 'Wheels', 'Party', 'Dolls'];
 for (const key in __LINES) __LINES[key].forEach((t, i) => {
   const id = `host.${key}.${i}`;
-  const base: Slots = { a: 'Lux', b: 'Gus', n: 12, m: '18.6' };
+  const base: Slots = { a: 'Lux', b: 'Gus', n: 12, count: 3, m: '18.6' };
   if (/\{d\}/.test(t)) for (const d of FIRST_OF_PAIR) host(id, t, { ...base, d });
   else if (key === 'me_break') for (const p of ['noodle', 'bat']) host(id, t, { ...base, p });
   else if (/\{p\}/.test(t)) for (const p of ORD) host(id, t, { ...base, p });
