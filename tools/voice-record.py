@@ -17,7 +17,7 @@ otherwise the clip is a line of its own), cue (an announcement that comes in thi
 the store chime)}; `{d}` in an id or a text takes every value in `each.d`; `metres` adds the
 distances ("18.6 metres."). `lines` id -> parts: a clip id or a slot, {a!} {a.} {a?} by the name's inflection, {m.} the
 distance. {n.} a box
-count; {parts, cue} for a line with a cue. `calls` the simulation's own strings -> the line that speaks them (`you`: when
+count, {count.} a number of contestants (clips count.host.N); {parts, cue} for a line with a cue. `calls` the simulation's own strings -> the line that speaks them (`you`: when
 the name is "You"; {*} is any words, and a letter before ? may be missing).
 """
 import sys, os, re, json, glob, subprocess, hashlib, time
@@ -110,7 +110,7 @@ def words(s):
     s = re.sub(r'\b([1-9])00\b', lambda m: say(int(m[1])) + ' hundred', s)
     s = re.sub(r'\d+', lambda m: say(int(m[0])) if int(m[0]) < 100 else m[0], s)
     s = re.sub(r"[^a-z' ]+", ' ', s).replace("'", '')
-    for heard, same in ((r'meter', 'metre'), (r'liter', 'litre'), (r'kart', 'cart'), (r'cheque', 'check'), (r'bye', 'by')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
+    for heard, same in ((r'meter', 'metre'), (r'liter', 'litre'), (r'kart', 'cart'), (r'cheque', 'check'), (r'bye', 'by'), (r'through', 'threw'), (r'isle', 'aisle'), (r'in to', 'into'), (r'peek', 'peak')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
     s = re.sub(r'\b(front|glow|loose)(runner|box)', r'\1 \2', s).replace('box is', 'boxes')
     return s.split()
 class Ears:
@@ -254,13 +254,14 @@ def pack():
     names = {i: [t for k, c in I['clips'].items() if k.startswith('name.host.') and k.endswith('.' + i) for t in [c, *c.get('alt', [])]] for i in ('ex', 'st', 'q')}
     near = {}
     nums = [t for k, c in I['clips'].items() if k.startswith('num.host.') for t in [c, *c.get('alt', [])]]
-    pool = lambda p: ([r for c in CLIPS if CLIPS[c]['kind'] == 'met' for _, r in ok[c]] if p == '{m.}' else nums if p == '{n.}' else names[INFL[PART.match(p)[2]]] if PART.match(p) else [r for _, r in ok[p]])
+    own = lambda pre: [r for c in CLIPS if c.startswith(pre) for _, r in ok[c]] or [t for k, c in I['clips'].items() if k.startswith(pre) for t in [c, *c.get('alt', [])]]  # this sheet's, else the pack's
+    pool = lambda p: (own('met.host.') if p == '{m.}' else own('count.host.') if p == '{count.}' else nums if p == '{n.}' else names[INFL[PART.match(p)[2]]] if PART.match(p) else [r for _, r in ok[p]])
     lines = {k: v if isinstance(v, dict) else {'parts': v} for k, v in SHEET['lines'].items()}
     for parts in (l['parts'] for l in lines.values()):
         for a, b in zip(parts, parts[1:]): near.setdefault(a, ([], []))[1].append(b); near.setdefault(b, ([], []))[0].append(a)
     pools = {p: pool(p)[::max(1, len(pool(p)) // 60)] for p in near}
     def score(cid, r):
-        pre, post = near.get('{m.}' if CLIPS[cid]['kind'] == 'met' else cid, ([], []))
+        pre, post = near.get('{m.}' if CLIPS[cid]['kind'] == 'met' else '{count.}' if cid.startswith('count.host.') else cid, ([], []))
         j = [np.mean([join_cost(x, r) for x in pools[p]]) for p in pre] + [np.mean([join_cost(r, x) for x in pools[p]]) for p in post]
         return (np.mean(j) if j else 0) - 120 * r['sim'] - 6 * r['conf']
     chosen = {c: sorted(ok[c], key=lambda kr: score(c, kr[1]))[:2 if CLIPS[c]['kind'] == 'frag' else 1] for c in CLIPS}
@@ -310,6 +311,7 @@ def pack():
         r = re.sub(r'\{(\w+)\}', r'(?<\1>.+?)', r)
         I['pa']['patterns'].append({'re': '^' + r + '$', 'line': c['line'], 'slots': re.findall(r'\{(\w+)\}', c['text']), **({'you': c['you']} if 'you' in c else {})})
     I['slots']['m'] = 'met.<voice>.<metres to one decimal>, 6.0 .. 27.9 ("18.6 metres."). Outside that: no voice for that line (caption only).'
+    I['slots']['count'] = 'count.pa.<n>, n = 2..16 ("3 shoppers."); count.host.<n>, n = 2..9 ("3 contestants.")'
     I['banks'][bank] = {'json': bank.replace('.mp3', '.json'), 'bytes': len(data), 'clips': len(chosen), 'takes': n, 'dur': round(len(data) / 168 * .024, 2), 'sha1': hashlib.sha1(data).hexdigest()}
     open(os.path.join(VOICE, bank), 'wb').write(data)
     json.dump(I, open(os.path.join(VOICE, 'vo-index.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False, separators=(',', ':'))
