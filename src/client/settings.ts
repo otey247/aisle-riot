@@ -1,7 +1,7 @@
 // Player settings, bindings and the persistent contestant profile.
 // Storage may be unavailable inside an embedded frame: every access is guarded and falls back to memory.
 import type { World } from '../sim/world';
-import { ITEMS } from '../sim/defs';
+import { ITEMS, T } from '../sim/defs';
 import type { QualitySetting } from './gfx/quality';
 
 export type Action =
@@ -118,6 +118,7 @@ export const STAMPS: { id: string; name: string; note: string }[] = [
   { id: 'bouncer', name: 'Bouncer', note: 'Knock out 3 shoppers in one match.' },
   { id: 'thirty', name: 'Thirty Club', note: 'Bank 30 boxes in one Toy Run.' },
   { id: 'podium', name: 'Podium', note: 'Finish in the top three.' },
+  { id: 'flyer', name: 'Frequent Flyer', note: 'Fill the Frequent Flyer card: jump four ramps in one match.' },
   { id: 'graduate', name: 'Graduate', note: 'Complete the practice aisle.' },
 ];
 
@@ -183,6 +184,7 @@ export function awardMatch(p: Profile, w: World, meId: number): Rewards {
     stamp('bouncer', me.stat.kos >= 3);
     stamp('thirty', w.mode === 'toyrun' && me.score >= 30);
     stamp('podium', place <= 3);
+    stamp('flyer', me.flown.length >= T.flyerStamps);
     p.matches++;
     if (won) p.wins++;
     if (w.mode === 'toyrun') p.bestToyRun = Math.max(p.bestToyRun, me.score);

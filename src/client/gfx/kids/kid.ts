@@ -608,7 +608,12 @@ export class SkinnedKid {
 
     // riding, pushing
     if (s.state === 'ride') { this.fade = 8; this.want(s.speed > 0.6 ? 'driving' : 'sitting-idle', 1); return; }
-    if (s.state === 'cart') { this.loco(s.speed, 0, dt, true); return; }
+    if (s.state === 'cart') {
+      const c = w.carts[s.cartId];
+      // off a ramp: hanging on to the bar with nothing under their feet
+      if (c && c.fly > 0) { this.fade = 9; this.want('freefall', 1); return; }
+      this.loco(s.speed, 0, dt, true); return;
+    }
 
     // taunts
     const tt = s.tauntT > 0 ? T.tauntTime - s.tauntT : r.tauntT;

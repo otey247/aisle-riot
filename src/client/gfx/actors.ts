@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import type { Shopper, SimEvent } from '../../sim/state';
-import { T, CONTESTANTS } from '../../sim/defs';
+import { T, CONTESTANTS, PIECES } from '../../sim/defs';
+import { uphill, type Flier } from '../../sim/ramps';
 import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -295,6 +296,47 @@ const kidPool = new Map<string, SkinnedKid>();
 const CART_CAP = 96;
 
 const LOD0_MAX = 6;
+// ---------- wheels in the air ----------
+// Nose up off the lip, level at the top, nose down on the way in; a trick is one full turn on top of that. One that is
+// cut short by the floor finishes its turn as a tumble.
+interface Flight { pitch: number; lift: number; rot: number; spin: number; kind: number; on: boolean; q: THREE.Quaternion; m: THREE.Matrix4 }
+const newFlight = (): Flight => ({ pitch: 0, lift: 0, rot: 0, spin: 0, kind: 0, on: false, q: new THREE.Quaternion(), m: new THREE.Matrix4() });
+const TRICK_AXIS = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)];
+const SLOPE = PIECES.ramp.top / PIECES.ramp.d, AXLE = 0.5;
+const _fq = new THREE.Quaternion(), _fr2 = new THREE.Quaternion(), _fv = new THREE.Vector3(), _fm = new THREE.Matrix4(), UPV = new THREE.Vector3(0, 1, 0), ZV = new THREE.Vector3(0, 0, 1);
+/** which trick a throw is: everybody has a favourite, and changes it from ramp to ramp */
+export const trickKind = (id: number, ramp: number) => (id * 5 + ramp * 2) % 3;
+function fly(w: World, o: Flier, f: Flight, dt: number, id: number) {
+  let want = 0;
+  if (o.fly > 0) want = clamp(Math.atan2(o.vz, Math.max(4, Math.hypot(o.vx, o.vy))) * 0.8, -0.5, 0.6);
+  else if (o.ramp >= 0 && w.pieces[o.ramp]) {
+    // on the strip: the uphill axle is on it (or off the end of it), the downhill one may still be on the floor
+    const u = uphill(w.pieces[o.ramp]), cx = Math.cos(o.yaw), cy = Math.sin(o.yaw), k = cx * u.x + cy * u.y, up = AXLE * SLOPE * Math.abs(k), sg = k >= 0 ? -1 : 1;
+    want = Math.atan2(up + o.z - w.groundAt(o.x + cx * AXLE * sg, o.y + cy * AXLE * sg, o.z, true), 2 * AXLE) * -sg;
+  }
+  f.pitch += (want - f.pitch) * (1 - Math.exp(-dt * (o.fly > 0 ? 9 : 18)));
+  f.lift += ((o.fly > 0 || f.rot > 0 ? 0.75 : 0) - f.lift) * (1 - Math.exp(-dt * 12));
+  if (o.trick > 0) {
+    if (f.rot === 0) f.kind = trickKind(id, o.ramp);
+    const u = 1 - o.trick / T.trickTime, e = u * u * (3 - 2 * u);
+    f.rot = Math.max(0.001, e * Math.PI * 2); f.spin = 9;
+  } else if (f.rot > 0) { // done (or cut short: the rest of the way round, dying down)
+    f.rot += Math.max(3, f.spin) * dt; f.spin *= Math.exp(-dt * 2);
+    if (f.rot >= Math.PI * 2 || (o.fly > 0 && f.rot > 5.6)) f.rot = 0;
+  }
+  f.on = f.rot > 0 || Math.abs(f.pitch) > 0.004;
+}
+/** the turn as a matrix about the middle of the cart, basket and driver together */
+function attitude(f: Flight, x: number, y: number, z: number, yaw: number): THREE.Matrix4 {
+  _fq.setFromAxisAngle(UPV, -yaw); f.q.copy(_fq);
+  if (f.rot > 0) f.q.multiply(_fr2.setFromAxisAngle(TRICK_AXIS[f.kind], f.rot));
+  f.q.multiply(_fr2.setFromAxisAngle(ZV, f.pitch)).multiply(_fq.invert());
+  // (on the wheels it pivots on the floor under them, in the air round the driver and the load)
+  _fv.set(x, z + f.lift, y);
+  f.m.makeRotationFromQuaternion(f.q).premultiply(_fm.makeTranslation(_fv.x, _fv.y, _fv.z)).multiply(_fm.makeTranslation(-_fv.x, -_fv.y, -_fv.z));
+  return f.m;
+}
+
 export class ActorsGfx {
   group = new THREE.Group();
   sh = makeShared();
@@ -326,11 +368,12 @@ export class ActorsGfx {
       tm.matrixAutoUpdate = fm.matrixAutoUpdate = false; tm.castShadow = fm.castShadow = true;
       fm.userData.decal = this.decal;
       this.trims.push(tm); this.flags.push(fm); this.group.add(tm, fm);
-      this.cartMat.push(new THREE.Matrix4()); this.sway.push(0); this.cartTilt.push({ roll: 0, pitch: 0, bounce: 0, bv: 0 }); this.cartOwner.push(-99);
+      this.cartMat.push(new THREE.Matrix4()); this.sway.push(0); this.cartTilt.push({ roll: 0, pitch: 0, bounce: 0, bv: 0 }); this.flights.push(newFlight()); this.cartOwner.push(-99);
     }
     this.cartChrome.count = this.cartPlastic.count = Math.min(n, CART_CAP);
   }
   private mixed = false; // the cast is scaled to stand with skinned kids
+  private flights: Flight[] = []; private rideFlights: Flight[] = [];
   private cartMat: THREE.Matrix4[] = []; private sway: number[] = []; private cartTilt: { roll: number; pitch: number; bounce: number; bv: number }[] = [];
   private flags: THREE.Mesh[] = []; private trims: THREE.Mesh[] = []; private cartOwner: number[] = [];
   private rides: THREE.Group[] = [];
@@ -692,7 +735,7 @@ export class ActorsGfx {
       r.act = ''; r.actT = 0; r.mood = ''; r.cur.fill(0);
       r.kid?.cut();
     }
-    if (only < 0) for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0;
+    if (only < 0) { for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0; for (const f of [...this.flights, ...this.rideFlights]) { f.rot = f.pitch = 0; f.on = false; } }
   }
   /** Give somebody a part: a clip from its start, and a face. '' hands them back to themselves. */
   direct(id: number, clip: string, mood = '') { const r = this.rigs[id]; if (r) { r.act = clip; r.actT = 0; r.mood = mood; } }
@@ -1082,9 +1125,11 @@ export class ActorsGfx {
       // suspension bounce
       tl.bv += (-tl.bounce * 260 - tl.bv * 14) * dt; tl.bounce += tl.bv * dt;
       const rattle = c.rattle * 0.012 * Math.sin(time * 61 + c.id);
-      _e.set(tl.roll + rattle, -p.yaw, tl.bounce * 0.4 + (c.air ? -0.12 : 0), 'YXZ'); _q.setFromEuler(_e);
+      const fl = this.flights[c.id]; fly(w, c, fl, dt, c.id);
+      _e.set(tl.roll + rattle, -p.yaw, tl.bounce * 0.4 + (c.air && c.fly <= 0 ? -0.12 : 0), 'YXZ'); _q.setFromEuler(_e);
       _p.set(p.x, p.z + Math.max(-0.05, tl.bounce * 0.08), p.y); _s.set(1, 1, 1);
       const cm = this.cartMat[c.id]; cm.compose(_p, _q, _s);
+      if (fl.on) cm.premultiply(attitude(fl, p.x, p.y, p.z, p.yaw));
       if (c.id < CART_CAP) { this.cartChrome.setMatrixAt(c.id, cm); this.cartPlastic.setMatrixAt(c.id, cm); }
       this.trims[c.id].matrix.copy(cm); this.flags[c.id].matrix.copy(cm);
       this.trims[c.id].matrixWorldNeedsUpdate = true; this.flags[c.id].matrixWorldNeedsUpdate = true;
@@ -1127,7 +1172,14 @@ export class ActorsGfx {
       const shadowOn = camD < 30 || s.id === watch;
       if (shadowOn !== r.shadowOn) { r.shadowOn = shadowOn; for (const c of r.casters) c.castShadow = shadowOn; }
       r.root.position.set(p.x, p.z, p.y);
-      r.root.rotation.y = -p.yaw;
+      r.root.rotation.set(0, -p.yaw, 0);
+      { // up in the air they go wherever the cart (or the ride) goes, trick and all
+        const fl = s.state === 'cart' ? this.flights[s.cartId] : s.state === 'ride' ? this.rideFlights[s.rideId] : null;
+        if (fl && fl.on) {
+          const v = s.state === 'cart' ? rs.carts[s.cartId] : rs.rides[s.rideId];
+          r.root.position.applyMatrix4(attitude(fl, v.x, v.y, v.z, v.yaw)); r.root.quaternion.premultiply(fl.q);
+        }
+      }
       r.root.scale.setScalar(scale);
       this.pose(s, r, w, time, dt);
       if (!sk) r.apply();
@@ -1247,8 +1299,10 @@ export class ActorsGfx {
     // ----- rides -----
     for (const rd of w.rides) {
       const g = this.rides[rd.id], p = rs.rides[rd.id];
-      g.position.set(p.x, p.z, p.y); g.rotation.y = -p.yaw;
-      blobAt(p.x, p.y, 0, 1.9, 1.3, p.yaw);
+      const fl = this.rideFlights[rd.id] ??= newFlight(); fly(w, rd, fl, dt, rd.id + 40);
+      g.position.set(p.x, p.z, p.y); g.rotation.set(0, -p.yaw, 0);
+      if (fl.on) { g.position.applyMatrix4(attitude(fl, p.x, p.y, p.z, p.yaw)); g.quaternion.premultiply(fl.q); }
+      blobAt(p.x, p.y, w.groundAt(rd.x, rd.y, rd.z, true), 1.9, 1.3, p.yaw);
     }
     blob.count = bi; blob.instanceMatrix.needsUpdate = true;
     void watch;

@@ -2,14 +2,15 @@
 // focus highlights, retag dials, particles and comic impact words.
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
-import type { SimEvent, Piece } from '../../sim/state';
+import type { SimEvent, Piece, Shopper } from '../../sim/state';
+import { launchVz, newArc, trace } from '../../sim/ramps';
 import { ITEMS, PIECES, TICK, T, PieceKind } from '../../sim/defs';
 import { footprint, handlePos } from '../../sim/interact';
 import { clamp } from '../../sim/util';
 import { Batch, applyCutout } from './batch';
 import { contestantColor, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
-import { GUNK, type ActorsGfx } from './actors';
+import { GUNK, trickKind, type ActorsGfx } from './actors';
 import { CEIL } from './store';
 import { GlowPool, RingPool, CardboardPool, litPuffMaterial, SPARK, DOT, GLINT, FLASH } from './particles';
 import { TIERS, HEAVY, KO, type Hit } from './impact';
@@ -124,6 +125,8 @@ export class FxGfx {
   private pieces = new Map<number, { g: THREE.Group; hitT: number }>();
   private pieceMat: THREE.Material;
   private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostArrow: THREE.Mesh;
+  // a jump drawn out: the flight as a dotted line and a ring where it comes down
+  private arc = newArc(); private arcDots: THREE.InstancedMesh; private landRing: THREE.Mesh;
   private ring: THREE.Mesh; private frame: THREE.Mesh;
   private steer: THREE.Mesh; private steerA = 0;
   private dials: THREE.Mesh[] = [];
@@ -189,7 +192,11 @@ export class FxGfx {
     }
     this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: bracketTex(), transparent: true, depthWrite: false, toneMapped: false, color: new THREE.Color(2.4, 1.9, 0.1), side: THREE.DoubleSide }));
     this.ring.visible = this.frame.visible = false; this.ring.renderOrder = 7; this.frame.renderOrder = 7;
-    this.group.add(this.ghost, this.ghostEdge, this.ghostArrow, this.ring, this.frame);
+    this.arcDots = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.055, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), 32);
+    this.arcDots.frustumCulled = false; this.arcDots.renderOrder = 8;
+    this.landRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }));
+    this.landRing.renderOrder = 8; this.arcDots.visible = this.landRing.visible = false;
+    this.group.add(this.ghost, this.ghostEdge, this.ghostArrow, this.ring, this.frame, this.arcDots, this.landRing);
     // retag dials
     for (let i = 0; i < 4; i++) {
       const mat = new THREE.ShaderMaterial({
@@ -287,6 +294,27 @@ export class FxGfx {
       const o = (Math.random() - 0.5) * 2 * spread, h = 0.25 + Math.random() * 1.3, back = 0.3 + Math.random() * 0.9;
       this.streak(x - dirX * back - dirZ * o, y + h, z - dirZ * back + dirX * o, dirX, 0, dirZ, 0.7 + Math.random() * 0.9, 0.16 + Math.random() * 0.12);
     }
+  }
+  /** the jump ahead of us: while placing a ramp (from its lip, at a dash) and while in the air (from here) */
+  private drawJump(w: World, s: Shopper | undefined, time: number) {
+    const a = this.arc; let on = false, dots = false;
+    const o = s && s.state === 'cart' ? w.carts[s.cartId] : s && s.state === 'ride' ? w.rides[s.rideId] : null;
+    if (o && o.fly > 0) { trace(w, o.x, o.y, o.z, o.vx, o.vy, o.vz, a); on = true; }
+    else if (s && s.state === 'foot' && s.preview && ITEMS[w.items[s.preview.item].kind].build === 'ramp') {
+      const pv = s.preview, d = (pv.rot + 1) % 4, ux = [1, 0, -1, 0][d], uy = [0, 1, 0, -1][d], c = s.cartId >= 0 ? w.carts[s.cartId] : null, v = T.rampTop - 0.3, half = PIECES.ramp.d / 2;
+      trace(w, pv.x + ux * half, pv.y + uy * half, PIECES.ramp.top, ux * v, uy * v, launchVz(v, c ? w.bulkOf(c.items) / T.cartCap : 0), a); on = dots = true;
+    }
+    this.landRing.visible = on; this.arcDots.visible = dots;
+    if (!on) return;
+    const m = this.landRing.material as THREE.MeshBasicMaterial, bad = a.wall, k = a.n - 1;
+    m.color.setHex(bad ? 0xd5202c : dots ? 0xf5c400 : 0xffffff);
+    this.landRing.position.set(a.x, bad ? Math.max(0.05, a.pts[k * 3 + 1]) : w.groundAt(a.x, a.y, 1.2, true) + 0.05, a.y);
+    this.landRing.scale.setScalar(bad ? 0.7 : T.slamR * (1 + Math.sin(time * 9) * 0.03));
+    if (!dots) return;
+    (this.arcDots.material as THREE.MeshBasicMaterial).color.setHex(bad ? 0xd5202c : 0xf5c400);
+    const run = (time * 10) % 2; let n = 0; // the dots run along it, the way the cart will
+    for (let i = run; i < k && n < 32; i += 2) { const j = Math.floor(i), f = i - j; _p.set(a.pts[j * 3] + (a.pts[j * 3 + 3] - a.pts[j * 3]) * f, a.pts[j * 3 + 1] + (a.pts[j * 3 + 4] - a.pts[j * 3 + 1]) * f + 0.35, a.pts[j * 3 + 2] + (a.pts[j * 3 + 5] - a.pts[j * 3 + 2]) * f); this.arcDots.setMatrixAt(n++, _m.makeTranslation(_p.x, _p.y, _p.z)); }
+    this.arcDots.count = n; this.arcDots.instanceMatrix.needsUpdate = true;
   }
   private ringFx(x: number, y: number, z: number, r0: number, r1: number, life: number, col: THREE.ColorRepresentation, floor: boolean, width = 0.3) {
     this.ringP.spawn(x, y, z, r0, r1, life, col, floor, width);
@@ -729,7 +757,40 @@ export class FxGfx {
         const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(clamp(n * 0.06, 0.05, 0.5));
         break;
       }
-      case 'cartLand': { const c = rs.carts[ev.a!]; if (c) this.dust(c.x, 0.15, c.y, 6, 1.8, 0.5); const my = w.shoppers[me]; if (my && my.state === 'cart' && my.cartId === ev.a) fb.shake(0.22); break; }
+      case 'cartLand': {
+        // off a ramp it comes down like a filing cabinet; a hop off a kerb is only dust
+        const x = ev.x ?? rs.carts[ev.a!]?.x, y = ev.y ?? rs.carts[ev.a!]?.y; if (x === undefined || y === undefined) break;
+        const far = (ev.n ?? 0) / 10, my = w.shoppers[me], ours = mine(ev.b) || (!!my && my.state === 'cart' && my.cartId === ev.a);
+        if (far > 4) {
+          this.dust(x, 0.12, y, 14, 3.4, 0.8); this.ringFx(x, 0.05, y, 0.4, T.slamR + 0.7, 0.34, 0xffffff, true, 0.16); this.sparks(x, 0.15, y, 10, 4); this.board.burst(x, 0.6, y, 4, 2.6, 0);
+          const c = ev.a !== undefined && ev.a >= 0 ? rs.carts[ev.a] : null; if (c) this.skid(c.x, c.y, c.yaw, 1.5, 0.5, 0x23252b, 6);
+        } else this.dust(x, 0.15, y, 6, 1.8, 0.5);
+        if (ours) fb.shake(far > 4 ? 0.62 : 0.22);
+        else if (my && far > 4) fb.shake(clamp(0.45 - Math.hypot(my.x - x, my.y - y) / 20, 0, 0.45));
+        break;
+      }
+      case 'launch': {
+        this.dust(ev.x!, 1.0, ev.y!, 10, 2.6, 0.7); this.sparks(ev.x!, 1.05, ev.y!, 14, 4.5); this.burst(ev.x!, 1.1, ev.y!, 8, 3.6, 0xf5c400, 0.06);
+        if (mine(ev.a)) fb.shake(0.3);
+        break;
+      }
+      case 'trickGo': { const v = S(ev.a), o = w.shoppers[ev.a!]; if (v && o) this.word(['SPIN!', 'BACKFLIP!', 'BARREL ROLL!'][trickKind(o.state === 'cart' ? o.cartId : o.rideId + 40, ev.b ?? 0)], v.x + Math.cos(v.yaw) * 5, v.z + 2.2, v.y + Math.sin(v.yaw) * 5, '#ffffff', mine(ev.a) ? 1.3 : 1.05, -1, 3); break; }
+      case 'trick': { const v = S(ev.a); if (v) { this.stars3(v.x, v.z + 1.0, v.y, 10, 3.4); this.ringFx(v.x, v.z + 0.8, v.y, 0.3, 1.8, 0.3, 0xffd24a, false, 0.16); } break; }
+      case 'slam': {
+        const v = S(ev.b); if (!v) break;
+        this.stars3(v.x, v.z + 1.1, v.y, 14, 4.6); this.ringFx(v.x, 0.06, v.y, 0.3, 2.4, 0.34, 0xffffff, true, 0.2); this.burst(v.x, 0.9, v.y, 12, 5, 0xffffff, 0.06);
+        this.word('FLATTENED!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.45, -1, 4);
+        if (mine(ev.a) || mine(ev.b)) fb.shake(0.8);
+        break;
+      }
+      case 'smash': this.burst(ev.x!, 1, ev.y!, 14, 6, 0xc9a26f, 0.1); if (mine(ev.a)) fb.shake(0.4); break;
+      case 'wipeout': { this.word(ev.k === 'sign' ? 'BONK!' : 'ATE IT!', ev.x!, 2.6, ev.y!, mine(ev.a) ? '#ff4136' : '#ffffff', 1.4, -1, 4); this.dust(ev.x!, 0.3, ev.y!, 12, 3, 0.9); if (mine(ev.a)) fb.shake(0.9); break; }
+      case 'bigAir': {
+        if ((ev.z ?? 0) <= 0 && ev.s !== 'record' && !mine(ev.a)) break;
+        this.word(`${((ev.n ?? 0) / 10).toFixed(1)} M!`, ev.x!, 2.9, ev.y!, '#f5c400', mine(ev.a) ? 1.7 : 1.1, -1, 4);
+        if ((ev.z ?? 0) >= T.flyerStamps) { this.burst(ev.x!, 1.6, ev.y!, 26, 6, null, 0.08); this.stars3(ev.x!, 1.5, ev.y!, 16, 5); }
+        break;
+      }
       case 'buildDone': { this.dust(ev.x!, 0.3, ev.y!, 10, 2.4, 0.8); this.burst(ev.x!, 0.8, ev.y!, 8, 3, 0xc9a26f, 0.07); if (mine(ev.a)) this.word('BUILT!', ev.x!, 2.2, ev.y!, '#ffffff', 1.0); break; }
       case 'pieceHit': { this.burst(ev.x!, 0.8, ev.y!, 4, 3, 0xc9a26f, 0.07); this.board.burst(ev.x!, 0.8, ev.y!, 3, 2.6, 0); const pc = this.pieces.get(ev.b!); if (pc) pc.hitT = 0; break; }
       case 'pieceBreak': { this.burst(ev.x!, 0.8, ev.y!, 12, 5.5, 0xc9a26f, 0.12); this.board.burst(ev.x!, 0.8, ev.y!, 14, 4.6, 5); this.dust(ev.x!, 0.4, ev.y!, 8, 2.6, 0.9); if (ev.s === 'break') this.word('SMASH!', ev.x!, 2.2, ev.y!, '#f5c400', 1.2, -1, 3); break; }
@@ -827,8 +888,23 @@ export class FxGfx {
       };
       wedge(H, 0.08, W - 0.08, 0x2a2c31);
       wedge(H + 0.1, 0, 0.08, col); wedge(H + 0.1, W - 0.08, W, col);
-      wedge(H * 0.012 + H, W / 2 - 0.06, W / 2 + 0.06, 0xf5c400, 0.012);
-      for (const q of [0.25, 0.75]) wedge(H, W * q - 0.03, W * q + 0.03, 0xffffff, 0.01);
+      // the booster strip: chevrons pointing off the lip, between two rows of rollers
+      const quad = (u0: number, u1: number, v0: number, v1: number, lift: number, c: THREE.ColorRepresentation, skew = 0) => {
+        const s = H / L, g = new THREE.BufferGeometry(), y = (u: number) => u * s + lift;
+        const P = [[u0, v0], [u1, v0], [u1 + skew, v1], [u0 + skew, v1]];
+        g.setAttribute('position', new THREE.Float32BufferAttribute([0, 3, 2, 0, 2, 1].flatMap(i => [P[i][0], y(P[i][0]), P[i][1]]), 3)); g.computeVertexNormals();
+        b.add(g, m, c); g.dispose();
+      };
+      quad(0.12, L - 0.1, W / 2 - 0.46, W / 2 + 0.46, 0.012, 0x15161a);
+      for (let i = 0; i < 5; i++) { const u = 0.2 + i * 0.52; quad(u, u + 0.24, W / 2 - 0.38, W / 2, 0.02, 0xf5c400, 0.24); quad(u + 0.24, u + 0.48, W / 2, W / 2 + 0.38, 0.02, 0xf5c400, -0.24); }
+      for (const v of [W / 2 - 0.62, W / 2 + 0.62]) for (let i = 0; i < 9; i++) quad(0.2 + i * 0.31, 0.32 + i * 0.31, v - 0.08, v + 0.08, 0.02, 0xd9dde2);
+      // a painted lip, and a pennant on each corner so it can be found from across a room
+      quad(L - 0.1, L - 0.005, 0.1, W - 0.1, 0.022, 0xffffff);
+      for (const v of [0.04, W - 0.04]) {
+        const pole = new THREE.CylinderGeometry(0.022, 0.022, 0.95, 6).translate(L - 0.06, H + 0.5, v); b.add(pole, m, 0xd9dde2); pole.dispose();
+        const fl = new THREE.BufferGeometry(); const fy = H + 0.96, fx = L - 0.08;
+        fl.setAttribute('position', new THREE.Float32BufferAttribute([fx, fy, v, fx - 0.42, fy - 0.13, v, fx, fy - 0.26, v, fx, fy, v, fx, fy - 0.26, v, fx - 0.42, fy - 0.13, v], 3)); fl.computeVertexNormals(); b.add(fl, m, col); fl.dispose();
+      }
     } else if (p.kind === 'screen') {
       const alongX = lx >= ly;
       const th = 0.14;
@@ -924,6 +1000,11 @@ export class FxGfx {
           _p.set(_hp.x + Math.cos(a) * 0.32 * hk, _hp.y + 0.36 + Math.sin(a * 2) * 0.03, _hp.z + Math.sin(a) * 0.32 * hk); _s.set(hk, hk, hk);
           this.stars.setMatrixAt(si++, _m.compose(_p, camQ, _s));
         } else this.stars.setMatrixAt(si++, ZERO);
+      }
+      if (tick && (s.state === 'cart' || s.state === 'ride')) {
+        const o = s.state === 'cart' ? w.carts[s.cartId] : w.rides[s.rideId], sp = Math.hypot(o.vx, o.vy) || 1, ux = o.vx / sp, uy = o.vy / sp;
+        if (o.fly > 0) { this.speedLines(p.x, p.z - 0.2, p.y, ux, uy, 1, 0.55); }
+        else if (o.ramp >= 0 && sp > T.rampCatch) for (const sd of [-0.45, 0.45]) this.chip(o.x - uy * sd, o.z + 0.06, o.y + ux * sd, -ux * 2.5 + (Math.random() - 0.5), 1.6 + Math.random() * 1.6, -uy * 2.5 + (Math.random() - 0.5), 0.045, _c.setRGB(1, 0.8, 0.12), 0.4);
       }
       if (tick && s.state === 'foot' && s.speed > 6.4 && Math.random() < 0.5) this.puff(p.x - Math.cos(p.yaw) * 0.2, p.z + 0.08, p.y - Math.sin(p.yaw) * 0.2, 0, 0.25, 0, 0.3, 0.35);
       // brawling trails: speed lines off a tackle, sparks while a charge builds, gunk dripping off the gunked
@@ -1067,6 +1148,7 @@ export class FxGfx {
       }
     }
     this.ghost.visible = this.ghostEdge.visible = ghost; if (!ghost) this.ghostArrow.visible = false;
+    this.drawJump(w, s, time);
 
     let ringOn = false, frameOn = false;
     const f = s ? s.focus : null;

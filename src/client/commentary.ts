@@ -307,6 +307,55 @@ const L: Record<string, string[]> = {
     '{a} is driving. {a} is ten. This is fine.',
     'Buggy on the floor! Give {a} room. Give {a} a lot of room.',
   ],
+  slam: [
+    '{a} came in to land, and {b} was the runway.',
+    'From the ceiling, {a}! {b} never thought to look up.',
+    '{b} has been landed on. By {a}. With a shopping cart. Indoors.',
+    'That is not where {a} meant to park, but {b} is under it now.',
+  ],
+  trick: [
+    '{a}, all the way round, and still holding the shopping.',
+    'A full turn from {a}! Somebody\'s mother is putting down the phone.',
+    '{a} just did that in a shopping cart. I cannot do that in a chair.',
+  ],
+  wipeout: [
+    '{a} ran out of air before running out of trick.',
+    'The trick was going so well for {a}. The floor had notes.',
+    'And {a} arrives slightly before the cart does.',
+  ],
+  record: [
+    '{n} metres! {a} has the longest jump of the show.',
+    '{a} goes {n} metres. That is a new house record, and a broken house rule.',
+    'Mark it down: {n} metres for {a}. The tape measure was from aisle nine.',
+  ],
+  flyer: [
+    '{a} has filled a Frequent Flyer card. It is not valid on any airline.',
+    'Four ramps for {a}. The card is full, and so is the first aid tent.',
+  ],
+  me_slam: [
+    'You landed on {b}. In a cart. From above. We are so proud.',
+    '{b} looked left, {b} looked right. {b} did not look up.',
+    'Special delivery for {b}, straight down.',
+  ],
+  you_slam: [
+    '{a} just parked on you. There is a fine for that, but not for them.',
+    'Always look up, in a toy store. {a} was coming in to land.',
+  ],
+  me_trick: [
+    'All the way round, and you stuck it! The judges are all under twelve, and they are screaming.',
+    'You did a trick in a shopping cart and landed it. Peak achieved.',
+  ],
+  me_wipeout: [
+    'You needed a little more ramp, or a little less showing off.',
+    'The cart landed. You landed. Not together, but you both landed.',
+  ],
+  me_record: [
+    '{n} metres! That is the longest jump of the show, and it is yours.',
+    'You just flew {n} metres in a shopping cart. The record is yours.',
+  ],
+  me_flyer: [
+    'Four ramps! Your Frequent Flyer card is full. Boxes on the house.',
+  ],
   jump: [
     'The cart is airborne! We did not approve that ramp.',
     'Air time! That cart has seen things now.',
@@ -676,7 +725,7 @@ const L: Record<string, string[]> = {
 interface Offer { text: string; pri: number; until: number; key?: string; id?: string; slots?: Slots }
 
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
-const CART_CAUSES = new Set(['cart', 'impact', 'ram', 'ride', 'ride-on', 'crash']);
+const CART_CAUSES = new Set(['slam', 'cart', 'impact', 'ram', 'ride', 'ride-on', 'crash']);
 const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length * 0.055)); // mirrors the caption strip
 // the cold open's title line waits this long into the intro for a recorded voice still downloading (a 6.4 s line still
 // ends before the horn at 10.5 s)
@@ -784,7 +833,7 @@ export class Commentary {
           if (this.chance(0.3)) { this.say('shake', 1, { b: vict.name }); break; }
         }
         const cause = ev.k ?? '';
-        if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker' || cause === 'bowl') break; // those have their own lines
+        if (cause === 'gunk' || cause === 'marbles' || cause === 'ram' || cause === 'tackle' || cause === 'haymaker' || cause === 'bowl' || cause === 'slam' || cause === 'wipeout') break; // those have their own lines
         if (a === me) this.say('you_knockdown', 2, { a: by ? by.name : 'somebody' });
         else if (b === me && me >= 0) { if (this.chance(0.6)) this.say('me_knockdown', 2, { b: vict.name }); }
         else if (this.chance(0.25)) this.say('knockdown', 1, { a: by ? by.name : 'Somebody', b: vict.name });
@@ -889,6 +938,17 @@ export class Commentary {
       case 'pieceBreak': if (ev.s !== 'dismantle' && ev.s !== 'closed' && this.chance(0.2)) this.say('smash', 1); break;
       case 'rideEnter': if (A && !mine && this.chance(0.2)) this.say('ride', 1, { a: na }); break;
       case 'cartJump': if (this.chance(0.2)) this.say('jump', 1); break;
+      case 'launch': if (mine ? this.chance(0.45) : A && this.chance(0.12)) this.say('jump', 1); break;
+      case 'slam': if (!A) break; if (mine) this.say('me_slam', 3, { b: nb }, 3); else if (onMe) this.say('you_slam', 2, { a: na }); else this.say('slam', 2, { a: na, b: nb }); break;
+      case 'trick': if (mine) { if (this.chance(0.6)) this.say('me_trick', 2); } else if (this.chance(0.2)) this.say('trick', 1, { a: na }); break;
+      case 'wipeout': if (mine) this.say('me_wipeout', 2); else if (this.chance(0.4)) this.say('wipeout', 1, { a: na }); break;
+      case 'bigAir': {
+        const m = Math.round((ev.n ?? 0) / 10);
+        if ((ev.z ?? 0) >= T.flyerStamps) { this.say(mine ? 'me_flyer' : 'flyer', 3, { a: na }, 4); break; }
+        // (the first few jumps of a night are all records: only a real one is worth a call)
+        if (ev.s === 'record' && w.time > 60 && (mine || this.chance(0.5))) this.say(mine ? 'me_record' : 'record', 2, { a: na, n: m });
+        break;
+      }
       case 'restock': this.say('restockAfter', 1, {}, 9); break;
       case 'close': if (this.chance(0.7)) this.say('closeAfter', 1, { d: DEPT_SHORT[a] ?? 'that department' }, 9); break;
       case 'count': if (ev.k === 'end' && ev.n === 10) this.say('tenSeconds', 3, {}, 3); break;
@@ -1023,6 +1083,7 @@ export class Commentary {
       case 'tackle': key = pick('me_tackleHit', 'you_tackle', 'tackleHit'); break;
       case 'haymaker': key = pick('me_haymaker', 'you_haymaker', 'haymaker'); break;
       case 'strike': key = pick('me_strike', 'you_bowl', 'strike'); break;
+      case 'slam': key = pick('me_slam', 'you_slam', 'slam'); break;
       case 'dump': key = onMe ? 'you_dumped' : 'dumped'; break;
       case 'marbles': key = mine ? 'me_trap' : onMe ? 'you_slipMarbles' : 'slipMarbles'; break;
       case 'gunk': key = mine ? 'me_trap' : onMe ? 'you_slipGunk' : 'slipGunk'; break;

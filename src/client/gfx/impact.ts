@@ -70,7 +70,7 @@ const STOP_RECOVER = 0.16, STOP_REPEAT = 0.55;
 export function hurtTier(cause: string, dmg: number): Tier {
   if (dmg <= 3) return LIGHT; // a blocked hit
   switch (cause) {
-    case 'haymaker': case 'charge': case 'tackle': case 'homer': case 'cart': case 'ride-on': case 'bowl': return dmg >= 8 ? HEAVY : MEDIUM;
+    case 'haymaker': case 'charge': case 'tackle': case 'homer': case 'cart': case 'ride-on': case 'slam': case 'bowl': return dmg >= 8 ? HEAVY : MEDIUM;
     case 'bat': case 'dodgeball': return MEDIUM;
     default: return dmg >= 20 ? MEDIUM : LIGHT; // jab, noodle, shove, blaster, gunk, marbles
   }
@@ -156,9 +156,9 @@ export class Impacts {
         if (!this.calm() && me >= 0 && (h.b === me || h.a === me)) this.startBeat(h.b !== me ? 'dealt' : h.contact ? 'taken' : 'drained', h.b, h.a);
         break;
       }
-      case 'ram': case 'batHit': {
-        // a full-speed ram or a home run (a knockout in the same breath keeps its own, longer beat)
-        const big = ev.type === 'ram' ? (ev.n ?? 0) >= T.ramBig * 10 : ev.n === 1 && ev.a === me;
+      case 'ram': case 'slam': case 'batHit': {
+        // a cart out of the sky, a full-speed ram or a home run (a knockout in the same breath keeps its own, longer beat)
+        const big = ev.type === 'slam' || (ev.type === 'ram' ? (ev.n ?? 0) >= T.ramBig * 10 : ev.n === 1 && ev.a === me);
         if (big && !this.calm() && me >= 0 && (ev.a === me || ev.b === me) && ev.b !== undefined && ev.b >= 0 && (this.beat.kind === 'smash' || this.beat.t >= this.beat.dur)) this.startBeat('smash', ev.b === me ? ev.a ?? -1 : ev.b, ev.a ?? -1);
         return;
       }

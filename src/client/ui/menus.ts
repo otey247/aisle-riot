@@ -599,9 +599,10 @@ export class Menus {
     const trio = div('how-trio', left);
     blk(trio, 'STEAL', 'RETAG', 'Hold on a parked handle for two seconds and the whole cart is yours. Knock the driver off first and it takes one.');
     blk(trio, 'FIGHT', 'BRAWL', 'Tap for a three-jab combo. Hold to wind up a charge that breaks a guard. Sprint, then jab, for a flying tackle. White shield over a rival: guard. Red diamond: dodge.');
-    blk(trio, 'BUILD', 'KITS', 'Brick tubs fold into walls, track kits into ramps, playhouses into screens, tent kits into a display bin that banks eight bulk.');
+    blk(trio, 'BUILD', 'KITS', 'Track kits unfold into launch ramps, brick tubs into walls, playhouses into screens, tent kits into a display bin that banks eight bulk.');
     const duo = div('how-trio how-duo', left);
     blk(duo, 'DRIVE', 'RAM', 'Hit somebody at full speed and they fly, boxes and all, and take down whoever they land on. Two or more is a strike and wins you a prize box. Hard crashes spill the other cart too.');
+    blk(duo, 'FLY', 'LAUNCH RAMPS', `Drive a cart up one and it throws you over the shelves. Press ${g('taunt')} in the air for a trick. Every new ramp stamps your Frequent Flyer card for a prize box. Whoever you land on is flattened.`);
     blk(duo, 'ARM UP', 'ARSENAL', 'Grab one from a yellow TRY ME stand, even from a cart. A solid hit leaves them seeing stars and the next one floors them. Guard just as a dodgeball arrives to catch it.');
     blk(duo, 'SHOW OFF', 'TAUNT', 'A taunt tops up your composure and the applause sign. Get hit in the middle of one and it hurts half again as much.');
     const show = div('how-show', left);
@@ -618,12 +619,12 @@ export class Menus {
     if (dev === 'pad') { const r = div('how-key', right); const ks = span('how-kc', r); span('key', ks, 'L STICK'); span('how-kl', r, 'Move · steer the cart'); const r2 = div('how-key', right); const k2 = span('how-kc', r2); span('key', k2, 'R STICK'); span('how-kl', r2, 'Look and aim'); }
     else { key('Move · steer the cart', 'forward', 'left', 'back', 'right'); }
     key('Sprint (then jab to tackle) · cart dash', 'sprint');
-    key('Dodge · cart kick-off', 'dodge');
+    key('Dodge · cart brake', 'dodge');
     key('Grab · hold to sweep, load, tag', 'interact');
     key('Let go of the handle', 'release');
-    key('Jab · hold to wind up · use gadget', 'attack');
+    key('Jab · hold to wind up · use gadget · cart kick-off', 'attack');
     key('Guard · lock on · aim', 'brace');
-    key('Taunt', 'taunt');
+    key('Taunt · trick in the air', 'taunt');
     key('Gear wheel: open kits, build, move boxes', 'gear');
     { const r = div('how-key', right); const ks = span('how-kc', r); span('key', ks, dev === 'pad' ? 'D-LEFT' : '1 – 5'); span('how-kl', r, 'Hotbar: hands, gadget, build kits'); }
     key('Rotate a piece · reload', 'rotate');

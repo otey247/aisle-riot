@@ -35,7 +35,7 @@ function moveBody(w: World, c: Cart, withDriver: boolean): number {
   let nx = c.x + c.vx * dt, ny = c.y + c.vy * dt;
   let worst = 0;
   const offs = withDriver ? BODY : BODY_FREE;
-  if (c.fly > 0) skim(w, c, nx, ny, offs, BODY_R);
+  if (c.fly > 0 && skim(w, c, nx, ny, offs, BODY_R)) return 0;
   let wx = 0, wy = 0;
   for (let k = 0; k < offs.length; k++) {
     const off = offs[k], r = k === 2 ? T.shopperR : T.cartR;
@@ -150,15 +150,15 @@ export function stepCart(w: World, s: Shopper) {
   const stunned = s.stun > 0 ? 0.4 : 1;
 
   // --- steering: a full cart turns wider ---
-  const flying = c.fly > 0;
+  const flying = c.fly > 0, bouncing = flying && c.hops > 1; // (tumbling off a shelf top: no say in it until the floor)
   const maxRate = flying ? T.airTurn : lerp(T.cartTurn, T.cartTurnFull, load);
   // wheels in gunk have next to no bite
-  const grip = flying ? (c.hops > 1 ? 0 : T.airGrip) : lerp(T.cartGrip, T.cartGripFull, load) * (w.hazards.length && w.hazardAt(c.x, c.y, 'gunk') ? T.gunkCartGrip : 1);
-  const want = steer * maxRate * (0.5 + 0.5 * clamp(sp / 3, 0, 1)) * (vf < -0.3 ? -1 : 1) * stunned;
+  const grip = flying ? (bouncing ? 1e-6 : T.airGrip) : lerp(T.cartGrip, T.cartGripFull, load) * (w.hazards.length && w.hazardAt(c.x, c.y, 'gunk') ? T.gunkCartGrip : 1);
+  const want = bouncing ? 0 : steer * maxRate * (0.5 + 0.5 * clamp(sp / 3, 0, 1)) * (vf < -0.3 ? -1 : 1) * stunned;
   c.yawRate += clamp(want - c.yawRate, -14 * dt, 14 * dt);
   const demand = (sp * Math.abs(c.yawRate)) / grip;
   // the front casters rattle before a high-speed turn starts to skid
-  c.rattle = clamp((demand - 0.55) / 0.45, 0, 1) * clamp(sp / 5, 0, 1);
+  c.rattle = flying ? 0 : clamp((demand - 0.55) / 0.45, 0, 1) * clamp(sp / 5, 0, 1);
   c.steer += (steer * 0.6 - c.steer) * Math.min(1, 12 * dt);
   c.yaw += c.yawRate * dt;
   fx = Math.cos(c.yaw); fy = Math.sin(c.yaw);
@@ -168,7 +168,7 @@ export function stepCart(w: World, s: Shopper) {
   const cancel = grip * dt;
   if (Math.abs(vl) <= cancel) vl = 0; else vl -= Math.sign(vl) * cancel;
   c.skid = clamp(Math.abs(vl) / 2.5, 0, 1);
-  if (Math.abs(vl) > 0.4) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.2 * dt * Math.abs(vl));
+  if (Math.abs(vl) > 0.4 && !bouncing) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 2.2 * dt * Math.abs(vl));
 
   // --- drive ---
   const brake = lerp(T.cartBrake, T.cartBrakeFull, load);
@@ -178,7 +178,7 @@ export function stepCart(w: World, s: Shopper) {
     s.boostCd = T.boostCd; s.protect = 0;
     w.emit('boost', { a: s.id, b: c.id });
   }
-  if (flying) { if (cmd.dodge || throttle < -0.05) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); } // a foot out behind: come down short
+  if (flying) { if (!bouncing && (cmd.dodge || throttle < -0.05)) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); } // a foot out behind: come down short
   else if (c.air) { /* no traction in the air */ }
   else if (cmd.dodge) vf -= Math.sign(vf) * Math.min(Math.abs(vf), brake * dt);
   else if (vf > T.cartDash + 0.05) vf = Math.max(T.cartDash, vf - 2.6 * dt); // a kick-off bleeds back to dash speed
@@ -215,9 +215,11 @@ export function stepFreeCarts(w: World) {
         const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), lx = -fy, ly = fx;
         let vf = c.vx * fx + c.vy * fy, vl = c.vx * lx + c.vy * ly;
         // letting go leaves the tag attached and the cart coasts to a stop
-        vf -= Math.sign(vf) * Math.min(Math.abs(vf), T.cartCoast * dt);
-        vl -= Math.sign(vl) * Math.min(Math.abs(vl), 7 * dt);
-        c.yaw += clamp(vl * 0.5, -2, 2) * dt;
+        if (c.fly <= 0) {
+          vf -= Math.sign(vf) * Math.min(Math.abs(vf), T.cartCoast * dt);
+          vl -= Math.sign(vl) * Math.min(Math.abs(vl), 7 * dt);
+          c.yaw += clamp(vl * 0.5, -2, 2) * dt;
+        }
         c.skid = clamp(Math.abs(vl) / 3, 0, 1);
         c.vx = fx * vf + lx * vl; c.vy = fy * vf + ly * vl;
         moveBody(w, c, false);
@@ -325,7 +327,7 @@ export function stepRides(w: World) {
       vf = r.vx * fx + r.vy * fy;
       let vl = r.vx * lx + r.vy * ly;
       vl -= Math.sign(vl) * Math.min(Math.abs(vl), (r.fly > 0 ? (r.hops > 1 ? 0 : T.airGrip) : 18) * dt);
-      if (r.fly > 0) { if (cmd.dodge) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); }
+      if (r.fly > 0) { if (cmd.dodge && r.hops < 2) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); }
       else if (cmd.dodge) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 20 * dt);
       else if (throttle > 0.05) vf = Math.min(T.rideMax * throttle, vf + T.rideAccel * dt);
       else if (throttle < -0.05) vf = vf > 0.3 ? vf - 16 * dt : Math.max(-3.5, vf - 6 * dt);
@@ -333,11 +335,11 @@ export function stepRides(w: World) {
       r.vx = fx * vf + lx * vl; r.vy = fy * vf + ly * vl;
     } else {
       const sp = Math.hypot(r.vx, r.vy);
-      if (sp > 0.01) { const k = Math.max(0, sp - 6 * dt) / sp; r.vx *= k; r.vy *= k; }
+      if (sp > 0.01 && r.fly <= 0) { const k = Math.max(0, sp - 6 * dt) / sp; r.vx *= k; r.vy *= k; }
       r.steer *= 0.9;
     }
     const nx = r.x + r.vx * dt, ny = r.y + r.vy * dt;
-    if (r.fly > 0) skim(w, r, nx, ny, RIDE_BODY, RIDE_R);
+    if (r.fly > 0 && skim(w, r, nx, ny, RIDE_BODY, RIDE_R)) { height(w, r, null); continue; }
     w.collide(nx, ny, T.rideR, r.z, true);
     if (w.hit) {
       const vn = r.vx * w.hnx + r.vy * w.hny;

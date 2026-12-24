@@ -50,11 +50,16 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     }
     case 'bowl': if (a) buzz(0.7, 0.6, 180); break;
     case 'strike': if (a) buzz(1, 1, 420); break;
+    case 'launch': if (a) buzz(0.55, 0.9, 160); break;
+    case 'trick': if (a) buzz(0.2, 0.7, 90); break;
+    case 'slam': if (a || b) buzz(1, 1, 380); break;
+    case 'wipeout': if (a) buzz(1, 0.9, 420); break;
+    case 'smash': if (a) buzz(0.7, 0.6, 150); break;
     case 'stagger': if (a) buzz(0.4, 0.4, 160); break;
     case 'boost': if (a) buzz(0.3, 0.7, 140); break;
     case 'cartCrash': case 'cartLand': case 'cartJump': {
       const s = w.shoppers[me];
-      if (s && s.state === 'cart' && s.cartId === ev.a) { if (ev.type === 'cartJump') buzz(0.1, 0.4, 70); else buzz(0.4, 0.6, 120); }
+      if (s && ((s.state === 'cart' && s.cartId === ev.a) || (ev.type === 'cartLand' && ev.b === me))) { if (ev.type === 'cartJump') buzz(0.1, 0.4, 70); else if (ev.type === 'cartLand' && (ev.n ?? 0) > 40) buzz(0.95, 0.7, 260); else buzz(0.4, 0.6, 120); }
       break;
     }
     case 'broadside': { const s = w.shoppers[me]; if (s && s.state === 'cart' && (s.cartId === ev.a || s.cartId === ev.b)) buzz(0.8, 0.7, 240); break; }

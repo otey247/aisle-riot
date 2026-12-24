@@ -141,6 +141,7 @@ export const T = {
   launchMin: 4.6, launchKick: 0.7, launchVz: 8.2, launchLoad: 0.12, launchGravity: 15, // slower than this over the lip is just a drop
   airTurn: 1.1, airGrip: 6, airBrake: 6, // leaning and dragging a foot
   skimLip: 0.42, skimHop: 3.4, // near enough over a shelf top to bounce off it
+  signZ: 1.7, // wheels higher than this and the driver's head is level with the sign over a doorway (its underside is at 3 m)
   splatSpeed: 6.5, // flat into a wall this fast throws the driver
   slamR: 1.9, slamDmg: 20, slamPush: 11, slamPiece: 60,
   trickTime: 0.55, trickEarly: 0.45, trickMax: 1,

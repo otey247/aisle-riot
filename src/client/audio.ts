@@ -1634,7 +1634,39 @@ class Engine {
         const [dd] = cartAt(a, 0.4, 0.9, 'jump', 0.1); if (dd) { this.tone(dd, now, 'sine', 300, 760, 0.26, 0.14, 0.02); this.rattle(dd, now, 0.6, 0.15); }
         break;
       }
+      case 'launch': {
+        // the booster lets go: wheels off steel, then nothing but air and the crowd drawing breath
+        const v = clamp((ev.n ?? 80) / 115, 0.5, 1.1);
+        d = at(sa, mine, 0.9, 1.2, 'launch', 0.08);
+        if (d) { this.noise(d, now, true, 0.55, 0.4 * v, 'bandpass', 420, 2600, 1.1, 0.03); this.tone(d, now, 'sawtooth', 110, 420, 0.3, 0.12 * v, 0.01); this.tone(d, now, 'sine', 90, 40, 0.18, 0.5 * v, 0.002); }
+        smp('cartJump', sa, mine, 1, undefined, 0, { delay: 0.02 });
+        this.crowd('ooh', (mine ? 0.8 : 0.4) * this.heed(ev.x, ev.y, mine), 0.12);
+        break;
+      }
+      case 'trickGo': d = at(sa, mine, 0.6, 1, 'trickgo', 0.05); if (d) for (let i = 0; i < 3; i++) this.noise(d, now + i * 0.14, true, 0.13, 0.26, 'bandpass', 700 + i * 260, 1900 + i * 300, 1.6, 0.02); break;
+      case 'trick': if (mine) { const f = this.flat(0.8, 1); [83, 88, 95].forEach((m, i) => this.bell(f, now + i * 0.06, midi(m), 0.4, 0.09)); } this.crowd('cheer', (mine ? 0.9 : 0.4) * this.heed(sa?.x, sa?.y, mine), 0.05); break;
+      case 'slam': {
+        const local = mine || onMe;
+        if (!(this.sb.has('ram') && this.sx('ram', ev.x ?? this.lx, ev.y ?? this.ly, local, 1.4, { cat: 'hit' }))) { d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, local, 1, 1.3); if (d) { this.crash(d, now, 1.1); this.tone(d, now, 'sine', 100, 34, 0.45, 0.8); } }
+        if (local) this.duck(0.6, 0.4);
+        this.crowd('ooh', 0.8 * this.heed(ev.x, ev.y, local)); this.crowd('laugh', 0.5 * this.heed(ev.x, ev.y, local), 0.5);
+        break;
+      }
+      case 'smash': d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.8, 1.2); if (d) this.crash(d, now, 0.9); break;
+      case 'wipeout': d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 1, 1.2); if (d) { this.crash(d, now, 0.8); this.tone(d, now, 'triangle', 420, 90, 0.5, 0.25); } this.crowd('laugh', 0.8 * this.heed(ev.x, ev.y, mine), 0.25); break;
+      case 'bigAir': {
+        const fresh = ev.z ?? 0;
+        if (mine && fresh) { const f = this.flat(1.2, 1), full = fresh >= 4; [72, 76, 79, 84, 88, 91].slice(0, full ? 6 : 2 + fresh).forEach((m, i) => this.bell(f, now + 0.05 + i * 0.07, midi(m), 0.45, 0.09)); }
+        if (mine || ev.s === 'record') this.crowd(ev.s === 'record' ? 'roar' : 'cheer', (mine ? 0.9 : 0.5) * this.heed(ev.x, ev.y, mine), 0.08);
+        break;
+      }
       case 'cartLand': {
+        if ((ev.n ?? 0) > 40) { // off a ramp: the whole cart lands at once
+          const local = hasMe && ev.b === me, x = ev.x ?? this.lx, y = ev.y ?? this.ly;
+          d = this.spot(x, y, local, 1, 1.2); if (d) { this.crash(d, now, 0.8); this.tone(d, now, 'sine', 120, 38, 0.32, local ? 0.8 : 0.5); this.rattle(d, now + 0.05, 1.2, 0.5); }
+          this.sx('cartLand', x, y, local, 1.25, { cat: 'hit' });
+          break;
+        }
         const [played] = cartSmp('cartLand', a, 1, 'cland', 0.1, { cat: 'hit' });
         if (played) break;
         const [dd, local] = cartAt(a, 0.5, 1, 'cland', 0.1); if (!dd) break;

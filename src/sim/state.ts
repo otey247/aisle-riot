@@ -233,7 +233,7 @@ export type EvType =
   // grudge {a: who remembers, b: whom} · payback {a, b, n: 1 if a knockout}
   | 'segWarn' | 'segStart' | 'segOver' | 'segEnd' | 'goldGrab' | 'goldDrop' | 'glowGrab' | 'glowSpill' | 'bountyHit' | 'cordPull' | 'dump' | 'dumpHit' | 'prize' | 'grudge' | 'payback' | 'crowdPay' | 'warmUpOver'
   // ramps: launch {a: driver | -1, b: ramp, n: speed x 10, k: cart id | ''} · trickGo {a} · trick {a} finished · cartLand also {b: driver, n: metres x 10}
-  // slam {a: driver, b: victim, n: speed x 10, x, y} came down on somebody · smash {a, b: piece, k} went through it · wipeout {a, k: 'trick' | 'wall'}
+  // slam {a: driver, b: victim, n: speed x 10, x, y} came down on somebody · smash {a, b: piece, k} went through it · wipeout {a, k: 'trick' | 'wall' | 'sign'}
   // bigAir {a, b: ramp, n: metres x 10, z: stamps on the card now (0: no new one), k: 'trick' | '', s: 'record' | ''}
   | 'launch' | 'trickGo' | 'trick' | 'slam' | 'smash' | 'wipeout' | 'bigAir'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';

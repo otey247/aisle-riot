@@ -78,10 +78,57 @@ const hits = (x0: number, y0: number, x1: number, y1: number, px: number, py: nu
 };
 const out = { x: 0, y: 0 };
 /**
- * What the wheels are about to pass over. Shelf tops are skipped off, other people's walls, screens and bins are gone
- * through. Offsets and radii are the circles the body is made of.
+ * From on top of something: the shortest hop that puts the whole body over open floor with nothing taller in between.
+ * Sets the velocity for it: clear of the edge by the time the wheels are back down at this height.
  */
-export function skim(w: World, o: Flier, nx: number, ny: number, offs: number[], radii: number[]) {
+function wayDown(w: World, o: Flier, offs: number[], radii: number[]): boolean {
+  const reach = 9, fx = Math.cos(o.yaw), fy = Math.sin(o.yaw), near = w.map.solids.filter(s => !s.walk && Math.abs(s.x0 + s.x1 - 2 * o.x) < s.x1 - s.x0 + 2 * reach + 4 && Math.abs(s.y0 + s.y1 - 2 * o.y) < s.y1 - s.y0 + 2 * reach + 4);
+  const mine = w.pieces.filter(p => p.alive && p.kind !== 'ramp' && p.owner === o.driver);
+  // 0 open floor, 1 over something it can bounce on, 2 something in the way
+  const at = (x: number, y: number) => {
+    let r = 0;
+    for (let k = 0; k < offs.length; k++) {
+      const px = x + fx * offs[k], py = y + fy * offs[k], q = radii[k];
+      if (px < q || py < q || px > STORE - q || py > STORE - q || (o.z > T.signZ && signAt(w.map, px, py))) return 2;
+      for (const s of near) if (hits(s.x0, s.y0, s.x1, s.y1, px, py, q + 0.06)) { if (s.top <= o.z + T.skimLip) r = 1; else if (hits(s.x0, s.y0, s.x1, s.y1, px, py, q - 0.04)) return 2; }
+      for (const p of mine) if (hits(p.x0, p.y0, p.x1, p.y1, px, py, q + 0.06)) { if (p.top <= o.z + T.skimLip) r = 1; else return 2; }
+    }
+    return r;
+  };
+  const g = T.launchGravity; let best = 99;
+  for (let k = 0; k < 24; k++) {
+    const a = k * Math.PI / 12, ux = Math.cos(a), uy = Math.sin(a);
+    for (let d = 0.4; d < reach; d += 0.4) {
+      const c = at(o.x + ux * d, o.y + uy * d);
+      if (c === 2) break;
+      if (c === 1) continue;
+      const up = Math.max(2 * T.skimHop / g, d / 7), v = (d + 0.12) / (up - 2 * dt), vz = g * up / 2, land = v * (vz + Math.sqrt(vz * vz + 2 * g * o.z)) / g;
+      const cost = d + 3 * at(o.x + ux * land, o.y + uy * land); // (somewhere to come down, too)
+      if (cost < best) { best = cost; o.vx = ux * v; o.vy = uy * v; o.vz = vz; }
+      break;
+    }
+  }
+  return best < 99;
+}
+/** the signs over the doorways: 1 a wall you cross along x, 2 along y, 0 clear */
+function signAt(map: StoreMap, x: number, y: number): number {
+  for (const d of map.doors) if (x > d.x0 - 0.3 && x < d.x1 + 0.3 && y > d.y0 - 0.3 && y < d.y1 + 0.3) return d.axis === 0 ? 1 : 2;
+  return 0;
+}
+/**
+ * What the wheels are about to pass over. Shelf tops are skipped off, other people's walls, screens and bins are gone
+ * through. Offsets and radii are the circles the body is made of. True when something stopped them dead.
+ */
+export function skim(w: World, o: Flier, nx: number, ny: number, offs: number[], radii: number[]): boolean {
+  const door = o.z > T.signZ ? signAt(w.map, nx, ny) : 0;
+  if (door && !signAt(w.map, o.x, o.y)) { // head first into the sign: the driver stays there, the cart drops
+    const vn = Math.abs(door === 1 ? o.vx : o.vy), dir = Math.sign(door === 1 ? o.vx : o.vy);
+    if (door === 1) o.vx *= -0.2; else o.vy *= -0.2;
+    o.vz = Math.min(o.vz, 0);
+    w.emit('cartCrash', { a: isCart(o) ? o.id : -1, n: vn, x: o.x, y: o.y });
+    splat(w, o, vn, door === 1 ? -dir : 0, door === 1 ? 0 : -dir, 'sign');
+    return true;
+  }
   const fx = Math.cos(o.yaw), fy = Math.sin(o.yaw);
   const over = (x0: number, y0: number, x1: number, y1: number) => offs.some((f, k) => hits(x0, y0, x1, y1, nx + fx * f, ny + fy * f, radii[k]));
   let top = 0;
@@ -91,16 +138,13 @@ export function skim(w: World, o: Flier, nx: number, ny: number, offs: number[],
     if (p.owner !== o.driver) { w.damagePiece(p, 999, o.driver); w.emit('smash', { a: o.driver, b: p.id, x: p.x, y: p.y, k: p.kind }); o.vx *= 0.85; o.vy *= 0.85; }
     else if (p.top > top && p.top <= o.z + T.skimLip) top = p.top;
   }
-  if (top <= 0) return;
-  // clipped it: up and on, a bit slower each time. Out of puff on top of something, the nearest floor is the way down
+  if (top <= 0) return false;
+  // clipped it: up and on, a bit slower each time. Out of puff on top of something, the shortest way down
   o.z = top + 0.01; o.vz = T.skimHop; o.hops++;
   if (o.hops < 3) { o.vx *= 0.88; o.vy *= 0.88; }
-  const sp = Math.hypot(o.vx, o.vy);
-  if ((o.hops === 2 || sp < 3) && w.nav.nearestFree(o.x, o.y, true, out)) {
-    const d = Math.hypot(out.x - o.x, out.y - o.y) || 1, v = Math.max(sp, 5);
-    o.vx = (out.x - o.x) / d * v; o.vy = (out.y - o.y) / d * v; o.hops = Math.max(o.hops, 2);
-  }
+  if ((o.hops >= 2 || Math.hypot(o.vx, o.vy) < 3) && wayDown(w, o, offs, radii)) o.hops = Math.max(o.hops, 2);
   w.emit('cartCrash', { a: isCart(o) ? o.id : -1, n: 3.5, x: o.x, y: o.y });
+  return false;
 }
 
 /** One tick in the air. */
@@ -112,10 +156,10 @@ export function flight(w: World, o: Flier) {
   if (o.z <= g) { o.z = g; touchdown(w, o); }
 }
 /** Into the side of something tall at speed: the cart stops, the driver does not. */
-export function splat(w: World, o: Flier, vn: number, nx: number, ny: number) {
+export function splat(w: World, o: Flier, vn: number, nx: number, ny: number, what: 'wall' | 'sign' = 'wall') {
   const s = driverOf(w, o);
   if (!s || vn < T.splatSpeed) return;
-  wipeout(w, o, s, 'wall', nx, ny);
+  wipeout(w, o, s, what, nx, ny);
 }
 
 function touchdown(w: World, o: Flier) {
@@ -162,7 +206,7 @@ function slam(w: World, o: Flier, by: number) {
   for (const p of w.pieces) if (p.alive && p.kind !== 'ramp' && p.owner !== by && hits(p.x0, p.y0, p.x1, p.y1, o.x, o.y, r * 0.8)) w.damagePiece(p, T.slamPiece, by);
 }
 
-function wipeout(w: World, o: Flier, s: Shopper, why: 'trick' | 'wall', ux: number, uy: number) {
+function wipeout(w: World, o: Flier, s: Shopper, why: 'trick' | 'wall' | 'sign', ux: number, uy: number) {
   if (s.downImm > 0 || !knockdown(w, s, -1, 'wipeout', T.ramBigDown, true, ux, uy)) { if (s.state === 'cart') releaseHandle(w, s, true); else exitRide(w, s, true); }
   else launch(w, s, s.id, ux, uy, 8, 4.2); // (whoever they skid into goes down on their account)
   if (isCart(o)) { spillCart(w, o, ux, uy, -1); o.vx *= 0.4; o.vy *= 0.4; }
@@ -187,6 +231,24 @@ function bigAir(w: World, s: Shopper, dist: number, tricks: number, ramp: number
   if (p && p.owner >= 0 && p.owner !== s.id && !p.paid && w.shoppers[p.owner].state !== 'out') { p.paid = true; award(w, w.shoppers[p.owner], 1, 'toll'); }
 }
 
+export interface Arc { n: number; pts: Float32Array; x: number; y: number; t: number; /** meets something too tall on the way, or the sign over a door */ wall: boolean; sign: boolean }
+export const newArc = (): Arc => ({ n: 0, pts: new Float32Array(3 * 64), x: 0, y: 0, t: 0, wall: false, sign: false });
+/** Where wheels leaving here at this speed come down, sampled every other tick (for the pictures; changes nothing). */
+export function trace(w: World, x: number, y: number, z: number, vx: number, vy: number, vz: number, arc: Arc): Arc {
+  const h = dt * 2; arc.n = 0; arc.t = 0; arc.wall = arc.sign = false; const under = signAt(w.map, x, y) > 0;
+  while (arc.n < 64) {
+    vz -= T.launchGravity * h; z += vz * h; x += vx * h; y += vy * h; arc.t += h;
+    let floor = 0;
+    for (const s of w.map.solids) if (hits(s.x0, s.y0, s.x1, s.y1, x, y, T.cartR)) { if (s.top > z + T.skimLip) arc.wall = true; else if (s.walk && x > s.x0 && x < s.x1 && y > s.y0 && y < s.y1) floor = Math.max(floor, s.top); }
+    if (z > T.signZ && !under && signAt(w.map, x, y)) arc.wall = arc.sign = true;
+    if (arc.wall || z <= floor) z = Math.max(z, floor);
+    arc.pts[arc.n * 3] = x; arc.pts[arc.n * 3 + 1] = z; arc.pts[arc.n * 3 + 2] = y; arc.n++;
+    if (arc.wall || z <= floor) break;
+  }
+  arc.x = x; arc.y = y;
+  return arc;
+}
+
 // ---------- where a ramp is worth building ----------
 export interface RampSite {
   x: number; y: number; rot: number;
@@ -208,7 +270,7 @@ export function rampSites(map: StoreMap, nav: Nav): RampSite[] {
     land.over = false;
     for (let i = 0; z > 0 && i < 200; i++) {
       vz -= T.launchGravity * dt * 2; z += vz * dt * 2; px += ux * v * dt * 2; py += uy * v * dt * 2;
-      if (px < 1 || py < 1 || px > STORE - 1 || py > STORE - 1) return false;
+      if (px < 1 || py < 1 || px > STORE - 1 || py > STORE - 1 || (z > T.signZ - 0.15 && signAt(map, px, py))) return false;
       for (const s of map.solids) if (hits(s.x0, s.y0, s.x1, s.y1, px, py, 0.8)) { if (s.top > z + 0.1) return false; land.over = true; }
     }
     land.x = px; land.y = py;

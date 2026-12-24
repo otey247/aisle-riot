@@ -269,6 +269,7 @@ export class View implements ViewApi {
   private lead = { x: 0, y: 0, vx: 0, vy: 0 }; // look-ahead into the direction of travel
   private speedK = 0; // 0..1 for the speed lines
   private lastHit = -9; // view time of the last hit dealt or taken by the followed shopper (no idle drift soon after)
+  private airK = 0; // wheels off the floor
   private crowdK = 0; // how many of them there are: a pile of kids needs a wider picture than a duel
   private fightK = 0; // in a scrap at arm's length: a little more boom and lens so both fighters stay in the picture
   /** ground speed the followed shopper really makes (the sim keeps the commanded velocity while a wall holds them) */
@@ -683,7 +684,8 @@ export class View implements ViewApi {
     // landings: the lens drops with the shopper (or the cart they ride) and springs back
     if (me >= 0 && this.mode === 'chase') {
       if (ev.type === 'land' && ev.a === me) this.feel.dip(ev.n ?? 0);
-      else if (ev.type === 'cartLand' && w.shoppers[me] && w.shoppers[me].state === 'cart' && w.shoppers[me].cartId === ev.a) this.feel.dip(7.5);
+      else if (ev.type === 'cartLand' && w.shoppers[me] && (ev.b === me || (w.shoppers[me].state === 'cart' && w.shoppers[me].cartId === ev.a))) this.feel.dip((ev.n ?? 0) > 40 ? 13 : 7.5);
+      else if (ev.type === 'launch' && ev.a === me && w.shoppers[me]) { const s = w.shoppers[me]; this.feel.kick(Math.cos(s.yaw), Math.sin(s.yaw), 0.9, this.camera); this.feel.punch(3); }
       else if (ev.type === 'cartCrash' && (ev.n ?? 0) > 4 && w.shoppers[me]) {
         // our own cart or ride hitting something hard: the lens lurches on into it and springs back
         const s = w.shoppers[me];
@@ -910,7 +912,10 @@ export class View implements ViewApi {
     const fightT = near < 3.8 ? 1 : 0, crowdT = clamp((crowd - 1) / 3, 0, 1);
     this.crowdK += (crowdT - this.crowdK) * Math.min(1, dt * (crowdT > this.crowdK ? 2 : 0.8));
     this.fightK += (fightT - this.fightK) * Math.min(1, dt * (fightT > this.fightK ? 2.5 : 1.2));
-    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55 + (aiming ? 0 : this.crowdK * 1.05);
+    // off a ramp the lens hangs back and looks down a little: the driver, the drop and where it ends all in one frame
+    const wheels = driving ? w.carts[s.cartId] : riding ? w.rides[s.rideId] : null;
+    this.airK += ((wheels && wheels.fly > 0 ? 1 : 0) - this.airK) * (1 - Math.exp(-dt * (wheels && wheels.fly > 0 ? 7 : 3)));
+    const wantDist = (driving ? 3.7 : riding ? 4.2 : aiming ? 2.3 : 2.9) + this.airK * 0.5 + sprintK * 0.6 + (s.state === 'ko' ? 1.4 : 0) + this.fightK * 0.55 + (aiming ? 0 : this.crowdK * 1.05);
     const rx = -Math.sin(this.camYaw), rz = Math.cos(this.camYaw);
     let so = (driving ? 0.62 : aiming ? 0.8 : 0.72) * this.shoulderK;
     // keep the shoulder pivot out of walls
@@ -942,7 +947,7 @@ export class View implements ViewApi {
       }
     }
     this.pitchBoost += (want - this.pitchBoost) * Math.min(1, dt * (want > this.pitchBoost ? 7 : 3));
-    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost + (aiming ? 0 : this.crowdK * 0.09)));
+    const d = solve(Math.min(1.4, this.camPitch + this.pitchBoost + (aiming ? 0 : this.crowdK * 0.09) + this.airK * 0.1));
     this.dist += (d - this.dist) * Math.min(1, dt * (d < this.dist ? 30 : 5));
     pos.set(px - fx * this.dist, py - fy * this.dist, pz - fz * this.dist);
     look.set(pos.x + fx * 10, pos.y + fy * 10, pos.z + fz * 10);

@@ -1,5 +1,6 @@
 // Aisle Riot — match shell. Owns the World, the fixed-tick loop, the camera direction and every hand-off
 // between simulation, renderer, interface and audio.
+import { rampSites } from '../sim/ramps';
 import { World } from '../sim/world';
 import { initBot } from '../sim/bots';
 import { Commentary } from './commentary';
@@ -452,6 +453,7 @@ function boot(): Booted {
             while (acc >= TICK && n < 5) {
               const s = w.shoppers[me];
               if (pending.length) { s.cmd.actions.push(...pending); pending.length = 0; }
+              if (typeof DEV !== 'undefined' && DEV) (window as any).__game?.hold?.(s.cmd);
               view.interp.pre(w); w.step(); stepped = true;
               tape.tick(w);
               for (const ev of w.events) dispatch(ev);
@@ -564,6 +566,7 @@ function boot(): Booted {
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
     __game: { get w() { return w; }, finale, tape, view, input, ui, audio, assets, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+      rampSites, /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },

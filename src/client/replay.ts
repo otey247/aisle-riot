@@ -17,16 +17,16 @@ const RING = Math.ceil((LEAD + TAIL + 0.7) / TICK);
 /** a hit this good is worth stopping the show for */
 export const WORTH = 34;
 
-export type BlowKind = 'ram' | 'ride' | 'homer' | 'bat' | 'haymaker' | 'charge' | 'tackle' | 'noodle' | 'ball' | 'strike' | 'dump' | 'crash' | 'marbles' | 'gunk';
+export type BlowKind = 'ram' | 'ride' | 'homer' | 'bat' | 'haymaker' | 'charge' | 'tackle' | 'noodle' | 'ball' | 'strike' | 'dump' | 'crash' | 'marbles' | 'gunk' | 'slam';
 /** what the picture calls it */
 export const BLOW: Record<BlowKind, string> = {
   ram: 'FULL-SPEED RAM', ride: 'RIDE-ON RAM', homer: 'HOME RUN SWING', bat: 'FOAM BAT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE',
   tackle: 'FLYING TACKLE', noodle: 'MEGA NOODLE', ball: 'DODGEBALL', strike: 'STRIKE', dump: 'GUNK DUMP', crash: 'CART CRASH',
-  marbles: 'MARBLES', gunk: 'GUNK SLICK',
+  marbles: 'MARBLES', gunk: 'GUNK SLICK', slam: 'CRASH LANDING',
 };
 /** how good a television hit each one is, before anything else about it is known */
 const BASE: Record<BlowKind, number> = {
-  ram: 34, ride: 38, homer: 58, bat: 20, haymaker: 28, charge: 32, tackle: 38, noodle: 24, ball: 22, strike: 60, dump: 52, crash: 30, marbles: 22, gunk: 20,
+  ram: 34, ride: 38, homer: 58, bat: 20, haymaker: 28, charge: 32, tackle: 38, noodle: 24, ball: 22, strike: 60, dump: 52, crash: 30, marbles: 22, gunk: 20, slam: 66,
 };
 
 export interface Blow {
@@ -133,6 +133,7 @@ export class Recorder {
     let kind: BlowKind | null = null, a = ev.a ?? -1, b = ev.b ?? -1, add = 0;
     switch (ev.type) {
       case 'ram': kind = S[a]?.state === 'ride' ? 'ride' : 'ram'; add = Math.max(0, (ev.n ?? 0) / 10 - 6) * 7; break;
+      case 'slam': kind = 'slam'; break;
       case 'batHit': kind = ev.n === 1 ? 'homer' : 'bat'; break;
       case 'jabHit': if ((ev.n ?? 1) < 3) return; kind = 'haymaker'; break;
       case 'chargeHit': kind = 'charge'; add = ev.n === 1 ? 8 : 0; break;
@@ -141,7 +142,7 @@ export class Recorder {
       case 'ballHit': kind = 'ball'; break;
       case 'dumpHit': kind = 'dump'; break;
       case 'slip': kind = ev.k === 'marbles' ? 'marbles' : 'gunk'; a = ev.b ?? -1; b = ev.a ?? -1; break; // (reported victim first)
-      case 'strike': { const c = this.near(a, w.tick); if (c) { c.kind = 'strike'; c.score += 26 + 9 * (ev.n ?? 2); } return; }
+      case 'strike': { const c = this.near(a, w.tick); if (c) { if (c.kind !== 'slam') c.kind = 'strike'; c.score += 26 + 9 * (ev.n ?? 2); } return; }
       case 'bowl': { const c = this.near(a, w.tick); if (c && b >= 0 && b !== c.a && !c.victims.includes(b)) { c.victims.push(b); c.score += 16; } return; }
       case 'payback': case 'goldDrop': case 'bountyHit': { const c = this.on(b >= 0 && ev.type !== 'goldDrop' ? b : a, w.tick); if (c) c.score += 14; return; }
       case 'knockdown': {

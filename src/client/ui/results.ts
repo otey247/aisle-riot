@@ -15,19 +15,21 @@ const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
   bat: 'FOAM BAT', homer: 'HOME RUN SWING', noodle: 'MEGA NOODLE', gunk: 'GUNKED', marbles: 'MARBLES',
   blaster: 'FOAM DARTS', dart: 'FOAM DARTS', dodgeball: 'DODGEBALL', ball: 'DODGEBALL',
-  bowl: 'BOWLED OVER', crash: 'A CART CRASH',
+  bowl: 'BOWLED OVER', crash: 'A CART CRASH', slam: 'LANDED ON BY A CART',
   cart: 'RUN DOWN BY A CART', impact: 'RUN DOWN BY A CART', ram: 'RAMMED BY A CART', ride: 'RUN DOWN BY A RIDE-ON', 'ride-on': 'RUN DOWN BY A RIDE-ON',
   'closing time': 'CLOSING TIME',
 };
 // Honours read out over the credits: one per stat, only when somebody actually did the thing.
-const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen' | 'strikes'; title: string; what: string; one: string }[] = [
+const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen' | 'strikes' | 'air'; title: string; what: string; one: string }[] = [
   { key: 'downs', title: 'SCHOOLYARD LEGEND', what: 'knockdowns dealt', one: 'knockdown dealt' },
   { key: 'rams', title: 'DEMOLITION DERBY', what: 'cart rams', one: 'cart ram' },
   { key: 'strikes', title: 'KINGPIN', what: 'strikes bowled', one: 'strike bowled' },
+  { key: 'air', title: 'FREQUENT FLYER', what: 'metre jump', one: 'metre jump' },
   { key: 'stolen', title: 'STICKY FINGERS', what: 'boxes stolen', one: 'box stolen' },
   { key: 'taunts', title: 'BIGGEST SHOW-OFF', what: 'taunts', one: 'taunt' },
   { key: 'slips', title: 'FLOOR INSPECTOR', what: 'slips suffered', one: 'slip suffered' },
 ];
+const fig = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -182,8 +184,8 @@ export class Results {
         any++;
         const row = div('aw-r' + (best.id === meId ? ' is-me' : ''), aw);
         const l = div('aw-l', row); div('aw-t', l, h.title);
-        const who = div('aw-w', l); const chip = span('chip', who); chip.style.background = chipCss(best.id); span('', who, `${nameOf(best)} · ${best.stat[h.key]} ${best.stat[h.key] === 1 ? h.one : h.what}`);
-        div('aw-v', row, String(best.stat[h.key]));
+        const who = div('aw-w', l); const chip = span('chip', who); chip.style.background = chipCss(best.id); span('', who, `${nameOf(best)} · ${fig(best.stat[h.key])} ${best.stat[h.key] === 1 ? h.one : h.what}`);
+        div('aw-v', row, fig(best.stat[h.key]));
       }
       if (!any) div('aw-none', aw, 'Nobody rammed, taunted, slipped or stole anything. The network would like a word.');
     }

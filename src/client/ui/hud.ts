@@ -1,11 +1,12 @@
 // In-match HUD: type and pictograms laid straight over the floor, anchored to the four corners, with a compass
 // strip up top. Nothing here owns a slab of the screen. Every write to the DOM is diffed.
 import type { World } from '../../sim/world';
-import type { SimEvent, Shopper, Cart, WheelAction, Focus, SegKind } from '../../sim/state';
+import type { SimEvent, Shopper, Cart, Piece, WheelAction, Focus, SegKind } from '../../sim/state';
 import { Loc } from '../../sim/state';
 import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../sim/defs';
 import { deptAt } from '../../sim/map';
 import { usableItems, handlePos } from '../../sim/interact';
+import { launchVz, newArc, trace } from '../../sim/ramps';
 import { PRACTICE_STEPS } from '../../sim/modes';
 import { frontRunner, segName, roomName } from '../../sim/segments';
 import type { FrameInfo, UiHost } from '../api';
@@ -29,16 +30,17 @@ const ACT_LABEL: Record<string, string> = {
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
 const CAUSE: Record<string, string> = {
   shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', blaster: 'FOAM DART', ball: 'DODGEBALL', balls: 'DODGEBALL', dodgeball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'ride-on': 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART',
-  jab: 'PUNCHES', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH',
+  jab: 'PUNCHES', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH', slam: 'LANDED ON',
 };
 // what the attack button does right now
 const ATK_LABEL: Record<string, string> = { bat: 'SWING', blaster: 'FIRE', balls: 'THROW', noodle: 'WHIP', gunk: 'LOB', marbles: 'SCATTER' };
-const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'FOAM BAT', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES', dodgeball: 'DODGEBALL', blaster: 'FOAM DARTS', crash: 'CART CRASH', bowl: 'BOWLED OVER' };
+const DOWN_CAUSE: Record<string, string> = { haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'TACKLE', ram: 'CART', bat: 'FOAM BAT', homer: 'HOME RUN', noodle: 'NOODLE TRIP', gunk: 'GUNK', marbles: 'MARBLES', dodgeball: 'DODGEBALL', blaster: 'FOAM DARTS', crash: 'CART CRASH', bowl: 'BOWLED OVER', slam: 'LANDED ON', wipeout: 'WIPEOUT' };
 // what would have stopped it: said under DOWN, twice each at most, with {action} tokens
 const LESSONS: Record<string, string> = {
   haymaker: '{brace} GUARD STOPS PUNCHES', tackle: '{brace} GUARD BOUNCES A TACKLE', noodle: '{brace} GUARD SHRUGS OFF A NOODLE', bat: '{brace} GUARD OR {dodge} DODGE THE SWING',
   charge: '{dodge} DODGE IT · A CHARGE GOES THROUGH A GUARD', homer: '{dodge} DODGE IT · NO GUARD HOLDS A HOME RUN', ram: '{dodge} DODGE OFF THE CART\'S LINE',
   dodgeball: '{brace} GUARD LATE AND YOU CATCH IT', blaster: '{brace} GUARD, OR PUT A SHELF IN BETWEEN', gunk: 'WALK THROUGH GUNK AND YOU STAY UP', marbles: 'GO ROUND MARBLES, NOT THROUGH',
+  slam: '{dodge} DODGE OUT FROM UNDER A FLYING CART', wipeout: 'START A TRICK RIGHT OFF THE LIP, NOT ON THE WAY DOWN',
   bowl: 'THEY WERE KNOCKED INTO YOU', crash: '{dodge} BRAKES BEFORE A CRASH',
 };
 // one-time move tips: id → text with {action} tokens, shown as a neutral chip in the alert stack
@@ -51,6 +53,8 @@ const MOVE_TIPS: Record<string, string> = {
   guard: 'HOLD {brace} · GUARD STOPS JABS FROM THE FRONT',
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
   boost: '{attack} · KICK-OFF BOOST · RAM ANYONE IN THE WAY',
+  ramp: 'LAUNCH RAMP · DRIVE A CART UP IT FOR A FREQUENT FLYER STAMP',
+  trick: 'IN THE AIR · {taunt} THROWS A TRICK · LAND IT FOR DOUBLE',
   stand: 'TRY ME STANDS · FREE WEAPONS · {interact} GRABS ONE, EVEN FROM A CART',
   rattled: 'THEY ARE SEEING STARS · ONE MORE WEAPON HIT FLOORS THEM',
   caught: 'GUARD JUST BEFORE A DODGEBALL LANDS · CATCH IT AND IT IS YOURS',
@@ -136,7 +140,7 @@ export class Hud {
   /** until when our latest knockout is being called out; the feed line a showing plate holds back; a tip held for later */
   private koCallUntil = -99; private elimLine = ''; private tipLater = '';
   // markers
-  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mGoal: Marker; private mShow: Marker; private mRival: Marker; private cartCue: Flag;
+  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mGoal: Marker; private mShow: Marker; private mRival: Marker; private mRamp: Marker; private arc = newArc(); private cartCue: Flag;
   // score feedback: where the last boxes went (TOTE / CART / BIN), who leads, our place
   private split = [0, 0, 0]; private tookAt = -99; private flyN!: HTMLElement; private flyL!: HTMLElement;
   private leadId = -1; private leadAt = -99; private placeWas = 0;
@@ -366,7 +370,7 @@ export class Hud {
     };
     this.mCart = mkr('m-cart', 'cart'); this.mBin = mkr('m-bin', 'bin'); this.mThief = mkr('m-thief', 'hands');
     this.mShow = mkr('m-show', 'prize'); this.mRival = mkr('m-rival', 'fist');
-    this.mGoal = mkr('m-goal', 'star'); this.cartCue = new Flag(this.mCart.root, 'cue');
+    this.mRamp = mkr('m-ramp', 'ramp'); this.mGoal = mkr('m-goal', 'star'); this.cartCue = new Flag(this.mCart.root, 'cue');
 
     // ---- overlays ----
     const so = div('scores off', r); this.scores = new Vis(so);
@@ -537,6 +541,7 @@ export class Hud {
         break;
       }
       case 'buildDone':
+        if (ev.a === me && ev.k === 'ramp') this.tip('ramp');
         if (ev.a === me || ev.k === 'bin' || ev.k === 'screen') this.pushFeed(`${this.who(ev.a!)}<span>BUILT A ${up(PIECES[ev.k as keyof typeof PIECES].name)}</span>`);
         break;
       case 'pieceBreak':
@@ -619,6 +624,27 @@ export class Hud {
         if (ev.a === me) this.pushAlert('strike', `${ev.n! > 3 ? 'WIPEOUT' : ev.n! > 2 ? 'TRIPLE' : 'STRIKE'} · ${ev.n} DOWN IN ONE GO`, 1, 'star', 2.8, 1);
         else this.pushFeed(`${this.who(ev.a!)}<span>${ev.n! > 2 ? ev.n + ' DOWN IN ONE GO' : 'BOWLED A STRIKE'}</span>`);
         break;
+      case 'launch':
+        if (ev.a === me) this.tip('trick');
+        break;
+      case 'slam':
+        if (ev.a === me) this.pushFeed(`${this.who(me)}<span>LANDED ON</span>${this.who(ev.b!)}`);
+        break;
+      case 'bigAir': {
+        const m = ((ev.n ?? 0) / 10).toFixed(1) + ' M', st = ev.z ?? 0, trick = ev.k === 'trick', n = 1 + (trick ? 1 : 0) + (st >= T.flyerStamps ? T.flyerBonus : 0);
+        const pay = w.mode === 'practice' ? '' : w.mode === 'lss' ? ` · +${n * T.prizeComp} COMPOSURE` : ` · +${n} ${n === 1 ? 'BOX' : 'BOXES'}`;
+        if (ev.a === me) {
+          if (st >= T.flyerStamps) this.pushAlert('flyer', `${m} · FREQUENT FLYER CARD FULL${pay}`, 1, 'ramp', 3.8, 1);
+          else if (st > 0) this.pushAlert('flyer', `${m}${trick ? ' WITH A TRICK' : ''} · FREQUENT FLYER ${st} OF ${T.flyerStamps}${pay}`, 1, 'ramp', 3.2, 2);
+          else this.pushAlert('flyer', me >= 0 && w.shoppers[me].flown.length >= T.flyerStamps ? `${m} · CARD ALREADY FULL` : `${m} · THAT RAMP IS ALREADY STAMPED`, 0, 'ramp', 2.6, 3);
+        } else if (st >= T.flyerStamps) this.pushFeed(`${this.who(ev.a!)}<span>FILLED A FREQUENT FLYER CARD</span>`);
+        else if (ev.s === 'record' && w.time > 45) this.pushFeed(`${this.who(ev.a!)}<span>JUMPED ${m}</span>`);
+        break;
+      }
+      case 'wipeout':
+        if (ev.a !== me) break;
+        this.pushAlert('flyer', ev.k === 'trick' ? 'WIPEOUT · THE FLOOR CAME UP FIRST' : ev.k === 'sign' ? 'WIPEOUT · HEAD FIRST INTO THE DOOR SIGN' : 'WIPEOUT · THAT WALL WAS THERE THE WHOLE TIME', 2, 'ramp', 2.6, 2);
+        break;
       case 'ballCatch':
         if (ev.a === me) this.pushAlert('catch', 'CAUGHT IT · THROW IT BACK', 1, 'shield', 2, 3);
         else if (ev.b === me) this.pushAlert('catch', `${this.name(ev.a!)} CAUGHT YOUR BALL`, 2, 'shield', 2, 4);
@@ -654,7 +680,8 @@ export class Hud {
         break;
       case 'dump': if (ev.b === me) this.pushAlert('dump', 'LOOK UP', 2, 'gunk', 1.6, 0); break;
       case 'prize':
-        if (ev.a === me && ev.k !== 'payback') this.pushAlert('prize', w.mode === 'lss' ? `PRIZE · +${Math.round(ev.n! * T.prizeComp)} COMPOSURE` : `+${ev.n} PRIZE ${ev.n === 1 ? 'BOX' : 'BOXES'} · NOBODY CAN STEAL THESE`, 1, 'prize', 3.2, 1);
+        if (ev.a === me && ev.k === 'toll') { this.pushAlert('toll', w.mode === 'lss' ? `SOMEBODY FLEW OFF YOUR RAMP · +${T.prizeComp} COMPOSURE` : 'SOMEBODY FLEW OFF YOUR RAMP · +1 PRIZE BOX', 1, 'ramp', 3, 3); break; }
+        if (ev.a === me && ev.k !== 'payback' && ev.k !== 'air') this.pushAlert('prize', w.mode === 'lss' ? `PRIZE · +${Math.round(ev.n! * T.prizeComp)} COMPOSURE` : `+${ev.n} PRIZE ${ev.n === 1 ? 'BOX' : 'BOXES'} · NOBODY CAN STEAL THESE`, 1, 'prize', 3.2, 1);
         break;
       // ---- grudges ----
       case 'grudge':
@@ -1013,9 +1040,12 @@ export class Hud {
     this.cdShoveLab.set(alab);
     // taunt chip: the composure bonus has its own cooldown
     const tg = f.glyph('taunt');
-    this.cdXVis.set(tg !== '—' && !driving && !sub.gold);
-    this.cdXKey.set(tg); this.cdXLab.set(sub.tauntCd > 0 ? 'TAUNT' : 'TAUNT +' + T.tauntHeal);
-    this.cdX.set(Math.round((1 - clamp(sub.tauntCd / T.tauntCd, 0, 1)) * 20) * 5 + '%'); this.cdXReady.set(sub.tauntCd <= 0);
+    // (going up a ramp and in the air the same button throws the trick)
+    const wh = sub.state === 'cart' ? w.carts[sub.cartId] : sub.state === 'ride' ? w.rides[sub.rideId] : null, up1 = !!wh && (wh.fly > 0 || wh.ramp >= 0);
+    this.cdXVis.set(tg !== '—' && (!driving || up1) && !sub.gold);
+    this.cdXKey.set(tg); this.cdXLab.set(up1 ? 'TRICK' : sub.tauntCd > 0 ? 'TAUNT' : 'TAUNT +' + T.tauntHeal);
+    const xk = up1 ? (wh!.trick > 0 ? 1 - wh!.trick / T.trickTime : wh!.tricks >= T.trickMax ? 0 : 1) : 1 - clamp(sub.tauntCd / T.tauntCd, 0, 1);
+    this.cdX.set(Math.round(xk * 20) * 5 + '%'); this.cdXReady.set(up1 ? wh!.trick <= 0 && wh!.tricks < T.trickMax : sub.tauntCd <= 0);
 
     // ---- counts + hotbar ----
     this.updateMeters(w, sub, f.me === sub.id);
@@ -1378,7 +1408,14 @@ export class Hud {
       this.pvName.set(up(PIECES[kind].name));
       const building = !!act && act.kind === 'build';
       this.pvBad.set(!pv.ok && !building);
-      this.pvState.set(building ? 'BUILDING — HOLD STILL' : pv.ok ? 'CLEAR TO BUILD' : up(pv.reason || 'BLOCKED'));
+      let clear = 'CLEAR TO BUILD';
+      if (kind === 'ramp' && pv.ok) { // what a run at it would do
+        const d = (pv.rot + 1) % 4, ux = [1, 0, -1, 0][d], uy = [0, 1, 0, -1][d], half = PIECES.ramp.d / 2, v = T.rampTop - 0.3, c = s.cartId >= 0 ? w.carts[s.cartId] : null, x = pv.x + ux * half, y = pv.y + uy * half;
+        trace(w, x, y, PIECES.ramp.top, ux * v, uy * v, launchVz(v, c ? w.bulkOf(c.items) / T.cartCap : 0), this.arc);
+        const m = Math.round(Math.hypot(this.arc.x - x, this.arc.y - y));
+        clear = this.arc.wall ? `${this.arc.sign ? 'DOOR SIGN' : 'WALL'} ${m} M OUT · TURN IT ROUND` : `LANDS ${m} M OUT`;
+      }
+      this.pvState.set(building ? 'BUILDING — HOLD STILL' : pv.ok ? clear : up(pv.reason || 'BLOCKED'));
       const k = (a: string, l: string) => `<span><span class="key sm">${esc(f.glyph(a as any))}</span>${l}</span>`;
       const sig = building ? k('gear', 'CANCEL') : k('interact', 'BUILD') + k('rotate', 'ROTATE') + k('gear', 'CANCEL');
       if (sig !== this.pvSig) { this.pvSig = sig; this.pvHint.innerHTML = sig; }
@@ -1674,6 +1711,14 @@ export class Hud {
       this.mBin.vis.set(true); this.place(this.mBin, f, bin.x, bin.y, 1.6);
       this.mBin.label.set(Math.round(Math.hypot(bin.x - me.x, bin.y - me.y)) + ' M');
     } else this.mBin.vis.set(false);
+    // on wheels with room on the card: the nearest ramp not on it yet
+    const wheels = on ? (me.state === 'cart' ? w.carts[me.cartId] : me.state === 'ride' ? w.rides[me.rideId] : null) : null;
+    let ramp: Piece | null = null, rd = 24;
+    if (wheels && wheels.fly <= 0 && wheels.ramp < 0 && me.flown.length < T.flyerStamps) for (const p of w.pieces) {
+      if (!p.alive || p.kind !== 'ramp' || p.dept !== me.dept || me.flown.includes(p.id)) continue;
+      const d = Math.hypot(p.x - me.x, p.y - me.y); if (d < rd) { rd = d; ramp = p; }
+    }
+    if (ramp) { this.mRamp.vis.set(true); this.place(this.mRamp, f, ramp.x, ramp.y, 2.3); this.mRamp.label.set('JUMP'); } else this.mRamp.vis.set(false);
   }
 
   private scoreSig = '';
