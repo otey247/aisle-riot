@@ -582,6 +582,7 @@ export class ActorsGfx {
   private linked = new Set<SkinnedKid>(); // programs built: the warm-up draws are next
   private warmStage = new Map<string, number>(); // per pack: how many of its meshes have had their warm-up draw
   private warmedThisFrame = false;
+  private dressing: Rig | null = null; // whose turn it is
   private warmRT: THREE.WebGLRenderTarget | null = null;
   private warm(k: SkinnedKid) {
     const g = this.gl;
@@ -1154,9 +1155,18 @@ export class ActorsGfx {
     // the full mesh for the six nearest kids only (a brawl of sixteen near the lens was 14 full meshes)
     if (this.lodD.length > LOD0_MAX) { this.lodD.sort((x, y) => x - y); this.lod0Cut = this.lodD[LOD0_MAX - 1]; } else this.lod0Cut = Infinity;
     this.lodD.length = 0;
+    // whose warm-up draws come next: the kid being followed, then whoever is nearest the lens; one kid is finished first
+    if (!this.linked.size) this.dressing = null;
+    else if (!this.dressing?.root.visible || !this.linked.has(this.dressing.kid!)) {
+      this.dressing = null; let near = Infinity;
+      for (const s of w.shoppers) {
+        const r = this.rigs[s.id], d = s.id === watch ? 0 : 1 + (s.x - cam.position.x) ** 2 + (s.y - cam.position.z) ** 2;
+        if (r.kid && this.linked.has(r.kid) && r.root.visible && d < near) { near = d; this.dressing = r; }
+      }
+    }
     for (const s of w.shoppers) {
       const r = this.rigs[s.id], p = rs.shoppers[s.id];
-      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (this.linked.has(r.kid)) this.warmDraw(r); else this.warm(r.kid); }
+      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (!this.linked.has(r.kid)) this.warm(r.kid); else if (r === this.dressing) this.warmDraw(r); }
       const sk = r.kid?.live ? r.kid : null;
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat

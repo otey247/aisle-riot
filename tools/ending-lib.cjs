@@ -47,4 +47,12 @@ const run = (p, { mode = 'toyrun', quality = 'low', seconds = 30, place = 0, cal
   return { sim: +w.time.toFixed(1), tapeMsPerTick: +(ms / n).toFixed(3), wall: Math.round(performance.now() - t0), best: g.tape.best && { ...g.tape.best.blow, frames: g.tape.best.frames.length } };
 }, [mode, quality, seconds, place, calm, scores, noBest, seed]);
 
-module.exports = { launch, open, run };
+/** The modelled kids, all of them, on from the next frame. In play each goes live once its meshes have had a warm-up draw,
+ *  one a frame; a match that is run ahead without drawing would be photographed with the stand-in figures. Returns how
+ *  many never got their files. */
+async function kids(p) {
+  for (let i = 0; i < 300 && !await p.evaluate(() => __game.view.actors.rigs.every(r => r.kid)); i++) await p.waitForTimeout(200);
+  return p.evaluate(() => { let bare = 0; for (const r of __game.view.actors.rigs) if (r.kid) r.kid.compiled = true; else bare++; return bare; });
+}
+
+module.exports = { launch, open, run, kids };

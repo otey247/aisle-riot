@@ -33,6 +33,7 @@ const tips = fs.readFileSync(path.join(__dirname, '../src/client/ui/hud.ts'), 'u
     __own(); __draw = false;
     while (g.w.time < from - 4) { g.view.interp.pre(g.w); g.w.step(); g.tape.tick(g.w); }
   }, [quality, +seed, +from, tips]);
+  if (await lib.kids(p)) { console.error('some contestants are still stand-in figures: not filming them'); await b.close(); process.exit(1); }
   await p.waitForTimeout(300); // (the last real frame hands over to the page's own clock)
   await p.evaluate((from) => { const g = __game; __pump(12, () => g.w.ms.phase === 'play' && g.w.time >= from, 1 / 60); }, +from);
   console.log(await p.evaluate(() => { const s = __game.w.shoppers[__game.me]; return `at ${__game.w.time.toFixed(2)}: ${s.state} ${s.x.toFixed(2)},${s.y.toFixed(2)} score ${s.score}`; }));

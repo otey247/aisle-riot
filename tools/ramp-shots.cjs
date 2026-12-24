@@ -24,6 +24,7 @@ const [, , url, prefix, quality = 'medium', W = '1600', H = '900', where = 'over
     for (const s of w.shoppers) if (s !== me && Math.hypot(s.x - q0.x, s.y - q0.y) < 12) { s.x = 42; s.y = 78; }
     window.__kit = kit.id;
   }, [quality, where]);
+  ok('sixteen modelled kids', !await lib.kids(p));
   // --- placing it: the bots stand still for this, and the player's hands are ours
   const drive = (secs, until) => p.evaluate(([secs, until]) => { const g = __game; __pump(secs, until ? new Function('g', 'w', 'me', 'return ' + until).bind(null, g, g.w, g.w.shoppers[g.me]) : null, 1 / 60); }, [secs, until]);
   await p.evaluate(() => { const g = __game, me = g.w.shoppers[g.me]; me.preview = { item: __kit, x: __q.x, y: __q.y, rot: __q.rot, ok: true, reason: '' }; g.hold = (cmd) => { Object.assign(cmd, { buildX: __q.x, buildY: __q.y, aimYaw: __a, mx: 0, my: 0, interact: false }); }; });
