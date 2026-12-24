@@ -89,6 +89,8 @@ const GROUPS: AssetGroup[] = ['boot', 'title', 'lazy'];
 const PRIO = { boot: 0, demand: 1, title: 2, lazy: 3 };
 const MAX_ACTIVE = 6, MAX_BACKGROUND = 4;
 const STALL_MS = 15000;
+/** then this much longer: a page busy building a scene runs the timer before it has looked at what arrived meanwhile */
+const STALL_GRACE_MS = 1000;
 const EMBED = '__ar_embedded__/';
 
 const devOn = () => typeof DEV !== 'undefined' && DEV;
@@ -692,7 +694,7 @@ export class AssetLoader {
       if (attempt) await sleep(400);
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctrl?.abort(), STALL_MS); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => { timer = setTimeout(() => ctrl?.abort(), STALL_GRACE_MS); }, STALL_MS); };
       try {
         arm();
         const res = await fetch(this.url(e.path), { signal: ctrl?.signal });
