@@ -55,6 +55,10 @@ const SHOTS = {
   'jump-grid': ['jump', `Z.until(w=>w.ms.seg.phase==='live'); __game.autopilot(false); Z.drive(-20,0);`],
   'jump-air': ['jump', `__game.autopilot(false); Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.jump.jumps>2); Z.drive(-13,10.5); for(let i=0;i<120&&w.carts[0].fly<=0.55;i++){ w.shoppers[0].cmd.throttle=1; Z.ff(1); }`],
   'jump-mine': ['jump', `__game.autopilot(false); Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.jump.jumps>1); Z.drive(-15,10.5); let n=0; for(let i=0;i<300;i++){ Z.ff(1); if(w.events.some(e=>e.type==='jumpScore'&&e.a===0)) { Z.ff(12); break; } }`],
+  // the player's own best: what the alert, the card and the flag say
+  'jump-lead': ['jump', `__game.autopilot(false); Z.until(w=>w.ms.seg.phase==='live'); for(const o of w.shoppers) if(o.id&&o.state==='foot'){ o.x=6+o.id*2; o.y=78; o.act=null; } Z.drive(-15,10.5); for(let i=0;i<200;i++){ const c=w.carts[0],s=w.shoppers[0]; s.cmd.throttle=1; Z.ff(1); if(c.ramp>=0&&c.fly<=0) { s.boostCd=0; c.vx*=1.02; c.vy*=1.02; } if(w.events.some(e=>e.type==='jumpScore'&&e.a===0)) break; } Z.ff(3);`],
+  // one life each: the crew bring the carts round
+  'jump-lss': ['jump', `Z.until(w=>w.ms.seg.phase==='live'); w.ms.seg=null; w.mode='lss'; w.ms.closures=[]; w.ms.bag=['jump']; w.ms.segAt=w.time; for(const s of w.shoppers) if(s.state==='cart'){ s.state='foot'; w.carts[s.cartId].driver=-1; } Z.ff(2); Z.until(w=>w.ms.seg.t>4.2); __game.autopilot(false); Z.stand(...Z.at(-29.5,0.4),...Z.at(-8,0));`],
   'jump-done': ['jump', `Z.until(w=>w.ms.seg.phase==='done'); Z.ff(30); Z.stand(...Z.at(12,3),...Z.at(0,0));`],
   'lss': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(30); w.mode='lss'; Z.look(42,42,5);`],
   'table': ['golden', `w.shoppers.forEach((s,i)=>s.prize=(i*5)%7); Z.ff(30);`, 'Tab'],

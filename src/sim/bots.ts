@@ -689,7 +689,7 @@ function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
     // bring the cart as far as the edge of it; a rival with the prize dead ahead gets the front end first
     const h = seg.phase === 'live' && seg.holder >= 0 && seg.holder !== s.id && seg.kind !== 'cord' && !seg.jump ? w.shoppers[seg.holder] : null;
     if (h && h.state === 'foot' && b.aggr > 0.65 && d < 16 && g.t < 9 && s.comp > 40) { fight(w, s, b, h); return; }
-    if (d > 9 && g.t < 14) goTo(w, s, b, tx, ty, 8.5); else park(w, s, b);
+    if (d <= 9 || g.t >= 14 || goTo(w, s, b, tx, ty, 8.5)) park(w, s, b); // (the cart is there: the driver need not be)
     return;
   }
   if (s.gold) { keepAway(w, s, b, g, -1); return; }
@@ -821,6 +821,8 @@ function doJump(w: World, s: Shopper, b: Brain, g: Goal, seg: Segment, j: BigJum
     g.step = 2; g.t = 0;
   }
   const u = JUMP_DIR[j.dir], face = Math.atan2(u[1], u[0]);
+  // boxed in on the grid: back out of it, nose to the middle, and try again
+  if (g.step === 5) { cmd.throttle = -0.7; cmd.steer = side > 0 ? 1 : -1; if (g.t > 0.55) { g.step = 2; g.t = 1.5; } return; }
   if (g.step === 2) {
     // nose round to the ramp, and wait for the call and for a gap
     const turn = angleDiff(face, k.yaw);
@@ -829,10 +831,12 @@ function doJump(w: World, s: Shopper, b: Brain, g: Goal, seg: Segment, j: BigJum
     if (g.t < 3) for (const o of [...w.carts, ...w.rides]) {
       if (o === k || o.fly > 0) continue;
       const oa = alongOf(j.dir, o.x, o.y);
-      if (oa > a + 0.4 && oa < a + 8 && oa < LIP && Math.abs(sideOf(j.dir, o.x, o.y)) < 1.1 && o.vx * u[0] + o.vy * u[1] < 7) return;
+      const os = sideOf(j.dir, o.x, o.y);
+      if (oa > a + 0.4 && oa < a + 8 && oa < LIP && (Math.abs(os) < 1.1 || (oa < a + 2.8 && Math.abs(os - side) < 0.9)) && o.vx * u[0] + o.vy * u[1] < 7) return;
     }
-    g.step = 4; g.t = 0; cmd.dodge = false;
+    g.step = 4; g.t = 0; g.y = w.time; cmd.dodge = false;
   }
+  if (s.speed > 1.2) g.y = w.time; else if (w.time - g.y > 0.9) { g.step = 5; g.t = 0; return; }
   // the run: nose on the middle of the strip, floor it, and one shove off the back foot at the end
   if (g.t > 8 || a > LIP + 0.5 || (a > FOOT - 1.2 && k.ramp < 0 && Math.abs(side) > 1.35)) { g.step = 0; cmd.throttle = 0; return; }
   const q = course(j.dir, a + 2.6 + s.speed * 0.22), diff = angleDiff(Math.atan2(q.y - k.y, q.x - k.x), k.yaw);

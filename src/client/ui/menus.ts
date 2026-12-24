@@ -612,7 +612,7 @@ export class Menus {
     sg('bounty', 'BOUNTY', 'Prize boxes on the leader\'s head. Every knockdown takes one.');
     sg('bulb', 'LIGHTS OUT', 'One room goes dark. Bank the glow boxes you are still carrying when the power returns.');
     sg('cord', 'PULL THE CORD', 'Last hand on it wins, and the gunk tank lands on whoever is in front.');
-    sg('jump', 'THE BIG JUMP', `One very large ramp. Longest jump at the bell wins. Kick off with ${g('attack')} on the ramp itself for four extra metres. A landed trick, or somebody underneath, adds two.`);
+    sg('jump', 'THE BIG JUMP', `One very large ramp. Longest jump at the bell wins. Kick off with ${g('attack')} on the ramp itself for four extra metres. Land a trick, or land on somebody, for two more.`);
     div('how-b how-show-n', show, 'Prize boxes count toward your total and cannot be stolen. Anyone who keeps hitting or robbing you becomes a grudge: put them on the floor to get your composure back.');
     const right = div('how-col how-keys', cols);
     div('lab', right, dev === 'pad' ? 'CONTROLLER' : 'KEYBOARD & MOUSE');

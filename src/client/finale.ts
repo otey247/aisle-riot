@@ -341,7 +341,7 @@ export class Finale {
     s.ms.phase = 'play'; s.ms.seg = null; s.closed = w.closed.map(() => false); s.warn = w.warn.map(() => -1); s.carpetR = Infinity;
     s.projs = []; s.hazards = w.hazards.filter(h => !inside(h.x, h.y)); s.drops = w.drops.map(d => ({ ...d, alive: d.alive && (d.stand !== undefined || !inside(d.x, d.y)) }));
     s.items = w.items.map(it => ({ ...it, loc: it.loc === Loc.Ground && inside(it.x, it.y) ? Loc.Gone : it.loc }));
-    s.pieces = w.pieces.map(p => { const gone = p.alive && inside(p.x, p.y); if (gone) for (const id of p.items) s.items[id].loc = Loc.Gone; return { ...p, alive: p.alive && !gone }; });
+    s.pieces = w.pieces.map(p => { const gone = p.alive && (!!p.show || inside(p.x, p.y)); if (gone) for (const id of p.items) s.items[id].loc = Loc.Gone; return { ...p, alive: p.alive && !gone }; });
     s.carts = w.carts.map(c => ({ ...c, speed: 0, skid: 0, rattle: 0, yawRate: 0, air: false, driver: -1, loose: -1, z: inside(c.x, c.y) ? -60 : c.z }));
     s.rides = w.rides.map(r => ({ ...r, speed: 0, driver: -1, z: inside(r.x, r.y) ? -60 : r.z }));
     s.shoppers = w.shoppers.map(o => {

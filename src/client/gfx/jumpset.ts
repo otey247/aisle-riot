@@ -150,6 +150,8 @@ export class JumpSet {
     this.pole = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.03, 0.03, 2, 8).translate(0, 1, 0)), keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }))); this.pole.castShadow = true;
     const foot = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.26, 0.3, 0.05, 20).translate(0, 0.025, 0)), this.pole.material);
     this.plate = new THREE.Sprite(keep(new THREE.SpriteMaterial({ map: this.pt, transparent: true, fog: false }))); this.plate.scale.set(1.5, 0.75, 1); this.plate.position.y = 2.3;
+    // stood right beside it, the board would be all you could see: it thins out as the camera comes up to it
+    this.plate.onBeforeRender = (_r, _scene, cam) => { this.plate.material.opacity = clamp((_p.setFromMatrixPosition(this.plate.matrixWorld).distanceTo(_s.setFromMatrixPosition(cam.matrixWorld)) - 3) / 3.5, 0, 1); };
     this.flag.add(this.pole, foot, this.plate);
     this.group.add(this.lane, this.studs, this.skin, this.trim, this.flag); this.group.visible = false;
   }
