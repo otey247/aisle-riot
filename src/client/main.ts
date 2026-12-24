@@ -239,7 +239,7 @@ function boot(): Booted {
       const off = Math.abs(wrapAngle(Math.atan2(t.y - s.y, t.x - s.x) - view.camYaw));
       if (off > LOCK_CONE && d > 2.2) continue; // someone right on top of you counts wherever the camera points
       // whoever is carrying the box, wearing the bounty, or owed one by you is who you meant
-      const sg = w.ms.seg, want = (sg && sg.phase === 'live' && sg.kind !== 'cord' && sg.holder === t.id) || s.rival === t.id;
+      const sg = w.ms.seg, want = (sg && sg.phase === 'live' && sg.kind !== 'cord' && !sg.jump && sg.holder === t.id) || s.rival === t.id;
       const sc = off + d / LOCK_RANGE * 0.6 - (want ? 0.22 : 0);
       if (sc < bs && (d < 1.2 || w.los(s.x, s.y, t.x, t.y))) { bs = sc; best = t.id; }
     }

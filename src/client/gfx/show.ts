@@ -1,14 +1,16 @@
 // The hardware of the show segments: the golden box and its winch, the prize boxes over a wanted head, glow boxes
-// in a blacked-out department, the pull-cord under the rocket, and the follow-spots that tell the whole store where to look.
+// in a blacked-out department, the pull-cord under the rocket, the Big Jump's set (jumpset.ts), and the follow-spots that tell the whole store where to look.
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import { T, D } from '../../sim/defs';
 import { clamp } from '../../sim/util';
+import { FOOT, LIP, course } from '../../sim/bigjump';
 import { Batch } from './batch';
 import { CEIL } from './store';
 import { softDot, DISPLAY_FONT } from './textures';
 import type { Interp } from './interp';
 import type { ActorsGfx } from './actors';
+import { JumpSet } from './jumpset';
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _a = new THREE.Vector3(), _d = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
@@ -68,8 +70,10 @@ export class ShowGfx {
   private spots: Spot[] = []; private pool: THREE.Mesh; private spotK = 0; private spotAt = new THREE.Vector3();
   private cord = new THREE.Group(); private rope: THREE.Mesh; private handle = new THREE.Group(); private hp = new THREE.Vector3(42, CORD_TOP, 42); private cordK = 0;
   private junk: { dispose(): void }[] = [];
+  private jump = new JumpSet();
 
   constructor(private w: World, private actors: ActorsGfx) {
+    this.group.add(this.jump.group);
     const keep = <X extends { dispose(): void }>(x: X) => { this.junk.push(x); return x; };
     // the golden box: polished, with enough light of its own to read in any corner of the store
     const goldGeo = keep(present(0xffc928, 0xc4122a));
@@ -168,12 +172,19 @@ export class ShowGfx {
       _a.set(42, CORD_TOP, 42); _d.subVectors(_a, this.hp); const L = Math.max(0.05, _d.length());
       this.rope.position.copy(this.hp); this.rope.quaternion.setFromUnitVectors(UP, _d.divideScalar(L)); this.rope.scale.set(1, L, 1);
     } else this.hp.set(42, CORD_TOP, 42);
+    this.jump.update(w, seg, time, dt, calm);
     // ---------- follow-spots ----------
     let want = 0;
     if (seg && seg.phase !== 'done' && !(seg.kind === 'lights' && live)) {
       want = 1;
       let x = seg.x, y = seg.y, z = 0;
       const who = seg.kind === 'bounty' || (seg.kind === 'golden' && seg.holder >= 0) ? seg.holder : -1;
+      if (seg.jump) {
+        // on the ramp until somebody leaves it, then on them
+        const j = seg.jump, up = (o: { fly: number; ramp: number; driver: number }) => o.fly > 0 && o.ramp === j.piece && o.driver >= 0, o = warn ? null : w.carts.find(up) ?? w.rides.find(up);
+        const p = o ? rs.shoppers[o.driver] : null, q = course(j.dir, (FOOT + LIP) / 2);
+        x = p ? p.x : q.x; y = p ? p.y : q.y; z = p ? p.z : 0.4; if (o && o.driver === me) want = 0.4;
+      }
       if (who >= 0) { const p = rs.shoppers[who]; x = p.x; y = p.y; z = p.z; if (who === me) want = 0.4; }
       _p.set(x, z, y);
       if (this.spotK < 0.03 || this.spotAt.distanceTo(_p) > 30) this.spotAt.copy(_p); else if (dt > 0) this.spotAt.lerp(_p, 1 - Math.exp(-dt * 7));
@@ -235,5 +246,5 @@ export class ShowGfx {
     this.glow.count = n; this.glow.instanceMatrix.needsUpdate = true;
   }
 
-  dispose() { for (const d of this.junk) d.dispose(); this.minis.dispose(); this.glow.dispose(); }
+  dispose() { this.jump.dispose(); for (const d of this.junk) d.dispose(); this.minis.dispose(); this.glow.dispose(); }
 }

@@ -116,7 +116,7 @@ export function studioAtlas(): THREE.CanvasTexture {
 }
 
 // ---------- scoreboard ----------
-export interface BoardRow { name: string; score: number; hue: number; sat: number; lit: number; }
+export interface BoardRow { name: string; score: number | string; hue: number; sat: number; lit: number; }
 export class Scoreboard {
   canvas: HTMLCanvasElement; tex: THREE.CanvasTexture;
   private g: CanvasRenderingContext2D; private key = '';

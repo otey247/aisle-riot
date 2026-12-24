@@ -9,6 +9,7 @@ import { footprint, handlePos } from '../../sim/interact';
 import { clamp } from '../../sim/util';
 import { Batch, applyCutout } from './batch';
 import { contestantColor, DISPLAY_FONT } from './textures';
+import { buildShowRamp } from './jumpset';
 import type { Interp } from './interp';
 import { GUNK, trickKind, type ActorsGfx } from './actors';
 import { CEIL } from './store';
@@ -791,7 +792,21 @@ export class FxGfx {
       }
       case 'smash': this.burst(ev.x!, 1, ev.y!, 14, 6, 0xc9a26f, 0.1); if (mine(ev.a)) fb.shake(0.4); break;
       case 'wipeout': { this.word(ev.k === 'sign' ? 'BONK!' : 'ATE IT!', ev.x!, 2.6, ev.y!, mine(ev.a) ? '#ff4136' : '#ffffff', 1.4, -1, 4); this.dust(ev.x!, 0.3, ev.y!, 12, 3, 0.9); if (mine(ev.a)) fb.shake(0.9); break; }
+      case 'rampUp': {
+        this.dust(ev.x!, 0.2, ev.y!, 22, 4.2, 1.1); this.burst(ev.x!, 1.4, ev.y!, 22, 5, 0xf5c400, 0.07); this.ringFx(ev.x!, 0.05, ev.y!, 0.6, 4.2, 0.5, 0xffffff, true, 0.2);
+        const v = S(me); if (v) fb.shake(clamp(0.5 - Math.hypot(v.x - ev.x!, v.y - ev.y!) / 40, 0, 0.5));
+        break;
+      }
+      case 'cartDrop': this.dust(ev.x!, 0.2, ev.y!, 9, 2.4, 0.7); if (mine(ev.a)) { this.ringFx(ev.x!, 0.05, ev.y!, 0.3, 2, 0.4, 0xffffff, true, 0.2); this.sparkle(ev.x!, 1.2, ev.y!, 5, 9, 1.4); } break;
+      case 'bop': { const hard = (ev.n ?? 0) > 60; this.stars3(ev.x!, 1.0, ev.y!, hard ? 7 : 3, 3); if (hard || mine(ev.a)) this.word('BOP!', ev.x!, 2.0, ev.y!, '#ffffff', mine(ev.a) ? 1.0 : 0.75, -1, 1); if (mine(ev.a)) fb.shake(0.12); break; }
+      case 'jumpScore': {
+        const lead = ev.k === 'lead', m = `${((ev.n ?? 0) / 10).toFixed(1)} M!`;
+        if (lead || mine(ev.a)) this.word(m, ev.x!, 3.0, ev.y!, lead ? '#f5c400' : '#ffffff', mine(ev.a) ? 1.8 : 1.4, -1, 5);
+        if (lead) { this.burst(ev.x!, 1.6, ev.y!, 26, 6, null, 0.08); this.ringFx(ev.x!, 0.06, ev.y!, 0.4, 3.4, 0.5, 0xffd24a, true); }
+        break;
+      }
       case 'bigAir': {
+        if (w.pieces[ev.b!]?.show) break; // (measured above)
         if ((ev.z ?? 0) <= 0 && ev.s !== 'record' && !mine(ev.a)) break;
         // (landing on somebody has its own word at the same spot: the distance is in the HUD's alert)
         if (this.flatBy !== ev.a || w.time - this.flatAt > 0.3) this.word(`${((ev.n ?? 0) / 10).toFixed(1)} M!`, ev.x!, 2.9, ev.y!, '#f5c400', mine(ev.a) ? 1.7 : 1.1, -1, 4);
@@ -858,6 +873,7 @@ export class FxGfx {
 
   // ---------- pieces ----------
   private buildPiece(w: World, p: Piece): THREE.Group {
+    if (p.show) { const g = new THREE.Group(); g.add(buildShowRamp((p.rot + 1) % 4)); g.position.set(p.x, 0, p.y); return g; }
     const b = new Batch();
     const col = contestantColor(p.owner), dark = col.clone().multiplyScalar(0.55), cream = new THREE.Color(0xefe9da), kraft = new THREE.Color(0xc9a26f);
     const lx = p.x1 - p.x0, ly = p.y1 - p.y0;
@@ -1117,7 +1133,8 @@ export class FxGfx {
       if (!pc) { pc = { g: this.buildPiece(w, p), hitT: 9 }; this.group.add(pc.g); this.pieces.set(p.id, pc); }
       const age = w.time - p.born;
       let sc = 1, sy = 1;
-      if (age < 0.3) { const u = age / 0.3; sc = 0.7 + 0.3 * u + Math.sin(u * Math.PI) * 0.12; sy = u * (1 + Math.sin(u * Math.PI) * 0.25); }
+      const pop = p.show ? 0.75 : 0.3;
+      if (age < pop) { const u = age / pop; sc = 0.7 + 0.3 * u + Math.sin(u * Math.PI) * 0.12; sy = u * (1 + Math.sin(u * Math.PI) * 0.25); }
       pc.hitT += dt;
       const sh = pc.hitT < 0.25 ? (1 - pc.hitT / 0.25) : 0;
       pc.g.scale.set(sc, Math.max(0.02, sy), sc);

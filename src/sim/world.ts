@@ -1,6 +1,6 @@
 // Authoritative match state. The same World runs offline with bots or behind a network server:
 // it owns the clock, item locations, hits, cart tags, build pieces and finish order (GDD p.11).
-import { T, TICK, ITEMS, ItemKind, GadgetKind, Mode, CONTESTANTS, PIECES, DeptId, STORE } from './defs';
+import { T, TICK, ITEMS, ItemKind, GadgetKind, Mode, CONTESTANTS, PIECES, SHOW_RAMP, DeptId, STORE } from './defs';
 import { buildMap, StoreMap, Slope, slopeHeight, deptAt, HASH_CELL, HASH_N, HASH_ORG, baySlot, Door } from './map';
 import { Rng, segAabb } from './util';
 import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, Stand, SimEvent, emptyCmd, EvType } from './state';
@@ -424,8 +424,8 @@ export class World {
   }
 
   // ---------- pieces ----------
-  addPiece(kind: Piece['kind'], owner: number, x: number, y: number, rot: number): Piece {
-    const def = PIECES[kind];
+  addPiece(kind: Piece['kind'], owner: number, x: number, y: number, rot: number, show = false): Piece {
+    const def = show ? { ...PIECES[kind], ...SHOW_RAMP } : PIECES[kind];
     const odd = rot % 2 === 1;
     const hw = (odd ? def.d : def.w) / 2, hd = (odd ? def.w : def.d) / 2;
     const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0]; // opening direction for rot 0..3 (rot 0 opens toward -y)
@@ -433,6 +433,7 @@ export class World {
       id: this.pieces.length, kind, owner, x, y, rot, x0: x - hw, y0: y - hd, x1: x + hw, y1: y + hd, top: def.top,
       hp: def.hp, max: def.hp, items: [], alive: true, born: this.time, dept: deptAt(x, y), ox: DX[rot], oy: DY[rot], slope: -1,
     };
+    if (show) p.show = true;
     if (kind === 'ramp') {
       // rot 0 rises toward +y, then clockwise
       const dir = ((rot + 1) % 4) as 0 | 1 | 2 | 3;
@@ -458,7 +459,7 @@ export class World {
   }
   pieceCount(owner: number) { let n = 0; for (const p of this.pieces) if (p.alive && p.owner === owner) n++; return n; }
   damagePiece(p: Piece, dmg: number, by: number) {
-    if (!p.alive) return;
+    if (!p.alive || p.show) return;
     p.hp -= dmg;
     this.emit('pieceHit', { b: p.id, a: by, x: p.x, y: p.y, n: dmg });
     if (p.hp <= 0) {

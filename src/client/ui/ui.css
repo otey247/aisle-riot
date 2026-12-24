@@ -770,10 +770,11 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 /* how to play: a second row of three under the first, same rhythm, no second divider */
 .how-trio.how-duo { grid-template-columns: 1fr 1fr; gap: 0.3em 1.6em; margin-top: 0; padding-top: 0.2em; border-top: 0; }
 .how-blk { margin-bottom: 1em; }
-/* the four show calls: icon, name, one line each */
+/* the five show calls: icon, name, a line each; the odd one out takes a row of its own */
 .how-show { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9em 1.6em; margin-top: 0.4em; padding-top: 1.2em; border-top: 1px solid var(--ink3); }
 .how-show > .lab, .how-show-n { grid-column: 1 / -1; }
 .how-seg { display: flex; align-items: flex-start; gap: 0.7em; }
+.how-seg:nth-last-child(2):nth-child(even) { grid-column: 1 / -1; }
 .how-seg > .ic { font-size: 1.7em; flex: none; margin-top: 0.04em; }
 .how-seg-t { font: 400 1.25em/1 Anton, sans-serif; letter-spacing: 0.015em; }
 .how-seg-b { font: 500 0.88em/1.4 'Inter Tight', sans-serif; color: #e3e5ea; margin-top: 0.3em; }

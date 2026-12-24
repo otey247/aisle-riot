@@ -96,6 +96,8 @@ export const T = {
   bountyTime: 32, bountyPool: 3,
   lightsTime: 30, glowCount: 9,
   cordTime: 28, cordHold: 5, cordPrize: 2, dumpDelay: 1.1, dumpDown: 2.0, dumpDmg: 25, dumpSpill: 4, dumpR: 2.4,
+  jumpTime: 38, jumpField: 6, jumpGrid: 8, jumpPrize: 3, jumpStyle: 2, jumpOver: 2.6, // the Big Jump: how many rivals enter; how many carts the crew bring round when there is one life each; metres on top for a landed trick and for everybody under the wheels; how long the bell waits for whoever is in the air
+  bagSlow: 0.86, bagR: 0.5, bagTop: 1.35, // a bop bag: what is left of your speed after one, and its size
   prizeComp: 18, // composure per prize box in Last Shopper Standing
   floorComp: 8, // and for every shopper put on the floor in it
   warmUp: 60, // Last Shopper Standing: falls but no knockouts until then
@@ -138,6 +140,7 @@ export const T = {
 
   // launch ramps: the booster strip, the flight and the landing
   rampCatch: 2.2, rampBoost: 9, rampTop: 11.6, rampRail: 1.8, // speed the strip bites at, its pull, what it tops out at, how hard the rails straighten
+  showBoost: 9, showTop: 16.6, showVz: 7.2, // the show's own ramp: no lid to speak of, and a kick-off on the way up it counts in full
   launchMin: 4.6, launchKick: 0.7, launchVz: 8.2, launchLoad: 0.12, launchGravity: 15, // slower than this over the lip is just a drop
   airTurn: 1.1, airGrip: 6, airBrake: 6, // leaning and dragging a foot
   skimLip: 0.42, skimHop: 3.4, // near enough over a shelf top to bounce off it
@@ -216,6 +219,8 @@ export const PIECES: Record<PieceKind, PieceDef> = {
   screen: { kind: 'screen', name: 'Tall Screen', time: 3, hp: 100, w: 3, d: 0.7, top: 2.5 },
   bin: { kind: 'bin', name: 'Display Bin', time: 3, hp: 60, w: 2, d: 1.6, top: 1.0 },
 };
+/** the ramp the crew roll out for the Big Jump: a track-kit ramp that has been eating its greens */
+export const SHOW_RAMP = { w: 3.2, d: 4.2, top: 1.5 };
 
 export type DeptId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export const DEPT = { games: 0, plush: 1, wheels: 2, building: 3, court: 4, sports: 5, dolls: 6, checkouts: 7, party: 8 } as const;

@@ -1,6 +1,6 @@
 // node tools/segments.cjs <html(dev build)> <outPrefix> <shots, comma separated> [w] [h] [scale]
 // Stages each show segment in a real match and photographs it. Shots: golden-warn golden-loose golden-held golden-mine
-// bounty-warn bounty bounty-me lights-warn lights lights-mine lights-out cord-warn cord cord-pull dump grudge lss table map end.
+// bounty-warn bounty bounty-me lights-warn lights lights-mine lights-out cord-warn cord cord-pull jump-warn jump-set jump-ramp jump-wide jump-court jump-lane jump-grid jump-air jump-mine jump-done dump grudge lss table map end.
 // STILL=1 leaves the local contestant standing where the shot was staged. PHONE=1 photographs them on an emulated phone; QUALITY=low|medium|high forces a tier.
 // BURST=n takes n pictures in a row. Give an http URL (node tools/serve.mjs out 8787) to see the real kids, textures
 // and voices; from a file the game falls back to its procedural cast.
@@ -17,6 +17,13 @@ const LIB = `
       s.x=x;s.y=y;s.vx=s.vy=0; s.yaw=Math.atan2(ty-y,tx-x); s.protect=99; g.view.interp.reset(w); g.view.camYaw=s.yaw; g.view.camPitch=0.12; },
     // the nearest open floor to a point at a given range
     near(x,y,r){ const w=__game.w; for(let k=0;k<40;k++){ const a=k*2.399, q=r+(k%5)*0.3, px=x+Math.cos(a)*q, py=y+Math.sin(a)*q; if(px>1&&py>1&&px<83&&py<83&&!w.nav.blocked(px,py,false)&&w.los(px,py,x,y)) return [px,py]; } return [x+r,y]; },
+    // a spot on the Big Jump's course: metres along the flight path from the middle of the court, metres to the side of it
+    at(a,s=0){ const d=[[1,0],[0,1],[-1,0],[0,-1]][__game.w.ms.seg.jump.dir]; return [42+d[0]*a-d[1]*s, 42+d[1]*a+d[0]*s]; },
+    // the local contestant at the wheel, rolling at the ramp from here
+    drive(a,speed=0,s=0){ const g=__game,w=g.w,me=w.shoppers[0],c=w.carts[me.cartId],d=[[1,0],[0,1],[-1,0],[0,-1]][w.ms.seg.jump.dir],[x,y]=this.at(a,s); Object.assign(c,{x,y,z:0,vz:0,yaw:Math.atan2(d[1],d[0]),vx:d[0]*speed,vy:d[1]*speed,driver:0,fly:0,ramp:-1,loose:-1,thief:-1});
+      Object.assign(me,{state:'cart',x,y,downT:0,stun:0,noGrip:0,protect:0,act:null,boostCd:0}); g.view.interp.reset(w); g.view.snapBehind(c.yaw); },
+    // a fixed camera on the course: from here (metres along, to the side, up) looking there
+    cam(a,s,h,b,q,k,fov=52){ const v=__game.view,[px,py]=this.at(a,s),[lx,ly]=this.at(b,q); const set=v.setMode.bind(v); set('still'); v.setMode=()=>{}; Object.assign(v.still,{px,py,pz:h,lx,ly,lz:k,fov}); document.querySelectorAll('.ar-ui').forEach(e=>e.style.visibility='hidden'); },
     look(x,y,r){ const [a,b]=this.near(x,y,r); this.stand(a,b,x,y); },
   };`;
 const SHOTS = {
@@ -39,6 +46,16 @@ const SHOTS = {
   // the cord pays off on the player: from the follow camera, tank included
   'dump-me': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); for(const o of w.shoppers) if(o.id&&o.state==='foot'){ o.x=6+o.id*2; o.y=78; o.act=null; } Z.stand(46,47,42,42); w.ms.dumps.push({t:1.1,v:0,by:3,x:46,y:47}); G.dispatch({type:'dump',a:3,b:0,x:46,y:47}); w.shoppers[0].protect=0; __game.autopilot(false);`],
   'grudge': ['bounty', `const s=w.shoppers[0]; Z.until(w=>w.ms.seg.phase==='live'); const o=w.shoppers.find(o=>o.id&&o.state==='foot'&&o.id!==w.ms.seg.holder); s.heat[o.id]=6; s.rival=o.id; Z.look(o.x,o.y,4); G.dispatch({type:'grudge',a:0,b:o.id,n:6}); __game.autopilot(false);`],
+  'jump-warn': ['jump', `Z.until(w=>w.ms.seg.t>7.6); Z.stand(...Z.at(-19,1.2),...Z.at(-8,0));`],
+  'jump-set': ['jump', `Z.until(w=>w.ms.seg.t>7.8); Z.cam(0.5,5.6,2.6,-8.4,0,0.9);`],
+  'jump-ramp': ['jump', `Z.until(w=>w.ms.seg.t>7.8); Z.cam(-16.5,-2.2,2.3,-8.5,0,1,48);`],
+  'jump-wide': ['jump', `Z.until(w=>w.ms.seg.phase==='live'&&w.ms.seg.jump.jumps>2); Z.until(w=>w.carts.some(c=>c.fly>0.25&&c.ramp===w.ms.seg.jump.piece)); Z.cam(-1,10.5,3.2,-1,0,1.6,62);`],
+  'jump-court': ['jump', `Z.until(w=>w.ms.seg.t>8); Z.stand(...Z.at(5.5,3.4),...Z.at(-6,0));`],
+  'jump-lane': ['jump', `Z.until(w=>w.ms.seg.phase==='live'&&w.ms.seg.jump.jumps>1); Z.stand(...Z.at(13,-2.4),...Z.at(0,0));`],
+  'jump-grid': ['jump', `Z.until(w=>w.ms.seg.phase==='live'); __game.autopilot(false); Z.drive(-20,0);`],
+  'jump-air': ['jump', `__game.autopilot(false); Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.jump.jumps>2); Z.drive(-13,10.5); for(let i=0;i<120&&w.carts[0].fly<=0.55;i++){ w.shoppers[0].cmd.throttle=1; Z.ff(1); }`],
+  'jump-mine': ['jump', `__game.autopilot(false); Z.until(w=>w.ms.seg.phase==='live'); Z.until(w=>w.ms.seg.jump.jumps>1); Z.drive(-15,10.5); let n=0; for(let i=0;i<300;i++){ Z.ff(1); if(w.events.some(e=>e.type==='jumpScore'&&e.a===0)) { Z.ff(12); break; } }`],
+  'jump-done': ['jump', `Z.until(w=>w.ms.seg.phase==='done'); Z.ff(30); Z.stand(...Z.at(12,3),...Z.at(0,0));`],
   'lss': ['cord', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(30); w.mode='lss'; Z.look(42,42,5);`],
   'table': ['golden', `w.shoppers.forEach((s,i)=>s.prize=(i*5)%7); Z.ff(30);`, 'Tab'],
   'map': ['lights', `Z.until(w=>w.ms.seg.phase==='live'); Z.ff(20);`, 'KeyM'],

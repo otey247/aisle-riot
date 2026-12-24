@@ -1654,10 +1654,35 @@ class Engine {
       }
       case 'smash': d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.8, 1.2); if (d) this.crash(d, now, 0.9); break;
       case 'wipeout': d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 1, 1.2); if (d) { this.crash(d, now, 0.8); this.tone(d, now, 'triangle', 420, 90, 0.5, 0.25); } this.crowd('laugh', 0.8 * this.heed(ev.x, ev.y, mine), 0.25); break;
+      // ---- the Big Jump ----
+      case 'rampUp': {
+        // two panels swing out, latch, and the whole thing settles
+        const x = ev.x ?? this.lx, y = ev.y ?? this.ly; d = this.spot(x, y, false, 1.1, 1.6); if (!d) break;
+        this.noise(d, now, true, 0.6, 0.35, 'bandpass', 260, 1500, 1.4, 0.12); this.tone(d, now, 'sawtooth', 70, 190, 0.55, 0.12, 0.06);
+        for (let i = 0; i < 3; i++) this.clack(d, now + 0.5 + i * 0.11, 1 - i * 0.2, 0.8);
+        this.crash(d, now + 0.62, 0.7); this.tone(d, now + 0.62, 'sine', 110, 38, 0.4, 0.8, 0.002);
+        this.crowd('ooh', 0.8, 0.5);
+        break;
+      }
+      case 'cartDrop': d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.6, 1); if (d) { this.rattle(d, now, 1, 0.45); this.thunk(d, now + 0.05, 0.5, 1.1); } break;
+      case 'bop': {
+        // vinyl, air, and a squeak on the way back up
+        const v = clamp((ev.n ?? 30) / 90, 0.35, 1), f0 = 150 + (ev.b ?? 0) * 14; d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, mine, 0.8, 1); if (!d) break;
+        this.tone(d, now, 'sine', f0, f0 * 0.45, 0.16, 0.6 * v, 0.002); this.noise(d, now, false, 0.07, 0.32 * v, 'bandpass', 900, 500, 1.2, 0.001);
+        this.tone(d, now + 0.16, 'triangle', f0 * 3.2, f0 * 5.4, 0.13, 0.1 * v, 0.02); this.tone(d, now + 0.34, 'triangle', f0 * 4.6, f0 * 3.4, 0.12, 0.06 * v, 0.02);
+        break;
+      }
+      case 'jumpScore': {
+        const lead = ev.k === 'lead';
+        if (mine) { const f = this.flat(1.3, 1); (lead ? [72, 79, 84, 88, 91, 96] : [79, 84, 81]).forEach((m, i) => this.bell(f, now + 0.08 + i * 0.07, midi(m), 0.5, 0.09)); }
+        else if (lead) { d = this.spot(ev.x ?? this.lx, ev.y ?? this.ly, false, 0.8, 1.6); if (d) [79, 84, 91].forEach((m, i) => this.bell(d!, now + 0.08 + i * 0.07, midi(m), 0.45, 0.12)); }
+        this.crowd(lead ? 'roar' : 'cheer', (lead ? 0.95 : 0.5) * Math.max(lead ? 0.45 : 0, this.heed(ev.x, ev.y, mine)), 0.08);
+        break;
+      }
       case 'bigAir': {
         const fresh = ev.z ?? 0;
         if (mine && fresh) { const f = this.flat(1.2, 1), full = fresh >= 4; [72, 76, 79, 84, 88, 91].slice(0, full ? 6 : 2 + fresh).forEach((m, i) => this.bell(f, now + 0.05 + i * 0.07, midi(m), 0.45, 0.09)); }
-        if (mine || ev.s === 'record') this.crowd(ev.s === 'record' ? 'roar' : 'cheer', (mine ? 0.9 : 0.5) * this.heed(ev.x, ev.y, mine), 0.08);
+        if ((mine || ev.s === 'record') && !w.pieces[ev.b ?? -1]?.show) this.crowd(ev.s === 'record' ? 'roar' : 'cheer', (mine ? 0.9 : 0.5) * this.heed(ev.x, ev.y, mine), 0.08);
         break;
       }
       case 'cartLand': {

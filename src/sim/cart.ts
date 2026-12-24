@@ -174,7 +174,8 @@ export function stepCart(w: World, s: Shopper) {
   const brake = lerp(T.cartBrake, T.cartBrakeFull, load);
   // kick-off: one big shove off the back foot, enough to turn a jog into a ram
   if (boostPress && s.boostCd <= 0 && !c.air && s.stun <= 0 && vf > 0.5 && !cmd.dodge) {
-    vf = Math.min(T.cartDash + 1.5, vf + T.boostSpeed * (1 - 0.3 * load));
+    // (a kick on the show's own ramp is the whole trick to it: nothing holds that one back)
+    vf = Math.min(c.ramp >= 0 && w.pieces[c.ramp].show ? T.showTop : T.cartDash + 1.5, vf + T.boostSpeed * (1 - 0.3 * load));
     s.boostCd = T.boostCd; s.protect = 0;
     w.emit('boost', { a: s.id, b: c.id });
   }

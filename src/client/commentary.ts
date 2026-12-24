@@ -332,6 +332,36 @@ const L: Record<string, string[]> = {
     '{a} has filled a Frequent Flyer card. It is not valid on any airline.',
     'Four ramps for {a}. The card is full, and so is the first aid tent.',
   ],
+  bigJump: [
+    '{n} metres for {a}! That is the one to beat.',
+    '{a} goes {n} metres and into the lead. The floor is fine. We checked the floor first.',
+    'The tape measure says {n}. The doctor says nothing, the doctor is looking away. {a} leads!',
+    '{a}, {n} metres. We had to move a table.',
+  ],
+  bigStyle: [
+    '{n} metres with the trimmings! The judges reward poor decisions, and {a} leads.',
+    'Style points for {a}, who had none to begin with. {n} metres!',
+  ],
+  bigShort: [
+    'Not far enough for {a}, but beautifully meant.',
+    '{a} comes up short. The cart has asked not to go again.',
+  ],
+  bop: [
+    'A bop bag takes one for the show. Look at that smile. Nothing going on in there.',
+    'You cannot hurt a bop bag\'s feelings. We have tried.',
+  ],
+  me_bigJump: [
+    '{n} metres, and you lead the Big Jump! Try to look like you meant it.',
+    '{n} metres! You are in front, and possibly in shock.',
+    'That is {n} metres and the lead. Somebody tell your ankles.',
+  ],
+  me_bigShort: [
+    '{n} metres. Respectable. Nobody ever won anything with respectable.',
+    '{n} metres. Kick off on the ramp, not before it, and we will talk.',
+  ],
+  you_bigLost: [
+    '{a} has gone past you with {n} metres. Rude, but measurable.',
+  ],
   me_slam: [
     'You landed on {b}. In a cart. From above. We are so proud.',
     '{b} looked left, {b} looked right. {b} did not look up.',
@@ -739,6 +769,7 @@ export class Commentary {
   static get lineCount() { let n = 0; for (const k in L) n += L[k].length; for (const s of SPONSORS) n += s.read.length; return n; }
 
   private now = 0; // seconds of live match time seen by frame()
+  private jumpLed = -1; // the Big Jump: who was in front before this one
   private shook = -1; private shookAt = -9; // whose tote just lost a box to a knockdown
   private free = 0; // the caption strip is ours again at this time
   private last = -99; // when we last spoke
@@ -938,15 +969,24 @@ export class Commentary {
       case 'pieceBreak': if (ev.s !== 'dismantle' && ev.s !== 'closed' && this.chance(0.2)) this.say('smash', 1); break;
       case 'rideEnter': if (A && !mine && this.chance(0.2)) this.say('ride', 1, { a: na }); break;
       case 'cartJump': if (this.chance(0.2)) this.say('jump', 1); break;
-      case 'launch': if (mine ? this.chance(0.45) : A && this.chance(0.12)) this.say('jump', 1); break;
+      case 'launch': if (w.pieces[ev.b ?? -1]?.show) break; if (mine ? this.chance(0.45) : A && this.chance(0.12)) this.say('jump', 1); break;
       case 'slam': if (!A) break; if (mine) this.say('me_slam', 3, { b: nb }, 3); else if (onMe) this.say('you_slam', 2, { a: na }); else this.say('slam', 2, { a: na, b: nb }); break;
       case 'trick': if (mine) { if (this.chance(0.6)) this.say('me_trick', 2); } else if (this.chance(0.2)) this.say('trick', 1, { a: na }); break;
       case 'wipeout': if (mine) this.say('me_wipeout', 2); else if (this.chance(0.4)) this.say('wipeout', 1, { a: na }); break;
+      case 'jumpScore': {
+        if (!A) break;
+        const n = ((ev.n ?? 0) / 10).toFixed(1), lead = ev.k === 'lead', was = this.jumpLed; if (lead) this.jumpLed = a;
+        if (mine) this.say(lead ? 'me_bigJump' : 'me_bigShort', lead ? 3 : 1, { n }, 3);
+        else if (lead) { if (was === me) this.say('you_bigLost', 2, { a: na, n }, 4); else if ((ev.b ?? 0) > 0) this.say('bigStyle', 2, { a: na, n }); else if (this.chance(0.7)) this.say('bigJump', 2, { a: na, n }); }
+        else if (this.chance(0.15)) this.say('bigShort', 1, { a: na });
+        break;
+      }
+      case 'bop': if ((ev.n ?? 0) > 50 && this.chance(0.06)) this.say('bop', 1); break;
       case 'bigAir': {
         const m = Math.round((ev.n ?? 0) / 10);
         if ((ev.z ?? 0) >= T.flyerStamps) { this.say(mine ? 'me_flyer' : 'flyer', 3, { a: na }, 4); break; }
         // (the first few jumps of a night are all records: only a real one is worth a call)
-        if (ev.s === 'record' && w.time > 60 && (mine || this.chance(0.5))) this.say(mine ? 'me_record' : 'record', 2, { a: na, n: m });
+        if (ev.s === 'record' && w.time > 60 && !w.pieces[ev.b ?? -1]?.show && (mine || this.chance(0.5))) this.say(mine ? 'me_record' : 'record', 2, { a: na, n: m });
         break;
       }
       case 'restock': this.say('restockAfter', 1, {}, 9); break;
@@ -959,6 +999,7 @@ export class Commentary {
         if (!B) break;
         if (mine) this.say('you_goldLost', 2, { a: nb }); else if (this.chance(0.5)) this.say('goldLoose', 1, { a: nb, b: na });
         break;
+      case 'segWarn': this.jumpLed = -1; break;
       case 'segStart': if (ev.k === 'bounty' && mine) this.say('you_wanted', 3, {}, 6); break;
       case 'bountyHit':
         if (mine) this.say('me_bounty', 2, { b: nb }); else if (onMe) this.say('you_bounty', 2, { a: na }); else if (this.chance(0.6)) this.say('bounty', 1, { a: na, b: nb });

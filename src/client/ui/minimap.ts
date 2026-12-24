@@ -1,6 +1,7 @@
 // Store schematic drawn on canvas: a compact corner map and the full-store overlay.
 // Only information the shopper legitimately has: own position, own cart, own bin, closures, restocks.
 import type { World } from '../../sim/world';
+import { FOOT, LIP, RUN, course } from '../../sim/bigjump';
 import { T, DEPT_SHORT, DEPT_HUE, D, STORE } from '../../sim/defs';
 
 const ORG = -7.5, SPAN = 99; // world metres shown
@@ -134,6 +135,12 @@ export class StoreMapView {
         g.strokeStyle = YEL; g.lineWidth = lw * (2 + (sg.phase === 'warn' ? pulse * 2 : 0)); g.strokeRect(x0 + 1.2, y0 + 1.2, D - 2.4, D - 2.4);
         g.fillStyle = '#fff'; const q = big ? 0.8 : 1.7;
         for (const t of sg.tokens) g.fillRect(t.x - q / 2, t.y - q / 2, q, q);
+      } else if (sg.jump) {
+        // the course: run-up, ramp, and as far as the jump to beat
+        const j = sg.jump, a = course(j.dir, RUN + 3), b = course(j.dir, FOOT), c = course(j.dir, LIP), e = course(j.dir, Math.max(LIP + 5, LIP + (j.best || 14)));
+        const line = (p: { x: number; y: number }, q: { x: number; y: number }, wd: number, col: string) => { g.strokeStyle = col; g.lineWidth = wd; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke(); };
+        const u = big ? 0.55 : 1;
+        line(a, b, 3.4 * u, INK); line(a, b, 1.9 * u, '#fff'); line(c, e, 3 * u, INK); line(c, e, 1.5 * u, YEL); line(b, c, 6.2 * u, INK); line(b, c, (4.4 + pulse) * u, YEL);
       } else {
         const r = (big ? 1.9 : 4) + pulse * (big ? 0.5 : 1);
         for (const [c, e] of [[INK, 1.42], [YEL, 1]] as [string, number][]) { const q = r * e; g.fillStyle = c; g.beginPath(); g.moveTo(sg.x, sg.y - q); g.lineTo(sg.x + q, sg.y); g.lineTo(sg.x, sg.y + q); g.lineTo(sg.x - q, sg.y); g.closePath(); g.fill(); }
