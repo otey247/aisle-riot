@@ -8,6 +8,7 @@
     "typecheck": "tsc -p .",
     "serve": "node tools/serve.mjs dist 8787",
     "selftest": "esbuild tools/selftest-patch.ts --bundle --platform=node --outfile=out/selftest-patch.cjs --log-level=error && node out/selftest-patch.cjs && esbuild tools/selftest-scraps.ts --bundle --platform=node --outfile=out/selftest-scraps.cjs --log-level=error && node out/selftest-scraps.cjs && esbuild tools/selftest-tells.ts --bundle --platform=node --outfile=out/selftest-tells.cjs --log-level=error && node out/selftest-tells.cjs && node tools/selftest-assets.cjs",
+    "ramps": "esbuild tools/ramp-check.ts --bundle --platform=node --outfile=out/ramp-check.cjs --log-level=error && node out/ramp-check.cjs rules && node out/ramp-check.cjs fuzz 1/3",
     "soak": "esbuild tools/soak.ts --bundle --platform=node --outfile=out/soak.cjs --log-level=error && node out/soak.cjs batch toyrun 1 4 0.6"
   },
   "keywords": [],

@@ -342,7 +342,7 @@ const L: Record<string, string[]> = {
     'Always look up, in a toy store. {a} was coming in to land.',
   ],
   me_trick: [
-    'All the way round, and you stuck it! The judges are all under twelve, and they are screaming.',
+    'All the way round, and you stuck it! The judges are under twelve, and screaming.',
     'You did a trick in a shopping cart and landed it. Peak achieved.',
   ],
   me_wipeout: [

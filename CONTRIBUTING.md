@@ -19,12 +19,13 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
    npm run typecheck
    npm run selftest
    npm run soak
+   npm run ramps
    npm run build
    python3 scripts/validate_readme.py README.md --check-linked-docs
    ```
 
 5. For rendering changes, compare frames before and after with `node tools/capture.cjs <url> <dir> parity` and `node tools/capture.cjs compare <dirA> <dirB>`.
-6. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes.
+6. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes. `node tools/clips.cjs` films a stretch of an autopilot match frame by frame, so the clip is smooth however slow the machine; join the frames with ffmpeg.
 7. Describe the reason for the change, the checks you ran with their results, and anything you could not verify.
 
 ## Assets

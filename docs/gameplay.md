@@ -46,6 +46,7 @@ The camera sits over the shoulder. Number keys 1 to 5 pick hotbar slots (hands, 
 | Guard; lock on to a rival; aim a ranged gadget | LT | Right mouse (no lock-on) |
 | Dodge; brake in a cart | A | Space |
 | Kick-off boost in a cart | RT | Left mouse |
+| Trick, in the air off a ramp | D-pad right | T |
 | Grab, sweep, load, tag | X | E |
 | Let go of the handle / exit a ride | B | F |
 | Reload | Y | R |
@@ -102,6 +103,18 @@ A guard stops a weapon hit from the front.
 - A dodge at the right moment gets you out of the way.
 
 Finish a taunt without getting hit and the audience gives you composure back.
+
+## Launch ramps
+
+A track kit unfolds into a ramp. While you place it, a dotted line and a ring on the floor show where a run at it comes down, and the panel says how far that is. If it says WALL or DOOR SIGN, turn the ramp round.
+
+- **Take off:** drive a cart or a ride up it. The rollers down the middle pull you to full speed. Faster than a jog throws you over the lip, across bins, checkouts and shelves; slower just drops you off the end. A full cart flies a little shorter.
+- **In the air:** steer a little to move the landing ring, or hold the brake to come down short.
+- **Trick:** press taunt in the air. It takes half a second, so throw it early. Touch down before it is finished and you wipe out.
+- **Land on somebody** and they are flattened, whatever they were guarding with.
+- **Clip a shelf top** and you bounce off it. Rivals' walls and tents in your way are smashed. Hit something tall, or the sign over a doorway, and the driver comes off while the cart drops.
+
+**Frequent Flyer card:** the first clean jump off each ramp stamps your card and wins a prize box, or two with a trick. Four stamps fill the card for two more. In Last Shopper Standing they pay composure instead. Anybody can use any ramp; the first rival to fly off one you built earns you a box too, so put it where people want to go. While you drive, a JUMP marker points at the nearest ramp that is not on your card yet.
 
 ## The ending
 

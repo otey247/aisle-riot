@@ -24,6 +24,7 @@ The game's own autopilot plays the local contestant in all of them. The stills a
 
 - **Three modes:** Toy Run (most sealed boxes in your tote, tagged cart and display bin at the buzzer), Last Shopper Standing (one life while departments close around you), and Practice Aisle (a guided run through every move against one rival).
 - **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons, from foam bats to gunk balloons and marbles, off the shelves or straight from the TRY ME stands around the store.
+- **Launch ramps:** unfold a track kit into a ramp and drive a cart up it to clear the shelves, throw a trick, land on somebody and stamp a Frequent Flyer card for prize boxes. The landing spot is drawn on the floor before you build. Rivals build and jump them too.
 - **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, or a cord that dumps the gunk tank. Contestants also hold grudges and come back for whoever hit or robbed them.
 - **A staged ending:** the hit of the night in slow motion from two cameras, a podium called third to first, confetti for the winner and the gunk tank for everybody else.
 - **A store worth raiding:** toys out of their boxes on every aisle, from bins of plush to giants hung from the roof and a railway overhead, all of them invented brands.

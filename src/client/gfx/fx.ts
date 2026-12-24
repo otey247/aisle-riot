@@ -124,6 +124,7 @@ export class FxGfx {
   private haloMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.1), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
   private pieces = new Map<number, { g: THREE.Group; hitT: number }>();
   private pieceMat: THREE.Material;
+  private flatBy = -1; private flatAt = -9; // whose cart last landed on somebody
   private ghost: THREE.Mesh; private ghostEdge: THREE.LineSegments; private ghostGeo: THREE.BufferGeometry[] = []; private ghostArrow: THREE.Mesh;
   // a jump drawn out: the flight as a dotted line and a ring where it comes down
   private arc = newArc(); private arcDots: THREE.InstancedMesh; private landRing: THREE.Mesh;
@@ -728,7 +729,7 @@ export class FxGfx {
       case 'strike': {
         const n = ev.n ?? 2;
         this.stars3(ev.x!, 1.3, ev.y!, 18, 5.5); this.burst(ev.x!, 1.4, ev.y!, 16, 5, 0xffc21a, 0.07); this.ringFx(ev.x!, 0.07, ev.y!, 0.4, 3, 0.45, 0xffd24a, true, 0.18);
-        this.word(n > 3 ? 'WIPEOUT!' : n > 2 ? 'TRIPLE!' : 'STRIKE!', ev.x!, 3.0, ev.y!, '#f5c400', 1.7, -1, 5);
+        this.word(n > 3 ? 'WIPEOUT!' : n > 2 ? 'TRIPLE!' : 'STRIKE!', ev.x!, this.flatBy === ev.a && w.time - this.flatAt < 0.3 ? 4.1 : 3.0, ev.y!, '#f5c400', 1.7, -1, 5);
         if (mine(ev.a)) fb.shake(0.35);
         break;
       }
@@ -782,8 +783,9 @@ export class FxGfx {
       case 'trick': { const v = S(ev.a); if (v) { this.stars3(v.x, v.z + 1.0, v.y, 10, 3.4); this.ringFx(v.x, v.z + 0.8, v.y, 0.3, 1.8, 0.3, 0xffd24a, false, 0.16); } break; }
       case 'slam': {
         const v = S(ev.b); if (!v) break;
+        const twice = this.flatBy === ev.a && w.time - this.flatAt < 0.05; this.flatBy = ev.a ?? -1; this.flatAt = w.time; // (two under one cart: one word)
         this.stars3(v.x, v.z + 1.1, v.y, 14, 4.6); this.ringFx(v.x, 0.06, v.y, 0.3, 2.4, 0.34, 0xffffff, true, 0.2); this.burst(v.x, 0.9, v.y, 12, 5, 0xffffff, 0.06);
-        this.word('FLATTENED!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.45, -1, 4);
+        if (!twice) this.word('FLATTENED!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.45, -1, 4);
         if (mine(ev.a) || mine(ev.b)) fb.shake(0.8);
         break;
       }
@@ -791,7 +793,8 @@ export class FxGfx {
       case 'wipeout': { this.word(ev.k === 'sign' ? 'BONK!' : 'ATE IT!', ev.x!, 2.6, ev.y!, mine(ev.a) ? '#ff4136' : '#ffffff', 1.4, -1, 4); this.dust(ev.x!, 0.3, ev.y!, 12, 3, 0.9); if (mine(ev.a)) fb.shake(0.9); break; }
       case 'bigAir': {
         if ((ev.z ?? 0) <= 0 && ev.s !== 'record' && !mine(ev.a)) break;
-        this.word(`${((ev.n ?? 0) / 10).toFixed(1)} M!`, ev.x!, 2.9, ev.y!, '#f5c400', mine(ev.a) ? 1.7 : 1.1, -1, 4);
+        // (landing on somebody has its own word at the same spot: the distance is in the HUD's alert)
+        if (this.flatBy !== ev.a || w.time - this.flatAt > 0.3) this.word(`${((ev.n ?? 0) / 10).toFixed(1)} M!`, ev.x!, 2.9, ev.y!, '#f5c400', mine(ev.a) ? 1.7 : 1.1, -1, 4);
         if ((ev.z ?? 0) >= T.flyerStamps) { this.burst(ev.x!, 1.6, ev.y!, 26, 6, null, 0.08); this.stars3(ev.x!, 1.5, ev.y!, 16, 5); }
         break;
       }

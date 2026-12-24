@@ -19,14 +19,19 @@ const MAX_TAPS = 16;
 const AO_FRAG = `
   uniform sampler2D tDepth; uniform mat4 uProjInv; uniform vec2 uTexel; uniform float uRadius, uContact, uIntensity, uProjScale, uAspectInv, uFar, uThick, uVertMin; uniform vec3 uUpV; uniform int uTaps;
   varying vec2 vUv;
-  vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
+  // (a depth texel is read, and placed, at its own centre)
+  vec3 viewPos(vec2 uv){ uv = (floor(uv / uTexel) + 0.5) * uTexel; float d = texture2D(tDepth, uv).x; vec4 c = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return c.xyz / c.w; }
   void main(){
-    float d0 = texture2D(tDepth, vUv).x;
+    // At half resolution a pixel's centre is the corner between four depth texels: which of them a lookup there gets
+    // is down to rounding, and where the rows above and below round differently the normal is wrong (it showed as a
+    // band of dark lines across the floor). So start from the centre of one of the four, always the same one.
+    vec2 at = (floor(vUv / uTexel + 0.25) + 0.5) * uTexel;
+    float d0 = texture2D(tDepth, at).x;
     if (d0 >= 0.99995) { gl_FragColor = vec4(1.0, 1.0, 0.0, 1.0); return; }
-    vec3 P = viewPos(vUv);
+    vec3 P = viewPos(at);
     // normal from the nearer depth neighbour on each axis, so silhouettes do not smear
-    vec3 Pr = viewPos(vUv + vec2(uTexel.x, 0.0)), Pl = viewPos(vUv - vec2(uTexel.x, 0.0));
-    vec3 Pu = viewPos(vUv + vec2(0.0, uTexel.y)), Pd = viewPos(vUv - vec2(0.0, uTexel.y));
+    vec3 Pr = viewPos(at + vec2(uTexel.x, 0.0)), Pl = viewPos(at - vec2(uTexel.x, 0.0));
+    vec3 Pu = viewPos(at + vec2(0.0, uTexel.y)), Pd = viewPos(at - vec2(0.0, uTexel.y));
     vec3 dx = abs(Pr.z - P.z) < abs(P.z - Pl.z) ? Pr - P : P - Pl;
     vec3 dy = abs(Pu.z - P.z) < abs(P.z - Pd.z) ? Pu - P : P - Pd;
     vec3 nrm = normalize(cross(dx, dy));
@@ -43,7 +48,7 @@ const AO_FRAG = `
       float ang = a * 6.2831853 * 3.0 + noise * 6.2831853 + (near ? 2.4 : 0.0);
       float rad = near ? radS : radL, r2 = near ? r2S : r2L, bias = near ? biasS : biasL;
       vec2 o = vec2(cos(ang) * uAspectInv, sin(ang)) * a * rad;
-      vec3 v = viewPos(vUv + o) - P;
+      vec3 v = viewPos(at + o) - P;
       float vv = dot(v, v), vn = dot(v, nrm);
       float f = max(r2 - vv, 0.0) / r2;
       // f^3 falloff, cosine-weighted; scaled by the reach so the two scales are comparable
