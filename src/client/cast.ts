@@ -1,10 +1,9 @@
-// Contestant cards, read out by the host before the horn. Indexed like CONTESTANTS in sim/defs.ts
-// (slot 0 is the local player, who gets the generic "you" card).
+// Contestant cards, read out by the host before the horn. Indexed like CONTESTANTS in sim/defs.ts.
 
 export interface CastCard { age: number; from: string; bio: string; skill: string; }
 
 export const CAST: CastCard[] = [
-  { age: 11, from: 'Right here', bio: 'Has been training for this since the commercial break.', skill: 'Reading the controls screen' },
+  { age: 11, from: 'Tansy Creek', bio: 'Has been training for this since the commercial break.', skill: 'Reading the controls screen' },
   { age: 11, from: 'Maple Fork', bio: 'Sold the most fundraiser chocolate three years running. Ate some.', skill: 'Closing a deal' },
   { age: 11, from: 'Port Halley', bio: 'Has never once lost at freeze tag. Claims.', skill: 'Standing very still' },
   { age: 10, from: 'Dunmore', bio: 'Reads the instructions first. Nobody knows why.', skill: 'Assembling things correctly' },

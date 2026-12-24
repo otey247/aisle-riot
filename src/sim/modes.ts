@@ -4,6 +4,7 @@ import type { World } from './world';
 import { Shopper, Segment, SegKind } from './state';
 import { knockout, outsideCarpet } from './shopper';
 import { deptAt } from './map';
+import { about } from './announce';
 
 const dt = TICK;
 
@@ -64,8 +65,12 @@ function restock(w: World) {
   w.pa('Restock is down! Twelve fresh boxes on the Demo Court feature display. Form an orderly riot.');
 }
 
+/** Who the match counts: whoever leaves a Toy Run was never in it, but with one life each they have a place like the rest. */
+export const counted = (w: World): Shopper[] => w.shoppers.filter(s => w.mode === 'lss' || !s.gone);
+
+/** Toy Run, best first. */
 export function standings(w: World): Shopper[] {
-  return w.shoppers.slice().sort((a, b) => b.score - a.score || a.id - b.id);
+  return counted(w).sort((a, b) => b.score - a.score || a.id - b.id);
 }
 
 function endMatch(w: World) {
@@ -83,9 +88,15 @@ function endMatch(w: World) {
     w.emit('buzzer');
   }
   w.emit('end');
-  const names = ms.winners.map(i => w.shoppers[i].name);
-  if (w.mode === 'toyrun') w.pa(names.length > 1 ? `That is the buzzer! ${names.join(' and ')} share first place with ${w.shoppers[ms.winners[0]].score}. Split the prize nicely.` : `That is the buzzer! ${names[0]} ${names[0] === 'You' ? 'take' : 'takes'} the Toy Run with ${w.shoppers[ms.winners[0]].score} boxes.`);
-  else if (w.mode === 'lss') w.pa(names.length > 1 ? `${names.join(' and ')} go down together and share the win. The lawyers will sort it out.` : `${names[0]} ${names[0] === 'You' ? 'are' : 'is'} the last shopper standing! Somebody get that kid a towel.`);
+  if (w.mode === 'practice') return;
+  const won = ms.winners.map(i => w.shoppers[i]);
+  if (!won.length) return; // (everybody walked out: there is nobody to call, and nobody to hear it)
+  w.pa(about(won, to => {
+    const names = won.map(s => (s === to ? 'You' : s.name)).join(' and '), one = won.length === 1;
+    return w.mode === 'toyrun'
+      ? one ? `That is the buzzer! ${names} ${to ? 'take' : 'takes'} the Toy Run with ${won[0].score} boxes.` : `That is the buzzer! ${names} share first place with ${won[0].score}. Split the prize nicely.`
+      : one ? `${names} ${to ? 'are' : 'is'} the last shopper standing! Somebody get that kid a towel.` : `${names} go down together and share the win. The lawyers will sort it out.`;
+  }));
 }
 
 export function stepModePre(w: World) {
@@ -124,8 +135,10 @@ export function stepModePre(w: World) {
       ms.leaderCalled = true;
       const top = standings(w);
       const lead = top.filter(s => s.score === top[0].score);
-      w.emit('leader', { a: top[0].id, n: top[0].score });
-      w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : `One minute left! ${top[0].name} ${top[0].name === 'You' ? 'lead' : 'leads'} with ${top[0].score}. Everyone else knows where that cart is.`);
+      if (top.length) {
+        w.emit('leader', { a: top[0].id, n: top[0].score });
+        w.pa(lead.length > 1 ? `One minute left! ${lead.length} shoppers tied on ${top[0].score}. Somebody be selfish.` : about([top[0]], to => `One minute left! ${to ? 'You lead' : `${top[0].name} leads`} with ${top[0].score}. Everyone else knows where that cart is.`));
+      }
     }
     const sec = Math.ceil(left);
     if (sec <= 10 && sec !== ms.lastCount && sec > 0) { ms.lastCount = sec; w.emit('count', { n: sec, k: 'end' }); }

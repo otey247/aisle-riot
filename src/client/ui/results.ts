@@ -8,6 +8,7 @@ import { MODE_INFO } from '../api';
 import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, XP_PER_LEVEL } from '../settings';
 import { div, span, mmssFloor } from './dom';
 import { chipCss } from './hud';
+import { counted } from '../../sim/modes';
 import { castCard } from '../cast';
 import { grandPrize, consolationPrize } from '../sponsors';
 
@@ -17,7 +18,7 @@ const CAUSE: Record<string, string> = {
   blaster: 'FOAM DARTS', dart: 'FOAM DARTS', dodgeball: 'DODGEBALL', ball: 'DODGEBALL',
   bowl: 'BOWLED OVER', crash: 'A CART CRASH', slam: 'LANDED ON BY A CART',
   cart: 'RUN DOWN BY A CART', impact: 'RUN DOWN BY A CART', ram: 'RAMMED BY A CART', ride: 'RUN DOWN BY A RIDE-ON', 'ride-on': 'RUN DOWN BY A RIDE-ON',
-  'closing time': 'CLOSING TIME',
+  'closing time': 'CLOSING TIME', left: 'LEFT THE SHOW',
 };
 // Honours read out over the credits: one per stat, only when somebody actually did the thing.
 const HONOURS: { key: 'rams' | 'taunts' | 'downs' | 'slips' | 'stolen' | 'strikes' | 'air'; title: string; what: string; one: string }[] = [
@@ -48,7 +49,7 @@ export class Results {
     this.hide();
     this.open = true;
     const r = this.root; r.classList.remove('off');
-    const me = w.shoppers[meId], n = w.shoppers.length, lss = w.mode === 'lss', practice = w.mode === 'practice';
+    const me = w.shoppers[meId], n = counted(w).length, lss = w.mode === 'lss', practice = w.mode === 'practice';
     const rm = this.host.settings.reduceMotion;
     div('results-scrim', r);
     const wrap = div('res', r);
@@ -144,7 +145,7 @@ export class Results {
     }
 
     const side = div('res-side', body);
-    const ord: Shopper[] = w.shoppers.slice();
+    const ord = counted(w);
     if (lss) ord.sort((a, b) => (a.place || 99) - (b.place || 99) || a.id - b.id); else ord.sort((a, b) => b.score - a.score || a.id - b.id);
     const nameOf = (s: Shopper) => (s.id === meId ? 'YOU' : s.name.toUpperCase());
     const seed = w.opts.seed | 0;
@@ -179,7 +180,7 @@ export class Results {
       let any = 0;
       for (const h of HONOURS) {
         let best: Shopper | null = null;
-        for (const s of w.shoppers) { const v = s.stat[h.key]; if (v > 0 && (!best || v > best.stat[h.key] || (v === best.stat[h.key] && s.id === meId))) best = s; }
+        for (const s of ord) { const v = s.stat[h.key]; if (v > 0 && (!best || v > best.stat[h.key] || (v === best.stat[h.key] && s.id === meId))) best = s; }
         if (!best) continue;
         any++;
         const row = div('aw-r' + (best.id === meId ? ' is-me' : ''), aw);

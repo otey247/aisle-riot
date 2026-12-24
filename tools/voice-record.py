@@ -1,7 +1,8 @@
-"""Records new lines for the host from a sheet (tools/voice-sheets/*.json) and adds them to the voice pack.
+"""Records new lines for the host (and contestants' names for the store PA) from a sheet (tools/voice-sheets/*.json) and
+adds them to the voice pack.
 
-The host is a synthetic voice designed for this game with Qwen3-TTS VoiceDesign. New lines are rendered with the same
-model family's Base model, cloning only the host's own shipped clips (the sheet's `refs`): never a real person.
+Both are synthetic voices designed for this game with Qwen3-TTS VoiceDesign. New lines are rendered with the same model
+family's Base model, cloning only that voice's own shipped clips (the sheet's `refs`, `refsPa`): never a real person.
 
   python tools/voice-record.py render <sheet> --work DIR [--takes 4] [--only prefix]
   python tools/voice-record.py pick   <sheet> --work DIR            every take measured, the best chosen (report.json)
@@ -13,7 +14,7 @@ minute on four cores, longer batches faster. A take ships only if a recogniser r
 voice match, pace, pitch and pauses are inside the range of the clips already shipped.
 
 Sheet: `clips` id -> {text (the caption), say (the words to read, when they differ), kind ("frag": part of a line;
-otherwise the clip is a line of its own), cue (an announcement that comes in this many seconds after its call, without
+"name": a contestant's name, name.<host|pa>.<name>.<inflection>; otherwise the clip is a line of its own), cue (an announcement that comes in this many seconds after its call, without
 the store chime)}; `{d}` in an id or a text takes every value in `each.d`; `metres` adds the
 distances ("18.6 metres."). `lines` id -> parts: a clip id or a slot, {a!} {a.} {a?} by the name's inflection, {m.} the
 distance. {n.} a box
@@ -52,6 +53,7 @@ def clips():
             out[f'met.host.{a}.{b}'] = {'text': f'{a}.{b} metres.', 'say': (number(a) + ' point ' + number(b) + ' metres.').capitalize(), 'kind': 'met'}
     return out
 CLIPS = clips()
+def voice(cid): return 'pa' if cid.startswith(('name.pa.', 'pa.')) else 'host'
 
 # ---------- audio ----------
 _banks = {}
@@ -153,8 +155,8 @@ def caption_words(text, heard, dur):
     return out
 
 # ---------- render ----------
-def reference(k, n=9):
-    r = SHEET['refs']; ids = (r[k % len(r):] + r[:k % len(r)])[:n]; gap = np.zeros(round(.28 * SR), np.float32)
+def reference(k, n=9, v='host'):
+    r = SHEET['refs' if v == 'host' else 'refsPa']; ids = (r[k % len(r):] + r[:k % len(r)])[:n]; gap = np.zeros(round(.28 * SR), np.float32)
     return np.concatenate([np.concatenate([shipped(i), gap]) for i in ids]), ' '.join(IDX['clips'][i]['text'] for i in ids)
 def model():
     import torch
@@ -183,10 +185,10 @@ def render():
     good = lambda c: sum(k.rsplit('#', 1)[0] == c and r['ok'] for k, r in rep.items() if k[0] != '_')
     done = {c for c in CLIPS if good(c) >= int(opt('--until', 99))}
     for k in range(int(opt('--takes', 4))):
-        for met in (False, True):  # the distances are a breath each: one reference clip is enough for them
-            todo = [c for c in CLIPS if c.startswith(only) and c not in done and (CLIPS[c]['kind'] == 'met') == met and not os.path.exists(raw(c, k))]
+        for v, met in (('host', False), ('host', True), ('pa', False)):  # the distances are a breath each: one reference clip is enough for them
+            todo = [c for c in CLIPS if c.startswith(only) and c not in done and voice(c) == v and (CLIPS[c]['kind'] == 'met') == met and not os.path.exists(raw(c, k))]
             if not todo: continue
-            ref, txt = reference(k, 1 if met else 9); prompt = m.create_voice_clone_prompt(ref_audio=(ref, SR), ref_text=txt)
+            ref, txt = reference(k, 1 if met else 9, v); prompt = m.create_voice_clone_prompt(ref_audio=(ref, SR), ref_text=txt)
             few_at_a_time(m, len(prompt[0].ref_code)); todo.sort(key=lambda c: len(CLIPS[c]['say']))
             while todo:
                 n = 48 if met else 20; batch, todo = todo[-n:], todo[:-n]
@@ -198,14 +200,19 @@ def render():
                 print(f'take {k}: {len(todo)} left, {time.time() - t0:.0f} s', flush=True)
 
 # ---------- pick ----------
-GATE = {'line': (0.972, 1.7, 4.6), 'frag': (0.962, 1.5, 5.5), 'met': (0.955, 2.2, 5.6)}  # least voice match; words a second
+# least voice match; words a second. A name is half a second of sound, so even the shipped ones match their own voice less
+# closely (0.942 at worst); the store PA's pitch is higher, and a name on its own can go anywhere in its range
+GATE = {'line': (0.972, 1.7, 4.6), 'frag': (0.962, 1.5, 5.5), 'met': (0.955, 2.2, 5.6), 'name': (0.938, 1.35, 2.4)}
+PITCH = {'host': (82, 165), 'pa': (150, 290), 'host name': (60, 240)}
 def pick():
     import soundfile as sf
     m, ears = model(), Ears()
     def emb(y):
         e = m.model.extract_speaker_embedding(audio=y.astype(np.float32), sr=SR).float().cpu().numpy().ravel(); return e / np.linalg.norm(e)
-    host = [k for k in IDX['clips'] if k.startswith('host.') and 2 < IDX['clips'][k]['dur'] < 7][::9][:36]
-    cen = np.mean([emb(shipped(k)) for k in host], 0); cen /= np.linalg.norm(cen)
+    sample = lambda v, every: [k for k in IDX['clips'] if k.startswith(v + '.') and 2 < IDX['clips'][k]['dur'] < 7][::every][:36]
+    host = sample('host', 9); cen = {}
+    for v, ks in (('host', host), ('pa', sample('pa', 2) if any(voice(c) == 'pa' for c in CLIPS) else [])):
+        if ks: cen[v] = np.mean([emb(shipped(k)) for k in ks], 0); cen[v] /= np.linalg.norm(cen[v])
     old = np.mean([spectrum(shipped(k)) for k in host], 0)
     only = opt('--only', ''); rep_path = os.path.join(WORK, 'report.json'); rep = json.load(open(rep_path)) if os.path.exists(rep_path) else {}
     rep['_old'] = old.tolist()
@@ -219,13 +226,14 @@ def pick():
             if words(' '.join(h[0] for h in again)) == want: heard, got = again, want
         db = frames_db(y, 240); quiet = db < db.max() - 34; run = best = 0
         for q in quiet[6:-6]: run = run + 1 if q else 0; best = max(best, run)
-        sim, (p, lv, med), wps = float(emb(y) @ cen), edges(y), len(want) / dur
-        lo, slow, fast = GATE[c['kind']]; why = []
+        sim, (p, lv, med), wps = float(emb(y) @ cen[voice(cid)]), edges(y), len(want) / dur
+        lo, slow, fast = GATE[c['kind']]; low, high = PITCH['host name' if cid.startswith('name.host.') else voice(cid)]; why = []
         if want != got: why.append('words: ' + ' '.join(got))
         if sim < lo: why.append(f'voice {sim:.3f}')
         if not slow <= wps <= fast: why.append(f'pace {wps:.1f}')
         if best * .01 > 1.0: why.append(f'pause {best * .01:.2f}')
-        if not 82 <= med <= 165: why.append(f'pitch {med:.0f}')
+        if (med or c['kind'] != 'name') and not low <= med <= high: why.append(f'pitch {med:.0f}')
+        if c['kind'] == 'name' and c['say'].endswith('?') != (heard[-1][0].endswith('?') if heard else False): why.append('tone')  # a question has to sound like one
         rep[key] = {'ok': not why, 'why': why, 'dur': round(dur, 3), 'sim': round(sim, 4), 'wps': round(wps, 2), 'f0': p, 'lv': lv, 'med': round(med, 1), 'conf': round(float(np.mean([h[3] for h in heard])) if heard else 0, 3),
                     'spec': spectrum(y).round(2).tolist(), 'heard': heard}
         if len(rep) % 20 == 0: json.dump(rep, open(rep_path, 'w')); print(len(rep), flush=True)
@@ -264,11 +272,13 @@ def pack():
         pre, post = near.get('{m.}' if CLIPS[cid]['kind'] == 'met' else '{count.}' if cid.startswith('count.host.') else cid, ([], []))
         j = [np.mean([join_cost(x, r) for x in pools[p]]) for p in pre] + [np.mean([join_cost(r, x) for x in pools[p]]) for p in post]
         return (np.mean(j) if j else 0) - 120 * r['sim'] - 6 * r['conf']
-    chosen = {c: sorted(ok[c], key=lambda kr: score(c, kr[1]))[:2 if CLIPS[c]['kind'] == 'frag' else 1] for c in CLIPS}
+    chosen = {c: sorted(ok[c], key=lambda kr: score(c, kr[1]))[:2 if CLIPS[c]['kind'] in ('frag', 'name') else 1] for c in CLIPS}
     json.dump({c: [k for k, _ in v] for c, v in chosen.items()}, open(os.path.join(WORK, 'chosen.json'), 'w'), indent=1)  # which takes shipped
     # the takes come out a little duller than the shipped host (they were cloned from compressed clips): one gentle
     # treble correction for the whole bank, 7 dB at most
-    d = old - np.mean([r['spec'] for v in chosen.values() for _, r in v if r['dur'] > 1.6], 0)
+    long = [r['spec'] for v in chosen.values() for _, r in v if r['dur'] > 1.6]
+    if len(long) < 8: long = [r['spec'] for v in ok.values() for _, r in v if r['dur'] > 1.6]  # (one short sheet: every good take counts)
+    d = old - np.mean(long, 0)
     gain = np.clip(np.where(np.arange(8) < 5, 0, d), 0, 7); mid = [np.sqrt(a * b) for a, b in zip(BANDS, BANDS[1:])]
     print('treble correction (dB)', dict(zip([round(x) for x in mid], gain.round(1))))
     fir = firwin2(255, [0, *mid, SR / 2], 10 ** (np.array([0, *gain, gain[-1]]) / 20), fs=SR)
@@ -291,7 +301,7 @@ def pack():
             assert abs(lag) <= 12, f'{key}: {lag} samples off the index\'s decoder delay'
             t = {'off': len(data), 'len': len(b), 'start': round(len(data) / 168 * .024, 3), 'dur': round(dur, 3), 'words': caption_words(c['text'], r['heard'], dur), 'f0': p, 'lv': lv}
             data += b; n += 1
-            if entry is None: entry = {**t, 'bank': bank, 'text': c['text'], 'voice': 'host', 'kind': c['kind']}
+            if entry is None: entry = {**t, 'bank': bank, 'text': c['text'], 'voice': voice(cid), 'kind': c['kind']}
             else: entry.setdefault('alt', []).append(t)
         if c['say'] != c['text']: entry['spoken'] = c['say']
         I['clips'][cid] = entry
@@ -317,7 +327,7 @@ def pack():
     json.dump(I, open(os.path.join(VOICE, 'vo-index.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False, separators=(',', ':'))
     cp = os.path.join(ROOT, 'assets', '_meta', 'credits.voice.json'); cr = [x for x in json.load(open(cp, encoding='utf-8')) if x['file'] != 'voice/' + bank]
     src = next(x for x in cr if x['file'] == 'voice/vo-host-lines.mp3'); cr.insert(len(cr) - 1, {**src, 'file': 'voice/' + bank, 'title': SHEET['credit'],
-        'note': src['note'].replace(' Model weights:', " These lines were cloned from the host's own earlier clips. Model weights:")})
+        'note': src['note'].replace(' Model weights:', f" These lines were cloned from {'each voice' if 'refsPa' in SHEET else 'the host'}'s own earlier clips. Model weights:")})
     json.dump(cr, open(cp, 'w', encoding='utf-8', newline='\n'), ensure_ascii=False, indent=2); open(cp, 'a').write('\n')
     print(f'{bank}: {len(chosen)} clips, {n} takes, {len(data) / 1e6:.2f} MB, {len(data) / 168 * .024:.0f} s; loudness {np.percentile(lufs, [5, 50, 95]).round(1)} LUFS')
 

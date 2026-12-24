@@ -2,6 +2,8 @@
 // between simulation, renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
 import { World } from '../sim/world';
+import { heardBy } from '../sim/announce';
+import { MAX_ACTIONS, giveCommand } from '../sim/commands';
 import { initBot } from '../sim/bots';
 import { Commentary } from './commentary';
 import { padFeel } from './padfeel';
@@ -75,6 +77,7 @@ function boot(): Booted {
   let lockId = -1, lockBlind = 0, flickReady = true, skipPause = false;
   let wheelOpen = false, mapOpen = false;
   const pending: WheelAction[] = [];
+  const wish = emptyCmd(); // what the controls are asking for this frame; the match gets it through giveCommand
   const mv = { x: 0, y: 0 }, lk = { x: 0, y: 0 };
 
   const host: UiHost = {
@@ -125,7 +128,7 @@ function boot(): Booted {
 
   // ---------- flow ----------
   function attract() {
-    w = new World({ mode: 'toyrun', seed: (Math.random() * 1e9) | 0, duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true, names: CONTESTANTS.map((c, i) => (i === 0 ? 'Ace' : c.name)) });
+    w = new World({ mode: 'toyrun', seed: (Math.random() * 1e9) | 0, duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true });
     me = -1; watch = 0;
     view.setWorld(w, -1, profile);
     // start mid-action so the store is already busy behind the menu
@@ -147,9 +150,9 @@ function boot(): Booted {
     const mode: Mode = req.mode;
     w = new World({
       mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
-      shoppers: mode === 'practice' ? 2 : 16, humans: [0], skill: SKILL[req.difficulty] ?? 0.62,
+      shoppers: mode === 'practice' ? 2 : 16, humans: [req.seat ?? 0], skill: SKILL[req.difficulty] ?? 0.62,
     });
-    me = 0; watch = 0; acc = 0; paused = false; endT = 0; introCut = false; skipAhead.reset(); ffT = -1;
+    me = watch = req.seat ?? 0; acc = 0; paused = false; endT = 0; introCut = false; skipAhead.reset(); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
@@ -281,7 +284,7 @@ function boot(): Booted {
 
   function control(dt: number) {
     const s = w.shoppers[me];
-    const cmd = s.cmd;
+    const cmd = wish;
     const phase = w.ms.phase;
     const live = phase === 'play';
     const pad = input.device === 'pad', touch = input.touch, helped = pad || touch;
@@ -382,7 +385,6 @@ function boot(): Booted {
     cmd.taunt = L('taunt');
     cmd.release = L('release');
     cmd.dismantle = input.down('dismantle') && !wheelOpen;
-    cmd.target = null;
 
     if (input.pressed('shoulder')) view.shoulder = -view.shoulder;
     // on a controller or a touch screen the map carries the full standings: one button, both answers
@@ -452,7 +454,8 @@ function boot(): Booted {
             let n = 0;
             while (acc >= TICK && n < 5) {
               const s = w.shoppers[me];
-              if (pending.length) { s.cmd.actions.push(...pending); pending.length = 0; }
+              wish.actions = pending.splice(0, MAX_ACTIONS);
+              giveCommand(w, me, wish);
               if (typeof DEV !== 'undefined' && DEV) (window as any).__game?.hold?.(s.cmd);
               view.interp.pre(w); w.step(); stepped = true;
               tape.tick(w);
@@ -539,6 +542,8 @@ function boot(): Booted {
 
   const buzz = (strong: number, weak: number, ms: number) => input.rumble(strong, weak, ms);
   function dispatch(ev: SimEvent) {
+    // a line about the local player is said to them (sim/announce.ts)
+    if (ev.you) ev = { ...ev, s: heardBy(ev, me), you: undefined };
     // the winner is called on the podium, not at the buzzer
     if (w.ms.phase === 'ended' && w.mode !== 'practice' && (ev.type === 'pa' || ev.type === 'end' || ev.type === 'buzzer')) {
       if (!kept.length) audio.holdEnd(true);

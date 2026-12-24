@@ -14,13 +14,15 @@ import { stepSegments } from './segments';
 import { initStands, stepStands } from './stands';
 import { Nav } from './nav';
 import { botThink, initBot } from './bots';
+import type { Announcement } from './announce';
+import { stepLeaving, type Parting } from './leaving';
 
 export interface MatchOpts {
   mode: Mode;
   seed: number;
   duration: number; // Toy Run clock, seconds
   shoppers: number;
-  humans: number[]; // shopper ids driven by external commands
+  humans: number[]; // shopper ids played by people: any number of them, in any place (their commands come in through commands.ts)
   skill: number; // 0..1 bot skill
   names?: string[];
   skipIntro?: boolean;
@@ -51,6 +53,7 @@ export class World {
   warn: number[] = new Array(9).fill(-1);
   carpetR = Infinity;
   events: SimEvent[] = [];
+  partings: { id: number; how: Parting }[] = []; // connections lost, found and given up since the last step (leaving.ts)
   log: string[] = [];
   private projId = 0;
   private hazardId = 0;
@@ -100,7 +103,7 @@ export class World {
         vaultT: 0, vaultSolid: -1, vaultPiece: -1, pushT: 0, airT: 0, penT: 0, penX: 0, penY: 0,
         act: null, focus: null, verb: null, preview: null, pressT: 0, pressed: false, pressFocus: null, consumed: false,
         prevDodge: false, prevRelease: false, prevAttack: false,
-        cmd: emptyCmd(), dept: sp.dept, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, flown: [], gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
+        cmd: emptyCmd(), dept: sp.dept, away: 0, gone: false, score: 0, sTote: 0, sCart: 0, sBin: 0, prize: 0, flown: [], gold: false, glow: 0, heat: new Array(n).fill(0), rival: -1, place: 0, cause: '', outAt: -1,
         stat: { swept: 0, stolen: 0, lost: 0, kos: 0, falls: 0, built: 0, dmg: 0, rams: 0, combos: 0, taunts: 0, slips: 0, downs: 0, strikes: 0, jumps: 0, air: 0 }, lastAttacker: -1, speed: 0, moveYaw: sp.yaw, bump: -9, brain: null,
       };
       s.cmd.aimYaw = sp.yaw;
@@ -113,7 +116,8 @@ export class World {
   }
 
   emit(type: EvType, e: Omit<SimEvent, 'type'> = {}) { this.events.push({ type, ...e }); }
-  pa(text: string, kind = 'host') { this.events.push({ type: 'pa', s: text, k: kind }); }
+  /** over the store's speakers. A line about somebody comes with their own wording of it (announce.ts). */
+  pa(line: string | Announcement, kind = 'host') { this.events.push(typeof line === 'string' ? { type: 'pa', s: line, k: kind } : { type: 'pa', s: line.s, you: line.you, k: kind }); }
 
   // ---------- items ----------
   spawnItemInBay(kind: ItemKind, bayId: number): Item {
@@ -366,7 +370,8 @@ export class World {
     stepModePre(this);
     const live = this.ms.phase === 'play';
     if (live) this.time += TICK;
-    // alternate the update order each tick so no slot (the human is slot 0) carries a first-mover bias
+    stepLeaving(this, live);
+    // alternate the update order each tick so no slot carries a first-mover bias
     const n = this.shoppers.length, rev = (this.tick & 1) === 1;
     for (let i = 0; i < n; i++) {
       const s = this.shoppers[rev ? n - 1 - i : i];

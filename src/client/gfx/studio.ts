@@ -508,7 +508,7 @@ export class StudioGfx {
           this.board.draw('THE BIG JUMP', ms.seg.phase === 'live' ? mm(ms.seg.len - ms.seg.t) : 'FINAL', 'WHO IS FIRST?', rows);
         } else {
           const rows: BoardRow[] = [];
-          const list = w.shoppers.filter(s => !lss || s.state !== 'out').slice().sort((a, b) => (lss ? b.comp - a.comp || b.stat.kos - a.stat.kos : b.score - a.score) || a.id - b.id);
+          const list = w.shoppers.filter(s => (lss ? s.state !== 'out' : !s.gone)).sort((a, b) => (lss ? b.comp - a.comp || b.stat.kos - a.stat.kos : b.score - a.score) || a.id - b.id);
           for (const s of list.slice(0, 3)) { const cc = CONTESTANTS[s.id % CONTESTANTS.length]; rows.push({ name: s.id === this.me ? 'YOU' : s.name, score: lss ? Math.round(s.comp) : s.score, hue: cc.hue, sat: cc.sat, lit: cc.lit }); }
           this.board.draw(lss ? `${list.length} STANDING` : 'TOY RUN', clock, '', rows);
         }

@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: proposed, December 2026. Nothing here is built yet; the game is still offline only.
+Status: agreed, December 2026. Step 1 is built. The game is still offline only.
 
 ## The plan in short
 
@@ -14,16 +14,16 @@ Up to sixteen people play in one store over the internet. Bots take every empty 
 
 The work is eleven steps, one pull request each. Friends can play together after step 7.
 
-## Decisions to make
+## Decisions
 
-| Decision | Recommendation | Why | The alternative |
+| Decision | Chosen | Why | The alternative |
 | --- | --- | --- | --- |
 | Who can play first | Private rooms, then public matches | Rooms prove the networking with a small group. Public play adds matchmaking, idle players and cheating. | Public from the start, which delays the first playable version |
 | Where matches run | Cloudflare Durable Objects | About $8 a month for 1,000 full matches; no servers to run; a room opens near whoever creates it | A Node server on a rented machine: roughly $33 a month per region whether or not anyone plays |
 | What players are called | Everyone picks one of the sixteen contestants | The hosts already have recordings of the names, so the show can call players by name. No typed names means nothing to moderate. | Typed names, which the hosts could never say and somebody has to police |
 | Talking to each other | Taunts only, no chat | Same reason. Friends already have their own voice chat. | Quick phrases from a fixed list, which can be added later |
 
-Contestant 01, the yellow jersey, is called "You" today and needs a name. The title screen already uses "Ace" for that contestant; the hosts need a few short recordings of it.
+Contestant 01, the yellow jersey, used to be called "You" and is now Ace, the name the title screen already used. A room with an empty place at contestant 01 has a bot called Ace in it.
 
 ## What was measured
 
@@ -107,8 +107,8 @@ One table lists each field with its precision and who may receive it, and both e
 | --- | --- |
 | `src/sim/world.ts`, `defs.ts` | Contestant 01 gets a name. The word "You" leaves the simulation. |
 | `src/sim/segments.ts`, `modes.ts` | About a dozen announcements have a "you" version chosen by checking for the name "You". An announcement will carry the neutral line plus a personal line for each contestant it is about, and each browser picks its own. All 653 recorded host lines still apply. |
-| `src/sim` (new `commands.ts`) | One function cleans every command: numbers finite and in range, at most four menu actions, build spots within reach. It clears `target`, which today lets a command name any object within reach without aiming at it. That is meant for bots. |
-| `src/sim` (new `leaving.ts`) | The design document's disconnect rules. `T.disconnectGrace` is already 20 but nothing uses it. |
+| `src/sim` (new `commands.ts`) | One function cleans every command: numbers finite and in range, at most four menu actions. (The match already brings a build spot within reach.) It clears `target`, which today lets a command name any object within reach without aiming at it. That is meant for bots. |
+| `src/sim` (new `leaving.ts`) | The design document's disconnect rules. Drops, returns and departures are noted between steps and take effect at the start of the next one. |
 | `src/client/main.ts` | The match loop moves behind a `Session` with two versions, local and online. Everything that calls `new World` or `w.step()` today goes through it. |
 | `src/client/main.ts`, `gfx/impact.ts` | Hit-stop and knockout slow motion hold the local simulation still, which one player cannot do to fifteen others. Online they become effects on the picture while the match runs on. |
 | `src/client/ui/skip.ts` | Knocked-out players cannot fast-forward a shared match. They can watch others or leave. |
@@ -127,7 +127,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | A knockout and a theft land on the same step | Knockouts and forced releases first, then finished actions, then the score. Already the order in `World.step`. |
 | An action arrives at the buzzer | It counts only if the server used it before the buzzer. |
 | Somebody drops out of Toy Run | They let go of the cart and can be hit for 20 seconds. If they return in time they are the same contestant with the same boxes. After that they leave the standings, the cart becomes neutral, their boxes drop and their builds go. |
-| Somebody drops out of Last Shopper Standing | The document does not say. Suggested: the same 20 seconds, then they are out. |
+| Somebody drops out of Last Shopper Standing | The document does not say. They get the same 20 seconds, then they are out. |
 | The host leaves | The player who has been there longest becomes host. |
 | Somebody joins a match in progress | They watch, and take a seat in the next one. |
 | Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. |
@@ -194,7 +194,7 @@ Each step is one pull request that leaves the offline game working and is merged
 | Step | What it delivers | Done when |
 | --- | --- | --- |
 | **0. Prove the host** | A small test room (one match, no screens) on a real Cloudflare account | 60 steps a second for 15 minutes with 16 connections, and updates no more than 100 ms apart 99% of the time. If not, use the fallback host. |
-| **1. No special player** | Names, personal announcements, command cleaning and disconnect rules | Offline matches with the same seed give the same results as before; every host line still matches; 16 outside players survive the soak test |
+| **1. No special player** (built) | Names, personal announcements, command cleaning and disconnect rules | Offline matches with the same seed give the same results as before; every host line still matches; 16 outside players survive the soak test |
 | **2. Sessions** | The match loop behind one interface | Same picture and same results as before, frame for frame |
 | **3. Messages and mirror** | The game played through the network format inside one page, with fake delay and loss | The mirror equals the match on every field the client reads, for full matches in both modes; at most 12 KB a second |
 | **4. The room** | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
@@ -209,7 +209,7 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 
 ## Testing
 
-- **On every pull request:** the existing checks, plus the mirror comparison and a match with 16 scripted players at 50, 100 and 200 ms, with uneven arrival and dropped connections. Today only the README is checked automatically; step 1 adds the rest.
+- **On every pull request:** the existing checks, plus the mirror comparison and a match with 16 scripted players at 50, 100 and 200 ms, with uneven arrival and dropped connections. Step 1 put the existing checks on every pull request; steps 3 and 4 add the other two.
 - **The design document's own test:** two thieves reach a handle as its owner returns, at the buzzer, with one of them delayed. Every screen must show the same tag, box count and result.
 - **Before each release:** 20 rooms of scripted players for an hour on the test site.
 - **In use:** steps a second, gaps between updates, round trip, corrections over 10 cm and dropped connections, recorded per match with nothing that identifies a player.

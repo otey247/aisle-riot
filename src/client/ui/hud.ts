@@ -7,7 +7,7 @@ import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../si
 import { deptAt } from '../../sim/map';
 import { usableItems, handlePos } from '../../sim/interact';
 import { launchVz, newArc, trace } from '../../sim/ramps';
-import { PRACTICE_STEPS } from '../../sim/modes';
+import { PRACTICE_STEPS, counted } from '../../sim/modes';
 import { FOOT, LIP, RUN, alongOf, course, sideOf } from '../../sim/bigjump';
 import { frontRunner, segName, roomName } from '../../sim/segments';
 import type { FrameInfo, UiHost } from '../api';
@@ -31,7 +31,7 @@ const ACT_LABEL: Record<string, string> = {
 const GADGET_NAME: Record<string, string> = { bat: 'FOAM BAT', blaster: 'FOAM BLASTER', balls: 'DODGEBALLS', noodle: 'MEGA NOODLE', gunk: 'GUNK BALLOONS', marbles: 'BAG OF MARBLES' };
 const CAUSE: Record<string, string> = {
   shove: 'SHOVE', bat: 'FOAM BAT', dart: 'FOAM DART', blaster: 'FOAM DART', ball: 'DODGEBALL', balls: 'DODGEBALL', dodgeball: 'DODGEBALL', cart: 'CART', ride: 'RIDE-ON', 'ride-on': 'RIDE-ON', 'closing time': 'CLOSING TIME', impact: 'CART',
-  jab: 'PUNCHES', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH', slam: 'LANDED ON',
+  jab: 'PUNCHES', haymaker: 'HAYMAKER', charge: 'CHARGE', tackle: 'FLYING TACKLE', homer: 'HOME RUN', noodle: 'MEGA NOODLE', gunk: 'GUNK', marbles: 'MARBLES', ram: 'CART RAM', slip: 'SLIPPED', bowl: 'BOWLED OVER', crash: 'CART CRASH', slam: 'LANDED ON', left: 'LEFT THE SHOW',
 };
 // what the attack button does right now
 const ATK_LABEL: Record<string, string> = { bat: 'SWING', blaster: 'FIRE', balls: 'THROW', noodle: 'WHIP', gunk: 'LOB', marbles: 'SCATTER' };
@@ -530,12 +530,15 @@ export class Hud {
         if (ours) this.tip('taunt');
         break;
       }
+      // (with one life each it is an elimination, and is called as one)
+      case 'left': if (w.mode !== 'lss') this.pushFeed(`${this.who(ev.b!)}<span>LEFT THE SHOW</span>`); break;
       case 'eliminated': {
         const v = ev.b!, by = ev.a ?? -1;
         const cause = CAUSE[ev.k ?? ''] ?? up(ev.k ?? '');
-        const line = by >= 0 && by !== v && ev.k !== 'closing time' ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`;
+        const nobody = ev.k === 'closing time' || ev.k === 'left';
+        const line = by >= 0 && by !== v && !nobody ? `${this.who(by)}<span>OUT</span>${this.who(v)}<span>${ordinal(ev.n!).toUpperCase()}</span>` : `${this.who(v)}<span>OUT · ${esc(cause)} · ${ordinal(ev.n!).toUpperCase()}</span>`;
         if (v === me) { this.elimAt = this.now; this.koRecap(); }
-        else if (by === me && ev.k !== 'closing time') {
+        else if (by === me && !nobody) {
           // (the K.O.! sticker of the same tick is on screen when the victim is: the feed line carries the count then)
           this.koCall();
           if (!this.koSticker(w.shoppers[v].x, w.shoppers[v].y, f)) { const left = w.aliveCount(); this.elimShow('ELIMINATED', v, left > 1 ? `${left} LEFT` : '', line); break; }
@@ -928,7 +931,7 @@ export class Hud {
         }
       }
     }
-    const alive = lss ? w.aliveCount() : w.shoppers.length;
+    const alive = lss ? w.aliveCount() : counted(w).length;
     this.left.set(alive); this.leftLab.set(lss ? 'LEFT' : '');
 
     // ---- rank line ----
@@ -1283,9 +1286,10 @@ export class Hud {
   private order: Shopper[] = [];
   private updateStandings(w: World, meId: number) {
     const lss = w.mode === 'lss';
-    const n = w.shoppers.length, me = w.shoppers[meId];
+    const me = w.shoppers[meId];
     const ord = this.order; ord.length = 0;
-    for (const s of w.shoppers) ord.push(s);
+    for (const s of w.shoppers) if (lss || !s.gone || s === me) ord.push(s); // (a Toy Run drops whoever left the show from its standings)
+    const n = ord.length;
     this.standVis.set(n > 2);
     if (lss) {
       // most recent eliminations, then the local player
@@ -1772,7 +1776,7 @@ export class Hud {
   private scoreSig = '';
   private updateScores(w: World, meId: number) {
     const lss = w.mode === 'lss';
-    const ord = w.shoppers.slice();
+    const ord = counted(w);
     if (lss) ord.sort((a, b) => (a.state === 'out' ? a.place || 99 : 0) - (b.state === 'out' ? b.place || 99 : 0) || b.stat.kos - a.stat.kos || a.id - b.id);
     else ord.sort((a, b) => b.score - a.score || a.id - b.id);
     let html = '';

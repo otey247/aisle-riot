@@ -35,6 +35,16 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 
 The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented; see the [multiplayer plan](multiplayer-plan.md).
 
+### Players
+
+The simulation treats all sixteen contestants alike. `MatchOpts.humans` lists the ones played by people, in any number and any place; bots fill the rest. The offline game plays contestant 01, Ace.
+
+- **Commands** come in through `giveCommand` (`src/sim/commands.ts`), which turns whatever was sent into something a controller could have sent: numbers finite and in range, at most four menu actions, no naming an object without aiming at it. Bots think inside the match and do not use it.
+- **Announcements** about people carry two wordings (`src/sim/announce.ts`): the line by name, and the same line said to each contestant it is about ("You take the Toy Run"). The match shell picks the one its player should hear.
+- **Leaving** is in `src/sim/leaving.ts`. A player whose connection drops lets go of their cart and can be hit for 20 seconds. Back in time, they carry on with what they still have. In Toy Run they then leave the standings, their cart becomes neutral, their boxes drop and their builds come down; in Last Shopper Standing they are knocked out. Nothing in the offline game calls it yet.
+
+`npm run players` checks all three, then plays whole matches with sixteen outside players, bad commands and dropped connections.
+
 ## Data and integration paths
 
 ### Asset pipeline
@@ -72,7 +82,7 @@ The sixteen skinned contestants live in `assets/characters/`: one glTF and textu
 
 The host and the store PA are synthetic voices designed for the game. Their clips sit end to end in the MP3 banks of `assets/voice/`; `vo-index.json` holds each clip's byte range, its word times for the captions, the lines built from clips and the table that matches the simulation's announcements to a line. A line can leave a space for a contestant's name, a box count, a number of contestants, a place or a distance, and the bank fills it with that clip. A line or value without a recording is shown as a caption only. An announcement normally follows the store chime; a line with a `cue` ("Look up!") skips it, because it is said while the thing happens.
 
-`tools/voice-record.py` records new host lines from a sheet in `tools/voice-sheets/` (one per set of lines, each with a bank of its own): it renders several takes with an open voice model on an ordinary CPU, cloning the host's own earlier clips, drops every take that does not read back word for word or does not match the host, and writes the bank, the index and the credits. `tools/voice-coverage.ts` then lists what is voiced and what is not.
+`tools/voice-record.py` records new host lines, and contestants' names for the store PA, from a sheet in `tools/voice-sheets/` (one per set of lines, each with a bank of its own): it renders several takes with an open voice model on an ordinary CPU, cloning that voice's own earlier clips, drops every take that does not read back word for word or does not match the voice, and writes the bank, the index and the credits. `npm run voices` then lists what is voiced and what is not, and fails if anything is missing.
 
 ## Identity and trust boundaries
 

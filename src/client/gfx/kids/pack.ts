@@ -1,7 +1,7 @@
 // Kid packs: the skinned glTF of one contestant plus the shared clip library, retargeted to that kid.
 //
 // Files (all optional; a kid without a pack keeps the procedural rig):
-//   characters/kids/<name>/<name>.gltf     <name> = contestant name in lower case ("you" for contestant 0)
+//   characters/kids/<name>/<name>.gltf     <name> = contestant name in lower case ("you" for contestant 01, Ace)
 //   characters/anims/kid_clips.json         clips authored on the reference kid (Jules)
 //   characters/anims/kid_clips_list.json    per-clip metadata (authored speed, loop, root motion)
 //   characters/anims/kid_retarget.json      per-kid tables: q_kid = lp * q_ref * lb, pelvis rest + (p - ref) * scale
@@ -87,7 +87,7 @@ interface KidMeta {
   runtime?: KidRuntime; lowTextures?: Record<string, string>;
 }
 
-export function kidName(id: number): string { return CONTESTANTS[((id % 16) + 16) % 16].name.toLowerCase(); }
+export function kidName(id: number): string { const i = ((id % 16) + 16) % 16; return i === 0 ? 'you' : CONTESTANTS[i].name.toLowerCase(); }
 
 function joinPath(dir: string, rel: string): string {
   try { return decodeURIComponent(new URL(rel, 'http://a/' + dir).pathname.slice(1)); } catch { return dir + rel; }

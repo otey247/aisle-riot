@@ -10,9 +10,10 @@ import { T, TICK, DeptId, DEPT } from './defs';
 import type { World } from './world';
 import { SegKind, Segment, Shopper, Token } from './state';
 import { deptAt } from './map';
+import { about, type Announcement } from './announce';
 import { hurt, knockdown } from './shopper';
 import { cancelAct } from './interact';
-import { LANDING, airborne, course, lineUp, pickCourse, stepJumpSet, strikeSet } from './bigjump';
+import { LANDING, LIP, airborne, course, lineUp, pickCourse, stepJumpSet, strikeSet } from './bigjump';
 
 const dt = TICK;
 export const CORD_X = 42, CORD_Y = 42;
@@ -32,7 +33,7 @@ export function frontRunner(w: World, except = -1): Shopper | null {
 
 // Prize boxes count as boxes in a Toy Run and cannot be stolen; in Last Shopper Standing they are composure.
 export function award(w: World, s: Shopper, n: number, why: string) {
-  if (n <= 0) return;
+  if (n <= 0 || s.gone) return;
   if (w.mode === 'lss') { if (s.state !== 'out') s.comp = Math.min(T.composure, s.comp + n * T.prizeComp); }
   else s.prize += n;
   w.emit('prize', { a: s.id, n, k: why });
@@ -59,15 +60,14 @@ function pickRoom(w: World, until: number, avoid: number): DeptId {
   return (best < 0 ? DEPT.court : best) as DeptId;
 }
 
-// The roster calls the local contestant You: a line about them is written for them, never patched together.
-const say = (s: Shopper, them: string, you: string) => (s.name === 'You' ? you : them);
-
 const LEN: Record<SegKind, number> = { golden: T.goldTime, bounty: T.bountyTime, lights: T.lightsTime, cord: T.cordTime, jump: T.jumpTime };
 const LONGEST = Math.max(...Object.values(LEN));
 
 // quiet: the store PA has just named the target, so the call itself waits for the start
 function call(w: World, kind: SegKind, quiet = false): boolean {
   const ms = w.ms;
+  const front = kind === 'bounty' ? frontRunner(w) : null;
+  if (kind === 'bounty' && !front) return false; // (a small room, and everybody in it is flat out)
   const until = w.time + T.segWarn + LEN[kind] + T.goldOver + 4;
   const last = ms.segRoom;
   const jump = kind === 'jump' ? pickCourse(w, d => clearRoom(w, d, until), last) : null;
@@ -77,8 +77,8 @@ function call(w: World, kind: SegKind, quiet = false): boolean {
   const seg: Segment = { kind, n: ++ms.segN, phase: 'warn', t: 0, len: T.segWarn, x: p.x, y: p.y, z: 0, dept, holder: -1, pool: 0, pull: 0, tokens: [], won: -1, wonN: 0, over: false, quiet };
   if (jump) { seg.jump = jump; if (w.mode === 'lss') lineUp(w, jump); }
   ms.seg = seg; ms.segRoom = kind === 'bounty' ? last : dept;
-  if (kind === 'bounty') {
-    const f = frontRunner(w)!;
+  if (front) {
+    const f = front;
     seg.holder = f.id; seg.pool = T.bountyPool; seg.x = f.x; seg.y = f.y; seg.dept = f.dept;
   } else if (kind === 'golden') seg.tokens.push(token(w, p.x, p.y, 7.2));
   w.emit('segWarn', { k: kind, a: seg.holder, n: dept, x: seg.x, y: seg.y });
@@ -89,10 +89,13 @@ function call(w: World, kind: SegKind, quiet = false): boolean {
     `Golden box, coming down in ${room}. Whoever is holding it at the bell keeps it. Hug it like rent money.`,
     `Eyes up in ${room}. One golden box, one winner, thirty seconds of poor decisions.`,
     `There is a golden box over ${room}. Carry it, defend it, and do not trust your friends.`][r], 'show');
-  else if (kind === 'bounty') { const h = w.shoppers[seg.holder], n = h.name; w.pa([
-    say(h, `New segment! There is a price on ${n}. Every time ${n} hits the floor, somebody gets paid.`, 'New segment! There is a price on you. Every time you hit the floor, somebody gets paid.'),
-    say(h, `${n} is having far too nice a day. Prizes for anybody who puts ${n} on the floor.`, 'You are having far too nice a day. Prizes for anybody who puts you on the floor.'),
-    say(h, `Let us talk about ${n}. In front, unbothered, and now worth money horizontal.`, 'Let us talk about you. In front, unbothered, and now worth money horizontal.')][r], 'show'); }
+  else if (kind === 'bounty') { const h = w.shoppers[seg.holder], n = h.name; w.pa(about([h], to => (to ? [
+    'New segment! There is a price on you. Every time you hit the floor, somebody gets paid.',
+    'You are having far too nice a day. Prizes for anybody who puts you on the floor.',
+    'Let us talk about you. In front, unbothered, and now worth money horizontal.'] : [
+    `New segment! There is a price on ${n}. Every time ${n} hits the floor, somebody gets paid.`,
+    `${n} is having far too nice a day. Prizes for anybody who puts ${n} on the floor.`,
+    `Let us talk about ${n}. In front, unbothered, and now worth money horizontal.`])[r]), 'show'); }
   else if (kind === 'lights') w.pa([
     `Lights out in ${room} in ten seconds. Glow boxes on the floor. Mind the elbows, you will not see them.`,
     `We did not pay the electric in ${room}. Glow boxes for anyone brave or badly supervised.`,
@@ -119,7 +122,7 @@ function begin(w: World, seg: Segment) {
   seg.phase = 'live'; seg.t = 0; seg.len = LEN[seg.kind];
   if (seg.kind === 'bounty') { const o = w.shoppers[seg.holder]; if (!up(o)) { const f = frontRunner(w); if (f) seg.holder = f.id; } }
   // the one-minute call named the leader; the price on their head is news of its own, once that call is done
-  if (seg.kind === 'bounty' && seg.quiet) { const o = w.shoppers[seg.holder]; w.pa(say(o, `Three prize boxes on ${o.name}'s head. Go and get them.`, 'Three prize boxes on your head. Everybody heard that.'), 'show'); }
+  if (seg.kind === 'bounty' && seg.quiet) { const o = w.shoppers[seg.holder]; w.pa(about([o], to => (to ? 'Three prize boxes on your head. Everybody heard that.' : `Three prize boxes on ${o.name}'s head. Go and get them.`)), 'show'); }
   if (seg.kind === 'lights') {
     // scattered over open floor, apart from one another
     const d = seg.dept, x0 = (d % 3) * 28, y0 = Math.floor(d / 3) * 28;
@@ -134,7 +137,7 @@ function begin(w: World, seg: Segment) {
   w.emit('segStart', { k: seg.kind, a: seg.holder, n: seg.dept, x: seg.x, y: seg.y });
 }
 
-function end(w: World, seg: Segment, won: number, n: number, text: string) {
+function end(w: World, seg: Segment, won: number, n: number, text: string | Announcement) {
   seg.phase = 'done'; seg.t = 0; seg.len = T.segDone; seg.won = won; seg.wonN = n;
   for (const s of w.shoppers) { s.gold = false; s.glow = 0; }
   seg.tokens.length = 0;
@@ -144,7 +147,7 @@ function end(w: World, seg: Segment, won: number, n: number, text: string) {
 
 const prizeWords = (w: World, n: number) => (w.mode === 'lss' ? 'a big breath of composure' : n === 1 ? 'one prize box' : `${n} prize boxes`);
 
-function win(w: World, seg: Segment, s: Shopper, n: number, text: string) {
+function win(w: World, seg: Segment, s: Shopper, n: number, text: string | Announcement) {
   award(w, s, n, seg.kind);
   end(w, seg, s.id, n, text);
 }
@@ -153,7 +156,7 @@ function win(w: World, seg: Segment, s: Shopper, n: number, text: string) {
 // Called whenever somebody hits the floor (or is knocked out), before anything else happens to them.
 export function onFloored(w: World, v: Shopper, by: number, ko: boolean) {
   const seg = w.ms.seg;
-  const o = by >= 0 && by !== v.id ? w.shoppers[by] : null;
+  const o = by >= 0 && by !== v.id && !w.shoppers[by].gone ? w.shoppers[by] : null; // (marbles outlast whoever left them)
   if (v.gold) dropGold(w, v, by);
   if (v.glow > 0) spillGlow(w, v, by);
   if (seg && seg.jump && o) { seg.jump.downs.push({ by, t: w.time }); if (seg.jump.downs.length > 24) seg.jump.downs.shift(); }
@@ -162,7 +165,7 @@ export function onFloored(w: World, v: Shopper, by: number, ko: boolean) {
     seg.pool -= n;
     award(w, o, n, 'bounty');
     w.emit('bountyHit', { a: o.id, b: v.id, n: seg.pool, x: v.x, y: v.y });
-    if (seg.pool <= 0) end(w, seg, o.id, n, say(o, `That is the lot! ${o.name} takes the last of the bounty. `, 'That is the lot! You take the last of the bounty. ') + say(v, `${v.name}, you may get up now.`, 'You may get up now.'));
+    if (seg.pool <= 0) end(w, seg, o.id, n, about([o, v], to => (to === o ? 'That is the lot! You take the last of the bounty. ' : `That is the lot! ${o.name} takes the last of the bounty. `) + (to === v ? 'You may get up now.' : `${v.name}, you may get up now.`)));
   }
   // one life each: putting somebody on the floor is what the audience came for, and they pay in composure
   if (o && w.mode === 'lss' && o.state !== 'out' && o.comp < T.composure) {
@@ -195,7 +198,7 @@ function dropGold(w: World, v: Shopper, by: number) {
 }
 export function putDownGold(w: World, s: Shopper) { if (s.gold) dropGold(w, s, -1); }
 
-function spillGlow(w: World, v: Shopper, by: number) {
+export function spillGlow(w: World, v: Shopper, by: number) {
   const seg = w.ms.seg, n = v.glow;
   v.glow = 0;
   if (!seg || seg.kind !== 'lights') return;
@@ -216,7 +219,7 @@ export function pullCord(w: World, s: Shopper) {
   seg.holder = v ? v.id : -1;
   w.emit('cordPull', { a: s.id, b: v ? v.id : -1, x: seg.x, y: seg.y });
   if (v) w.ms.dumps.push({ t: T.dumpDelay, v: v.id, by: s.id, x: v.x, y: v.y });
-  win(w, seg, s, T.cordPrize, say(s, `${s.name} pulls it! `, 'You pull it! ') + (v ? say(v, `${v.name}, look up. Actually, do not look up.`, 'Now look up. Actually, do not look up.') : 'And nobody is standing under it. Wasteful.'));
+  win(w, seg, s, T.cordPrize, about(v ? [s, v] : [s], to => (to === s ? 'You pull it! ' : `${s.name} pulls it! `) + (!v ? 'And nobody is standing under it. Wasteful.' : to === v ? 'Now look up. Actually, do not look up.' : `${v.name}, look up. Actually, do not look up.`)));
 }
 
 function stepDumps(w: World) {
@@ -283,7 +286,7 @@ function stepToken(w: World, k: Token) {
 function taker(w: World, k: Token, r: number): Shopper | null {
   let best: Shopper | null = null, bd = r;
   for (const s of w.shoppers) {
-    if (s.state !== 'foot' || s.downT > 0 || s.gold || Math.abs(s.z - k.z) > 1.3 || (k.lock > 0 && s.id === k.from)) continue;
+    if (s.state !== 'foot' || s.away > 0 || s.downT > 0 || s.gold || Math.abs(s.z - k.z) > 1.3 || (k.lock > 0 && s.id === k.from)) continue;
     const d = Math.hypot(s.x - k.x, s.y - k.y);
     if (d < bd) { bd = d; best = s; }
   }
@@ -326,7 +329,7 @@ export function stepSegments(w: World) {
       if (seg.holder >= 0) {
         const s = w.shoppers[seg.holder];
         seg.x = s.x; seg.y = s.y; seg.z = s.z;
-        if (bell) win(w, seg, s, T.goldPrize, seg.over ? say(s, `The bell went ages ago and ${s.name} still wants it! `, 'The bell went ages ago and you still want it! ') + `Golden box, ${prizeWords(w, T.goldPrize)}.` : say(s, `And that is the bell! ${s.name} keeps the golden box. `, 'And that is the bell! You keep the golden box. ') + `That is ${prizeWords(w, T.goldPrize)}.`);
+        if (bell) win(w, seg, s, T.goldPrize, about([s], to => (seg.over ? (to ? 'The bell went ages ago and you still want it! ' : `The bell went ages ago and ${s.name} still wants it! `) + `Golden box, ${prizeWords(w, T.goldPrize)}.` : (to ? 'And that is the bell! You keep the golden box. ' : `And that is the bell! ${s.name} keeps the golden box. `) + `That is ${prizeWords(w, T.goldPrize)}.`)));
       } else if (bell && !seg.over) { seg.over = true; w.pa('That is the bell and nobody is holding it! Next hand on the box wins.', 'show'); w.emit('segOver', { k: seg.kind, x: seg.x, y: seg.y }); }
       else if (seg.over && seg.t > seg.len + T.goldOver) end(w, seg, -1, 0, 'Nobody? Really? A golden box, just sitting there. Take it away, Gary.');
       break;
@@ -334,8 +337,8 @@ export function stepSegments(w: World) {
     case 'bounty': {
       const o = w.shoppers[seg.holder];
       track(w, seg);
-      if (!up(o)) { end(w, seg, -1, 0, say(o, `${o.name} managed that without any help. `, 'You did that all on your own. ') + 'The bounty goes back in the drawer.'); break; }
-      if (bell) win(w, seg, o, seg.pool, seg.pool === T.bountyPool ? say(o, `Not a mark on ${o.name}! `, 'Not a mark on you! ') + 'The whole bounty stays right where it was.' : say(o, `Time! ${o.name} is still upright, more or less, and keeps what is left of the bounty.`, 'Time! And you are still upright, more or less. You keep what is left of the bounty.'));
+      if (!up(o)) { end(w, seg, -1, 0, about([o], to => (to ? 'You did that all on your own. ' : `${o.name} managed that without any help. `) + 'The bounty goes back in the drawer.')); break; }
+      if (bell) win(w, seg, o, seg.pool, about([o], seg.pool === T.bountyPool ? to => (to ? 'Not a mark on you! ' : `Not a mark on ${o.name}! `) + 'The whole bounty stays right where it was.' : to => (to ? 'Time! And you are still upright, more or less. You keep what is left of the bounty.' : `Time! ${o.name} is still upright, more or less, and keeps what is left of the bounty.`)));
       break;
     }
     case 'lights': {
@@ -353,9 +356,9 @@ export function stepSegments(w: World) {
       if (bell) {
         let best: Shopper | null = null, tie = false;
         for (const s of w.shoppers) { if (s.glow > (best ? best.glow : 0)) { best = s; tie = false; } else if (best && s.glow === best.glow && s.glow > 0) tie = true; }
-        const n = best ? best.glow : 0, name = best ? best.name : '';
+        const n = best ? best.glow : 0, b = best;
         for (const s of w.shoppers) if (s.glow > 0) award(w, s, s.glow, 'lights');
-        end(w, seg, best ? best.id : -1, n, !best ? 'Lights up! And nobody is holding anything. A triumph of cooperation.' : tie ? `Lights up! It is a tie for best burglar. Everybody banks what they are holding.` : (name === 'You' ? 'Lights up! You come' : `Lights up! ${name} comes`) + ` out with ${n} glow ${n === 1 ? 'box' : 'boxes'}. Everybody else, check your pockets.`);
+        end(w, seg, b ? b.id : -1, n, !b ? 'Lights up! And nobody is holding anything. A triumph of cooperation.' : tie ? `Lights up! It is a tie for best burglar. Everybody banks what they are holding.` : about([b], to => (to ? 'Lights up! You come' : `Lights up! ${b.name} comes`) + ` out with ${n} glow ${n === 1 ? 'box' : 'boxes'}. Everybody else, check your pockets.`));
       }
       break;
     }
@@ -367,7 +370,7 @@ export function stepSegments(w: World) {
       if (up) { if (!seg.over) { seg.over = true; w.emit('segOver', { k: seg.kind, a: up.id, x: up.x, y: up.y }); } break; }
       if (seg.holder < 0) { end(w, seg, -1, 0, 'That is the bell, and not one of you got off the ground. The ramp is very hurt.'); break; }
       const s = w.shoppers[seg.holder], m = j.best.toFixed(1);
-      win(w, seg, s, T.jumpPrize, (j.late ? 'It came down after the bell and it counts! ' : 'That is the bell! ') + say(s, `${s.name} takes the Big Jump with ${m} metres.`, `You take the Big Jump with ${m} metres.`) + ` That is ${prizeWords(w, T.jumpPrize)}, and a word with the insurers.`);
+      win(w, seg, s, T.jumpPrize, about([s], to => (j.late ? 'It came down after the bell and it counts! ' : 'That is the bell! ') + (to ? 'You take' : `${s.name} takes`) + ` the Big Jump with ${m} metres. That is ${prizeWords(w, T.jumpPrize)}, and a word with the insurers.`));
       break;
     }
     case 'cord': {
@@ -384,6 +387,17 @@ export function stepSegments(w: World) {
 }
 function track(w: World, seg: Segment) { const o = w.shoppers[seg.holder]; seg.x = o.x; seg.y = o.y; seg.z = o.z; seg.dept = o.dept; }
 
+/** Somebody has left the show: their jump is off the board, and the next best leads. */
+export function forget(w: World, s: Shopper) {
+  const seg = w.ms.seg, j = seg?.jump;
+  if (!seg || !j) return;
+  j.mine[s.id] = 0;
+  if (seg.holder !== s.id || seg.phase === 'done') return;
+  j.best = Math.max(...j.mine);
+  seg.holder = j.best > 0 ? j.mine.indexOf(j.best) : -1;
+  const p = course(j.dir, LIP + j.best); j.bx = p.x; j.by = p.y;
+}
+
 // ---------- the running order ----------
 function schedule(w: World) {
   const ms = w.ms, time = w.time;
@@ -396,7 +410,7 @@ function schedule(w: World) {
       ms.segFinal = true;
       const f = frontRunner(w);
       if (!f) return;
-      call(w, 'bounty', w.shoppers.filter(s => s.score === f.score).length === 1); // the one-minute call already named them
+      call(w, 'bounty', w.shoppers.filter(s => s.score === f.score && !s.gone).length === 1); // the one-minute call already named them
       ms.seg!.len = 5;
       return;
     }
