@@ -1,8 +1,9 @@
 // Show segments: every minute or so the host stops the shopping and gives everybody the same reason to be in the
-// same place. Four of them, one at a time, never on top of a restock, a closure or the buzzer.
+// same place. Five of them, one at a time, never on top of a restock, a closure or the buzzer.
 //   golden  carry the golden box: whoever is holding it at the bell keeps the prize
 //   bounty  prize boxes on the front-runner's head: every time they are floored, one changes hands
 //   lights  one department goes dark, glow boxes on the floor: bank what you are still holding when the lights return
+//   jump    the crew put up a ramp the size of a van in a doorway of the Demo Court: longest jump at the bell wins (bigjump.ts)
 //   cord    a pull-cord drops into the Demo Court: every second on it counts, and the last hand on it dumps the gunk tank on the front-runner
 // Grudges live here too: shoppers remember who hit and robbed them, and flooring that person pays.
 import { T, TICK, DeptId, DEPT } from './defs';
@@ -11,6 +12,7 @@ import { SegKind, Segment, Shopper, Token } from './state';
 import { deptAt } from './map';
 import { hurt, knockdown } from './shopper';
 import { cancelAct } from './interact';
+import { LANDING, airborne, course, lineUp, pickCourse, stepJumpSet, strikeSet } from './bigjump';
 
 const dt = TICK;
 export const CORD_X = 42, CORD_Y = 42;
@@ -60,23 +62,27 @@ function pickRoom(w: World, until: number, avoid: number): DeptId {
 // The roster calls the local contestant You: a line about them is written for them, never patched together.
 const say = (s: Shopper, them: string, you: string) => (s.name === 'You' ? you : them);
 
-const LEN: Record<SegKind, number> = { golden: T.goldTime, bounty: T.bountyTime, lights: T.lightsTime, cord: T.cordTime };
+const LEN: Record<SegKind, number> = { golden: T.goldTime, bounty: T.bountyTime, lights: T.lightsTime, cord: T.cordTime, jump: T.jumpTime };
+const LONGEST = Math.max(...Object.values(LEN));
 
 // quiet: the store PA has just named the target, so the call itself waits for the start
-function call(w: World, kind: SegKind, quiet = false) {
+function call(w: World, kind: SegKind, quiet = false): boolean {
   const ms = w.ms;
   const until = w.time + T.segWarn + LEN[kind] + T.goldOver + 4;
   const last = ms.segRoom;
-  const dept: DeptId = kind === 'cord' ? DEPT.court : kind === 'bounty' ? DEPT.court : pickRoom(w, until, last);
-  const p = kind === 'cord' ? { x: CORD_X, y: CORD_Y } : w.map.recovery[dept];
+  const jump = kind === 'jump' ? pickCourse(w, d => clearRoom(w, d, until), last) : null;
+  if (kind === 'jump' && !jump) return false; // (no straight run left with the shutters coming down)
+  const dept: DeptId = jump ? jump.from : kind === 'cord' ? DEPT.court : kind === 'bounty' ? DEPT.court : pickRoom(w, until, last);
+  const p = jump ? course(jump.dir, LANDING) : kind === 'cord' ? { x: CORD_X, y: CORD_Y } : w.map.recovery[dept];
   const seg: Segment = { kind, n: ++ms.segN, phase: 'warn', t: 0, len: T.segWarn, x: p.x, y: p.y, z: 0, dept, holder: -1, pool: 0, pull: 0, tokens: [], won: -1, wonN: 0, over: false, quiet };
+  if (jump) { seg.jump = jump; if (w.mode === 'lss') lineUp(w, jump); }
   ms.seg = seg; ms.segRoom = kind === 'bounty' ? last : dept;
   if (kind === 'bounty') {
     const f = frontRunner(w)!;
     seg.holder = f.id; seg.pool = T.bountyPool; seg.x = f.x; seg.y = f.y; seg.dept = f.dept;
   } else if (kind === 'golden') seg.tokens.push(token(w, p.x, p.y, 7.2));
   w.emit('segWarn', { k: kind, a: seg.holder, n: dept, x: seg.x, y: seg.y });
-  if (quiet) return;
+  if (quiet) return true;
   const room = DEPT_NAME[dept], lss = w.mode === 'lss';
   const r = w.rng.int(3);
   if (kind === 'golden') w.pa([
@@ -91,10 +97,18 @@ function call(w: World, kind: SegKind, quiet = false) {
     `Lights out in ${room} in ten seconds. Glow boxes on the floor. Mind the elbows, you will not see them.`,
     `We did not pay the electric in ${room}. Glow boxes for anyone brave or badly supervised.`,
     `Somebody is about to trip a breaker in ${room}. Get in, grab the glow boxes, stay on your feet.`][r], 'show');
+  else if (kind === 'jump') w.pa(lss ? [
+    `The Big Jump! The crew have wheeled your carts round to ${room}, and there is a very large ramp in front of them. Longest jump wins.`,
+    `Somebody has parked your carts in ${room}, pointing at a ramp. It is the Big Jump, and yes, it still counts if you land on somebody.`,
+    `Carts at the ready in ${room}! One ramp, one very hard floor, one life each. It is the Big Jump!`][r] : [
+    `The Big Jump! There is a ramp going up between ${room} and the Demo Court. Bring a cart. Longest jump wins.`,
+    `Clear the aisle out of ${room}. It is the Big Jump, and the insurance people have gone home.`,
+    `Get on something with wheels and get to ${room}. One very large ramp, one very hard floor. It is the Big Jump!`][r], 'show');
   else w.pa(lss ? `The cord is dropping in the Demo Court. Last hand on it sends the gunk tank to whoever is in front.` : [
     `The cord is coming down in the Demo Court. Haul it all the way and the gunk tank lands on whoever is winning.`,
     `Who wants to pull the cord? Demo Court. The leader does not want you to. That is the appeal.`,
     `The gunk tank is full and the cord is dropping in the Demo Court. The leader may wish to intervene.`][r], 'show');
+  return true;
 }
 
 function token(w: World, x: number, y: number, z: number): Token {
@@ -142,6 +156,7 @@ export function onFloored(w: World, v: Shopper, by: number, ko: boolean) {
   const o = by >= 0 && by !== v.id ? w.shoppers[by] : null;
   if (v.gold) dropGold(w, v, by);
   if (v.glow > 0) spillGlow(w, v, by);
+  if (seg && seg.jump && o) { seg.jump.downs.push({ by, t: w.time }); if (seg.jump.downs.length > 24) seg.jump.downs.shift(); }
   if (seg && seg.kind === 'bounty' && seg.phase === 'live' && v.id === seg.holder && o && seg.pool > 0) {
     const n = ko ? seg.pool : 1;
     seg.pool -= n;
@@ -284,6 +299,7 @@ export function stepSegments(w: World) {
   const seg = ms.seg;
   if (!seg) { schedule(w); return; }
   seg.t += dt;
+  if (seg.jump) stepJumpSet(w, seg, seg.jump);
   if (seg.phase === 'warn') {
     if (seg.kind === 'golden') { const k = seg.tokens[0]; k.z = 1.1 + 6.1 * Math.max(0, 1 - seg.t / T.segWarn) ** 1.4; }
     if (seg.kind === 'bounty') track(w, seg);
@@ -291,7 +307,7 @@ export function stepSegments(w: World) {
     return;
   }
   if (seg.phase === 'done') {
-    if (seg.t >= seg.len) { ms.seg = null; ms.segAt = w.time + (w.mode === 'lss' ? w.rng.range(T.segGapLssMin, T.segGapLssMax) : w.rng.range(T.segGapMin, T.segGapMax)); }
+    if (seg.t >= seg.len) { if (seg.jump) strikeSet(w, seg.jump); ms.seg = null; ms.segAt = w.time + (w.mode === 'lss' ? w.rng.range(T.segGapLssMin, T.segGapLssMax) : w.rng.range(T.segGapMin, T.segGapMax)); }
     return;
   }
   const bell = seg.t >= seg.len;
@@ -343,6 +359,17 @@ export function stepSegments(w: World) {
       }
       break;
     }
+    case 'jump': {
+      const j = seg.jump!;
+      if (!bell) break;
+      // the bell has gone, but nobody argues with somebody in mid-air
+      const up = seg.t < seg.len + T.jumpOver ? airborne(w, j) : null;
+      if (up) { if (!seg.over) { seg.over = true; w.emit('segOver', { k: seg.kind, a: up.id, x: up.x, y: up.y }); } break; }
+      if (seg.holder < 0) { end(w, seg, -1, 0, 'That is the bell, and not one of you got off the ground. The ramp is very hurt.'); break; }
+      const s = w.shoppers[seg.holder], m = j.best.toFixed(1);
+      win(w, seg, s, T.jumpPrize, (j.late ? 'It came down after the bell and it counts! ' : 'That is the bell! ') + say(s, `${s.name} takes the Big Jump with ${m} metres.`, `You take the Big Jump with ${m} metres.`) + ` That is ${prizeWords(w, T.jumpPrize)}, and a word with the insurers.`);
+      break;
+    }
     case 'cord': {
       seg.holder = -1;
       for (const s of w.shoppers) if (s.act && s.act.kind === 'cord') seg.holder = s.id;
@@ -373,20 +400,19 @@ function schedule(w: World) {
       ms.seg!.len = 5;
       return;
     }
-    const room = T.segWarn + T.goldTime + 5;
+    const room = T.segWarn + LONGEST + 4;
     if (left < 60 + room) return;
     // a restock is its own reason to be in the Demo Court: stay clear of it
     for (const r of ms.restocks) if (r.done ? time - r.at < 9 : r.at - time < room) return;
   } else {
     if (time > 498) return; // the carpet needs no help
-    for (const c of ms.closures) if (!c.done && c.at - 30 - time < T.segWarn + 34 && c.at - time > -1) return;
+    for (const c of ms.closures) if (!c.done && c.at - 30 - time < T.segWarn + LONGEST && c.at - time > -1) return;
     if (ms.closures.some(c => c.done && time - c.at < 5)) return;
     if (w.aliveCount() <= 3) return;
   }
-  if (!ms.bag.length) { ms.bag = w.rng.shuffle(['golden', 'bounty', 'lights', 'cord'] as SegKind[]); if (ms.bag[ms.bag.length - 1] === ms.segLast) ms.bag.reverse(); }
+  if (!ms.bag.length) { ms.bag = w.rng.shuffle(['golden', 'bounty', 'lights', 'cord', 'jump'] as SegKind[]); if (ms.bag[ms.bag.length - 1] === ms.segLast) ms.bag.reverse(); }
   const kind = ms.bag.pop()!;
-  ms.segLast = kind;
-  call(w, kind);
+  if (call(w, kind)) ms.segLast = kind;
 }
 
 // ---------- grudges ----------
@@ -406,5 +432,5 @@ function coolGrudges(w: World) {
     if (s.rival >= 0 && (s.heat[s.rival] < T.grudgeAt * 0.4 || w.shoppers[s.rival].state === 'out')) { s.rival = -1; }
   }
 }
-export const segName: Record<SegKind, string> = { golden: 'Golden Box', bounty: 'Bounty', lights: 'Lights Out', cord: 'Pull the Cord' };
+export const segName: Record<SegKind, string> = { golden: 'Golden Box', bounty: 'Bounty', lights: 'Lights Out', cord: 'Pull the Cord', jump: 'The Big Jump' };
 export const roomName = (d: number) => DEPT_NAME[d];

@@ -2,7 +2,7 @@
 // every grab, shove, retag and build is validated by the simulation exactly as a player's would be.
 import { T, TICK, ITEMS, DEPT, PIECES } from './defs';
 import type { World } from './world';
-import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand, type TellKind } from './state';
+import { Shopper, Cart, Focus, Loc, Cmd, Piece, Stand, type TellKind, type Segment, type BigJump } from './state';
 import { Bay, deptAt } from './map';
 import { angleDiff, clamp, lerp } from './util';
 import { inReach, toteFree, cartFree, binFree, handlePos, handleWalled, placeCheck, gripCart, isLoose, footprint } from './interact';
@@ -10,6 +10,7 @@ import { CART_HANDLE, CART_DRIVER, cartLoad } from './cart';
 import { releaseHandle } from './shopper';
 import { cordLive, CORD_X, CORD_Y } from './segments';
 import { rampSites, uphill, type RampSite } from './ramps';
+import { FOOT, JUMP_DIR, LIP, RUN, alongOf, course, sideOf } from './bigjump';
 
 const dt = TICK;
 
@@ -49,6 +50,7 @@ interface Brain {
   throwD: number; // lob distance for this tick's aim point
   reactRoll: number; // one roll per incoming move: decides whether it gets answered at all
   ramT: number; ramId: number; // an opportunist ram in progress
+  flier: boolean; runSide: number; kickAt: number; // the Big Jump: here to jump it, which side of the aisle to queue on, and how far short of the ramp to kick off (99: they forget)
   segN: number; segIn: boolean; foe: number; foeT: number; // show segments: the last one weighed up, whether to join, and who is in the way right now
   grudgeAt: number; // earliest time to go looking for a rival again
   looseAt: number; backAt: number; // the same for pouncing on a loose cart, and for going after the one who took theirs
@@ -83,7 +85,7 @@ export function initBot(w: World, s: Shopper) {
     snatchAt: r.range(15, 50), rideAt: r.range(40, 160),
     ram: false, flee: false, cartBan: -1, burstAt: -1, shunId: -1, shunT: 0, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
-    segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
+    flier: false, runSide: 0, kickAt: 99, segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
     rampy: persona === 'builder' || r.chance(0.35), rampRot: 0, rampTried: 0, jumpAt: r.range(20, 60), trickAt: 9,
   };
   s.brain = b;
@@ -439,7 +441,7 @@ function rampToJump(w: World, s: Shopper, maxD: number): Piece | null {
   const c = w.carts[s.cartId];
   let best: Piece | null = null, bd = maxD;
   for (const p of w.pieces) {
-    if (!p.alive || p.kind !== 'ramp' || s.flown.includes(p.id) || w.closed[p.dept] || w.warn[p.dept] >= 0) continue;
+    if (!p.alive || p.kind !== 'ramp' || p.show || s.flown.includes(p.id) || w.closed[p.dept] || w.warn[p.dept] >= 0) continue;
     const u = uphill(p), rx = p.x - u.x * 5.4, ry = p.y - u.y * 5.4, d = Math.hypot(rx - c.x, ry - c.y);
     if (d < bd && !w.nav.blocked(rx, ry, true)) { bd = d; best = p; }
   }
@@ -616,6 +618,14 @@ function wantsShow(w: World, s: Shopper, b: Brain): boolean {
     // with one life each, turnout also follows the pace of the show: a field that is thinning too fast stays home
     const keen = lss ? clamp(0.6 + b.aggr * 0.3 + Math.min(0, lssPressure(w)) * 0.13, 0.15, 1) : b.persona === 'brawler' ? 1 : b.persona === 'raider' ? 0.95 : b.persona === 'builder' ? 0.7 : 0.78;
     b.segIn = w.rng.chance(keen * (d > 48 ? 0.75 : d > 30 ? 0.9 : 1) * (0.7 + 0.3 * b.skill));
+    b.flier = false;
+    const j = seg.jump;
+    if (j) {
+      // it takes wheels: whoever has some to hand may put their name down, and a few of the rest come to heckle
+      const c = myCart(w, s), r = course(j.dir, RUN), wheels = s.state === 'cart' || s.state === 'ride' || (!!c && c.driver < 0 && (j.grid.includes(s.id) || Math.hypot(c.x - s.x, c.y - s.y) < 16));
+      b.flier = wheels && j.entered < T.jumpField && w.rng.chance(clamp(0.5 + b.aggr * 0.3 + b.skill * 0.25, 0, 1) * (Math.hypot(r.x - s.x, r.y - s.y) > 60 ? 0.6 : 1));
+      if (b.flier) { j.entered++; b.segIn = true; } else b.segIn = b.segIn && w.rng.chance(0.5);
+    }
     if (lss) b.fists = w.rng.chance(0.6);
   }
   if (s.gold || s.glow > 0) return true;
@@ -668,6 +678,7 @@ function keepAway(w: World, s: Shopper, b: Brain, g: Goal, dept: number) {
 function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
   const seg = w.ms.seg, cmd = s.cmd;
   if (!seg || seg.phase === 'done' || (!s.gold && !s.glow && !wantsShow(w, s, b))) { b.goal = G('none'); return; }
+  if (seg.jump && b.flier) { doJump(w, s, b, g, seg, seg.jump); return; }
   if (s.state === 'ride') { cmd.release = true; return; }
   const tx = seg.x, ty = seg.y, d = Math.hypot(tx - s.x, ty - s.y);
   // the first look at who is in the way, refreshed a few times a second
@@ -676,9 +687,9 @@ function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
   if (refresh) b.foeT = 0.25 + (1 - b.skill) * 0.4;
   if (s.state === 'cart') {
     // bring the cart as far as the edge of it; a rival with the prize dead ahead gets the front end first
-    const h = seg.phase === 'live' && seg.holder >= 0 && seg.holder !== s.id && seg.kind !== 'cord' ? w.shoppers[seg.holder] : null;
+    const h = seg.phase === 'live' && seg.holder >= 0 && seg.holder !== s.id && seg.kind !== 'cord' && !seg.jump ? w.shoppers[seg.holder] : null;
     if (h && h.state === 'foot' && b.aggr > 0.65 && d < 16 && g.t < 9 && s.comp > 40) { fight(w, s, b, h); return; }
-    if (d > 9 && g.t < 14) goTo(w, s, b, tx, ty, 8.5); else park(w, s, b);
+    if (d <= 9 || g.t >= 14 || goTo(w, s, b, tx, ty, 8.5)) park(w, s, b); // (the cart is there: the driver need not be)
     return;
   }
   if (s.gold) { keepAway(w, s, b, g, -1); return; }
@@ -752,6 +763,15 @@ function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
       if (k) goTo(w, s, b, k.x, k.y, 0.15); else if (s.glow) keepAway(w, s, b, g, seg.dept); else goTo(w, s, b, tx, ty, 3);
       return;
     }
+    case 'jump': {
+      // the cheap seats: directly underneath
+      if (refresh) { const o = pickFoe(w, s, b, 7, tx, ty, 8); b.foe = o ? o.id : -1; }
+      const o = foe();
+      if (o) { fight(w, s, b, o); return; }
+      const a = s.id * 2.399 + w.time * 0.4;
+      goTo(w, s, b, tx + Math.cos(a) * 3, ty + Math.sin(a) * 3, 0.6, false);
+      return;
+    }
     case 'cord': {
       const on = seg.holder >= 0 && seg.holder !== s.id ? w.shoppers[seg.holder] : null;
       if (on) { fight(w, s, b, on); return; }
@@ -763,6 +783,66 @@ function doShow(w: World, s: Shopper, b: Brain, g: Goal) {
       return;
     }
   }
+}
+
+// ---------- the Big Jump ----------
+/** Get the cart, queue, run at it, fly, go round again. */
+function doJump(w: World, s: Shopper, b: Brain, g: Goal, seg: Segment, j: BigJump) {
+  const cmd = s.cmd, c = myCart(w, s);
+  if (s.state === 'foot') {
+    if (!c || c.driver >= 0 || w.time < b.cartBan || (Math.hypot(c.x - s.x, c.y - s.y) > 24 && !(seg.phase === 'warn' && j.grid.includes(s.id)))) { b.flier = false; b.foe = -1; return; }
+    // knocked off it: some of them take that up with whoever did it first
+    const o = w.time - b.hurtT < 1.6 && b.hurtBy >= 0 && b.aggr > 0.55 ? w.shoppers[b.hurtBy] : null;
+    if (o && alive(o) && o.state === 'foot' && Math.hypot(o.x - s.x, o.y - s.y) < 3) { fight(w, s, b, o); return; }
+    g.step = 0;
+    if (inReach(w, s, { kind: 'handle', id: c.id })) { cmd.aimYaw = Math.atan2(c.y - s.y, c.x - s.x); if (s.noGrip <= 0) gripCart(w, s, c); } else toHandle(w, s, b, c);
+    return;
+  }
+  const k = s.state === 'ride' ? w.rides[s.rideId] : c!;
+  const a = alongOf(j.dir, k.x, k.y), side = sideOf(j.dir, k.x, k.y);
+  cmd.aimYaw = k.yaw;
+  if (k.fly > 0) {
+    if (g.step !== 3) { g.step = 3; b.trickAt = w.rng.chance(b.skill * 0.7) ? w.rng.range(0.03, 0.3 + (1 - b.skill) * 0.55) : 9; }
+    cmd.throttle = 1;
+    if (k.fly > b.trickAt && k.tricks === 0) cmd.taunt = !s.prevTaunt;
+    return;
+  }
+  if (g.step === 3) g.step = 0;
+  if (g.step === 0) { // the next run: how far back, which side to wait on, and whether they will remember the kick-off
+    g.step = 1; g.t = 0; b.runSide = (s.id & 1 ? 1 : -1) * w.rng.range(0.9, 1.6);
+    g.x = RUN + 1.5 + (s.id % 5) * 1.7 + (1 - b.skill) * w.rng.range(0, 3);
+    b.kickAt = w.rng.chance(0.25 + b.skill * 0.65) ? -0.9 + w.rng.range(-1, 1) * (0.7 + (1 - b.skill) * 6) : 99; // (best is on the ramp: too soon wears off, too late is thin air)
+  }
+  if (g.step === 1) {
+    // back round the side of the ramp, out through the doorway, up the edge of the aisle
+    if (a > FOOT - 3 && Math.abs(side) < 16) { const p = course(j.dir, FOOT - 4.5, (side < 0 ? -1 : 1) * 2.7); goTo(w, s, b, p.x, p.y, 1.2); if (!b.pathOk && g.t > 4) b.flier = false; return; }
+    const p = course(j.dir, g.x, b.runSide);
+    if (a > g.x + 1.6 || a < g.x - 5 || Math.abs(side) > 2.6) { if (!goTo(w, s, b, p.x, p.y, 0.9)) { if (!b.pathOk && g.t > 4) b.flier = false; return; } }
+    g.step = 2; g.t = 0;
+  }
+  const u = JUMP_DIR[j.dir], face = Math.atan2(u[1], u[0]);
+  // boxed in on the grid: back out of it, nose to the middle, and try again
+  if (g.step === 5) { cmd.throttle = -0.7; cmd.steer = side > 0 ? 1 : -1; if (g.t > 0.55) { g.step = 2; g.t = 1.5; } return; }
+  if (g.step === 2) {
+    // nose round to the ramp, and wait for the call and for a gap
+    const turn = angleDiff(face, k.yaw);
+    cmd.steer = clamp(turn * 2.5, -1, 1); cmd.throttle = Math.abs(turn) > 0.5 ? 0.12 : 0; cmd.dodge = Math.abs(turn) <= 0.5 && s.speed > 0.5;
+    if (seg.phase !== 'live' || Math.abs(turn) > 0.6) { if (seg.phase !== 'live') g.t = 0; return; }
+    if (g.t < 3) for (const o of [...w.carts, ...w.rides]) {
+      if (o === k || o.fly > 0) continue;
+      const oa = alongOf(j.dir, o.x, o.y);
+      const os = sideOf(j.dir, o.x, o.y);
+      if (oa > a + 0.4 && oa < a + 8 && oa < LIP && (Math.abs(os) < 1.1 || (oa < a + 2.8 && Math.abs(os - side) < 0.9)) && o.vx * u[0] + o.vy * u[1] < 7) return;
+    }
+    g.step = 4; g.t = 0; g.y = w.time; cmd.dodge = false;
+  }
+  if (s.speed > 1.2) g.y = w.time; else if (w.time - g.y > 0.9) { g.step = 5; g.t = 0; return; }
+  // the run: nose on the middle of the strip, floor it, and one shove off the back foot at the end
+  if (g.t > 8 || a > LIP + 0.5 || (a > FOOT - 1.2 && k.ramp < 0 && Math.abs(side) > 1.35)) { g.step = 0; cmd.throttle = 0; return; }
+  const q = course(j.dir, a + 2.6 + s.speed * 0.22), diff = angleDiff(Math.atan2(q.y - k.y, q.x - k.x), k.yaw);
+  b.ram = true;
+  cmd.steer = clamp(diff * 3, -1, 1); cmd.throttle = Math.abs(diff) > 1.2 ? 0.12 : Math.abs(diff) > 0.5 ? 0.4 : 1; cmd.sprint = Math.abs(diff) < 0.25;
+  if (s.state === 'cart' && a > FOOT - b.kickAt && s.boostCd <= 0 && s.speed > 5) cmd.attack = !s.prevAttack;
 }
 
 function decideLss(w: World, s: Shopper, b: Brain) {

@@ -447,6 +447,9 @@ export class StudioGfx {
       case 'strike': case 'slam': this.react(1 * k); break;
       case 'trick': this.react(0.8 * k); break;
       case 'wipeout': this.react(0.9 * k, 0, 0.1); break;
+      case 'rampUp': this.react(0.7); break;
+      case 'bop': this.react((ev.n ?? 0) > 70 ? 0.35 * k : 0); break;
+      case 'jumpScore': this.react(ev.k === 'lead' ? 1 : 0.45 * k, ev.k === 'lead' ? 0.6 : 0); break;
       case 'bigAir': this.react((ev.s === 'record' ? 0.9 : 0.5) * k); break;
       case 'bowl': case 'ballCatch': this.react(0.7 * k); break;
       case 'spill': if ((ev.n ?? 0) >= 3) this.react(0.4); break;
@@ -499,7 +502,11 @@ export class StudioGfx {
         const mm = (s: number) => { s = Math.max(0, Math.ceil(s)); return ((s / 60) | 0) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60); };
         const clock = ms.phase === 'play' ? (w.mode === 'toyrun' ? mm(ms.duration - w.time) : mm(w.time)) : ms.phase === 'ended' ? 'FINAL' : '';
         if (ms.phase === 'intro' || ms.phase === 'countdown') this.board.draw(lss ? 'LAST SHOPPER STANDING' : w.mode === 'practice' ? 'PRACTICE AISLE' : 'TOY RUN', '', 'LIVE IN ' + Math.max(1, Math.ceil(ms.phase === 'countdown' ? 3 - ms.t : 3)), []);
-        else {
+        else if (ms.seg?.jump && ms.seg.phase !== 'warn') {
+          // while there is a ramp in the building it is the only score anybody wants
+          const j = ms.seg.jump, rows = w.shoppers.filter(s => j.mine[s.id] > 0).sort((a, b) => j.mine[b.id] - j.mine[a.id] || a.id - b.id).slice(0, 3).map(s => { const cc = CONTESTANTS[s.id % CONTESTANTS.length]; return { name: s.id === this.me ? 'YOU' : s.name, score: j.mine[s.id].toFixed(1), hue: cc.hue, sat: cc.sat, lit: cc.lit }; });
+          this.board.draw('THE BIG JUMP', ms.seg.phase === 'live' ? mm(ms.seg.len - ms.seg.t) : 'FINAL', 'WHO IS FIRST?', rows);
+        } else {
           const rows: BoardRow[] = [];
           const list = w.shoppers.filter(s => !lss || s.state !== 'out').slice().sort((a, b) => (lss ? b.comp - a.comp || b.stat.kos - a.stat.kos : b.score - a.score) || a.id - b.id);
           for (const s of list.slice(0, 3)) { const cc = CONTESTANTS[s.id % CONTESTANTS.length]; rows.push({ name: s.id === this.me ? 'YOU' : s.name, score: lss ? Math.round(s.comp) : s.score, hue: cc.hue, sat: cc.sat, lit: cc.lit }); }

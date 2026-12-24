@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { World } from '../../sim/world';
 import type { Shopper, SimEvent } from '../../sim/state';
-import { T, CONTESTANTS, PIECES } from '../../sim/defs';
+import { T, CONTESTANTS, PIECES, SHOW_RAMP } from '../../sim/defs';
 import { uphill, type Flier } from '../../sim/ramps';
 import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
@@ -302,7 +302,7 @@ const LOD0_MAX = 6;
 interface Flight { pitch: number; lift: number; rot: number; spin: number; kind: number; on: boolean; q: THREE.Quaternion; m: THREE.Matrix4 }
 const newFlight = (): Flight => ({ pitch: 0, lift: 0, rot: 0, spin: 0, kind: 0, on: false, q: new THREE.Quaternion(), m: new THREE.Matrix4() });
 const TRICK_AXIS = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)];
-const SLOPE = PIECES.ramp.top / PIECES.ramp.d, AXLE = 0.5;
+const AXLE = 0.5;
 const _fq = new THREE.Quaternion(), _fr2 = new THREE.Quaternion(), _fv = new THREE.Vector3(), _fm = new THREE.Matrix4(), UPV = new THREE.Vector3(0, 1, 0), ZV = new THREE.Vector3(0, 0, 1);
 /** which trick a throw is: everybody has a favourite, and changes it from ramp to ramp */
 export const trickKind = (id: number, ramp: number) => (id * 5 + ramp * 2) % 3;
@@ -311,7 +311,7 @@ function fly(w: World, o: Flier, f: Flight, dt: number, id: number) {
   if (o.fly > 0) want = clamp(Math.atan2(o.vz, Math.max(4, Math.hypot(o.vx, o.vy))) * 0.8, -0.5, 0.6);
   else if (o.ramp >= 0 && w.pieces[o.ramp]) {
     // on the strip: the uphill axle is on it (or off the end of it), the downhill one may still be on the floor
-    const u = uphill(w.pieces[o.ramp]), cx = Math.cos(o.yaw), cy = Math.sin(o.yaw), k = cx * u.x + cy * u.y, up = AXLE * SLOPE * Math.abs(k), sg = k >= 0 ? -1 : 1;
+    const r = w.pieces[o.ramp], slope = r.show ? SHOW_RAMP.top / SHOW_RAMP.d : PIECES.ramp.top / PIECES.ramp.d, u = uphill(r), cx = Math.cos(o.yaw), cy = Math.sin(o.yaw), k = cx * u.x + cy * u.y, up = AXLE * slope * Math.abs(k), sg = k >= 0 ? -1 : 1;
     want = Math.atan2(up + o.z - w.groundAt(o.x + cx * AXLE * sg, o.y + cy * AXLE * sg, o.z, true), 2 * AXLE) * -sg;
   }
   f.pitch += (want - f.pitch) * (1 - Math.exp(-dt * (o.fly > 0 ? 9 : 18)));

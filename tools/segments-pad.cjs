@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 const html = /^https?:/.test(process.argv[2]) ? process.argv[2] : require('path').resolve(process.argv[2]);
 let pass = 0, fail = 0;
 const ok = (c, name, extra) => { c ? pass++ : fail++; console.log((c ? '  ok   ' : '  FAIL ') + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); };
-const X = 2, LT = 6, RT = 7, DOWN = 13, UP = 12;
+const X = 2, LT = 6, RT = 7, DOWN = 13, UP = 12, SPRINT = 10, TAUNT = 15;
 const part = process.argv[3] || 'all';
 (async () => {
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
@@ -80,6 +80,27 @@ const part = process.argv[3] || 'all';
       s.x = 42; s.y = 50; s.yaw = 0; s.rival = -1; /* a grudge would count for as much as the bounty */ for (const [q, x, y] of [[o, 45, 50.2], [t, 45.2, 49.5]]) { q.state = 'foot'; q.downT = 0; q.stun = 3; /* and neither wanders off first */ q.x = x; q.y = y; } __game.view.camYaw = 0; __game.view.interp.reset(w); });
     await set(LT, true); await frames(2); const [id, want] = await G(() => [__game.view.lockId, __want]); await set(LT, false);
     ok(id === want, 'lock-on prefers the bounty over a nearer kid', [id, want]);
+  }
+  if (part === 'all' || part === 'jump') {
+    await stage('jump');
+    // the cart on the start line; from here on it is only the stick and the buttons
+    await G(() => { const w = __game.w, j = w.ms.seg.jump, d = [[1, 0], [0, 1], [-1, 0], [0, -1]][j.dir], s = w.shoppers[0], c = w.carts[s.cartId]; __park(); w.ms.seg.t = 0; j.best = 0; j.mine.fill(0); w.ms.seg.holder = -1; for (const o of w.carts) if (o !== c) { o.driver = -1; o.x = 6 + o.id * 1.5; o.y = 77; }
+      Object.assign(c, { x: 42 - d[0] * 27, y: 42 - d[1] * 27, z: 0, yaw: Math.atan2(d[1], d[0]), vx: 0, vy: 0, driver: 0, fly: 0, ramp: -1, items: [] }); Object.assign(s, { state: 'cart', x: c.x, y: c.y, protect: 0, boostCd: 0, flown: [] }); __game.view.snapBehind(c.yaw); __game.view.interp.reset(w); });
+    await frames(2);
+    const hud = () => G(() => [document.querySelector('.showc-s').textContent, document.querySelector('.hud').textContent]);
+    ok(/NOBODY HAS JUMPED YET/.test((await hud())[0]), 'card says nobody has jumped', (await hud())[0]);
+    ok(/ON THE RAMP/.test((await hud())[1]) && /JUMP/.test(await G(() => [...document.querySelectorAll('.mk')].map(e => e.textContent).join('|') || document.querySelector('.hud').textContent)), 'the tip says to kick off on the ramp');
+    const r = await G(([SPRINT, RT, TAUNT]) => new Promise(done => { // stick forward, sprint held; RT on the ramp, taunt off the lip
+      const w = __game.w, c = w.carts[w.shoppers[0].cartId], B = __pad.buttons, press = (i, v) => { B[i].pressed = v; B[i].value = v ? 1 : 0; }, out = { air: '', alert: '', card: '' }; let t = 0, saw = 0;
+      const f = () => { t++; __park(); __pad.axes[1] = -1; press(SPRINT, true); const on = c.ramp === w.ms.seg.jump.piece; press(RT, on && c.fly <= 0); press(TAUNT, c.fly > 0.02 && c.fly < 0.35 && t % 2 === 0);
+        const s = document.querySelector('.showc-s').textContent; if (c.fly > 0 && / M/.test(s) && /^[0-9]/.test(s)) out.air = s;
+        if (w.ms.seg.jump.jumps > 0 && ++saw > 4) { out.alert = [...document.querySelectorAll('.alert')].map(e => e.textContent).join(' | '); out.card = s; out.n = w.ms.seg.jump.best; out.holder = w.ms.seg.holder; out.prize = w.shoppers[0].prize; __pad.axes[1] = 0; press(SPRINT, false); press(RT, false); press(TAUNT, false); return done(out); }
+        if (t > 900) { out.fail = [c.x, c.y, c.fly, w.shoppers[0].state]; return done(out); } requestAnimationFrame(f); }; f(); }), [SPRINT, RT, TAUNT]);
+    ok(r.holder === 0 && r.n > 14, 'a run, a kick and a jump on the pad puts the player in front', r);
+    ok(/^[0-9.]+ M/.test(r.air), 'the card counts the metres in the air', r.air);
+    ok(/YOU LEAD/.test(r.alert) && /YOU LEAD WITH/.test(r.card), 'and says who leads after it', [r.alert, r.card]);
+    const boxes = await G(() => __game.w.shoppers[0].prize); await G(() => { const g = __game.w.ms.seg; g.t = g.len - 0.05; }); await p.waitForFunction(() => __game.w.ms.seg && __game.w.ms.seg.phase === 'done', null, { timeout: 30000 }); await frames(3);
+    ok(await G(() => __game.w.ms.seg.won) === 0 && await G(() => __game.w.shoppers[0].prize) === boxes + 3, 'the bell pays three boxes', [boxes, await G(() => __game.w.shoppers[0].prize), (await hud())[0]]);
   }
   ok(!errs.length, 'no console errors', errs.slice(0, 4));
   console.log(`${pass} passed, ${fail} failed`);

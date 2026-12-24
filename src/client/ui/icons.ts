@@ -33,6 +33,12 @@ function extra(g: Ctx, kind: string) {
       // a rope and a ring to hang off
       g.fillRect(0.455, 0.02, 0.09, 0.46); g.lineWidth = 0.12; g.beginPath(); g.arc(0.5, 0.7, 0.22, 0, 7); g.stroke();
       break;
+    case 'jump':
+      // off the end of a ramp and still going
+      g.beginPath(); g.moveTo(0.04, 0.94); g.lineTo(0.52, 0.94); g.lineTo(0.52, 0.56); g.closePath(); g.fill();
+      g.lineWidth = 0.1; g.beginPath(); g.moveTo(0.56, 0.4); g.quadraticCurveTo(0.72, 0.06, 0.87, 0.46); g.stroke();
+      g.beginPath(); g.moveTo(0.7, 0.44); g.lineTo(1.0, 0.38); g.lineTo(0.9, 0.7); g.closePath(); g.fill();
+      break;
     case 'sidestep':
       // out to either side
       g.lineWidth = 0.17; g.beginPath(); g.moveTo(0.36, 0.2); g.lineTo(0.1, 0.5); g.lineTo(0.36, 0.8); g.moveTo(0.64, 0.2); g.lineTo(0.9, 0.5); g.lineTo(0.64, 0.8); g.stroke();
@@ -135,7 +141,7 @@ function extra(g: Ctx, kind: string) {
       break;
   }
 }
-const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'fist', 'sidestep', 'bang'];
+const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'jump', 'fist', 'sidestep', 'bang'];
 
 function render(name: string, size: number): string {
   const c = document.createElement('canvas');

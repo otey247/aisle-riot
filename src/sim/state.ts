@@ -23,7 +23,7 @@ export type AtkKind = '' | 'shove' | 'jab' | 'haymaker' | 'charge' | 'tackle' | 
 export interface Hazard { id: number; kind: 'gunk' | 'marbles'; x: number; y: number; r: number; life: number; max: number; owner: number; uses: number; dead: boolean; }
 
 // ---------- show segments ----------
-export type SegKind = 'golden' | 'bounty' | 'lights' | 'cord';
+export type SegKind = 'golden' | 'bounty' | 'lights' | 'cord' | 'jump';
 // a prize lying about: the golden box, or one glow box. `from` cannot pick it back up until `lock` runs out
 export interface Token { id: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; rest: boolean; alive: boolean; born: number; from: number; lock: number; }
 export interface Segment {
@@ -33,12 +33,28 @@ export interface Segment {
   t: number; len: number; // seconds into the phase, and how long it lasts
   x: number; y: number; z: number; // what everyone should be looking at, updated every tick
   dept: DeptId; // where it is staged; for 'lights', the dark department
-  holder: number; // golden: who has the box · bounty: whose head it is on · cord: who is hanging on to it (then: who got dumped on) · -1 nobody
+  holder: number; // golden: who has the box · bounty: whose head it is on · jump: whose jump is the one to beat · cord: who is hanging on to it (then: who got dumped on) · -1 nobody
   pool: number; // bounty: prize boxes still on their head
   pull: number; // cord: seconds of pulling done so far, by anybody. Whoever adds the last of it wins
   tokens: Token[];
   won: number; wonN: number; // set in 'done'
-  over: boolean; quiet: boolean; // golden: the bell has gone and nobody has it
+  over: boolean; quiet: boolean; // golden: the bell has gone and nobody has it · jump: it has gone and somebody is still in the air
+  jump?: BigJump;
+}
+/** A bop bag standing in the flight path: when it was last hit, which way, and how hard (m/s). */
+export interface BopBag { x: number; y: number; t: number; ux: number; uy: number; n: number; }
+export interface BigJump {
+  dir: 0 | 1 | 2 | 3; // the way it flies: +x, +y, -x, -y
+  from: DeptId; // where the run-up is
+  piece: number; // the ramp (-1 until the crew have it up)
+  best: number; bx: number; by: number; // metres to beat (style included), and where those wheels came down
+  mine: number[]; // everybody's own best
+  jumps: number; // landed so far
+  late: boolean; // the jump to beat came down after the bell
+  grid: number[]; // one life each: whose carts the crew bring round to the start (everybody parks theirs at the doors and forgets it)
+  entered: number; // rivals who have put their names down for it
+  bags: BopBag[];
+  downs: { by: number; t: number }[]; // who put somebody on the floor, and when: landing on people counts
 }
 
 export interface Drop { id: number; g: Gadget; x: number; y: number; alive: boolean; stand?: number; } // stand: on a TRY ME stand, not on the floor
@@ -199,6 +215,7 @@ export interface Piece {
   ox: number; oy: number; // bin opening direction
   slope: number; // index into dynamic slope list or -1
   paid?: boolean; // a ramp: its builder has had their cut
+  show?: boolean; // the show's own ramp: nobody built it, nobody can break it
 }
 
 export interface Proj {
@@ -235,6 +252,9 @@ export type EvType =
   // ramps: launch {a: driver | -1, b: ramp, n: speed x 10, k: cart id | ''} · trickGo {a} · trick {a} finished · cartLand also {b: driver, n: metres x 10}
   // slam {a: driver, b: victim, n: speed x 10, x, y} came down on somebody · smash {a, b: piece, k} went through it · wipeout {a, k: 'trick' | 'wall' | 'sign'}
   // bigAir {a, b: ramp, n: metres x 10, z: stamps on the card now (0: no new one), k: 'trick' | '', s: 'record' | ''}
+  // the Big Jump: rampUp {b: ramp, x, y} unfolds · jumpScore {a, n: metres x 10 with style, z: metres x 10 flown, b: style count, k: 'lead' | '', x, y}
+  // cartDrop {a: whose, b: cart, x, y} the crew bring it round · bop {a: who | -1, b: bag, n: speed x 10, x, y}
+  | 'rampUp' | 'cartDrop' | 'jumpScore' | 'bop'
   | 'launch' | 'trickGo' | 'trick' | 'slam' | 'smash' | 'wipeout' | 'bigAir'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 

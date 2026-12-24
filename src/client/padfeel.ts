@@ -71,6 +71,8 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     case 'buildDone': if (a) buzz(0.3, 0.3, 110); break;
     // --- the show ---
     case 'segWarn': buzz(0.2, 0.4, 160); break;
+    case 'jumpScore': if (a) buzz(0.4, ev.k === 'lead' ? 1 : 0.5, ev.k === 'lead' ? 380 : 160); break;
+    case 'bop': if (a) buzz(0.35, 0.3, 90); break;
     case 'goldGrab': if (a) buzz(0.5, 0.7, 200); break;
     case 'goldDrop': if (a) buzz(0.7, 0.4, 200); break;
     case 'glowGrab': if (a) buzz(0, 0.45, 60); break;

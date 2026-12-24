@@ -9,6 +9,7 @@ import { angleDiff, clamp } from './util';
 import { evade, exitRide, hurt, knockdown, launch, ranOver, releaseHandle } from './shopper';
 import { cartLoad, spillCart } from './cart';
 import { award } from './segments';
+import { jumped } from './bigjump';
 import { slopeHeight, type StoreMap } from './map';
 import { siteCheck } from './interact';
 import type { Nav } from './nav';
@@ -38,7 +39,7 @@ export function onWheels(w: World, o: Flier) {
   o.ramp = p.id;
   const u = uphill(p), v = o.vx * u.x + o.vy * u.y;
   if (v < T.rampCatch || Math.cos(angleDiff(Math.atan2(u.y, u.x), o.yaw)) < 0.7) return;
-  const add = Math.max(0, Math.min(T.rampTop, v + T.rampBoost * dt) - v);
+  const add = Math.max(0, Math.min(p.show ? T.showTop : T.rampTop, v + (p.show ? T.showBoost : T.rampBoost) * dt) - v);
   o.vx += u.x * add; o.vy += u.y * add;
   // the side rails keep the nose straight
   o.yaw += clamp(angleDiff(Math.atan2(u.y, u.x), o.yaw), -T.rampRail * dt, T.rampRail * dt);
@@ -52,7 +53,7 @@ export function leaves(w: World, o: Flier): boolean {
   const past = (o.x - (u.x > 0 ? p.x1 : u.x < 0 ? p.x0 : o.x)) * u.x + (o.y - (u.y > 0 ? p.y1 : u.y < 0 ? p.y0 : o.y)) * u.y;
   if (past < -0.01 || v < T.launchMin) { o.ramp = -1; return false; }
   const s = driverOf(w, o);
-  o.vz = launchVz(v, isCart(o) ? cartLoad(w, o) : 0.5);
+  o.vz = launchVz(v, isCart(o) ? cartLoad(w, o) : 0.5, p.show);
   o.fly = dt; o.air = true; o.jx = o.x; o.jy = o.y; o.trick = 0; o.tricks = 0; o.hops = 0;
   if (s) s.protect = 0;
   w.emit('launch', { a: s ? s.id : -1, b: p.id, n: Math.round(v * 10), x: o.x, y: o.y, k: isCart(o) ? String(o.id) : '' });
@@ -60,7 +61,7 @@ export function leaves(w: World, o: Flier): boolean {
   return true;
 }
 /** how hard the lip throws: faster is higher, a full cart hangs lower */
-export const launchVz = (v: number, load: number) => Math.min(T.launchVz, v * T.launchKick) * (1 - T.launchLoad * load);
+export const launchVz = (v: number, load: number, show = false) => Math.min(show ? T.showVz : T.launchVz, v * T.launchKick) * (1 - T.launchLoad * load);
 
 /** The show-off button: in the air it throws a trick, on the way up it asks for one off the lip. */
 export function wantTrick(w: World, o: Flier) {
@@ -170,6 +171,7 @@ function touchdown(w: World, o: Flier) {
   if (high > 0.3) slam(w, o, s ? s.id : -1);
   if (!s) return;
   if (flop) { const sp = Math.hypot(o.vx, o.vy) || 1; wipeout(w, o, s, 'trick', o.vx / sp, o.vy / sp); return; }
+  if (w.pieces[ramp]?.show) jumped(w, s, dist, tricks, w.time - high);
   bigAir(w, s, dist, tricks, ramp);
 }
 

@@ -22,6 +22,16 @@ About once a minute the host calls a segment and the store heads for one place. 
 | Bounty | Prize boxes hang over the front-runner's head. Every knockdown takes one; the front-runner keeps what is left. |
 | Lights Out | One department goes dark. Grab the glow boxes and stay on your feet: you bank what you are still carrying when the power comes back. |
 | Pull the Cord | The last hand on it wins, and the gunk tank lands on whoever is in front. |
+| The Big Jump | The crew put up a ramp the size of a van in one of the Demo Court's doorways. The longest jump at the bell wins, and a jump already in the air when it rings still counts. |
+
+![The Big Jump: a large yellow and black ramp stands in a doorway of the Demo Court, six coloured bop bags line the middle, a contestant is in the air above their cart, and a board marks the jump to beat at 17.1 metres](readme/assets/big-jump.jpg)
+
+How the Big Jump is measured:
+
+- **Distance:** a plain run in an empty cart goes about 15 metres. Kick off while you are on the ramp, not before it, and it goes about 19. A full cart lands two to four metres short of an empty one, and it spills if somebody meets it.
+- **Style:** two metres for a landed trick and two for everybody you land on, up to three of them. A trick started too late is a wipeout and scores nothing.
+- **The course:** the run-up is the aisle behind the ramp; lead-in lights show the way. Distances are painted across the court, a flag marks the jump to beat, and the bop bags in the middle are there for anyone who comes up short.
+- **Last Shopper Standing:** the crew wheel up to eight contestants' carts to the start line, yours first. If the shutters have closed the aisles on every side, the host calls something else.
 
 In Toy Run, prizes add to your total and cannot be stolen. In Last Shopper Standing they pay composure instead. Practice Aisle has no segments.
 

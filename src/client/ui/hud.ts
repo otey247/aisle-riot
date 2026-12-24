@@ -8,6 +8,7 @@ import { deptAt } from '../../sim/map';
 import { usableItems, handlePos } from '../../sim/interact';
 import { launchVz, newArc, trace } from '../../sim/ramps';
 import { PRACTICE_STEPS } from '../../sim/modes';
+import { FOOT, LIP, RUN, alongOf, course, sideOf } from '../../sim/bigjump';
 import { frontRunner, segName, roomName } from '../../sim/segments';
 import type { FrameInfo, UiHost } from '../api';
 import { MODE_INFO } from '../api';
@@ -54,6 +55,7 @@ const MOVE_TIPS: Record<string, string> = {
   taunt: '{taunt} · TAUNT AFTER A WIN FOR +10 COMPOSURE',
   boost: '{attack} · KICK-OFF BOOST · RAM ANYONE IN THE WAY',
   ramp: 'LAUNCH RAMP · DRIVE A CART UP IT FOR A FREQUENT FLYER STAMP',
+  bigjump: '{attack} WHILE YOU ARE ON THE RAMP · A KICK-OFF THERE IS WORTH FOUR METRES',
   trick: 'IN THE AIR · {taunt} THROWS A TRICK · LAND IT FOR DOUBLE',
   stand: 'TRY ME STANDS · FREE WEAPONS · {interact} GRABS ONE, EVEN FROM A CART',
   rattled: 'THEY ARE SEEING STARS · ONE MORE WEAPON HIT FLOORS THEM',
@@ -62,7 +64,7 @@ const MOVE_TIPS: Record<string, string> = {
   gold: 'HANDS FULL · {attack} SWINGS THE BOX · {interact} PUTS IT DOWN',
 };
 
-const SEG_ICON: Record<SegKind, string> = { golden: 'prize', bounty: 'bounty', lights: 'bulb', cord: 'cord' };
+const SEG_ICON: Record<SegKind, string> = { golden: 'prize', bounty: 'bounty', lights: 'bulb', cord: 'cord', jump: 'jump' };
 const wearMeta = (n: number) => (n <= 0 ? 'WORN OUT' : n === 1 ? 'LAST HIT' : n + ' HITS LEFT');
 // compass geometry: em per degree, window half-width in degrees
 const CMP_EM = 0.2, CMP_HALF = 66;
@@ -422,6 +424,7 @@ export class Hud {
     this.pushAlert('tip', MOVE_TIPS[id].replace(/\{(\w+)\}/g, (_m, a) => this.glyph(a)), 0, 'bolt', 6, 7);
   }
 
+  private jumpLed = -1; // the Big Jump: who had the lead before this one
   /** the cart that was taken from us a moment ago, while whoever took it still has it */
   private lostCart(w: World, me: Shopper): Cart | null {
     if (me.lostCart < 0 || w.time - me.lostT > T.robbedTime || w.mode !== 'toyrun') return null;
@@ -630,11 +633,31 @@ export class Hud {
       case 'slam':
         if (ev.a === me) this.pushFeed(`${this.who(me)}<span>LANDED ON</span>${this.who(ev.b!)}`);
         break;
+      case 'cartDrop':
+        if (ev.a === me) this.pushAlert('cartdrop', 'THE CREW PUT YOUR CART ON THE START LINE', 0, 'cart', 3.4, 4);
+        break;
+      case 'jumpScore': {
+        const g = w.ms.seg, j = g?.jump; if (!j) break;
+        const m = ((ev.n ?? 0) / 10).toFixed(1), flown = ((ev.z ?? 0) / 10).toFixed(1), style = (ev.b ?? 0) * T.jumpStyle, sum = style ? `${m} M · ${flown} FLOWN + ${style} STYLE` : `${m} M`, was = this.jumpLed;
+        if (ev.k === 'lead') this.jumpLed = ev.a!;
+        if (ev.a === me) {
+          if (ev.k === 'lead') this.pushAlert('jump', `${sum} · YOU LEAD`, 1, 'jump', 3.4, 1);
+          else if (g!.holder === me) this.pushAlert('jump', `${sum} · YOUR ${j.best.toFixed(1)} STILL LEADS`, 0, 'jump', 3, 1);
+          else this.pushAlert('jump', `${sum} · ${Math.max(0.1, j.best - (ev.n ?? 0) / 10).toFixed(1)} SHORT OF ${this.name(g!.holder)}`, 0, 'jump', 3.2, 1);
+        } else if (ev.k === 'lead') {
+          if (was === me) this.pushAlert('jump', `${this.name(ev.a!)} JUMPED ${m} M · YOU HAVE LOST THE LEAD`, 2, 'jump', 3.2, 1);
+          this.pushFeed(`${this.who(ev.a!)}<span>JUMPED ${m} M</span>`);
+        }
+        break;
+      }
       case 'bigAir': {
+        const big = !!w.pieces[ev.b!]?.show; // (the Big Jump has said how far already: only the card is news)
+        if (big && !((ev.z ?? 0) > 0 && ev.a === me)) break;
         const m = ((ev.n ?? 0) / 10).toFixed(1) + ' M', st = ev.z ?? 0, trick = ev.k === 'trick', n = 1 + (trick ? 1 : 0) + (st >= T.flyerStamps ? T.flyerBonus : 0);
         const pay = w.mode === 'practice' ? '' : w.mode === 'lss' ? ` · +${n * T.prizeComp} COMPOSURE` : ` · +${n} ${n === 1 ? 'BOX' : 'BOXES'}`;
         if (ev.a === me) {
           if (st >= T.flyerStamps) this.pushAlert('flyer', `${m} · FREQUENT FLYER CARD FULL${pay}`, 1, 'ramp', 3.8, 1);
+          else if (big) this.pushAlert('flyer', `FREQUENT FLYER ${st} OF ${T.flyerStamps}${pay}`, 1, 'ramp', 3, 3);
           else if (st > 0) this.pushAlert('flyer', `${m}${trick ? ' WITH A TRICK' : ''} · FREQUENT FLYER ${st} OF ${T.flyerStamps}${pay}`, 1, 'ramp', 3.2, 2);
           else this.pushAlert('flyer', me >= 0 && w.shoppers[me].flown.length >= T.flyerStamps ? `${m} · CARD ALREADY FULL` : `${m} · THAT RAMP IS ALREADY STAMPED`, 0, 'ramp', 2.6, 3);
         } else if (st >= T.flyerStamps) this.pushFeed(`${this.who(ev.a!)}<span>FILLED A FREQUENT FLYER CARD</span>`);
@@ -658,6 +681,7 @@ export class Hud {
         break;
       // ---- show segments ----
       case 'segWarn':
+        this.jumpLed = -1;
         if (!this.host.settings.reduceMotion) this.cardEl.animate([{ opacity: 0, transform: 'translateX(-50%) scale(1.5)' }, { opacity: 1, transform: 'translateX(-50%) scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2,.9,.2,1)' });
         break;
       case 'goldGrab':
@@ -1239,7 +1263,8 @@ export class Hud {
     };
     if (on && me.state !== 'out') {
       const sg = w.ms.seg;
-      if (sg && sg.phase !== 'done' && sg.holder !== me.id && !(sg.kind === 'lights' && deptAt(me.x, me.y) === sg.dept)) put(SEG_ICON[sg.kind], sg.x, sg.y, false, true, true);
+      if (sg && sg.phase !== 'done' && sg.jump) { const q = course(sg.jump.dir, RUN + 6); put('jump', q.x, q.y, false, true, true); }
+      else if (sg && sg.phase !== 'done' && sg.holder !== me.id && !(sg.kind === 'lights' && deptAt(me.x, me.y) === sg.dept)) put(SEG_ICON[sg.kind], sg.x, sg.y, false, true, true);
       const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
       if (c && me.state !== 'cart' && Math.hypot(c.x - me.x, c.y - me.y) > 3) put('cart', c.x, c.y, c.thief >= 0 && c.thief !== me.id);
       const lost = this.lostCart(w, me);
@@ -1619,7 +1644,7 @@ export class Hud {
     let s = '', mine = false, bad = false, m = -1, mn = 0;
     if (g.phase === 'done') {
       const take = lss ? `+${Math.round(g.wonN * T.prizeComp)} COMPOSURE` : `+${g.wonN} ${g.wonN === 1 ? 'BOX' : 'BOXES'}`;
-      mine = g.won === id; s = g.won < 0 ? 'NOBODY WINS' : g.wonN <= 0 ? 'ALL PAID OUT' : `${nm(g.won)} ${mine ? 'WIN' : 'WINS'} · ${take}`;
+      mine = g.won === id; s = g.won < 0 ? 'NOBODY WINS' : g.jump ? `${nm(g.won)} ${mine ? 'WIN' : 'WINS'} WITH ${g.jump.best.toFixed(1)} M · ${take}` : g.wonN <= 0 ? 'ALL PAID OUT' : `${nm(g.won)} ${mine ? 'WIN' : 'WINS'} · ${take}`;
     } else switch (g.kind) {
       case 'golden':
         if (warn) s = `LANDING IN ${room} · BE HOLDING IT AT THE BELL`;
@@ -1637,6 +1662,17 @@ export class Hud {
         else if (me.glow > 0) { mine = true; s = `CARRYING ${me.glow} · STAY ON YOUR FEET AND IN THE ROOM`; }
         else s = here ? 'RUN OVER THE GLOW BOXES' : `GLOW BOXES IN ${room}`;
         break;
+      case 'jump': {
+        const j = g.jump!, k = me.state === 'cart' ? w.carts[me.cartId] : me.state === 'ride' ? w.rides[me.rideId] : null, best = j.best.toFixed(1);
+        if (warn) s = k ? `LINE UP IN ${room} · LONGEST JUMP WINS` : j.grid.includes(id) && me.cartId >= 0 && w.carts[me.cartId].driver < 0 ? `YOUR CART IS WAITING IN ${room} · LONGEST JUMP WINS` : `GET ON WHEELS AND GET TO ${room} · LONGEST JUMP WINS`;
+        else if (k && k.ramp === j.piece && k.fly > 0) { mine = true; s = `${Math.hypot(k.x - k.jx, k.y - k.jy).toFixed(1)} M${j.best > 0 && g.holder !== id ? ` · ${best} TO BEAT` : ''}`; }
+        else if (g.over) s = 'THE BELL HAS GONE · THIS ONE STILL COUNTS';
+        else if (g.holder === id) { mine = true; s = `YOU LEAD WITH ${best} M`; }
+        else if (g.holder < 0) s = k ? 'NOBODY HAS JUMPED YET · KICK OFF ON THE RAMP' : 'NOBODY HAS JUMPED YET · FIND SOME WHEELS';
+        else s = `${nm(g.holder)} LEADS WITH ${best} M${j.mine[id] > 0 ? ` · YOU ${j.mine[id].toFixed(1)}` : k ? ' · YOUR TURN' : ''}`;
+        if (k && k.fly <= 0) { const a = alongOf(j.dir, me.x, me.y); if (a > RUN - 4 && a < FOOT - 4 && Math.abs(sideOf(j.dir, me.x, me.y)) < 4) this.tip('bigjump'); }
+        break;
+      }
       case 'cord': {
         const f = frontRunner(w), target = !!f && f.id === id;
         if (warn) s = 'DROPPING IN THE DEMO COURT · LAST HAND ON IT WINS';
@@ -1663,8 +1699,18 @@ export class Hud {
     this.placed.length = 0;
     // the show first: it keeps its spot and everything else stacks around it
     const g = w.ms.seg;
-    let showOn = on && !!g && g.phase !== 'done' && g.holder !== me.id && me.state !== 'out';
-    if (showOn && g) {
+    let showOn = on && !!g && g.phase !== 'done' && (g.holder !== me.id || !!g.jump) && me.state !== 'out';
+    if (showOn && g && g.jump) {
+      // where to start from; once lined up, the ramp itself
+      const j = g.jump, a = alongOf(j.dir, me.x, me.y), lined = a < FOOT && a > RUN - 5 && Math.abs(sideOf(j.dir, me.x, me.y)) < 4, k = me.state === 'cart' ? w.carts[me.cartId] : me.state === 'ride' ? w.rides[me.rideId] : null;
+      if (k && (k.fly > 0 || k.ramp >= 0)) showOn = false;
+      else {
+        const q = lined ? course(j.dir, (FOOT + LIP) / 2) : course(j.dir, RUN + 6);
+        if (this.mShow.icName !== 'jump') { this.mShow.icName = 'jump'; setIco(this.mShow.ic, 'jump'); }
+        this.place(this.mShow, f, q.x, q.y, lined ? 3.6 : 2.2);
+        this.mShow.label.set(lined ? 'JUMP' : `RUN-UP · ${Math.round(Math.hypot(q.x - me.x, q.y - me.y))} M`);
+      }
+    } else if (showOn && g) {
       if ((g.kind === 'lights' && deptAt(me.x, me.y) === g.dept) || (g.kind === 'cord' && Math.hypot(g.x - me.x, g.y - me.y) < 7)) showOn = false;
       else {
         const who = g.holder >= 0 && g.kind !== 'cord' ? w.shoppers[g.holder] : null;
@@ -1717,7 +1763,7 @@ export class Hud {
     const wheels = on ? (me.state === 'cart' ? w.carts[me.cartId] : me.state === 'ride' ? w.rides[me.rideId] : null) : null;
     let ramp: Piece | null = null, rd = 24;
     if (wheels && wheels.fly <= 0 && wheels.ramp < 0 && me.flown.length < T.flyerStamps) for (const p of w.pieces) {
-      if (!p.alive || p.kind !== 'ramp' || p.dept !== me.dept || me.flown.includes(p.id)) continue;
+      if (!p.alive || p.kind !== 'ramp' || p.show || p.dept !== me.dept || me.flown.includes(p.id)) continue;
       const d = Math.hypot(p.x - me.x, p.y - me.y); if (d < rd) { rd = d; ramp = p; }
     }
     if (ramp) { this.mRamp.vis.set(true); this.place(this.mRamp, f, ramp.x, ramp.y, 2.3); this.mRamp.label.set('JUMP'); } else this.mRamp.vis.set(false);
