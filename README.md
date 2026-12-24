@@ -10,15 +10,15 @@ Sixteen kid contestants are let loose in one oversized toy store, taped before a
 
 ## See it in action
 
-![A Toy Run in progress: the player in a yellow jersey sprints behind a cart loaded with toy boxes, racing rival contestant Odette and her pink cart past the Demo Court. The HUD shows the clock at 9:37, the player in 16th place with 3 boxes, and the standings led by Gus.](docs/readme/assets/hero.webp)
+![A Toy Run in progress: the player in a yellow jersey runs a cart of toy boxes along a shelf, sweeping it as they pass, with rivals Wren and Tavi pushing carts in the next aisles. Giant toys hang from the roof. The HUD shows the clock at 9:29 and the player in 9th place with 9 boxes.](docs/readme/assets/hero.webp)
 
 ![Seven seconds of a Toy Run: the player loads toys into a cart at the bay, pushes it out past the Wheels and Rides track, and races Odette for the aisle.](docs/readme/assets/gameplay.gif)
 
 [Watch 28 seconds of gameplay at 1280 × 720 (MP4)](docs/readme/assets/gameplay.mp4)
 
-![The opening of an episode: an overhead studio camera crosses the store toward the Demo Court stage while the host's caption reads "It is Aisle Riot. Parents, you signed the form. We have the form."](docs/readme/assets/feature-show-intro.webp)
+![The staged ending: the player stands on the top step of a podium in the middle of the store, second and third either side, a giant teddy bear and other prizes behind them and confetti in the air. The caption reads "That is the buzzer! You take the Toy Run with 18 boxes."](docs/readme/assets/feature-ending.webp)
 
-All three are captured from the current build with the game's own autopilot playing the local contestant.
+The game's own autopilot plays the local contestant in all of them. The stills are from the current build; the two gameplay clips were recorded before the store was filled with loose toys.
 
 ## Key capabilities
 

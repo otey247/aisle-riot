@@ -28,13 +28,14 @@ const watch = (p) => p.evaluate(() => {
 const go = (p, sec, stop) => p.evaluate(([sec, stop]) => { const hit = __go(sec, stop ? new Function('g', 'f', 'return ' + stop).bind(null, __game, __game.finale) : null); const f = __game.finale; return { hit, part: f.part, t: f.t, called: f.called, state: __game.state, log: __log }; }, [sec, stop]);
 const stage = (p) => p.evaluate(() => {
   const g = __game, f = g.finale, s = f.world, w = g.w;
-  return { on: [...f.on].map(([id, o]) => ({ id, ...o, place: w.shoppers[id].place, z: +s.shoppers[id].z.toFixed(2) })), groups: f.groups, all: s.shoppers.map(o => ({ id: o.id, x: +o.x.toFixed(2), y: +o.y.toFixed(2), z: o.z, state: o.state })), places: w.shoppers.map(o => o.place), me: g.me, sealed: g.view.studio.sealed };
+  return { on: [...f.on].map(([id, o]) => ({ id, ...o, place: w.shoppers[id].place, z: +s.shoppers[id].z.toFixed(2) })), groups: f.groups, all: s.shoppers.map(o => ({ id: o.id, x: +o.x.toFixed(2), y: +o.y.toFixed(2), z: o.z, state: o.state })), places: w.shoppers.map(o => o.place), me: g.me, sealed: g.view.studio.sealed, loose: s.carts.filter(c => c.loose > s.time).length };
 });
 const near = (all) => { let m = 9; for (const a of all) for (const b of all) if (a.id < b.id) m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y)); return m; };
 
 async function standing(p) {
   const early = await stage(p);
   ok(early.all.every(o => o.z === 0) && early.sealed, 'until the names are called the steps are empty and the scoreboard says nothing', `${early.all.filter(o => o.z > 0).length} up`);
+  ok(!early.loose, 'nothing is still up for grabs on the set', early.loose);
   await go(p, 20, 'f.called'); const st = await stage(p);
   const should = st.places.map((pl, id) => ({ pl, id })).filter(o => o.pl <= 3), per = [0, 0, 0];
   ok(st.on.every(o => o.step === o.place - 1), 'everybody on a step stands on their own place\'s', st.on.map(o => `#${o.id} ${o.place}→step ${o.step + 1}`).join(', '));

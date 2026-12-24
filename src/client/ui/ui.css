@@ -885,4 +885,6 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
   .fin-title { font-size: 26px; }
   .fin-block { font-size: 40px; }
   .fin-bug-l { font-size: 17px; }
+  /* the caption takes the whole foot of a small picture: the button goes to the top corner */
+  .fin-skip { top: 3.4em; bottom: auto; right: 4em; }
 }
