@@ -32,7 +32,7 @@ All of these are from the current build at the high quality tier, with the game'
 - **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.
 - **Runs anywhere WebGL 2 does:** one self-contained page with four quality tiers chosen automatically from the GPU, full rebinding, controller aim assist and rumble, and accessibility options such as caption size, reduced motion and colour assist.
 
-This build is offline only: one local player and fifteen bots. The simulation is written so networked play could be added, but it is not implemented.
+This build is offline only: one local player and fifteen bots. The simulation is written so networked play could be added, but it is not implemented; the [multiplayer plan](docs/multiplayer-plan.md) says how it would be.
 
 ## Quick start
 
@@ -111,6 +111,7 @@ See [Configuration](docs/configuration.md) for the full reference and [Security 
 
 - [How to play: modes, controls and weapons](docs/gameplay.md)
 - [Architecture and asset pipeline](docs/architecture.md)
+- [Multiplayer plan (proposed)](docs/multiplayer-plan.md)
 - [Configuration reference](docs/configuration.md)
 - [Deployment](docs/deployment.md)
 - [Troubleshooting](docs/troubleshooting.md)

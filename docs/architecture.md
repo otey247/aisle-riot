@@ -33,7 +33,7 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 2. The match shell steps the simulation at a fixed 60 Hz. The simulation emits events (hits, scores, knockouts, closures).
 3. The renderer interpolates between simulation states and draws the frame. The interface updates the HUD. The audio engine and voice director react to events.
 
-The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented.
+The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented; see the [multiplayer plan](multiplayer-plan.md).
 
 ## Data and integration paths
 
