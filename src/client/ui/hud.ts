@@ -1454,6 +1454,8 @@ export class Hud {
       }
     }
     if (s.downT > 0) show = false; // on the floor: the card saying why has the middle of the screen to itself
+    const wheels = s.state === 'cart' ? w.carts[s.cartId] : s.state === 'ride' ? w.rides[s.rideId] : null;
+    if (wheels && (wheels.fly > 0 || (wheels.ramp >= 0 && wheels.speed > 4))) show = false; // up a ramp and over: nothing to press but the trick
     this.prompt.set(show);
     if (!show) { this.anchored = false; return; }
     // pin beside the focus, kept inside the middle of the frame so it never drifts into a corner cluster
