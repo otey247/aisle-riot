@@ -16,6 +16,7 @@ Saved as JSON in `localStorage` under `aisle-riot.settings`. Defaults come from 
 | Announcer | On | Host commentary. |
 | Captions, caption size | On, 1 | Word-timed captions for the host and the store PA. |
 | HUD scale, minimap | 1, on | Interface size and the corner map. |
+| Attack warnings | On | A badge over any rival about to hit the player: guard or dodge. |
 | Hold and sprint toggles | Off | Toggle instead of hold. |
 | Reduce motion | Off | No shake, speed blur, screen flashes or animated numerals. |
 | Colour assist | Off | Patterns and outlines identify shoppers and ownership, not hue alone. |

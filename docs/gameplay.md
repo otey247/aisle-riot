@@ -57,6 +57,18 @@ Every binding can be changed in Settings. Touch play uses on-screen controls; ta
 
 Controllers use the browser Gamepad API. Some embedded viewers block it; if the Settings screen says controllers are blocked, open the game in its own browser tab.
 
+## Reading a fight
+
+A contestant who is about to hit you squares up first, and a badge appears over their head. The ring around it runs out as the hit arrives.
+
+- **White shield:** guard. It stops punches, tackles, noodles and darts, and takes half out of a foam bat.
+- **Red diamond:** dodge. Charged punches, home-run swings, gunk and carts go straight through a guard.
+- A badge near the edge with an arrow is somebody you cannot see.
+
+Hit them first and the swing never comes. Contestants take turns: one squares up at a time, two on Ruthless.
+
+When you are floored, a card says who did it, with what, and what would have stopped it. A knockout lists everybody who had a hand in it. In a fight, only the contestants involved with you wear a name tag, and the camera steps back when it gets crowded.
+
 ## Weapons and items
 
 Ten yellow **TRY ME** stands around the store each hold an unboxed weapon. Grab one with a tap, on foot or while pushing a cart. The stand gets another about 20 seconds later, and the map marks the ones with something on them. More weapons are in the boxes on the shelves.

@@ -8,7 +8,7 @@ import type { SimEvent } from '../../sim/state';
 import type { Interp } from './interp';
 
 const FIGHT = 5; // seconds a blow keeps the two of them relevant to each other
-const HALF_W = 0.5, HALF_H = 0.15; // half a tag at scale 1, metres
+const HALF_W = 0.52, HALF_H = 0.2, DOWN = 0.05; // half a tag with its health bar under it at scale 1, metres, and how far below the anchor that is centred
 export const TAG_MAX = { fight: 3, calm: 4 };
 export const tagScale = (near: number) => Math.min(1.5, Math.max(0.12, near / 7.5));
 
@@ -71,7 +71,7 @@ export class TagPicker {
       const p = rs.shoppers[i], y = p.z + top(i);
       const vx = e[0] * p.x + e[4] * y + e[8] * p.y + e[12], vy = e[1] * p.x + e[5] * y + e[9] * p.y + e[13], vz = -(e[2] * p.x + e[6] * y + e[10] * p.y + e[14]);
       const near = Math.hypot(vx, vy, vz), m = 1 / (vz * tan), k = tagScale(near) * m; // metres here → half screens
-      const r = { x: vx * m, y: vy * m, w: HALF_W * k, h: HALF_H * k };
+      const r = { x: vx * m, y: vy * m - DOWN * k, w: HALF_W * k, h: HALF_H * k };
       let up = 0;
       for (let pass = 0; pass < 3; pass++) for (const q of this.put) if (Math.abs(r.x - q.x) < r.w + q.w && Math.abs(r.y + up - q.y) < r.h + q.h) up = q.y + q.h + r.h - r.y + 0.004;
       if (up > r.h * 5) continue;

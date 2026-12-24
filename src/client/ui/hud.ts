@@ -157,7 +157,7 @@ export class Hud {
   private lock: Vis; private lockPos: Sty; private lockSoft: Flag; private lockName: Txt; private lockChip: Sty; private lockPips: Flag[] = []; private lockState: Txt; private lockStateVis: Vis; private lockInfo: Vis;
   private tells!: Tells;
   private downBy!: Vis; private downChip!: Sty; private downWho!: Txt; private downWhy!: Txt; private downTip!: Vis; private downTipHtml!: HTMLElement; private lessons = new Map<string, number>();
-  private took: { by: number; k: string; n: number; t: number }[] = []; private koLog!: HTMLElement; private rectAcc = 1; private rectEls: HTMLElement[] = [];
+  private took: { by: number; k: string; n: number; t: number }[] = []; private koLog!: HTMLElement; private rectAcc = 1; private rectEls: HTMLElement[] = []; private rects: { x0: number; y0: number; x1: number; y1: number }[] = [];
   private cdX: Sty; private cdXReady: Flag; private cdXKey: Txt; private cdXLab: Txt; private cdXVis: Vis; private cdDodgeLab: Txt;
   private mapSide: Vis; private mapScoreHead: HTMLElement; private mapScoreBody: HTMLElement; private mapScores = false;
   private tipAt = -99; private tipSeen = new Set<string>(); private paidOnce = false;
@@ -727,7 +727,7 @@ export class Hud {
       }
     }
     if (this.placeWas && place < this.placeWas && !this.host.settings.reduceMotion) {
-      (this.placeNum.el as HTMLElement).animate([{ transform: 'scale(1.45)', color: '#f5c400' }, { transform: 'scale(1)', color: '#ffffff' }], { duration: 520, easing: 'cubic-bezier(.2,.9,.3,1)' });
+      (this.placeNum.el as HTMLElement).animate([{ transform: 'scale(1.16)', color: '#f5c400' }, { transform: 'scale(1)', color: '#ffffff' }], { duration: 520, easing: 'cubic-bezier(.2,.9,.3,1)' });
     }
     this.placeWas = place;
   }
@@ -1358,7 +1358,7 @@ export class Hud {
   }
 
   private updateCentre(w: World, s: Shopper, f: FrameInfo, spectating = false) {
-    const mode = s.preview ? 'build' : s.state === 'cart' || s.state === 'ride' ? 'drive' : s.aiming ? 'aim' : s.brace ? 'brace' : 'foot';
+    const mode = s.downT > 0 ? 'down' : s.preview ? 'build' : s.state === 'cart' || s.state === 'ride' ? 'drive' : s.aiming ? 'aim' : s.brace ? 'brace' : 'foot';
     if (this.ret.dataset.mode !== mode) this.ret.dataset.mode = mode;
     const act = s.act;
     // hold ring
@@ -1416,6 +1416,7 @@ export class Hud {
         if (html !== this.pAltSig) { this.pAltSig = html; this.pAlt.innerHTML = html; }
       }
     }
+    if (s.downT > 0) show = false; // on the floor: the card saying why has the middle of the screen to itself
     this.prompt.set(show);
     if (!show) { this.anchored = false; return; }
     // pin beside the focus, kept inside the middle of the frame so it never drifts into a corner cluster
@@ -1459,7 +1460,7 @@ export class Hud {
     if (flat) { this.downWord.set(sub.gunkT > 0 ? 'DOWN · GUNKED' : 'DOWN'); this.downFill.set(Math.round((1 - clamp(sub.downT / Math.max(T.downTime, sub.downT), 0, 1)) * 20) * 5 + '%'); }
 
     // lock-on / assist reticle
-    const id = active && !spectating ? (f.lock >= 0 ? f.lock : f.assist) : -1;
+    const id = active && !spectating ? (f.lock >= 0 ? f.lock : me.downT > 0 ? -1 : f.assist) : -1;
     const t = id >= 0 ? w.shoppers[id] : null;
     if (t && t.state !== 'out' && f.view.project(t.x, t.y, t.z + (t.downT > 0 || t.state === 'ko' ? 0.45 : 1.0), this.prj)) {
       const locked = f.lock >= 0;
@@ -1484,9 +1485,11 @@ export class Hud {
     if ((this.rectAcc += f.dt) > 0.25) {
       this.rectAcc = 0;
       if (!this.rectEls.length) { this.rectEls = [...(this.root.parentElement ?? this.root).querySelectorAll<HTMLElement>('.tl, .tut, .tr, .alerts, .bl, .br, .cap, .elim, .ko, .downw')]; f.view.threatened = id => this.tells.has(id); }
-      const out = f.view.hudRects; out.length = 0;
-      for (const e of this.rectEls) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) out.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }); }
+      this.rects.length = 0;
+      for (const e of this.rectEls) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) this.rects.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }); }
     }
+    const hr = f.view.hudRects; hr.length = 0; for (const r of this.rects) hr.push(r);
+    this.tells.rects(hr);
 
     // one-time move tips, triggered by what is in front of the player. Not in the opening seconds (the first job is
     // the shelves, and the rival at the next door is no fight yet); guarding is taught once somebody hits you.

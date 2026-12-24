@@ -196,10 +196,17 @@ export class FxGfx {
         uniforms: { uK: { value: 0 }, uCol: { value: new THREE.Color(1, 1, 1) } }, transparent: true, depthWrite: false, depthTest: false,
         vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
         fragmentShader: `uniform float uK; uniform vec3 uCol; varying vec2 vUv;
+          float seg(vec2 p, vec2 a, vec2 b){ vec2 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / dot(d, d), 0.0, 1.0)); }
+          float cart(vec2 p){ float t = (p.y + 0.055) / 0.14, e = 0.008;
+            float b = smoothstep(-e, e, p.y + 0.055) * (1.0 - smoothstep(0.085 - e, 0.085 + e, p.y)) * smoothstep(-e, e, p.x - mix(-0.075, -0.115, t)) * (1.0 - smoothstep(-e, e, p.x - mix(0.13, 0.17, t)));
+            float h = min(seg(p, vec2(-0.2, 0.135), vec2(-0.135, 0.135)), seg(p, vec2(-0.135, 0.135), vec2(-0.075, -0.055)));
+            float w = min(length(p - vec2(-0.045, -0.115)), length(p - vec2(0.1, -0.115)));
+            return max(b, max(1.0 - smoothstep(0.014, 0.024, h), 1.0 - smoothstep(0.024, 0.034, w))); }
           void main(){ vec2 c = vUv - 0.5; float r = length(c) * 2.0; float a = atan(c.x, c.y) / 6.2831853 + 0.5;
-            float ringm = smoothstep(0.62, 0.66, r) * (1.0 - smoothstep(0.94, 0.98, r));
+            float ringm = smoothstep(0.76, 0.8, r) * (1.0 - smoothstep(0.94, 0.98, r));
             float bg = (1.0 - smoothstep(0.96, 1.0, r));
             vec3 col = mix(vec3(0.05), a < uK ? uCol : vec3(0.28), ringm);
+            col = mix(col, vec3(1.0), cart(c));
             gl_FragColor = vec4(col, bg * 0.92); }`,
       });
       const d = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), mat); d.visible = false; d.renderOrder = 9;
@@ -446,7 +453,7 @@ export class FxGfx {
     const x0 = (_p.x * 0.5 + 0.5) * S.w, y0 = (0.5 - _p.y * 0.5) * S.h;
     let x = x0 + side * hw * 0.75, y = y0;
     x = clamp(x, hw + 8, S.w - hw - 8); y = clamp(y, hh + 8, S.h - hh - 8);
-    for (let k = 0; k < 2; k++) for (const r of S.rects) {
+    for (let k = 0; k < 3; k++) for (const r of S.rects) {
       if (x + hw < r.x0 || x - hw > r.x1 || y + hh < r.y0 || y - hh > r.y1) continue;
       // the shortest way out that leads toward the middle
       const dx = r.x0 + r.x1 < S.w ? r.x1 + hw + 6 - x : r.x0 - hw - 6 - x, dy = r.y0 + r.y1 < S.h ? r.y1 + hh + 6 - y : r.y0 - hh - 6 - y;
@@ -1086,12 +1093,13 @@ export class FxGfx {
 
     // retag dials above carts being claimed
     let dn = 0;
+    const dial = (p: THREE.Vector3) => clamp(p.distanceTo(cam.position) / 7.5, 0.3, 1.8); // about the same size on the screen near and far
     for (const c of w.carts) {
       if (c.thief < 0 || dn >= this.dials.length) continue;
       const th = w.shoppers[c.thief];
       if (!th.act || th.act.kind !== 'retag' || th.act.a !== c.id) continue;
       const d = this.dials[dn++], p = rs.carts[c.id];
-      d.visible = true; d.position.set(p.x, p.z + 1.75, p.y); d.quaternion.copy(camQ);
+      d.visible = true; d.position.set(p.x, p.z + 1.75, p.y); d.quaternion.copy(camQ); d.scale.setScalar(dial(d.position));
       const mat = d.material as THREE.ShaderMaterial;
       mat.uniforms.uK.value = clamp(th.act.t / th.act.dur, 0, 1);
       (mat.uniforms.uCol.value as THREE.Color).copy(c.owner === me ? _c.setRGB(1, 0.2, 0.16) : contestantColor(c.thief));
@@ -1103,7 +1111,7 @@ export class FxGfx {
       if (dn >= this.dials.length) break;
       if (left <= 0 || c.driver >= 0 || c.thief >= 0 || c.owner < 0 || !c.items.length || Math.hypot(c.x - my.x, c.y - my.y) > 14) continue;
       const d = this.dials[dn++], p = rs.carts[c.id];
-      d.visible = true; d.position.set(p.x, p.z + (c.owner === me ? 2.35 : 1.75), p.y); d.quaternion.copy(camQ); // (ours has its label under it)
+      d.visible = true; d.position.set(p.x, p.z + (c.owner === me ? 2.35 : 1.75), p.y); d.quaternion.copy(camQ); d.scale.setScalar(dial(d.position)); // (ours has its label under it)
       const mat = d.material as THREE.ShaderMaterial;
       mat.uniforms.uK.value = clamp(left / T.looseWindow, 0, 1);
       (mat.uniforms.uCol.value as THREE.Color).setRGB(1, c.owner === me ? 0.2 : 1, c.owner === me ? 0.16 : 1);

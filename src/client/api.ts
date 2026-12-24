@@ -10,6 +10,7 @@ export interface ViewApi {
   project(x: number, y: number, z: number, out: { x: number; y: number }): boolean;
   hudRects: { x0: number; y0: number; x1: number; y1: number }[]; // where the HUD has something to read (CSS pixels): hit words keep off it
   threatened(id: number): boolean; // set by the HUD: this rival has a warning up
+  readonly camera: { readonly position: { readonly x: number; readonly y: number; readonly z: number } }; // render space: x east, y up, z south
   camYaw: number; // sim-space yaw the camera looks along (0 = +x east, PI/2 = +y south)
   width: number; height: number; // CSS pixels
 }

@@ -165,7 +165,7 @@
 .ret[data-mode='aim'] .ret-t4 { transform: translateX(-0.22em); }
 .ret[data-mode='aim'] .ret-ring { opacity: 1; }
 .ret[data-mode='brace'] .ret-ring { opacity: 1; border-width: 0.18em; }
-.ret[data-mode='brace'] .ret-t { opacity: 0; }
+.ret[data-mode='brace'] .ret-t, .ret[data-mode='down'] > * { opacity: 0; }
 .ret[data-mode='drive'] .ret-t1, .ret[data-mode='drive'] .ret-t2 { opacity: 0; }
 .ret[data-mode='drive'] .ret-t3 { transform: translateX(-0.4em) scaleX(1.5); }
 .ret[data-mode='drive'] .ret-t4 { transform: translateX(0.4em) scaleX(1.5); }

@@ -76,10 +76,12 @@ export class Tells {
   private place(b: Badge, f: FrameInfo, me: Shopper, W: number, H: number) {
     const o = f.w.shoppers[b.id], p = this.prj;
     const em = this.em();
-    const front = f.view.project(o.x, o.y, o.z + 2.3, p);
-    // (somebody between the lens and us is behind us, whatever the picture says: their head is not where the badge would land)
+    // (just clear of their name, which is drawn smaller the nearer they are to the lens)
+    const cp = f.view.camera.position, far = Math.hypot(cp.x - o.x, cp.y - o.z - 1.8, cp.z - o.y);
+    const front = f.view.project(o.x, o.y, o.z + 1.75 + 0.55 * clamp(far / 6, 0.15, 1), p);
+    // (somebody well behind us, between us and the lens, gets the pointer: over their head would be over the caption)
     const c = Math.cos(f.view.camYaw), sn = Math.sin(f.view.camYaw), ahead = (o.x - me.x) * c + (o.y - me.y) * sn;
-    const inside = front && ahead > -0.35 && p.x > W * 0.06 && p.x < W * 0.94 && p.y < H * 0.86;
+    const inside = front && ahead > -1.7 && far > 1.6 && p.x > W * 0.06 && p.x < W * 0.94 && p.y < H * 0.86;
     if (inside) { b.x = p.x; b.y = Math.max(H * 0.2, p.y - em * 2.0); b.edge.set(false); }
     else {
       const a = Math.atan2(o.y - me.y, o.x - me.x) - f.view.camYaw, r = Math.min(H * 0.33, W * 0.3);
@@ -93,6 +95,12 @@ export class Tells {
       if (Math.abs(dx) < gap && Math.abs(b.y - q.y) < gap) b.x = q.x + (dx >= 0 ? gap : -gap);
     }
     b.pos.set(`translate(${b.x.toFixed(0)}px,${b.y.toFixed(0)}px)`);
+  }
+
+  /** Where the badges are, for anything that has to keep off them. */
+  rects(out: { x0: number; y0: number; x1: number; y1: number }[]) {
+    const r = this.em() * 1.7;
+    for (const b of this.badges) if (b.id >= 0) out.push({ x0: b.x - r, y0: b.y - r, x1: b.x + r, y1: b.y + r });
   }
 
   private emPx = 0; private emAt = 0;
