@@ -11,6 +11,7 @@ const tips = fs.readFileSync(path.join(__dirname, '../src/client/ui/hud.ts'), 'u
 (async () => {
   fs.mkdirSync(dir, { recursive: true }); for (const f of fs.readdirSync(dir)) if (/^[fh]\d+\.(jpg|png)$/.test(f)) fs.unlinkSync(path.join(dir, f));
   const b = await lib.launch(), errors = [], p = await lib.open(b, url, { w: +w, h: +h, errors }), t0 = Date.now();
+  p.setDefaultTimeout(300000); // (a frame may take its time on a busy machine)
   await p.evaluate(async ([quality, seed, from, tips]) => {
     const g = __game; __free(); g.settings.quality = quality; g.settings.announcer = false; // (spoken lines run on the audio clock, which does not wait)
     Object.assign(g.host.profile, { matches: 30, practiceDone: true }); g.host.applySettings();
