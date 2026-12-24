@@ -401,6 +401,12 @@ class Director {
       this.note('cue-buzzer', j.plan.line, undefined, j, { start: +t.toFixed(3), end: +j.at.toFixed(3) });
       return;
     }
+    // a line with a cue of its own is said while the thing happens ("Look up!", the gunk on its way down): no chime
+    if (j.plan.cue !== undefined) {
+      j.chimed = true; j.chimeAt = t; j.at = t + j.plan.cue; j.wait = this.live;
+      this.note('cue-live', j.plan.line, undefined, j, { start: +t.toFixed(3), end: +j.at.toFixed(3) });
+      return;
+    }
     const shared = t >= this.chimeAt && t < this.chimeEnd - 0.1;
     if (!shared) { this.chimeAt = t; this.chimeEnd = e.out.chime(j.plan.line.startsWith('pa.end.') ? 'end' : j.kind, t); }
     j.chimed = true; j.chimeAt = this.chimeAt; j.at = this.chimeEnd;

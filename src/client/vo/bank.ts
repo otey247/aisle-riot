@@ -19,7 +19,8 @@ interface Clip extends Take { bank: string; text: string; voice: VoVoice; kind: 
 interface Part { clip?: string; slot?: string; infl?: string; gap?: number }
 /** short: a match-end call's shorter form (its first `parts` parts, with this caption), for when the whole call would
  *  run on past the results (director.ts) */
-interface Line { voice: VoVoice; caption: string; parts: Part[]; short?: { parts: number; caption: string } }
+// cue: an announcement that cannot wait for the store chime ("Look up!") comes in this many seconds after its call
+interface Line { voice: VoVoice; caption: string; parts: Part[]; short?: { parts: number; caption: string }; cue?: number }
 /** you: the line for the local player ("You"); for a `names` slot: pair / pairYou the lines for two names (b: the one
  *  that is not "You"), many + count the line for three or more */
 interface PaPattern { re: string; line: string; slots: string[]; you?: string; pair?: string; pairYou?: string; many?: string }
@@ -38,7 +39,7 @@ export type Slots = Record<string, string | number | undefined>;
  *  at the joins (levelJoins), as gain breakpoints [seconds into the part, gain]; none: unity throughout. */
 export interface PlanPart { id: string; k: number; bank: string; off: number; len: number; dur: number; at: number; text: string; words: Word[]; env?: [number, number][] }
 /** A composed line: the caption (exactly what is spoken), the parts, word times relative to the line start. */
-export interface Plan { line: string; voice: VoVoice; caption: string; parts: PlanPart[]; dur: number; words: Word[] }
+export interface Plan { line: string; voice: VoVoice; caption: string; parts: PlanPart[]; dur: number; words: Word[]; cue?: number }
 
 const MARK: Record<string, string> = { ex: '!', st: '.', q: '?' };
 /** the closing mark of a name / number clip's text ("Gus." -> "Gus" where the caption holds the slot bare) */
@@ -287,7 +288,7 @@ export class VoBank {
       at += t.dur + (i < line.parts.length - 1 ? (p.gap ?? 0) * squeeze : 0);
     });
     levelJoins(takes, parts);
-    return { line: lid, voice: line.voice, caption: cap, parts, dur: at, words };
+    return { line: lid, voice: line.voice, caption: cap, parts, dur: at, words, cue: line.cue };
   }
 
   private takes(id: string): number { const c = this.idx.clips[id]; return c ? 1 + (c.alt?.length ?? 0) : 0; }

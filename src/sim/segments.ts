@@ -16,7 +16,7 @@ import { LANDING, airborne, course, lineUp, pickCourse, stepJumpSet, strikeSet }
 
 const dt = TICK;
 export const CORD_X = 42, CORD_Y = 42;
-const DEPT_NAME = ['Games', 'Plush', 'Wheels', 'the Building Yard', 'the Demo Court', 'Sports', 'Dolls', 'Checkouts', 'Party'];
+const DEPT_NAME = ['Games', 'Plush', 'Wheels', 'the Building Yard', 'the Demo Court', 'Sports', 'Dolls', 'Checkouts', 'the Party aisle'];
 const up = (s: Shopper) => s.state !== 'ko' && s.state !== 'out';
 
 // Who is winning right now: most boxes in a Toy Run, most knockouts (then composure) with one life each.
@@ -104,10 +104,10 @@ function call(w: World, kind: SegKind, quiet = false): boolean {
     `The Big Jump! There is a ramp going up between ${room} and the Demo Court. Bring a cart. Longest jump wins.`,
     `Clear the aisle out of ${room}. It is the Big Jump, and the insurance people have gone home.`,
     `Get on something with wheels and get to ${room}. One very large ramp, one very hard floor. It is the Big Jump!`][r], 'show');
-  else w.pa(lss ? `The cord is dropping in the Demo Court. Last hand on it sends the gunk tank to whoever is in front.` : [
-    `The cord is coming down in the Demo Court. Haul it all the way and the gunk tank lands on whoever is winning.`,
+  else w.pa(lss ? `The pull cord is dropping in the Demo Court. Last hand on it sends the gunk tank to whoever is in front.` : [
+    `The pull cord is coming down in the Demo Court. Haul it all the way and the gunk tank lands on whoever is winning.`,
     `Who wants to pull the cord? Demo Court. The leader does not want you to. That is the appeal.`,
-    `The gunk tank is full and the cord is dropping in the Demo Court. The leader may wish to intervene.`][r], 'show');
+    `The gunk tank is full and the pull cord is dropping in the Demo Court. The leader may wish to intervene.`][r], 'show');
   return true;
 }
 
@@ -334,8 +334,8 @@ export function stepSegments(w: World) {
     case 'bounty': {
       const o = w.shoppers[seg.holder];
       track(w, seg);
-      if (!up(o)) { end(w, seg, -1, 0, say(o, `${o.name} managed that without any help. `, 'You managed that without any help. ') + 'The bounty goes back in the drawer.'); break; }
-      if (bell) win(w, seg, o, seg.pool, seg.pool === T.bountyPool ? say(o, `Not a mark on ${o.name}! `, 'Not a mark on you! ') + 'The whole bounty stays right where it was.' : say(o, `Time! ${o.name} is still upright, more or less, and keeps what is left of the bounty.`, 'Time! You are still upright, more or less, and keep what is left of the bounty.'));
+      if (!up(o)) { end(w, seg, -1, 0, say(o, `${o.name} managed that without any help. `, 'You did that all on your own. ') + 'The bounty goes back in the drawer.'); break; }
+      if (bell) win(w, seg, o, seg.pool, seg.pool === T.bountyPool ? say(o, `Not a mark on ${o.name}! `, 'Not a mark on you! ') + 'The whole bounty stays right where it was.' : say(o, `Time! ${o.name} is still upright, more or less, and keeps what is left of the bounty.`, 'Time! And you are still upright, more or less. You keep what is left of the bounty.'));
       break;
     }
     case 'lights': {
@@ -376,7 +376,7 @@ export function stepSegments(w: World) {
       if (bell) {
         // nobody earned it, so everybody near it does
         ms.dumps.push({ t: T.dumpDelay, v: -1, by: -1, x: seg.x, y: seg.y });
-        end(w, seg, -1, 0, 'Time is up, nobody pulled it, and the tank does not care. Stand clear of the cord!');
+        end(w, seg, -1, 0, 'Stand clear of the cord! Time is up, nobody pulled it, and the tank does not care.');
       }
       break;
     }
