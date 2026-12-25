@@ -1,6 +1,7 @@
 // Render-rate interpolation between fixed 60 Hz simulation ticks.
 import type { World } from '../../sim/world';
 import { wrapAngle } from '../../sim/util';
+import type { Led } from '../session';
 
 export interface Pose { x: number; y: number; z: number; yaw: number; px: number; py: number; pz: number; pyaw: number; }
 const mk = (): Pose => ({ x: 0, y: 0, z: 0, yaw: 0, px: 0, py: 0, pz: 0, pyaw: 0 });
@@ -27,7 +28,8 @@ export class Interp {
     for (let i = 0; i < w.carts.length; i++) { const s = w.carts[i], p = this.carts[i]; p.px = s.x; p.py = s.y; p.pz = s.z; p.pyaw = s.yaw; }
     for (let i = 0; i < w.rides.length; i++) { const s = w.rides[i], p = this.rides[i]; p.px = s.x; p.py = s.y; p.pz = s.z; p.pyaw = s.yaw; }
   }
-  blend(w: World, a: number) {
+  /** `led`: those that have a place of their own (session.ts) */
+  blend(w: World, a: number, led: readonly Led[] = []) {
     this.alpha = a;
     this.fit(w);
     const f = (p: Pose, s: { x: number; y: number; z: number; yaw: number }) => {
@@ -38,5 +40,6 @@ export class Interp {
     for (let i = 0; i < w.shoppers.length; i++) f(this.shoppers[i], w.shoppers[i]);
     for (let i = 0; i < w.carts.length; i++) f(this.carts[i], w.carts[i]);
     for (let i = 0; i < w.rides.length; i++) f(this.rides[i], w.rides[i]);
+    for (const { of, id, x, y, z, yaw } of led) { const p = this[of][id]; p.x = x; p.y = y; p.z = z; p.yaw = yaw; }
   }
 }

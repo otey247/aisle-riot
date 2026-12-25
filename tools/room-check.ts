@@ -51,7 +51,7 @@ class Stage {
   constructor(seed: number, readonly how: Weather = { delay: 0.03, jitter: 0.01, loss: 0 }) { this.rnd = dice(seed); this.room = new Room('TESTS'.replace(/./g, 'B'), this.now * 1000, this.rnd); }
   readonly rnd: () => number;
   cable(how = this.how) { return new Cable(this, how, dice((this.rnd() * 1e9) | 0)); }
-  player(seat = -1, token?: string) { const p = new Player(seat, dice((this.rnd() * 1e9) | 0), token); this.players.push(p); return p; }
+  player(seat = -1, token?: string) { const p = new Player(seat, dice((this.rnd() * 1e9) | 0), token); p.leads = this.players.length % 8 === 0; this.players.push(p); return p; }
   /** somebody comes in, and is in */
   come(seat = -1, token?: string) { const p = this.player(seat, token).come(this.cable()); this.run(0.2); return p; }
   line(p: Player) { return [...this.cables].find(c => c.caller.who?.token === p.me.token && c.caller.open)!; }
@@ -241,5 +241,5 @@ else if (what === 'match') match(a[0] as Mode, +a[1], +a[2]);
 else {
   const jobs = [...['50', '100', '200'].map((trip, i) => ['match', 'lss', String(4 + i), trip]), ...['50', '100', '200'].map((trip, i) => ['match', 'toyrun', String(1 + i), trip]), ['rules', ...Object.keys(RULES)], ['rules', 'mess']]; let bad = 0;
   const run = (args: string[]) => new Promise<number>(res => { const p = spawn(process.execPath, [process.argv[1], ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let s = ''; for (const o of [p.stdout, p.stderr]) o.on('data', d => { s += d; }); p.on('close', c => { console.log((c ? `FAIL ${args.join(' ')}\n` : '') + s.trimEnd()); res(c ? 1 : 0); }); });
-  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) bad += await run(j); })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
+  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) { const n = await run(j); bad += n; } })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
 }

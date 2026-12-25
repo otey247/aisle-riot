@@ -42,10 +42,12 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
   ok(await two.evaluate(() => __room.s.me === 9), 'the same one');
 
   // the buzzer, and the second page is put away while it goes: no frames, until somebody looks at it again
+  // (not before there is something to give awards for)
+  const due = () => ['downs', 'rams', 'strikes', 'air', 'stolen', 'taunts', 'slips'].filter(k => w.shoppers.some(s => s.stat[k] > 0)).length; for (let i = 0; i < 120 && due() < 3; i++) await wait(500);
   await two.evaluate(() => { __own(); }); w.ms.duration = w.time + 2; await wait(5000); const slept = await two.evaluate(() => { __free(); return __game.state; }); ok(slept === 'play' && w.ms.phase === 'ended', 'the buzzer goes while one page is put away', slept);
   const results = await all("__game.state === 'results'", 90); await wait(1500);
   const say = p => p.evaluate(() => ({ state: __game.state, winners: __game.w.ms.winners, scores: __game.w.shoppers.map(s => s.score), awards: document.querySelectorAll('.aw-r').length, last: __room.o.view.last })), [x, y] = [await say(one), await say(two)];
-  ok(results && x.awards > 2 && y.awards > 2, 'the buzzer, the ending and the results, on both', `${x.state} ${y.state}, ${x.awards} and ${y.awards} awards`);
+  ok(results && due() > 0 && x.awards === due() && y.awards === due(), 'the buzzer, the ending and the results, on both', `${x.state} ${y.state}, ${x.awards} and ${y.awards} awards of ${due()}`);
   ok(JSON.stringify([x.winners, x.scores]) === JSON.stringify([y.winners, y.scores]) && JSON.stringify([w.ms.winners, w.shoppers.map(s => s.score)]) === JSON.stringify([x.winners, x.scores]) && JSON.stringify(x.last) === JSON.stringify(y.last) && x.last.scores.join() === x.scores.join(), 'and they are the same', `won by ${x.winners.map(i => w.shoppers[i].name)} on ${Math.max(...x.scores)}`);
   await shot(one, 'results-one'); await shot(two, 'results-two');
 

@@ -152,13 +152,13 @@ function wheels<X extends Cart | Ride>(f: Fields<X>) {
 }
 export const CART: Fields<Cart> = new Fields<Cart>('Cart')
   .who('driver').num('ramp', COUNT).num('fly', CLOCK, { guess: up }).down('trick').num('tricks', COUNT)
-  .who('owner').who('thief').stamp('loose').flag('air').num('jx', PLACE).num('jy', PLACE)
+  .who('owner').who('thief').stamp('loose').flag('air').num('jx', PLACE).num('jy', PLACE).num('hops', COUNT).stamp('want')
   .num('yawRate', TURN, { trend: 2048 }).num('yaw', TURN, { guess: (v, was) => was + v[YAWRATE] * TICK })
   .num('steer', LEAN, { trend: 1024 }).num('rattle', LEAN).num('skid', LEAN);
 const YAWRATE = CART.at('yawRate');
 wheels(CART);
 export const RIDE = new Fields<Ride>('Ride')
-  .who('driver').num('ramp', COUNT).num('fly', CLOCK, { guess: up }).down('trick').num('tricks', COUNT).num('jx', PLACE).num('jy', PLACE).num('yaw', TURN, { trend: 2048 });
+  .who('driver').num('ramp', COUNT).num('fly', CLOCK, { guess: up }).down('trick').num('tricks', COUNT).num('jx', PLACE).num('jy', PLACE).num('hops', COUNT).stamp('want').num('yaw', TURN, { trend: 2048 });
 wheels(RIDE);
 
 /** what a shopper on wheels has in common with the wheels */
@@ -211,6 +211,11 @@ SHOPPER.num('yaw', TURN, { guess: drives('yaw', (v, was) => (v[S_STATE] !== 0 ? 
 export const OWN = new Fields<Shopper>('Shopper', false)
   .down('shoveCd', 'dodgeCd', 'boostCd', 'tackleCd', 'tauntCd', 'koT')
   .stamp('lastHurt').num('lostCart', COUNT).stamp('lostT').who('rival').flag('cmd.sprint' as 'brace')
+  // (and what their next step depends on, so that their own browser can take it before the match has: src/client/net/ahead.ts)
+  .down('noGrip', 'downImm', 'atkBuf', 'flyT').num('holdT', CLOCK, { guess: up }).num('pushT', CLOCK, { guess: up }).num('airT', PLACE)
+  .num('braceT', CLOCK, { guess: (_, was) => (was > 0 ? was + STEP : Math.min(0, was + STEP)) })
+  .flag('prevAttack').flag('prevDodge').flag('prevRelease').flag('prevTaunt')
+  .flag('pressed').flag('consumed').num('pressT', CLOCK, { guess: up })
   .flag('preview').num('preview.item', COUNT).num('preview.rot', COUNT).num('preview.x', PLACE).num('preview.y', PLACE).flag('preview.ok');
 
 // ---------- what lies about ----------

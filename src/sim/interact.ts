@@ -557,176 +557,180 @@ function moveSmallest(w: World, s: Shopper, toCart: Cart | null, toBin: Piece | 
   return true;
 }
 
-const ready: { s: Shopper; act: Act }[] = [];
+export interface Done { s: Shopper; act: Act }
+const ready: Done[] = [];
+
+/** What one contestant's hands are doing this step. What they have finished doing goes on the `ready` list. */
+export function interact(w: World, s: Shopper, ready: Done[]) {
+  if (s.state === 'ko' || s.state === 'out') { s.focus = null; s.verb = null; s.cmd.actions.length = 0; s.pressed = false; return; }
+  const cmd = s.cmd;
+  if (cmd.actions.length) { for (const a of cmd.actions) doAction(w, s, a); cmd.actions.length = 0; }
+  if (s.state !== 'foot') s.preview = null;
+
+  // build preview follows the reticle on a half-metre grid
+  const pv = s.preview;
+  if (pv) {
+    const it = w.items[pv.item];
+    if (!canUse(w, s, it)) s.preview = null;
+    else if (!(s.act && s.act.kind === 'build')) {
+      let bx = cmd.buildX, by = cmd.buildY;
+      const d = Math.hypot(bx - s.x, by - s.y);
+      if (d > 4.6) { bx = s.x + (bx - s.x) / d * 4.6; by = s.y + (by - s.y) / d * 4.6; }
+      pv.x = Math.round(bx * 2) / 2; pv.y = Math.round(by * 2) / 2;
+      pv.reason = placeCheck(w, s, ITEMS[it.kind].build!, pv.x, pv.y, pv.rot);
+      pv.ok = pv.reason === '';
+    }
+  }
+
+  s.focus = computeFocus(w, s);
+  s.verb = verbFor(w, s, s.focus);
+  const f = s.focus, v = s.verb;
+  const stunned = s.stun > 0;
+
+  // --- dismantle (dedicated hold) ---
+  if (cmd.dismantle && !s.act && !stunned && s.state === 'foot') {
+    let target = f && (f.kind === 'piece' || f.kind === 'bin') && w.pieces[f.id].owner === s.id ? f.id : -1;
+    if (target < 0) { let bd = 2.2; for (const p of w.pieces) { if (!p.alive || p.owner !== s.id) continue; const d = Math.hypot(s.x - clamp(s.x, p.x0, p.x1), s.y - clamp(s.y, p.y0, p.y1)); if (d < bd) { bd = d; target = p.id; } } }
+    if (target >= 0) startAct(w, s, 'dismantle', target, T.dismantleTime);
+  }
+
+  // --- E ---
+  if (!cmd.interact) {
+    if (s.pressed && !s.consumed && s.pressT < TAP && s.pressFocus && !stunned) {
+      const pf = s.pressFocus;
+      if (inReach(w, s, pf)) { const pvb = verbFor(w, s, pf); if (pvb && pvb.tap && pvb.hold && pvb.tap !== 'grab') doTap(w, s, pf, pvb); }
+    }
+    s.pressed = false; s.pressT = 0; s.consumed = false; s.pressFocus = null;
+    const a = s.act;
+    if (a && a.kind !== 'open' && a.kind !== 'dismantle') cancelAct(w, s, 'release');
+  } else if (!s.pressed) {
+    s.pressed = true; s.pressT = 0; s.consumed = false; s.pressFocus = f;
+    if (stunned) s.consumed = true;
+    else if (s.preview) {
+      const pv2 = s.preview;
+      if (pv2.ok && !s.act) {
+        const kind = ITEMS[w.items[pv2.item].kind].build!;
+        const act = startAct(w, s, 'build', pv2.item, PIECES[kind].time);
+        act.x = pv2.x; act.y = pv2.y; act.rot = pv2.rot;
+        w.emit('buildStart', { a: s.id, x: pv2.x, y: pv2.y, k: kind, n: pv2.rot });
+      }
+      s.consumed = true;
+    } else if (f && v && !v.blocked && !(s.act && s.act.kind !== 'open')) {
+      if (s.act) cancelAct(w, s, 'cancel');
+      if (v.tap && !v.hold) { doTap(w, s, f, v); s.consumed = true; }
+      else if (v.tap === 'grab') { if (grabFromBay(w, s, w.map.bays[f.id])) startHold(w, s, f, v); }
+      else if (v.hold && !v.tap) startHold(w, s, f, v);
+    }
+  } else {
+    s.pressT += dt;
+    // running at a weapon with the button already down: a press a moment early still counts
+    if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && s.pressT < 0.35 && f && v && f.kind === 'drop' && v.tap && !v.blocked) { doTap(w, s, f, v); s.consumed = true; }
+    // and running at somebody's cart with it held down: the hold starts when the hands get there
+    else if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && f && v && v.hold === 'retag' && !v.blocked) { s.pressFocus = f; startHold(w, s, f, v); }
+    if (!s.consumed && !s.act && s.pressT >= TAP && s.pressFocus && !stunned) {
+      const pf = s.pressFocus;
+      const pvb = inReach(w, s, pf) ? verbFor(w, s, pf) : null;
+      if (pvb && pvb.hold && pvb.tap && pvb.tap !== 'grab' && !pvb.blocked) startHold(w, s, pf, pvb, 0);
+      else if (pvb && pvb.tap && !pvb.hold) { /* tap already handled */ }
+      s.consumed = !s.act;
+    }
+  }
+  if (cmd.dismantle === false && s.act && s.act.kind === 'dismantle') cancelAct(w, s, 'release');
+
+  // --- progress ---
+  const act = s.act;
+  if (!act) return;
+  switch (act.kind) {
+    case 'sweep': {
+      const b = w.map.bays[act.a];
+      // turn away, move out of reach, or fill the destination to stop
+      const still = cmd.target ? true : !!f && f.kind === 'bay' && f.id === act.a;
+      if (!still || !inReach(w, s, { kind: 'bay', id: b.id })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) { act.t -= act.dur; if (!grabFromBay(w, s, b)) cancelAct(w, s, 'done'); }
+      break;
+    }
+    case 'load': {
+      const c = w.carts[act.a];
+      if (c.owner !== s.id || !inReach(w, s, { kind: 'side', id: c.id })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) { act.t -= act.dur; if (!moveSmallest(w, s, c, null)) cancelAct(w, s, 'done'); }
+      break;
+    }
+    case 'binload': {
+      const p = w.pieces[act.a];
+      if (!p.alive || p.owner !== s.id || !inReach(w, s, { kind: 'bin', id: p.id })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) { act.t -= act.dur; if (!moveSmallest(w, s, null, p)) cancelAct(w, s, 'done'); }
+      break;
+    }
+    case 'retag': {
+      const c = w.carts[act.a];
+      // damage, moving away or the owner regripping first cancels the attempt
+      // (a hold that has started tolerates a little drift, so a cart still settling does not shake the thief off)
+      if (c.driver >= 0 || !retagHeld(w, s, c)) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'snatch': {
+      const c = w.carts[act.a];
+      if (c.driver >= 0 || Math.hypot(c.vx, c.vy) > 0.8 || !inReach(w, s, { kind: 'side', id: c.id })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'bintake': {
+      const p = w.pieces[act.a];
+      if (!p.alive || !inReach(w, s, { kind: 'bin', id: p.id })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'rack': {
+      if (s.cartId >= 0 || !inReach(w, s, { kind: 'rack', id: act.a })) { cancelAct(w, s, 'away'); break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'cord': {
+      // everybody hauls on the same cord: it stays where the last pair of hands left it, and whoever finishes it wins.
+      // One at a time: the first on it blocks the rest until they let go or are knocked off
+      const seg = w.ms.seg!;
+      if (!inReach(w, s, { kind: 'cord', id: 0 }) || w.shoppers.some(o => o !== s && o.act && o.act.kind === 'cord' && o.act.seq < act.seq)) { cancelAct(w, s, 'away'); break; }
+      act.t = seg.pull = seg.pull + dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'open': {
+      if (s.state !== 'foot' || !canUse(w, s, w.items[act.a])) { s.act = null; break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'build': {
+      // movement, damage, loss of ownership or an obstructed footprint cancels the build
+      const it = w.items[act.a];
+      if (Math.hypot(s.x - act.sx, s.y - act.sy) > 0.4 || !canUse(w, s, it)) { cancelAct(w, s, 'move'); break; }
+      const why = placeCheck(w, s, ITEMS[it.kind].build!, act.x, act.y, act.rot);
+      if (why) { cancelAct(w, s, 'blocked'); if (s.preview) { s.preview.ok = false; s.preview.reason = why; } break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+    case 'dismantle': {
+      const p = w.pieces[act.a];
+      if (!p.alive || Math.hypot(s.x - act.sx, s.y - act.sy) > 0.6) { s.act = null; break; }
+      act.t += dt;
+      if (act.t >= act.dur) ready.push({ s, act });
+      break;
+    }
+  }
+}
 
 export function stepInteractions(w: World) {
   ready.length = 0;
-  for (const s of w.shoppers) {
-    if (s.state === 'ko' || s.state === 'out') { s.focus = null; s.verb = null; s.cmd.actions.length = 0; s.pressed = false; continue; }
-    const cmd = s.cmd;
-    if (cmd.actions.length) { for (const a of cmd.actions) doAction(w, s, a); cmd.actions.length = 0; }
-    if (s.state !== 'foot') s.preview = null;
-
-    // build preview follows the reticle on a half-metre grid
-    const pv = s.preview;
-    if (pv) {
-      const it = w.items[pv.item];
-      if (!canUse(w, s, it)) s.preview = null;
-      else if (!(s.act && s.act.kind === 'build')) {
-        let bx = cmd.buildX, by = cmd.buildY;
-        const d = Math.hypot(bx - s.x, by - s.y);
-        if (d > 4.6) { bx = s.x + (bx - s.x) / d * 4.6; by = s.y + (by - s.y) / d * 4.6; }
-        pv.x = Math.round(bx * 2) / 2; pv.y = Math.round(by * 2) / 2;
-        pv.reason = placeCheck(w, s, ITEMS[it.kind].build!, pv.x, pv.y, pv.rot);
-        pv.ok = pv.reason === '';
-      }
-    }
-
-    s.focus = computeFocus(w, s);
-    s.verb = verbFor(w, s, s.focus);
-    const f = s.focus, v = s.verb;
-    const stunned = s.stun > 0;
-
-    // --- dismantle (dedicated hold) ---
-    if (cmd.dismantle && !s.act && !stunned && s.state === 'foot') {
-      let target = f && (f.kind === 'piece' || f.kind === 'bin') && w.pieces[f.id].owner === s.id ? f.id : -1;
-      if (target < 0) { let bd = 2.2; for (const p of w.pieces) { if (!p.alive || p.owner !== s.id) continue; const d = Math.hypot(s.x - clamp(s.x, p.x0, p.x1), s.y - clamp(s.y, p.y0, p.y1)); if (d < bd) { bd = d; target = p.id; } } }
-      if (target >= 0) startAct(w, s, 'dismantle', target, T.dismantleTime);
-    }
-
-    // --- E ---
-    if (!cmd.interact) {
-      if (s.pressed && !s.consumed && s.pressT < TAP && s.pressFocus && !stunned) {
-        const pf = s.pressFocus;
-        if (inReach(w, s, pf)) { const pvb = verbFor(w, s, pf); if (pvb && pvb.tap && pvb.hold && pvb.tap !== 'grab') doTap(w, s, pf, pvb); }
-      }
-      s.pressed = false; s.pressT = 0; s.consumed = false; s.pressFocus = null;
-      const a = s.act;
-      if (a && a.kind !== 'open' && a.kind !== 'dismantle') cancelAct(w, s, 'release');
-    } else if (!s.pressed) {
-      s.pressed = true; s.pressT = 0; s.consumed = false; s.pressFocus = f;
-      if (stunned) s.consumed = true;
-      else if (s.preview) {
-        const pv2 = s.preview;
-        if (pv2.ok && !s.act) {
-          const kind = ITEMS[w.items[pv2.item].kind].build!;
-          const act = startAct(w, s, 'build', pv2.item, PIECES[kind].time);
-          act.x = pv2.x; act.y = pv2.y; act.rot = pv2.rot;
-          w.emit('buildStart', { a: s.id, x: pv2.x, y: pv2.y, k: kind, n: pv2.rot });
-        }
-        s.consumed = true;
-      } else if (f && v && !v.blocked && !(s.act && s.act.kind !== 'open')) {
-        if (s.act) cancelAct(w, s, 'cancel');
-        if (v.tap && !v.hold) { doTap(w, s, f, v); s.consumed = true; }
-        else if (v.tap === 'grab') { if (grabFromBay(w, s, w.map.bays[f.id])) startHold(w, s, f, v); }
-        else if (v.hold && !v.tap) startHold(w, s, f, v);
-      }
-    } else {
-      s.pressT += dt;
-      // running at a weapon with the button already down: a press a moment early still counts
-      if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && s.pressT < 0.35 && f && v && f.kind === 'drop' && v.tap && !v.blocked) { doTap(w, s, f, v); s.consumed = true; }
-      // and running at somebody's cart with it held down: the hold starts when the hands get there
-      else if (!s.consumed && !s.act && !s.pressFocus && !stunned && !s.preview && f && v && v.hold === 'retag' && !v.blocked) { s.pressFocus = f; startHold(w, s, f, v); }
-      if (!s.consumed && !s.act && s.pressT >= TAP && s.pressFocus && !stunned) {
-        const pf = s.pressFocus;
-        const pvb = inReach(w, s, pf) ? verbFor(w, s, pf) : null;
-        if (pvb && pvb.hold && pvb.tap && pvb.tap !== 'grab' && !pvb.blocked) startHold(w, s, pf, pvb, 0);
-        else if (pvb && pvb.tap && !pvb.hold) { /* tap already handled */ }
-        s.consumed = !s.act;
-      }
-    }
-    if (cmd.dismantle === false && s.act && s.act.kind === 'dismantle') cancelAct(w, s, 'release');
-
-    // --- progress ---
-    const act = s.act;
-    if (!act) continue;
-    switch (act.kind) {
-      case 'sweep': {
-        const b = w.map.bays[act.a];
-        // turn away, move out of reach, or fill the destination to stop
-        const still = cmd.target ? true : !!f && f.kind === 'bay' && f.id === act.a;
-        if (!still || !inReach(w, s, { kind: 'bay', id: b.id })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) { act.t -= act.dur; if (!grabFromBay(w, s, b)) cancelAct(w, s, 'done'); }
-        break;
-      }
-      case 'load': {
-        const c = w.carts[act.a];
-        if (c.owner !== s.id || !inReach(w, s, { kind: 'side', id: c.id })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) { act.t -= act.dur; if (!moveSmallest(w, s, c, null)) cancelAct(w, s, 'done'); }
-        break;
-      }
-      case 'binload': {
-        const p = w.pieces[act.a];
-        if (!p.alive || p.owner !== s.id || !inReach(w, s, { kind: 'bin', id: p.id })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) { act.t -= act.dur; if (!moveSmallest(w, s, null, p)) cancelAct(w, s, 'done'); }
-        break;
-      }
-      case 'retag': {
-        const c = w.carts[act.a];
-        // damage, moving away or the owner regripping first cancels the attempt
-        // (a hold that has started tolerates a little drift, so a cart still settling does not shake the thief off)
-        if (c.driver >= 0 || !retagHeld(w, s, c)) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'snatch': {
-        const c = w.carts[act.a];
-        if (c.driver >= 0 || Math.hypot(c.vx, c.vy) > 0.8 || !inReach(w, s, { kind: 'side', id: c.id })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'bintake': {
-        const p = w.pieces[act.a];
-        if (!p.alive || !inReach(w, s, { kind: 'bin', id: p.id })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'rack': {
-        if (s.cartId >= 0 || !inReach(w, s, { kind: 'rack', id: act.a })) { cancelAct(w, s, 'away'); break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'cord': {
-        // everybody hauls on the same cord: it stays where the last pair of hands left it, and whoever finishes it wins.
-        // One at a time: the first on it blocks the rest until they let go or are knocked off
-        const seg = w.ms.seg!;
-        if (!inReach(w, s, { kind: 'cord', id: 0 }) || w.shoppers.some(o => o !== s && o.act && o.act.kind === 'cord' && o.act.seq < act.seq)) { cancelAct(w, s, 'away'); break; }
-        act.t = seg.pull = seg.pull + dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'open': {
-        if (s.state !== 'foot' || !canUse(w, s, w.items[act.a])) { s.act = null; break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'build': {
-        // movement, damage, loss of ownership or an obstructed footprint cancels the build
-        const it = w.items[act.a];
-        if (Math.hypot(s.x - act.sx, s.y - act.sy) > 0.4 || !canUse(w, s, it)) { cancelAct(w, s, 'move'); break; }
-        const why = placeCheck(w, s, ITEMS[it.kind].build!, act.x, act.y, act.rot);
-        if (why) { cancelAct(w, s, 'blocked'); if (s.preview) { s.preview.ok = false; s.preview.reason = why; } break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-      case 'dismantle': {
-        const p = w.pieces[act.a];
-        if (!p.alive || Math.hypot(s.x - act.sx, s.y - act.sy) > 0.6) { s.act = null; break; }
-        act.t += dt;
-        if (act.t >= act.dur) ready.push({ s, act });
-        break;
-      }
-    }
-  }
+  for (const s of w.shoppers) interact(w, s, ready);
   // completed interactions resolve in server acceptance order
   ready.sort((a, b) => a.act.seq - b.act.seq);
   for (const r of ready) if (r.s.act === r.act) complete(w, r.s, r.act);

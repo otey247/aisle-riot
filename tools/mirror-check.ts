@@ -228,7 +228,7 @@ class Looker {
     const out = this.me < 0 || s.w.shoppers[this.me].state === 'out', follow = out ? s.w.shoppers.find(x => x.state !== 'out' && x.id >= ((s.w.tick / 300) | 0) % 16)?.id ?? s.w.shoppers.find(x => x.state !== 'out')?.id ?? 0 : this.me;
     s.follow(follow);
     if (cmd) Object.assign(this.cmd, cmd); for (const a of cmd?.actions ?? []) s.choose(a);
-    s.advance(dt, cmd ? this.cmd : null, { after: () => { this.upTo(s.w.tick); this.shown++; this.note(differences(this.ref, s.w, this.me, s.mirror.own.who)); } }, 5);
+    s.advance(dt, cmd ? this.cmd : null, { told: () => { this.upTo(s.w.tick); this.shown++; this.note(differences(this.ref, s.w, this.me, s.mirror.own.who)); } }, 5);
     this.behind += (live - s.w.tick - s.part + 1) * TICK; this.looks++;
     // whoever is on the screen is whom they are told about, but for the time it takes to say so
     this.strays = s.mirror.own.who === follow || (s.mirror.own.who === this.me && !out) ? 0 : this.strays + 1; this.strayed = Math.max(this.strayed, this.strays);
@@ -284,5 +284,5 @@ else {
   const jobs = [['match', 'toyrun', '1', '16', '600', 'far'], ['match', 'toyrun', '2', '2', '600', 'good', '250'], ['match', 'lss', '3', '16', '600', 'bad', '100'], ['match', 'lss', '4', '3', '600', 'none'], ['match', 'toyrun', '6', '5', '180', 'bad'], ['format']];
   const run = (args: string[]) => new Promise<number>(res => { const p = spawn(process.execPath, [process.argv[1], ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let s = ''; for (const o of [p.stdout, p.stderr]) o.on('data', d => { s += d; }); p.on('close', c => { console.log((c ? `FAIL ${args.join(' ')}\n` : '') + s.trimEnd()); res(c ? 1 : 0); }); });
   let bad = 0;
-  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) bad += await run(j); })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
+  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) { const n = await run(j); bad += n; } })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
 }

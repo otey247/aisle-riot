@@ -206,47 +206,49 @@ export function stepCart(w: World, s: Shopper) {
   s.kx = s.ky = 0;
 }
 
-export function stepFreeCarts(w: World) {
-  for (const c of w.carts) {
-    if (c.spillProt > 0) c.spillProt -= dt;
-    if (c.driver < 0) {
-      const sp = Math.hypot(c.vx, c.vy);
-      c.rattle = 0; c.steer *= 0.9; c.yawRate *= 0.9;
-      if (sp > 0.01 || c.z > 0.01 || c.air) {
-        const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), lx = -fy, ly = fx;
-        let vf = c.vx * fx + c.vy * fy, vl = c.vx * lx + c.vy * ly;
-        // letting go leaves the tag attached and the cart coasts to a stop
-        if (c.fly <= 0) {
-          vf -= Math.sign(vf) * Math.min(Math.abs(vf), T.cartCoast * dt);
-          vl -= Math.sign(vl) * Math.min(Math.abs(vl), 7 * dt);
-          c.yaw += clamp(vl * 0.5, -2, 2) * dt;
-        }
-        c.skid = clamp(Math.abs(vl) / 3, 0, 1);
-        c.vx = fx * vf + lx * vl; c.vy = fy * vf + ly * vl;
-        moveBody(w, c, false);
-        height(w, c, c);
-        if (sp >= T.impactSpeed) {
-          const slow = strikeShoppers(w, c.x + fx * CART_FRONT, c.y + fy * CART_FRONT, c.vx, c.vy, T.cartR, c.z, -1, -1, c.fly > 0);
-          c.vx *= slow; c.vy *= slow;
-        }
-      } else c.skid = 0;
-      c.speed = Math.hypot(c.vx, c.vy);
-    }
-    // a cart left standing in a doorway rolls itself clear after a few seconds: doors are for everyone
-    if (c.driver < 0 && c.speed < 0.3 && w.ms.phase === 'play') {
-      let door = null as (typeof w.map.doors)[number] | null;
-      for (const d of w.map.doors) if (c.x > d.x0 - 0.7 && c.x < d.x1 + 0.7 && c.y > d.y0 - 0.7 && c.y < d.y1 + 0.7) { door = d; break; }
-      if (!door) c.doorT = 0;
-      else if ((c.doorT += dt) > 6) {
-        c.doorT = 3;
-        // out along the passage, to whichever side it is already nearer
-        const ax = door.axis === 0 ? (c.x >= door.cx ? 1 : -1) : 0, ay = door.axis === 0 ? 0 : (c.y >= door.cy ? 1 : -1);
-        c.vx += ax * 3.4; c.vy += ay * 3.4; c.yaw = Math.atan2(ay, ax);
+/** One cart: rolling, if nobody has the handle. */
+export function rollCart(w: World, c: Cart) {
+  if (c.spillProt > 0) c.spillProt -= dt;
+  if (c.driver < 0) {
+    const sp = Math.hypot(c.vx, c.vy);
+    c.rattle = 0; c.steer *= 0.9; c.yawRate *= 0.9;
+    if (sp > 0.01 || c.z > 0.01 || c.air) {
+      const fx = Math.cos(c.yaw), fy = Math.sin(c.yaw), lx = -fy, ly = fx;
+      let vf = c.vx * fx + c.vy * fy, vl = c.vx * lx + c.vy * ly;
+      // letting go leaves the tag attached and the cart coasts to a stop
+      if (c.fly <= 0) {
+        vf -= Math.sign(vf) * Math.min(Math.abs(vf), T.cartCoast * dt);
+        vl -= Math.sign(vl) * Math.min(Math.abs(vl), 7 * dt);
+        c.yaw += clamp(vl * 0.5, -2, 2) * dt;
       }
-    } else c.doorT = 0;
-    // carts stranded outside the playable floor return to a recovery pad with tag and cargo intact
-    if (!(c.x > -6.8 && c.x < STORE + 6.8 && c.y > -6.8 && c.y < STORE + 6.8) || Number.isNaN(c.x + c.y)) recoverCart(w, c);
+      c.skid = clamp(Math.abs(vl) / 3, 0, 1);
+      c.vx = fx * vf + lx * vl; c.vy = fy * vf + ly * vl;
+      moveBody(w, c, false);
+      height(w, c, c);
+      if (sp >= T.impactSpeed) {
+        const slow = strikeShoppers(w, c.x + fx * CART_FRONT, c.y + fy * CART_FRONT, c.vx, c.vy, T.cartR, c.z, -1, -1, c.fly > 0);
+        c.vx *= slow; c.vy *= slow;
+      }
+    } else c.skid = 0;
+    c.speed = Math.hypot(c.vx, c.vy);
   }
+  // a cart left standing in a doorway rolls itself clear after a few seconds: doors are for everyone
+  if (c.driver < 0 && c.speed < 0.3 && w.ms.phase === 'play') {
+    let door = null as (typeof w.map.doors)[number] | null;
+    for (const d of w.map.doors) if (c.x > d.x0 - 0.7 && c.x < d.x1 + 0.7 && c.y > d.y0 - 0.7 && c.y < d.y1 + 0.7) { door = d; break; }
+    if (!door) c.doorT = 0;
+    else if ((c.doorT += dt) > 6) {
+      c.doorT = 3;
+      // out along the passage, to whichever side it is already nearer
+      const ax = door.axis === 0 ? (c.x >= door.cx ? 1 : -1) : 0, ay = door.axis === 0 ? 0 : (c.y >= door.cy ? 1 : -1);
+      c.vx += ax * 3.4; c.vy += ay * 3.4; c.yaw = Math.atan2(ay, ax);
+    }
+  } else c.doorT = 0;
+  // carts stranded outside the playable floor return to a recovery pad with tag and cargo intact
+  if (!(c.x > -6.8 && c.x < STORE + 6.8 && c.y > -6.8 && c.y < STORE + 6.8) || Number.isNaN(c.x + c.y)) recoverCart(w, c);
+}
+export function stepFreeCarts(w: World) {
+  for (const c of w.carts) rollCart(w, c);
   cartPairs(w);
 }
 
@@ -265,117 +267,115 @@ export function recoverCart(w: World, c: Cart) {
 
 function cartPairs(w: World) {
   const cs = w.carts;
-  const R2 = (2 * T.cartR) * (2 * T.cartR);
-  for (let i = 0; i < cs.length; i++) {
-    const a = cs[i];
-    for (let j = i + 1; j < cs.length; j++) {
-      const b = cs[j];
-      if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2 || Math.abs(a.z - b.z) > 0.8) continue;
-      const afx = Math.cos(a.yaw), afy = Math.sin(a.yaw), bfx = Math.cos(b.yaw), bfy = Math.sin(b.yaw);
-      for (let ka = 0; ka < 2; ka++) for (let kb = 0; kb < 2; kb++) {
-        const ax = a.x + afx * (ka ? CART_FRONT : CART_REAR), ay = a.y + afy * (ka ? CART_FRONT : CART_REAR);
-        const bx = b.x + bfx * (kb ? CART_FRONT : CART_REAR), by = b.y + bfy * (kb ? CART_FRONT : CART_REAR);
-        const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
-        if (d2 >= R2 || d2 < 1e-8) continue;
-        const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, pen = 2 * T.cartR - d;
-        const wa = a.driver >= 0 && b.driver < 0 ? 0.2 : b.driver >= 0 && a.driver < 0 ? 0.8 : 0.5;
-        a.x -= nx * pen * wa; a.y -= ny * pen * wa; b.x += nx * pen * (1 - wa); b.y += ny * pen * (1 - wa);
-        const va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
-        const rel = va - vb;
-        if (rel <= 0) continue;
-        // who is striking whom
-        const striker = va > -vb ? a : b, struck = striker === a ? b : a;
-        const sfx = struck === a ? afx : bfx, sfy = struck === a ? afy : bfy;
-        const side = Math.abs(nx * sfx + ny * sfy) < 0.72;
-        const sn = striker === a ? 1 : -1;
-        if (rel >= (side ? T.broadsideSpeed : T.crashSpeed) && struck.spillProt <= 0) {
-          // a high-speed broadside drops boxes and forces a release; so does any crash that is fast enough, and a
-          // really fast one takes the driver off their feet
-          spillCart(w, struck, nx * sn, ny * sn, striker.driver, rel);
-          if (struck.driver >= 0) {
-            const dr = w.shoppers[struck.driver], ux = nx * sn, uy = ny * sn;
-            if (rel >= T.crashThrow && dr.protect <= 0) hurt(w, dr, T.impactDmg * 0.6, striker.driver, 'cart', ux, uy);
-            if (rel >= T.crashThrow && knockdown(w, dr, striker.driver, 'crash', T.downTime, true, ux, uy)) {
-              launch(w, dr, striker.driver, ux, uy, T.batFloorPush, 3.6); ranOver(w, striker.driver, dr.x, dr.y);
-              if (striker.driver >= 0) w.shoppers[striker.driver].stat.rams++;
-            } else { releaseHandle(w, dr, true); if (dr.state === 'foot') { dr.kx = ux * 6; dr.ky = uy * 6; } }
-          }
-          if (striker.driver >= 0) w.shoppers[striker.driver].protect = 0;
-          w.emit('broadside', { a: striker.id, b: struck.id, x: struck.x, y: struck.y, n: rel });
-        } else if (rel > 1.5 && w.time - a.lastHit > 0.2) w.emit('cartCrash', { a: a.id, n: rel, x: (ax + bx) / 2, y: (ay + by) / 2 });
-        a.lastHit = b.lastHit = w.time;
-        // a scrape or slow bump only deflects
-        const jA = rel * 0.55, jB = rel * 0.6;
-        a.vx -= nx * jA; a.vy -= ny * jA; b.vx += nx * jB; b.vy += ny * jB;
+  for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) bumpCarts(w, cs[i], cs[j]);
+}
+const R2 = (2 * T.cartR) * (2 * T.cartR);
+/** Two carts that may be touching: `a` is the one that comes first in the list. */
+export function bumpCarts(w: World, a: Cart, b: Cart) {
+  if (Math.abs(a.x - b.x) > 2 || Math.abs(a.y - b.y) > 2 || Math.abs(a.z - b.z) > 0.8) return;
+  const afx = Math.cos(a.yaw), afy = Math.sin(a.yaw), bfx = Math.cos(b.yaw), bfy = Math.sin(b.yaw);
+  for (let ka = 0; ka < 2; ka++) for (let kb = 0; kb < 2; kb++) {
+    const ax = a.x + afx * (ka ? CART_FRONT : CART_REAR), ay = a.y + afy * (ka ? CART_FRONT : CART_REAR);
+    const bx = b.x + bfx * (kb ? CART_FRONT : CART_REAR), by = b.y + bfy * (kb ? CART_FRONT : CART_REAR);
+    const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
+    if (d2 >= R2 || d2 < 1e-8) continue;
+    const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, pen = 2 * T.cartR - d;
+    const wa = a.driver >= 0 && b.driver < 0 ? 0.2 : b.driver >= 0 && a.driver < 0 ? 0.8 : 0.5;
+    a.x -= nx * pen * wa; a.y -= ny * pen * wa; b.x += nx * pen * (1 - wa); b.y += ny * pen * (1 - wa);
+    const va = a.vx * nx + a.vy * ny, vb = b.vx * nx + b.vy * ny;
+    const rel = va - vb;
+    if (rel <= 0) continue;
+    // who is striking whom
+    const striker = va > -vb ? a : b, struck = striker === a ? b : a;
+    const sfx = struck === a ? afx : bfx, sfy = struck === a ? afy : bfy;
+    const side = Math.abs(nx * sfx + ny * sfy) < 0.72;
+    const sn = striker === a ? 1 : -1;
+    if (rel >= (side ? T.broadsideSpeed : T.crashSpeed) && struck.spillProt <= 0) {
+      // a high-speed broadside drops boxes and forces a release; so does any crash that is fast enough, and a
+      // really fast one takes the driver off their feet
+      spillCart(w, struck, nx * sn, ny * sn, striker.driver, rel);
+      if (struck.driver >= 0) {
+        const dr = w.shoppers[struck.driver], ux = nx * sn, uy = ny * sn;
+        if (rel >= T.crashThrow && dr.protect <= 0) hurt(w, dr, T.impactDmg * 0.6, striker.driver, 'cart', ux, uy);
+        if (rel >= T.crashThrow && knockdown(w, dr, striker.driver, 'crash', T.downTime, true, ux, uy)) {
+          launch(w, dr, striker.driver, ux, uy, T.batFloorPush, 3.6); ranOver(w, striker.driver, dr.x, dr.y);
+          if (striker.driver >= 0) w.shoppers[striker.driver].stat.rams++;
+        } else { releaseHandle(w, dr, true); if (dr.state === 'foot') { dr.kx = ux * 6; dr.ky = uy * 6; } }
       }
-    }
+      if (striker.driver >= 0) w.shoppers[striker.driver].protect = 0;
+      w.emit('broadside', { a: striker.id, b: struck.id, x: struck.x, y: struck.y, n: rel });
+    } else if (rel > 1.5 && w.time - a.lastHit > 0.2) w.emit('cartCrash', { a: a.id, n: rel, x: (ax + bx) / 2, y: (ay + by) / 2 });
+    a.lastHit = b.lastHit = w.time;
+    // a scrape or slow bump only deflects
+    const jA = rel * 0.55, jB = rel * 0.6;
+    a.vx -= nx * jA; a.vy -= ny * jA; b.vx += nx * jB; b.vy += ny * jB;
   }
 }
 
-export function stepRides(w: World) {
-  for (const r of w.rides) {
-    const fx0 = Math.cos(r.yaw), fy0 = Math.sin(r.yaw);
-    let vf = r.vx * fx0 + r.vy * fy0;
-    if (r.driver >= 0) {
-      const s = w.shoppers[r.driver];
-      const cmd = s.cmd;
-      const steer = clamp(cmd.steer, -1, 1), throttle = r.fly > 0 ? 0 : clamp(cmd.throttle, -1, 1);
-      const sp = Math.abs(vf);
-      const rate = steer * (r.fly > 0 ? T.airTurn : T.rideTurn) * clamp(sp / 2.5, 0, 1) * (vf < 0 ? -1 : 1);
-      r.steer += (steer * 0.5 - r.steer) * Math.min(1, 10 * dt);
-      r.yaw += rate * dt;
-      const fx = Math.cos(r.yaw), fy = Math.sin(r.yaw), lx = -fy, ly = fx;
-      vf = r.vx * fx + r.vy * fy;
-      let vl = r.vx * lx + r.vy * ly;
-      vl -= Math.sign(vl) * Math.min(Math.abs(vl), (r.fly > 0 ? (r.hops > 1 ? 0 : T.airGrip) : 18) * dt);
-      if (r.fly > 0) { if (cmd.dodge && r.hops < 2) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); }
-      else if (cmd.dodge) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 20 * dt);
-      else if (throttle > 0.05) vf = Math.min(T.rideMax * throttle, vf + T.rideAccel * dt);
-      else if (throttle < -0.05) vf = vf > 0.3 ? vf - 16 * dt : Math.max(-3.5, vf - 6 * dt);
-      else vf -= Math.sign(vf) * Math.min(Math.abs(vf), 4 * dt);
-      r.vx = fx * vf + lx * vl; r.vy = fy * vf + ly * vl;
-    } else {
-      const sp = Math.hypot(r.vx, r.vy);
-      if (sp > 0.01 && r.fly <= 0) { const k = Math.max(0, sp - 6 * dt) / sp; r.vx *= k; r.vy *= k; }
-      r.steer *= 0.9;
-    }
-    const nx = r.x + r.vx * dt, ny = r.y + r.vy * dt;
-    if (r.fly > 0 && skim(w, r, nx, ny, RIDE_BODY, RIDE_R)) { height(w, r, null); continue; }
-    w.collide(nx, ny, T.rideR, r.z, true);
-    if (w.hit) {
-      const vn = r.vx * w.hnx + r.vy * w.hny;
-      if (vn < 0) {
-        r.vx -= 1.3 * vn * w.hnx; r.vy -= 1.3 * vn * w.hny;
-        if (-vn > 2.5) w.emit('cartCrash', { a: -1, n: -vn, x: r.x, y: r.y });
-        if (r.fly > 0) splat(w, r, -vn, w.hnx, w.hny);
-        if (w.hitPiece >= 0 && -vn >= T.impactSpeed) w.damagePiece(w.pieces[w.hitPiece], T.impactDmg, r.driver);
-      }
-    }
-    r.x = w.cx; r.y = w.cy;
-    height(w, r, null);
-    r.speed = Math.hypot(r.vx, r.vy);
-    if (r.driver >= 0) {
-      const slow = strikeShoppers(w, r.x, r.y, r.vx, r.vy, T.rideR, r.z, r.driver, r.driver, r.fly > 0);
-      r.vx *= slow; r.vy *= slow;
-      // ramming a cart
-      for (const c of w.carts) {
-        const dx = c.x - r.x, dy = c.y - r.y, d = Math.hypot(dx, dy);
-        if (d > T.rideR + T.cartR + 0.25 || d < 1e-4) continue;
-        const nxn = dx / d, nyn = dy / d, rel = (r.vx - c.vx) * nxn + (r.vy - c.vy) * nyn;
-        if (rel <= 0) continue;
-        const side = Math.abs(nxn * Math.cos(c.yaw) + nyn * Math.sin(c.yaw)) < 0.72;
-        if (rel >= T.broadsideSpeed && side && c.spillProt <= 0) {
-          spillCart(w, c, nxn, nyn, r.driver, rel);
-          if (c.driver >= 0) releaseHandle(w, w.shoppers[c.driver], true);
-          w.emit('broadside', { a: -1, b: c.id, x: c.x, y: c.y, n: rel });
-        }
-        c.vx += nxn * rel * 0.7; c.vy += nyn * rel * 0.7; r.vx -= nxn * rel * 0.6; r.vy -= nyn * rel * 0.6;
-      }
-      const s = w.shoppers[r.driver];
-      s.x = r.x; s.y = r.y; s.z = r.z; s.yaw = r.yaw; s.vx = r.vx; s.vy = r.vy; s.speed = r.speed; s.moveYaw = r.yaw;
-      if (w.closed[deptAt(r.x, r.y)] && false) exitRide(w, s, false);
-    }
-    if (!(r.x > -6.8 && r.x < STORE + 6.8 && r.y > -6.8 && r.y < STORE + 6.8)) { r.x = 66; r.y = 12.6; r.vx = r.vy = 0; }
+/** One of the little cars, whoever is in it. */
+export function stepRide(w: World, r: Ride) {
+  const fx0 = Math.cos(r.yaw), fy0 = Math.sin(r.yaw);
+  let vf = r.vx * fx0 + r.vy * fy0;
+  if (r.driver >= 0) {
+    const s = w.shoppers[r.driver];
+    const cmd = s.cmd;
+    const steer = clamp(cmd.steer, -1, 1), throttle = r.fly > 0 ? 0 : clamp(cmd.throttle, -1, 1);
+    const sp = Math.abs(vf);
+    const rate = steer * (r.fly > 0 ? T.airTurn : T.rideTurn) * clamp(sp / 2.5, 0, 1) * (vf < 0 ? -1 : 1);
+    r.steer += (steer * 0.5 - r.steer) * Math.min(1, 10 * dt);
+    r.yaw += rate * dt;
+    const fx = Math.cos(r.yaw), fy = Math.sin(r.yaw), lx = -fy, ly = fx;
+    vf = r.vx * fx + r.vy * fy;
+    let vl = r.vx * lx + r.vy * ly;
+    vl -= Math.sign(vl) * Math.min(Math.abs(vl), (r.fly > 0 ? (r.hops > 1 ? 0 : T.airGrip) : 18) * dt);
+    if (r.fly > 0) { if (cmd.dodge && r.hops < 2) vf = Math.max(Math.min(vf, 3), vf - T.airBrake * dt); }
+    else if (cmd.dodge) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 20 * dt);
+    else if (throttle > 0.05) vf = Math.min(T.rideMax * throttle, vf + T.rideAccel * dt);
+    else if (throttle < -0.05) vf = vf > 0.3 ? vf - 16 * dt : Math.max(-3.5, vf - 6 * dt);
+    else vf -= Math.sign(vf) * Math.min(Math.abs(vf), 4 * dt);
+    r.vx = fx * vf + lx * vl; r.vy = fy * vf + ly * vl;
+  } else {
+    const sp = Math.hypot(r.vx, r.vy);
+    if (sp > 0.01 && r.fly <= 0) { const k = Math.max(0, sp - 6 * dt) / sp; r.vx *= k; r.vy *= k; }
+    r.steer *= 0.9;
   }
+  const nx = r.x + r.vx * dt, ny = r.y + r.vy * dt;
+  if (r.fly > 0 && skim(w, r, nx, ny, RIDE_BODY, RIDE_R)) { height(w, r, null); return; }
+  w.collide(nx, ny, T.rideR, r.z, true);
+  if (w.hit) {
+    const vn = r.vx * w.hnx + r.vy * w.hny;
+    if (vn < 0) {
+      r.vx -= 1.3 * vn * w.hnx; r.vy -= 1.3 * vn * w.hny;
+      if (-vn > 2.5) w.emit('cartCrash', { a: -1, n: -vn, x: r.x, y: r.y });
+      if (r.fly > 0) splat(w, r, -vn, w.hnx, w.hny);
+      if (w.hitPiece >= 0 && -vn >= T.impactSpeed) w.damagePiece(w.pieces[w.hitPiece], T.impactDmg, r.driver);
+    }
+  }
+  r.x = w.cx; r.y = w.cy;
+  height(w, r, null);
+  r.speed = Math.hypot(r.vx, r.vy);
+  if (r.driver >= 0) {
+    const slow = strikeShoppers(w, r.x, r.y, r.vx, r.vy, T.rideR, r.z, r.driver, r.driver, r.fly > 0);
+    r.vx *= slow; r.vy *= slow;
+    // ramming a cart
+    for (const c of w.carts) {
+      const dx = c.x - r.x, dy = c.y - r.y, d = Math.hypot(dx, dy);
+      if (d > T.rideR + T.cartR + 0.25 || d < 1e-4) continue;
+      const nxn = dx / d, nyn = dy / d, rel = (r.vx - c.vx) * nxn + (r.vy - c.vy) * nyn;
+      if (rel <= 0) continue;
+      const side = Math.abs(nxn * Math.cos(c.yaw) + nyn * Math.sin(c.yaw)) < 0.72;
+      if (rel >= T.broadsideSpeed && side && c.spillProt <= 0) {
+        spillCart(w, c, nxn, nyn, r.driver, rel);
+        if (c.driver >= 0) releaseHandle(w, w.shoppers[c.driver], true);
+        w.emit('broadside', { a: -1, b: c.id, x: c.x, y: c.y, n: rel });
+      }
+      c.vx += nxn * rel * 0.7; c.vy += nyn * rel * 0.7; r.vx -= nxn * rel * 0.6; r.vy -= nyn * rel * 0.6;
+    }
+    const s = w.shoppers[r.driver];
+    s.x = r.x; s.y = r.y; s.z = r.z; s.yaw = r.yaw; s.vx = r.vx; s.vy = r.vy; s.speed = r.speed; s.moveYaw = r.yaw;
+    if (w.closed[deptAt(r.x, r.y)] && false) exitRide(w, s, false);
+  }
+  if (!(r.x > -6.8 && r.x < STORE + 6.8 && r.y > -6.8 && r.y < STORE + 6.8)) { r.x = 66; r.y = 12.6; r.vx = r.vy = 0; }
 }
+export function stepRides(w: World) { for (const r of w.rides) stepRide(w, r); }
 export type { Ride };

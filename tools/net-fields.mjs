@@ -23,12 +23,11 @@ for (const t of Object.values(told)) if (t?.cols) for (const { path: [a, b] } of
 // told whole, or made by the mirror's own match out of what it is told (Sheet, show, World)
 const names = new Set([...told.PARTS, ...told.OWN_PARTS].map(p => p.name)), whole = (part, type, ...f) => { if (!names.delete(part)) throw new Error(`${part} is no longer sent`); add(type, ...f); };
 whole('winners', 'ModeState', 'winners'); whole('restocks', 'ModeState', 'restocks'); whole('closures', 'ModeState', 'closures'); whole('cause', 'Shopper', 'cause'); whole('flown', 'Shopper', 'flown');
-whole('focus', 'Shopper', 'focus'); add('Focus', 'kind', 'id'); whole('verb', 'Shopper', 'verb'); add('Verb', 'tap', 'hold', 'dur', 'alt', 'label', 'name', 'blocked'); whole('reason', 'Shopper.preview', 'reason');
+whole('focus', 'Shopper', 'focus'); add('Focus', 'kind', 'id'); whole('verb', 'Shopper', 'verb'); add('Verb', 'tap', 'hold', 'dur', 'alt', 'label', 'name', 'blocked'); whole('press', 'Shopper', 'pressFocus'); whole('reason', 'Shopper.preview', 'reason');
 whole('jump', 'Segment', 'jump'); add('BigJump', 'dir', 'piece', 'best', 'bx', 'by', 'mine', 'grid'); whole('bags', 'BigJump', 'bags'); add('BopBag', 'x', 'y', 't', 'ux', 'uy', 'n');
 if (names.size) throw new Error(`tools/net-fields.mjs does not know what is in ${[...names]}`);
 add('Shopper', 'id', 'name', 'tote', 'preview', 'stat', 'act', 'gadget', 'cmd'); add('Cart', 'id', 'items'); add('Ride', 'id'); add('Stand', 'id', 'x', 'y', 'dept'); add('ModeState', 'seg', 'tut'); add('Segment', 'tokens');
 add('Proj', 'dead'); add('Hazard', 'dead'); add('Item', 'id', 'loc', 'ref'); add('Piece', 'items', 'x0', 'y0', 'x1', 'y1', 'top', 'dept', 'ox', 'oy', 'slope'); add('Drop', 'g'); add('Cmd', 'actions', 'mx', 'my', 'throttle', 'steer', 'aimYaw', 'aimX', 'aimY', 'buildX', 'buildY', 'interact', 'brace', 'dodge', 'release', 'dismantle', 'taunt', 'target');
-add('Shopper', 'pressFocus'); // (replay.ts only empties it)
 // (a command is also what the controls fill in: only what is read back off a contestant matters, and that is checked in the browser)
 
 // ---------- the copy, without the rest ----------
@@ -57,8 +56,9 @@ for (const type of Object.keys(fields)) {
 for (const [f, s] of Object.entries(text)) fs.writeFileSync(sim(f), s);
 
 // ---------- which of the simulation the client runs ----------
-// (session.ts plays a match of its own, with a whole World. The rest is the shell's test hooks)
-const OWN = new Set(['session.ts']), HOOKS = new Set(['initBot', 'knockout', 'emptyCmd']);
+// (session.ts plays a match of its own, with a whole World. So does net/ahead.ts, for one contestant, and makes do with
+// what it is told: tools/ahead-check.ts holds what comes of that against the match. The rest is the shell's test hooks)
+const OWN = new Set(['session.ts', 'ahead.ts']), HOOKS = new Set(['initBot', 'knockout', 'emptyCmd']);
 const units = []; // every function of the simulation, and where it is
 for (const [f, s] of Object.entries(text)) {
   const lines = s.split('\n'); let world = false;

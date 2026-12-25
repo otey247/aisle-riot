@@ -143,6 +143,7 @@ export const PARTS: Part[] = [
 export const OWN_PARTS: { name: string; take(w: World, id: number): Plain; give(w: World, id: number, v: any): void }[] = [
   { name: 'focus', take: (w, id) => { const f = w.shoppers[id].focus; return f && copy(f, 'kind', 'id'); }, give: (w, id, v) => { w.shoppers[id].focus = v; } },
   { name: 'verb', take: (w, id) => w.shoppers[id].verb as Plain, give: (w, id, v) => { w.shoppers[id].verb = v; } },
+  { name: 'press', take: (w, id) => { const f = w.shoppers[id].pressFocus; return f && copy(f, 'kind', 'id'); }, give: (w, id, v) => { w.shoppers[id].pressFocus = v; } },
   { name: 'reason', take: (w, id) => w.shoppers[id].preview?.reason ?? '', give: (w, id, v) => { const p = w.shoppers[id].preview; if (p) p.reason = v; } },
 ];
 
@@ -436,9 +437,10 @@ export function ownStep(b: Bits, own: OwnSheet, sh: Sheet, src: OwnSource | null
   const said = src ? src.w.events.map((e, at) => ({ at, s: e.you?.[src.me] })).filter((h): h is { at: number; s: string } => h.s !== undefined) : [];
   for (let i = 0; b.bit(O_HEARD, i < said.length); i++) own.heard.push({ at: num(b, O_AT, said[i]?.at ?? 0), s: text(b, O_LINE, said[i]?.s ?? '') });
 }
-export function ownShow(own: OwnSheet, w: World, me: number) {
+/** `all`: the parts as well, though they are no news (somebody has been writing over them) */
+export function ownShow(own: OwnSheet, w: World, me: number, all = false) {
   // (nobody is told any more what the last one is pointing at, so they are not pointing at anything)
   if (own.left >= 0) { const s = w.shoppers[own.left]; s.focus = s.verb = s.preview = null; }
-  if (own.who >= 0) { const s = w.shoppers[own.who]; give(OWN, own.row.v, s); for (const i of own.news) OWN_PARTS[i].give(w, own.who, structuredClone(own.parts[i])); }
+  if (own.who >= 0) { const s = w.shoppers[own.who]; give(OWN, own.row.v, s); OWN_PARTS.forEach((p, i) => { if (all || own.news.includes(i)) p.give(w, own.who, structuredClone(own.parts[i])); }); }
   for (const h of own.heard) { const e = w.events[h.at]; if (e) e.you = { [me]: h.s }; }
 }
