@@ -34,6 +34,8 @@ All of these are from the current build at the high quality tier, with the game'
 
 **Playing with friends** is new and has not had its first evening with real people yet. Up to sixteen can share a private room, with bots in the empty places. It needs a server: `npm run rooms` runs one on your own machine or network, and [Deployment](docs/deployment.md#rooms) has the way to a web address. Served without one, the game is for one player and fifteen bots, and does not mention it. What comes next is in the [multiplayer plan](docs/multiplayer-plan.md).
 
+![The line-up before a match with friends: sixteen contestants stand in two rows at the store doors under a sign that reads Tonight's Contestants. Those who are ready have a hand up and a tick by their name. On the left, the room's code in very large letters, a square code to scan, the show and the clock to be played, and a yellow button that says Start the show.](docs/readme/assets/line-up.webp)
+
 ## Quick start
 
 Build the game and serve it locally. Assets load over HTTP, so serve the folder instead of opening the file directly.

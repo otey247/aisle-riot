@@ -13,7 +13,7 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
   await p.evaluate(([kept, own]) => {
     window.__traps = new Map(); let quiet = 0;
     // (the ending and the replay put copies of things on a stage of their own: a copy takes everything, and reads nothing)
-    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|Finale\.dress|cloneShopper/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
+    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|clearFloor|cloneShopper/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
     const trap = (o, k, what, when) => { let v = o[k]; const d = Object.getOwnPropertyDescriptor(o, k); if (d && d.get) return; Object.defineProperty(o, k, { configurable: true, enumerable: true, get() { if (when()) caught(what); return v; }, set(x) { v = x; } }); };
     const always = () => true, own1 = [...new Set(own)].filter(k => k !== 'cmd');
     /** Every field that is not sent, on everything there is now. (The player's own are as they were left once they are out,

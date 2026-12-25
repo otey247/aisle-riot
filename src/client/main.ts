@@ -141,8 +141,9 @@ function boot(): Booted {
       try { history.replaceState(null, '', location.pathname + location.search); } catch { /* as above */ }
       if (why === 'left') { forget(); toTitle(); return; }
       if (state === 'ending' || state === 'results') { ui.toast(say); ui.roomNews(); return; } // (the ending is this page's own, and so is the receipt)
+      const waiting = why === 'late' && state === 'lineup'; // (there was no show to go on without them)
       if (state !== 'title') toTitle();
-      ui.showGone(GONE[why], say, why !== 'none' && why !== 'old' && why !== 'closed' && why !== 'broken' && why !== 'restart');
+      ui.showGone(waiting ? 'YOUR PLACE HAS GONE' : GONE[why], waiting ? 'You were gone for more than twenty seconds. The room may well still be there.' : say, why !== 'none' && why !== 'old' && why !== 'closed' && why !== 'broken' && why !== 'restart');
     },
   });
   // (not by the frame: a page that nobody is looking at draws none, and has a place to keep all the same)
