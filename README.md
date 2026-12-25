@@ -99,7 +99,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the match loop, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 

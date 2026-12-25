@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: agreed, December 2026. Step 1 is built. The game is still offline only.
+Status: agreed, December 2026. Steps 1 and 2 are built. The game is still offline only.
 
 ## The plan in short
 
@@ -109,8 +109,8 @@ One table lists each field with its precision and who may receive it, and both e
 | `src/sim/segments.ts`, `modes.ts` | About a dozen announcements have a "you" version chosen by checking for the name "You". An announcement will carry the neutral line plus a personal line for each contestant it is about, and each browser picks its own. All 653 recorded host lines still apply. |
 | `src/sim` (new `commands.ts`) | One function cleans every command: numbers finite and in range, at most four menu actions. (The match already brings a build spot within reach.) It clears `target`, which today lets a command name any object within reach without aiming at it. That is meant for bots. |
 | `src/sim` (new `leaving.ts`) | The design document's disconnect rules. Drops, returns and departures are noted between steps and take effect at the start of the next one. |
-| `src/client/main.ts` | The match loop moves behind a `Session` with two versions, local and online. Everything that calls `new World` or `w.step()` today goes through it. |
-| `src/client/main.ts`, `gfx/impact.ts` | Hit-stop and knockout slow motion hold the local simulation still, which one player cannot do to fifteen others. Online they become effects on the picture while the match runs on. |
+| `src/client/main.ts` | The match loop is behind a `Session` (`src/client/session.ts`), the only thing in the client that calls `new World` or `w.step()`. The local version is built; the online one comes with the mirror. |
+| `src/client/main.ts`, `gfx/impact.ts` | Hit-stop and knockout slow motion hold the local simulation still, which one player cannot do to fifteen others. Online they become effects on the picture while the match runs on. The session already keeps the match on the clock; how the picture catches up is step 6. |
 | `src/client/ui/skip.ts` | Knocked-out players cannot fast-forward a shared match. They can watch others or leave. |
 | Pause | Online, the menu opens over a match that carries on. Your contestant stands where you left them. |
 | `src/client/finale.ts`, `replay.ts` | The replay is recorded from the mirror. The server names the hit of the night so everyone sees the same one. |
@@ -195,7 +195,7 @@ Each step is one pull request that leaves the offline game working and is merged
 | --- | --- | --- |
 | **0. Prove the host** | A small test room (one match, no screens) on a real Cloudflare account | 60 steps a second for 15 minutes with 16 connections, and updates no more than 100 ms apart 99% of the time. If not, use the fallback host. |
 | **1. No special player** (built) | Names, personal announcements, command cleaning and disconnect rules | Offline matches with the same seed give the same results as before; every host line still matches; 16 outside players survive the soak test |
-| **2. Sessions** | The match loop behind one interface | Same picture and same results as before, frame for frame |
+| **2. Sessions** (built) | The match loop behind one interface | Same picture and same results as before, frame for frame |
 | **3. Messages and mirror** | The game played through the network format inside one page, with fake delay and loss | The mirror equals the match on every field the client reads, for full matches in both modes; at most 12 KB a second |
 | **4. The room** | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
 | **5. Prediction** | Your own movement, driving and swings, immediate | At 100 ms, when nobody is hitting you: within 1 cm 95% of the time on a cart and 88% on foot. No visible jumps in recorded clips. |

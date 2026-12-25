@@ -14,6 +14,7 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 | --- | --- |
 | `src/sim` | Deterministic 60 Hz simulation: world state, shoppers, carts, interactions, hazards, bots, navigation, the store map and the mode rules |
 | `src/client/main.ts` | Match shell: boot, frame loop, starting and finishing matches, pause, the title and results flow |
+| `src/client/session.ts` | The match being played, and the only thing that makes a `World` or steps it |
 | `src/client/api.ts` | Contracts between the shell, renderer, interface and audio |
 | `src/client/input.ts` | Keyboard, mouse, gamepad and touch, mapped to one command per tick |
 | `src/client/gfx` | three.js rendering: store and studio set, lighting, skinned kids (`gfx/kids`), the procedural fallback cast (`charkit.ts`), carts, items, effects, camera, ambient occlusion and the post chain, with four quality tiers (`quality.ts`) |
@@ -30,10 +31,20 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 ### Primary runtime path
 
 1. Input is sampled each frame and turned into one command for the local shopper. Bots produce commands for the other fifteen.
-2. The match shell steps the simulation at a fixed 60 Hz. The simulation emits events (hits, scores, knockouts, closures).
+2. The match shell hands the command and the time that has passed to the session, which steps the simulation at a fixed 60 Hz. The simulation emits events (hits, scores, knockouts, closures).
 3. The renderer interpolates between simulation states and draws the frame. The interface updates the HUD. The audio engine and voice director react to events.
 
 The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented; see the [multiplayer plan](multiplayer-plan.md).
+
+### Sessions
+
+A `Session` (`src/client/session.ts`) is a match being played: its `World`, which contestant is played from here, and how far the clock is between two steps. The shell calls `advance` once a frame with the time that has passed and the player's command, and gets told about each step before and after it happens. Everything else reads `session.w`.
+
+There is one kind so far, `LocalSession`, the match this page plays by itself. A match on a server will be a second kind behind the same interface, with a `World` that copies the server's.
+
+`alone` says whether anybody else is in the match. The pause menu, the hold on a blow, the slow motion after a knockout and the fast-forward to the buzzer stop or bend time, so they only touch the match when it is `alone`. Otherwise the match goes by the clock, and the contestant stands still while their player is in the menu.
+
+`npm run selftest` checks the loop without a browser. `node tools/shared-match.cjs <url>` checks the rules for `alone` on the dev build. `node tools/frames.cjs <url> <other url>` plays the same scripted show on two dev builds and compares every frame.
 
 ### Players
 

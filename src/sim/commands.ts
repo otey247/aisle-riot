@@ -54,7 +54,7 @@ export function giveCommand(w: World, id: number, raw: RawCommand): boolean {
 }
 
 /** Hands off everything, still looking the same way. */
-export function letGo(s: Shopper) {
+export function letGo(s: Pick<Shopper, 'cmd'>) {
   const c = s.cmd;
   c.mx = c.my = c.throttle = c.steer = 0;
   c.sprint = c.interact = c.attack = c.brace = c.dodge = c.release = c.dismantle = c.taunt = false;

@@ -28,7 +28,7 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
 
    GitHub runs the same checks on every pull request.
 
-5. For a change to `src/sim` that should not alter how matches play, prove it: `node tools/parity.mjs <checkout of main>` plays a fixed set of matches in both versions and compares every event and position.
+5. For a change to `src/sim` that should not alter how matches play, prove it: `node tools/parity.mjs <checkout of main>` plays a fixed set of matches in both versions and compares every event and position. For a change to the client that should not alter the game either, `node tools/frames.cjs <url of a dev build of main> <url of yours>` plays the same show in both and compares every frame.
 6. For rendering changes, compare frames before and after with `node tools/capture.cjs <url> <dir> parity` and `node tools/capture.cjs compare <dirA> <dirB>`.
 7. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes. `node tools/clips.cjs` films a stretch of an autopilot match frame by frame, so the clip is smooth however slow the machine; join the frames with ffmpeg.
 8. Describe the reason for the change, the checks you ran with their results, and anything you could not verify.
