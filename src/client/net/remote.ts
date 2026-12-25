@@ -73,7 +73,7 @@ export class RemoteSession implements Session {
     // (a page that draws a few frames a second gets everything in heaps, which say nothing about the line: there it is how
     // much has not been shown yet that tells how far behind it is)
     const unseen = this.mirror.waiting * TICK - WAIT; if (unseen > SKIP) over = Math.max(over, unseen);
-    if (over > SKIP) this.skip(over);
+    if (over > SKIP) { this.skip(over); over = 0; } // (and there is nothing left to hurry for)
     // a few in a hundred faster or slower than life, which nobody can see, so as to be as close behind the match as the
     // line allows without stopping short
     this.clock += dt * (over > HEAP ? 3 : 1 + Math.max(-0.06, Math.min(0.1, over * 0.6)));

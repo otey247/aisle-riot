@@ -87,15 +87,16 @@ for (const mode of ['toyrun', 'lss', 'practice'] as Mode[]) {
 // (main.ts never tells a session that more than a tenth of a second has gone by, whatever the frame took)
 for (const [name, every, most] of [['60 frames a second', () => 1, 0.4], ['10', () => 6, 0.6], ['4', () => 15, 2.2], ['1', () => 60, 3], ['60, and stuck for six seconds', (t: number) => (t === 600 ? 360 : 1), 0.4]] as [string, (tick: number) => number, number][]) {
   const g = new Game({ ...opts('toyrun', 5, [2]), duration: 600 }), how = { delay: 0.04, jitter: 0.02, loss: 0 }, up = new Line(how, () => 0.3), down = new Line(how, () => 0.6), seat = g.join(2), c = emptyCmd();
-  let s: RemoteSession | null = null, now = 0, next = 0, worst = 0, since = 0;
+  let s: RemoteSession | null = null, now = 0, next = 0, worst = 0, since = 0, waits = 0, back = 0;
   for (let t = 0; t < 60 * 30; t++) {
     now += TICK; since += TICK;
     if (!s) { const [m, ...rest] = down.arrived(now); if (m) { s = new RemoteSession({ send: x => up.send(x, now), receive: () => down.arrived(now) }, m); for (const x of rest) s.mirror.hear(x); next = t + 1; } }
-    else if (t >= next) { next = t + every(t); s.advance(Math.min(0.1, since), wants(t, c), quiet, 5); since = 0; if (t > 60 * 15) worst = Math.max(worst, (g.w.tick - s.w.tick) * TICK); }
+    else if (t >= next) { next = t + every(t); s.advance(Math.min(0.1, since), wants(t, c), quiet, 5); since = 0; if (t <= 600) waits = s.waits; else if (t < 1200) back = s.waits - waits; if (t > 60 * 15) worst = Math.max(worst, (g.w.tick - s.w.tick) * TICK); }
     for (const m of up.arrived(now)) seat.inbox.hear(m);
     g.step(); for (const m of seat.to.out.splice(0)) down.send(m, now);
   }
   ok(!!s && worst < most, `a page at ${name} stays with a match on a server`, `${worst.toFixed(2)} s behind at the most, after 15 s of it`);
+  if (name.includes('stuck')) ok(!back, 'and does not stop short when it is back', `${back} times`);
 }
 
 console.log(bad ? `${bad} failed` : 'the match loop holds');
