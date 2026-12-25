@@ -228,7 +228,7 @@ class Looker {
     const out = this.me < 0 || s.w.shoppers[this.me].state === 'out', follow = out ? s.w.shoppers.find(x => x.state !== 'out' && x.id >= ((s.w.tick / 300) | 0) % 16)?.id ?? s.w.shoppers.find(x => x.state !== 'out')?.id ?? 0 : this.me;
     s.follow(follow);
     if (cmd) Object.assign(this.cmd, cmd); for (const a of cmd?.actions ?? []) s.choose(a);
-    s.advance(dt, cmd ? this.cmd : null, { after: () => { this.upTo(s.w.tick); this.shown++; this.note(differences(this.ref, s.w, this.me, s.mirror.own.who)); } }, 5);
+    s.advance(dt, cmd ? this.cmd : null, { told: () => { this.upTo(s.w.tick); this.shown++; this.note(differences(this.ref, s.w, this.me, s.mirror.own.who)); } }, 5);
     this.behind += (live - s.w.tick - s.part + 1) * TICK; this.looks++;
     // whoever is on the screen is whom they are told about, but for the time it takes to say so
     this.strays = s.mirror.own.who === follow || (s.mirror.own.who === this.me && !out) ? 0 : this.strays + 1; this.strayed = Math.max(this.strayed, this.strays);

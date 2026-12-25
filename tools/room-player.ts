@@ -4,6 +4,7 @@
 // by room-live.ts, on real ones.
 import { TICK } from '../src/sim/defs';
 import { botThink, initBot } from '../src/sim/bots';
+import { CART_DRIVER } from '../src/sim/cart';
 import { emptyCmd, type Cmd } from '../src/sim/state';
 import type { World } from '../src/sim/world';
 import { newToken, Online, type Listening, type Me, type Socket } from '../src/client/net/online';
@@ -18,14 +19,14 @@ export class Player {
   matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
   /** nobody is looking at the page: it draws nothing, and only the connection is alive */
   hidden = false; idle = false;
-  readonly me: Me; private lag = 0; private yaw = 0; private press = 0; private readonly cmd = emptyCmd();
+  readonly me: Me; private lag = 0; private readonly hands = new Hands(); private readonly cmd = emptyCmd();
   constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }; }
 
   come(socket: Socket, open = true): this {
     this.over = ''; this.view = null;
     const on: Listening = {
       room: v => { this.view = v; this.heard++; },
-      match: s => { this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; const m = s.w.shoppers[s.me]; if (m) { m.bot = true; initBot(s.w, m); m.bot = false; } },
+      match: s => { this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; this.hands.take(s.w, s.me); },
       over: why => { this.over = why; },
     };
     this.online = new Online(socket, this.me, on);
@@ -42,19 +43,29 @@ export class Player {
     this.lag += dt; if (this.hidden || !this.session || this.rnd() < 0.3) return;
     const s = this.session, me = s.w.shoppers[s.me], out = !me || me.state === 'out', d = Math.min(0.1, this.lag); this.lag = 0;
     s.follow(out ? s.w.shoppers.find(o => o.state !== 'out')?.id ?? 0 : s.me);
-    const c = out || this.idle ? null : this.think(me.id);
+    const c = out || this.idle ? null : this.hands.think(s.w, me.id);
     if (c) { Object.assign(this.cmd, c); for (const a of c.actions) s.choose(a); }
     s.advance(d, c ? this.cmd : null, {}, 5);
   }
-  private think(id: number): Cmd | null {
-    const { w } = this, s = w.shoppers[id]; if (w.ms.phase === 'ended') return null;
+}
+
+/** A bot's brain at a player's controls: it looks at the match on their screen, and writes a command. */
+export class Hands {
+  private yaw = 0; private press = 0;
+  /** somebody new is to be played */
+  take(w: World, id: number) { const m = w.shoppers[id]; if (m) { m.bot = true; initBot(w, m); m.bot = false; } }
+  think(w: World, id: number): Cmd | null {
+    const s = w.shoppers[id]; if (w.ms.phase === 'ended') return null;
     // A bot does a few things with its own hands: it takes hold of its cart, and lets go of it. This is only a picture of
     // the match, so whatever it did is put back, and the button that does the same is pressed instead
     const cart = w.carts[s.cartId], thief = cart && w.shoppers[cart.thief], was = [s, cart, thief].map(o => o && { ...o }), said = w.events.length, bots = w.shoppers.map(o => o.bot);
     for (const o of w.shoppers) o.bot = true; // (nobody needs warning of a punch, as a person would from a bot)
     s.cmd = emptyCmd(); s.cmd.aimYaw = this.yaw; botThink(w, s); const c = s.cmd, now = s.state; this.yaw = c.aimYaw;
     [s, cart, thief].forEach((o, i) => { if (o) Object.assign(o, was[i]); }); w.events.length = said; w.shoppers.forEach((o, i) => { o.bot = bots[i]; });
-    if (now === 'cart' && s.state === 'foot') { this.press += TICK; c.target = { kind: 'handle', id: s.cartId }; c.interact = this.press % 0.25 < 0.12; }
+    if (now === 'cart' && s.state === 'foot') {
+      const x = cart.x + Math.cos(cart.yaw) * CART_DRIVER, y = cart.y + Math.sin(cart.yaw) * CART_DRIVER;
+      this.press += TICK; c.interact = this.press % 0.25 < 0.12; c.aimX = x; c.aimY = y; c.aimYaw = Math.atan2(y - s.y, x - s.x);
+    }
     if (now === 'foot' && s.state === 'cart') c.release = true;
     return c;
   }

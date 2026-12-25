@@ -13,7 +13,7 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
   await p.evaluate(([kept, own]) => {
     window.__traps = new Map(); let quiet = 0;
     // (the ending and the replay put copies of things on a stage of their own: a copy takes everything, and reads nothing)
-    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|Finale\.dress|cloneShopper/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
+    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|Finale\.dress|cloneShopper|Ahead\.again/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
     const trap = (o, k, what, when) => { let v = o[k]; const d = Object.getOwnPropertyDescriptor(o, k); if (d && d.get) return; Object.defineProperty(o, k, { configurable: true, enumerable: true, get() { if (when()) caught(what); return v; }, set(x) { v = x; } }); };
     const always = () => true, own1 = [...new Set(own)].filter(k => k !== 'cmd');
     /** Every field that is not sent, on everything there is now. (The player's own are as they were left once they are out,
@@ -35,7 +35,7 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
       w.step = () => { there(); was.set(w.tick, facts(w)); };
       // (a place is right to 2 mm, so a rounding may fall either way)
       const near = (a, b) => a === b || (() => { const x = a.match(/-?\d+/g), y = b.match(/-?\d+/g); return x.length === y.length && a.replace(/-?\d+/g, '') === b.replace(/-?\d+/g, '') && x.every((n, i) => Math.abs(n - y[i]) <= 1); })();
-      mirror.step = () => __quiet(() => { const r = step(); if (r) { __set(); __steps++; const a = was.get(s.w.tick), b = facts(s.w); if (!near(a, b) && __wrong.length < 3) __wrong.push(`${s.w.tick}: ${a} not ${b}`.slice(0, 1500)); was.delete(s.w.tick); } return r; });
+      mirror.step = all => __quiet(() => { const r = step(all); if (r) { __set(); __steps++; const a = was.get(s.w.tick), b = facts(s.w); if (!near(a, b) && __wrong.length < 3) __wrong.push(`${s.w.tick}: ${a} not ${b}`.slice(0, 1500)); was.delete(s.w.tick); } return r; });
       // (the recorder copies everything there is about somebody. What it is played back with is looked at by net-fields.mjs)
       if (!g.tape.asWas) { const t = g.tape.asWas = g.tape.tick.bind(g.tape); g.tape.tick = w => __quiet(() => t(w)); }
       g.startMatch(req, s); if (auto) window.__auto();
@@ -61,9 +61,14 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
     const move = (a, x, y) => Math.hypot(a.x - x, a.y - y), t0 = __there.tick; key('keydown', 'KeyW');
     let there = 0, here = 0; for (let i = 0; i < 90; i++) { __pump(1 / 60, null, 1 / 60); there ||= move(s, x, y) > 0.05 ? __there.tick - t0 : 0; here ||= move(m, mx, my) > 0.05 ? __there.tick - t0 : 0; }
     key('keyup', 'KeyW'); o.there = there / 60 * 1000 | 0; o.here = here / 60 * 1000 | 0; o.far = move(s, x, y); __pump(1); o.still = Math.hypot(s.vx, s.vy); o.apart = move(s, m.x, m.y);
-    __game.pause(); const t = __there.tick; __pump(2); o.paused = __there.tick - t; __game.resume(); o.cmd = Math.hypot(s.cmd.mx, s.cmd.my); return o;
+    __game.pause(); const t = __there.tick; __pump(2); o.paused = __there.tick - t; __game.resume(); o.cmd = Math.hypot(s.cmd.mx, s.cmd.my);
+    // a punch: seen and heard now, and not again when the server says so
+    const said = [], tell = __game.view.event.bind(__game.view); __game.view.event = (e, ...a) => { if (e.type === 'jab' && e.a === 0) said.push(__there.tick); return tell(e, ...a); };
+    let thrown = 0; const step = __there.step.bind(__there); __there.step = () => { step(); if (__there.events.some(e => e.type === 'jab' && e.a === 0)) thrown = __there.tick; };
+    const t1 = __there.tick; window.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); __pump(1 / 60, null, 1 / 60); window.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true })); __pump(1.5, null, 1 / 60); o.said = said.map(t => t - t1); o.thrown = thrown - t1; __there.step = step; __game.view.event = tell; return o;
   });
-  ok(h.there > 80 && h.there < 300 && h.here > h.there && h.here < 450 && h.far > 2 && h.still < 0.05 && h.apart < 0.01, 'a key held down walks the contestant on the server, and then on the screen', `${h.there} ms to get there, ${h.here} ms to be seen, ${h.far.toFixed(1)} m`);
+  ok(h.there > 80 && h.there < 400 && h.here < 90 && h.far > 2 && h.still < 0.05 && h.apart < 0.01, 'a key held down walks the contestant on the screen at once, and on the server when it hears', `${h.here} ms to be seen, ${h.there} ms to get there, ${h.far.toFixed(1)} m`);
+  ok(h.said.length === 1 && h.said[0] <= 4 && h.thrown > h.said[0] + 3, 'a punch is thrown on the screen at once, and only once', `${h.said} steps to be seen, ${h.thrown} to get there`);
   ok(h.paused >= 119 && h.paused <= 121, 'the pause menu does not stop the server', `${h.paused} steps in 2 s`);
   // ---- the whole of a Toy Run ----
   await p.evaluate(() => { __auto(); });

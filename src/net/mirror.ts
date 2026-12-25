@@ -41,8 +41,8 @@ export class Mirror {
   /** the last command of ours that the match had used by the step that is showing */
   get used() { return this.own.used; }
 
-  /** Show the next step, if it has come in. */
-  step(): boolean {
+  /** Show the next step, if it has come in. `all`: somebody has been writing over what this player alone is told. */
+  step(all = false): boolean {
     if (!this.left) {
       const m = this.queue.shift();
       if (!m) return false;
@@ -55,7 +55,7 @@ export class Mirror {
     }
     this.left--;
     step(this.all, this.sheet, null); show(this.sheet, this.w);
-    ownStep(this.mine, this.own, this.sheet, null); ownShow(this.own, this.w, this.me);
+    ownStep(this.mine, this.own, this.sheet, null); ownShow(this.own, this.w, this.me, all);
     return true;
   }
 }

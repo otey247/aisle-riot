@@ -70,7 +70,7 @@ function boot(): Booted {
   // the watchdog below can only step down from there
   let quality = view.quality;
   let slow = 0, warm = 0, fpsAvg = 60;
-  let stepped = false;
+  let heard = false; // the match has had what the controls asked for: what is only pressed is let go of
   const latch: Partial<Record<Action, boolean>> = {};
   let holdLatch = false, holdSeenAct = false, sprintLatch = false;
   // controller: L3 toggles sprint, guard locks on, a right-stick flick changes target
@@ -398,8 +398,10 @@ function boot(): Booted {
       if (typeof DEV !== 'undefined' && DEV) (window as any).__game?.hold?.(w.shoppers[me].cmd);
       pre();
     },
+    heard() { heard = true; },
+    own(events) { for (const ev of events) dispatch(ev); },
+    told() { tape.tick(w); },
     after() {
-      stepped = true; tape.tick(w);
       for (const ev of w.events) dispatch(ev);
       const imp = view.impact;
       if (imp.hitStop <= 0) return false;
@@ -429,7 +431,7 @@ function boot(): Booted {
     const dt = Math.min(0.1, Math.max(0.0001, (now - last) / 1000));
     last = now;
     input.frame(dt);
-    stepped = false;
+    heard = false;
     // the picture is held while a tier's programs compile (View.holdFor: behind the splash, and after a change of
     // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
     const held = view.busy;
@@ -478,7 +480,7 @@ function boot(): Booted {
           else if (!waits) {
             // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
             session.advance(dt * pace, wish, playing, 5);
-            if (stepped) for (const k in latch) latch[k as Action] = false;
+            if (heard) for (const k in latch) latch[k as Action] = false;
           }
         }
       } else if (finale.world) {
@@ -491,7 +493,7 @@ function boot(): Booted {
       }
       if (redraw) { draw = true; redraw = false; }
       // (between two frames of the fast-forward's time-lapse the floor holds too)
-      if (draw && !finale.world) view.interp.blend(w, stopped() ? 1 : session.part);
+      if (draw && !finale.world) view.interp.blend(w, stopped() ? 1 : session.part, session.led);
       if (state !== 'play' || stopped()) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
 
       // camera direction through the match phases

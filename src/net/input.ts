@@ -19,14 +19,17 @@ const CHOICES = Object.keys(MENU) as WheelAction['a'][];
 
 const COL = 2 + NUM, C_PART = 0, C_HELD = C_PART + PARTS.length * COL, C_ACT = C_HELD + HELD.length * 2, C_PICK = C_ACT + 1, C_ITEM = C_PICK + 16, C_HANDS = C_ITEM + NUM, C_SAME = C_HANDS + 4, C_COUNT = C_SAME + 1, C_FIRST = C_COUNT + 4, C_SEEN = C_FIRST + NUM, C_WATCH = C_SEEN + NUM, SIZE = C_WATCH + NUM;
 
+/** (a control that is not a number is not being touched. An angle keeps its turns: which way is up to whoever aims by it) */
+const whole = (x: number, unit: number) => { const most = unit === SPOT ? FAR : unit === TURN ? 100 : 1; return Math.round(Math.max(-most, Math.min(most, x === x ? x : 0)) * unit); };
+/** A command as it comes out at the other end, for whoever wants to know what will be done about it. */
+export function rounded(c: Cmd): Cmd { const o = { ...c, actions: c.actions.slice(0, MAX_ACTIONS), target: null }; for (const [k, unit] of PARTS) o[k] = whole(c[k], unit) / unit; return o; }
+
 /** The last command, as it was sent: whole numbers, to say the next one by. */
 class Last { readonly v = new Float64Array(PARTS.length); readonly turn = new Uint8Array(PARTS.length); readonly held = new Uint8Array(HELD.length); first = 0; seen = 0; watch = -1; }
 
 function command(b: Bits, last: Last, c: Cmd): Cmd {
   for (let i = 0; i < PARTS.length; i++) {
-    const [k, unit] = PARTS[i], at = C_PART + i * COL, most = unit === SPOT ? FAR : unit === TURN ? 100 : 1, x = c[k];
-    // (a control that is not a number is not being touched. An angle keeps its turns: which way is up to whoever aims by it)
-    const d = num2(b, at, last.turn[i], b.writing ? Math.round(Math.max(-most, Math.min(most, x === x ? x : 0)) * unit) - last.v[i] : 0);
+    const [k, unit] = PARTS[i], d = num2(b, C_PART + i * COL, last.turn[i], b.writing ? whole(c[k], unit) - last.v[i] : 0);
     last.turn[i] = d ? 1 : 0; last.v[i] += d; c[k] = last.v[i] / unit;
   }
   for (let i = 0; i < HELD.length; i++) { const on = b.bit(C_HELD + i * 2 + last.held[i], c[HELD[i]] === true); last.held[i] = +on; c[HELD[i]] = on; }
@@ -83,8 +86,10 @@ export class Outbox {
 const COAST = 6;
 /** a second's worth. When more than that has come in at once, what is older than a second is too late to be meant */
 const MOST = 60;
-/** this many steps in a row with commands to spare, and they are caught up with */
-const SPARE = 30;
+/** this many steps in a row with commands to spare, and they are caught up with. When that turns out to have been too
+ *  soon, and they run out again, it is twice as many the next time, up to the second of these: every step that is made up
+ *  or left out is one that the player's own screen did not see coming (src/client/net/ahead.ts) */
+const SPARE = 30, PATIENT = 960;
 
 /** What is pressed rather than held on to. Somebody whose commands stopped with one of these down has had what they
  *  pressed it for: it is not pressed for them again when the commands come back. */
@@ -95,6 +100,7 @@ export class Inbox implements Report {
   private readonly pen = new Reader(new Memory(SIZE)); private readonly last = new Last();
   private readonly waiting: { n: number; c: Cmd }[] = [];
   private now = emptyCmd(); private readonly spent = new Set<typeof PRESSES[number]>(); private dry = 0; private spare = 0; private least = 0;
+  private patience = SPARE; private since = 0;
   /** the numbers of the last command that has come in, and the last one the match has had */
   got = 0; used = 0;
   seen = 0; watch = -1;
@@ -117,11 +123,13 @@ export class Inbox implements Report {
   /** The command for the next step, to be given to the match. Null when there has never been one. */
   next(): Cmd | null {
     const q = this.waiting, had = q.shift();
+    this.since++;
     if (!had) {
       this.spare = 0;
       if (!this.used) return null;
       // nothing has come in: they carry on as they were for a moment and then stand still. A choice is only made once
       this.now.actions = [];
+      if (!this.dry && this.since < this.patience * 2) this.patience = Math.min(PATIENT, this.patience * 2);
       if (++this.dry > COAST) { for (const k of PRESSES) if (this.now[k]) this.spent.add(k); letGo({ cmd: this.now }); }
       return this.now;
     }
@@ -129,8 +137,8 @@ export class Inbox implements Report {
     // after a hitch they come in a heap, and playing them one a step would leave the contestant that far behind the
     // controls for good. So when there have been some to spare for a while, two go into one step: no press is lost
     this.least = this.spare ? Math.min(this.least, q.length) : q.length;
-    if (q.length > PER_INPUT + 12 || (++this.spare >= SPARE && this.least >= PER_INPUT)) { this.merge(q.shift()!); this.spare = 0; }
-    else if (this.spare >= SPARE) this.spare = 0;
+    if (q.length > PER_INPUT + 12 || (++this.spare >= this.patience && this.least >= PER_INPUT)) { this.merge(q.shift()!); this.spare = this.since = 0; }
+    else if (this.spare >= this.patience) this.spare = 0;
     for (const k of this.spent) if (this.now[k]) this.now[k] = false; else this.spent.delete(k);
     return this.now;
   }
