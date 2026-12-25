@@ -15,17 +15,17 @@ export const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; le
 export class Player {
   online!: Online; session: RemoteSession | null = null; view: RoomView | null = null;
   /** matches begun, how the last one ended on this screen, and why the connection did */
-  matches = 0; over: string = ''; heard = 0;
+  matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
   /** nobody is looking at the page: it draws nothing, and only the connection is alive */
   hidden = false; idle = false;
   readonly me: Me; private lag = 0; private yaw = 0; private press = 0; private readonly cmd = emptyCmd();
   constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }; }
 
   come(socket: Socket, open = true): this {
-    this.over = '';
+    this.over = ''; this.view = null;
     const on: Listening = {
       room: v => { this.view = v; this.heard++; },
-      match: s => { this.session = s; this.matches++; const m = s.w.shoppers[s.me]; if (m) { m.bot = true; initBot(s.w, m); m.bot = false; } },
+      match: s => { this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; const m = s.w.shoppers[s.me]; if (m) { m.bot = true; initBot(s.w, m); m.bot = false; } },
       over: why => { this.over = why; },
     };
     this.online = new Online(socket, this.me, on);

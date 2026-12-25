@@ -128,7 +128,7 @@ export class Room {
       case 'look': p.outfit = a.outfit; p.decal = a.decal; break;
       case 'ready': p.ready = a.on && p.seat >= 0; break;
       case 'settings': if (p === this.host && !this.game) this.settings = { mode: a.mode, minutes: a.minutes, difficulty: a.difficulty }; break;
-      case 'start': if (p === this.host) this.start(a.again, now); break;
+      case 'start': if (p === this.host && this.start(a.again, now)) return; break;
     }
     // (somebody who asked for what they cannot have is told how things stand, like everybody else)
     this.tell(now);
@@ -148,8 +148,8 @@ export class Room {
       if (this.closing) { this.end(c, 'restart', now); return; }
       p = c.who = new Guest(++this.ids, a.token, -1, a.outfit, a.decal, c); p.seat = this.free(a.seat); this.people.push(p);
     }
-    this.follow(p);
-    this.tell(now);
+    // (how things stand first, and then the match: whoever is given one to play knows what it is)
+    this.tell(now); this.follow(p);
   }
   /** the seat they wanted, or the first that nobody has */
   private free(want: number) {
@@ -166,9 +166,9 @@ export class Room {
 
   // ---------- the match ----------
   /** Whoever is in the room and has a seat plays, ready or not: that is for the host to judge. Bots have the other seats. */
-  private start(again: boolean, now: number) {
+  private start(again: boolean, now: number): boolean {
     const playing = this.people.filter(p => p.seat >= 0);
-    if (this.game || this.closing || !playing.some(p => p.here)) return;
+    if (this.game || this.closing || !playing.some(p => p.here)) return false;
     const { mode, minutes, difficulty } = this.settings;
     if (!again || !this.last) this.floor = Math.floor(this.rnd() * 1e9);
     this.game = new Game({ mode, seed: this.floor, duration: mode === 'toyrun' ? minutes * 60 : 600, shoppers: SEATS, humans: playing.map(p => p.seat), skill: SKILL[difficulty] }, this.number = (this.number + 1) % RUNS);
@@ -176,9 +176,10 @@ export class Room {
     for (const p of this.people) {
       p.playing = p.seat; p.ready = false;
       // (somebody whose connection is down just now has as long to come back as they would have later)
-      if (p.here) this.follow(p); else if (p.playing >= 0) dropOut(this.game.w, p.playing);
+      if (!p.here && p.playing >= 0) dropOut(this.game.w, p.playing);
     }
-    this.post();
+    this.tell(now); for (const p of this.people) this.follow(p);
+    return true;
   }
   /** Tell them the match that is on, from the side of whoever they are in it. */
   private follow(p: Guest) { if (this.game && p.here && !p.place) { p.place = this.game.join(p.playing); this.post(); } }

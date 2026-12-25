@@ -108,6 +108,9 @@ function comingAndGoing() {
   s.run(8); const boxes = me().score; a.come(s.cable()); s.run(0.4);
   ok(me().away === 0 && !me().gone && a.session!.me === 6 && a.matches === 2 && a.online.host && me().score >= boxes - 1, 'back in time: the same contestant, and host again', [me().away, a.session!.me]);
   const { x, y } = me(); s.run(5); ok(Math.hypot(me().x - x, me().y - y) + Math.abs(me().score - boxes) > 0.3, 'and theirs to play');
+  // back at any moment: how things stand is always said before the match is handed over
+  for (let i = 0; i < 6; i++) { s.line(a).cut(); s.run(0.2 + i * TICK); a.come(s.cable()); s.run(0.4); }
+  ok(!s.players.some(p => p.early) && a.matches === 8, 'nobody is given a match before they have been told that it is on', s.players.map(p => p.early));
   // the same person twice
   const old = a.online, line = s.line(a); let why = ''; (old as any).on.over = (x: Why) => { why = x; }; a.come(s.cable()); s.run(0.4);
   ok(why === 'elsewhere' && line.dead && me().away === 0 && a.session!.me === 6 && s.room.people.length === 3, 'here twice: the new page has the place, and the old one is told', [why, me().away]);
@@ -220,6 +223,7 @@ function match(mode: Mode, seed: number, trip: number) {
     const d = differences(w, p.w, p.session!.me, p.session!.mirror.own.who, { events: false }); if (d.length) wrong.push(`player ${p.me.seat}: ${d.slice(0, 4).join(' · ')}`);
     if (JSON.stringify(p.view!.last) !== JSON.stringify(last)) wrong.push(`player ${p.me.seat} was told of another match`);
   }
+  if (s.players.some(p => p.early)) wrong.push('somebody was given a match before they had been told that it was on');
   const gone = w.shoppers.filter(x => x.gone).length, best = Math.max(...last.scores), trips = s.room.people.map(p => p.trip), waits = s.players.map(p => p.session!.waits);
   // (out of Last Shopper Standing already, they have no place to give up)
   const late = w.shoppers[plans[0].p.me.seat]; if (gone > 1 || !(late.gone || late.state === 'out')) wrong.push(`${gone} gave up their place, and contestant ${late.id} was away for half a minute`); if (best < (mode === 'lss' ? 1 : 8)) wrong.push(`nobody did anything: ${last.scores}`);
