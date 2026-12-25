@@ -259,7 +259,8 @@ async function page(b, errs) {
   await p.waitForFunction(() => window.__game && window.__game.state === 'title', null, { timeout: 40000 }).catch(() => {});
   const waited = (Date.now() - t1) / 1000;
   const late = await p.evaluate(() => window.__game && window.__game.state).catch(() => null);
-  ok(late === 'title' && waited < 14 + 14, `a stalled boot group does not hold the splash (title after ${waited.toFixed(1)} s with 14 s per response)`);
+  // (the page itself takes 14 s, the wait for files that do not come 8, and starting up some 6 here: held until they came, it would be 34)
+  ok(late === 'title' && waited < 31, `a stalled boot group does not hold the splash (title after ${waited.toFixed(1)} s with 14 s per response)`);
   await p.waitForTimeout(16000);
   const after = await p.evaluate(() => window.__game.assets.stats().groups.boot).catch(() => null);
   ok(after && after.done === after.files, 'the stalled files still land afterwards', JSON.stringify(after));

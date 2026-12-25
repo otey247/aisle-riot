@@ -288,7 +288,8 @@ export class RoomUi extends Focus {
   watching(w: World, id: number) {
     if (this.page !== 'watch') return;
     if (this.seen && this.seen.id !== id) { this.seen.id = id; this.who?.set(CONTESTANTS[id].name.toUpperCase()); this.number(this.seen.no, id); }
-    this.left?.set(w.mode === 'toyrun' ? `You are in the next one. ${mmss(w.ms.phase === 'play' ? w.ms.duration - w.time : w.ms.duration)} left of this.` : `You are in the next one. ${w.aliveCount()} still standing in this.`);
+    const next = this.room.seat >= 0 ? 'You are in the next one.' : 'Every place in the next one is taken.';
+    this.left?.set(w.mode === 'toyrun' ? `${next} ${mmss(w.ms.phase === 'play' ? w.ms.duration - w.time : w.ms.duration)} left of this.` : `${next} ${w.aliveCount()} still standing in this.`);
   }
 
   // ---------- all of it ----------
