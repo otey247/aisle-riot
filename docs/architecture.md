@@ -2,7 +2,7 @@
 
 ## System context
 
-Aisle Riot is a single-player browser game. The build produces one static HTML page with scripts, styles and fonts inlined, plus an optional `assets/` folder of textures, models, audio and voice. There is no server-side code, no account system and no network traffic beyond fetching the page's own asset files from the same origin.
+Aisle Riot is a single-player browser game. The build produces one static HTML page with scripts, styles and fonts inlined, plus an optional `assets/` folder of textures, models, audio and voice. The game as it ships has no server-side code, no account system and no network traffic beyond fetching the page's own asset files from the same origin.
 
 ## Runtime overview
 
@@ -15,6 +15,7 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 | `src/sim` | Deterministic 60 Hz simulation: world state, shoppers, carts, interactions, hazards, bots, navigation, the store map and the mode rules |
 | `src/client/main.ts` | Match shell: boot, frame loop, starting and finishing matches, pause, the title and results flow |
 | `src/client/session.ts` | The match being played, and the only thing that makes a `World` or steps it |
+| `src/net`, `src/client/net`, `src/server` | A match told over a network: the messages and the browser's copy of the match, the session that plays one, and one match as a server runs it. Not in the shipped game yet |
 | `src/client/api.ts` | Contracts between the shell, renderer, interface and audio |
 | `src/client/input.ts` | Keyboard, mouse, gamepad and touch, mapped to one command per tick |
 | `src/client/gfx` | three.js rendering: store and studio set, lighting, skinned kids (`gfx/kids`), the procedural fallback cast (`charkit.ts`), carts, items, effects, camera, ambient occlusion and the post chain, with four quality tiers (`quality.ts`) |
@@ -34,13 +35,13 @@ The editable source of this diagram is [readme/diagrams/architecture.mmd](readme
 2. The match shell hands the command and the time that has passed to the session, which steps the simulation at a fixed 60 Hz. The simulation emits events (hits, scores, knockouts, closures).
 3. The renderer interpolates between simulation states and draws the frame. The interface updates the HUD. The audio engine and voice director react to events.
 
-The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. It is also the intended base for networked play, which is not implemented; see the [multiplayer plan](multiplayer-plan.md).
+The renderer, interface and audio never write to the simulation. That keeps matches reproducible from a seed and a command stream on the same browser engine (engines round trigonometry differently, and over a few minutes that adds up to a different match), which the soak test and the parity captures depend on. Networked play is built on the same rule: a server runs the match and each browser shows a copy of it. The game cannot be played online yet; see the [multiplayer plan](multiplayer-plan.md).
 
 ### Sessions
 
 A `Session` (`src/client/session.ts`) is a match being played: its `World`, which contestant is played from here, and how far the clock is between two steps. The shell calls `advance` once a frame with the time that has passed and the player's command, and gets told about each step before and after it happens. Everything else reads `session.w`.
 
-There is one kind so far, `LocalSession`, the match this page plays by itself. A match on a server will be a second kind behind the same interface, with a `World` that copies the server's.
+There are two kinds. `LocalSession` is the match this page plays by itself, and the only one the shipped game has. `RemoteSession` (`src/client/net/remote.ts`) shows a match that is played somewhere else, with a `World` that copies the server's.
 
 `alone` says whether anybody else is in the match. The pause menu, the hold on a blow, the slow motion after a knockout and the fast-forward to the buzzer stop or bend time, so they only touch the match when it is `alone`. Otherwise the match goes by the clock, and the contestant stands still while their player is in the menu.
 
@@ -55,6 +56,26 @@ The simulation treats all sixteen contestants alike. `MatchOpts.humans` lists th
 - **Leaving** is in `src/sim/leaving.ts`. A player whose connection drops lets go of their cart and can be hit for 20 seconds. Back in time, they carry on with what they still have. In Toy Run they then leave the standings, their cart becomes neutral, their boxes drop and their builds come down; in Last Shopper Standing they are knocked out. Nothing in the offline game calls it yet.
 
 `npm run players` checks all three, then plays whole matches with sixteen outside players, bad commands and dropped connections.
+
+### A match over a network
+
+A server runs the match and tells each browser what has happened, two steps to a message, 30 messages a second. The browser keeps a `World` that nobody steps and makes it say what the messages say, so the renderer, interface, audio and hosts read it like any other. How the format works and what it costs is in the [multiplayer plan](multiplayer-plan.md#messages).
+
+| File | Responsibility |
+| --- | --- |
+| `src/net/table.ts` | Every field a player is told, how exactly, who may know it, and what both ends guess it will be next |
+| `src/net/sheet.ts` | One step, written and read by the same function; boxes, events and lists; reading a match and showing one |
+| `src/net/bits.ts`, `turn.ts` | Putting values into as few bits as they are worth; angles that come out the same on every machine |
+| `src/net/cast.ts`, `mirror.ts` | The two ends: a match goes into one and comes out of the other |
+| `src/net/input.ts` | A player's commands on their way to the match, numbered, and handed to it one a step |
+| `src/net/wire.ts` | What carries messages, and a stand-in with delay, jitter and loss |
+| `src/server/game.ts` | One match with its players: commands in, a step, messages out |
+| `src/client/net/remote.ts` | The session: shows steps evenly however unevenly they come in, as close behind the match as the line allows |
+| `src/client/net/pretend.ts` | A server inside the page, in the development build only: `__game.startMatch(req, await __game.netMatch(req, { delay, jitter, loss }))` |
+
+**A new field that the screen reads has to be sent.** `npm run typecheck` fails and names the place that reads it until the field is in `src/net/table.ts` (or, for a list or record that seldom changes, in `PARTS` in `sheet.ts`). Put it with what only the player concerned is told (`OWN`) if rivals should not know it.
+
+`npm run mirror` plays whole matches through all of this and compares every field with the match after every step. `node tools/net-match.cjs <url> toyrun` (or `lss`, or `practice`) plays the real game through it in a browser, and reports anything the screen reads that its player was not sent.
 
 ## Data and integration paths
 

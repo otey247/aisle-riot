@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: agreed, December 2026. Steps 1 and 2 are built. The game is still offline only.
+Status: agreed, December 2026. Steps 1 to 3 are built. The game is still offline only.
 
 ## The plan in short
 
@@ -36,15 +36,18 @@ These numbers come from this repository's code, on a 2.1 GHz server processor, w
 | Do matches in one process disturb each other? | No. A match stepped alternately with two others ended exactly as it did alone. |
 | How much memory? | About 1 MB per match. |
 | How long does a match take to set up? | About 0.5 s for the first in a process, which builds a table that is then kept; 6 to 13 ms after that. |
-| How much data does a player receive? | About 7 KB a second at 30 updates a second, sending only what changed. The same state as plain JSON would be 3 MB a second. |
-| How big is the state a player joins with? | About 6 KB. |
+| How much data does a player receive? | 1.1 to 1.6 KB a second over whole matches in both modes, and 3.0 KB in the busiest second of any of them. That is every step, not every other one. The same state as plain JSON would be 3 MB a second. |
+| How much does a player send? | 0.1 to 0.2 KB a second. |
+| How big is the state a player joins with? | 1 KB at the start of a match, up to about 6 KB late in one. |
+| What does sending it cost the server? | A step with sixteen players took 0.6 to 0.75 ms, messages to all of them included, with four matches sharing the machine. |
+| How far behind the match is the picture? | About 50 ms on a perfect line, 75 to 110 ms where messages take 30 to 45 ms, and about 200 ms where they take 100 to 140 ms and one in 200 is lost. |
 | Can a browser predict its own player? | Yes, while nobody is hitting them. With a 100 ms round trip, the prediction was within 1 cm of the server 98% of the time on a cart and 90% on foot. At 200 ms it was 98% and 83%. |
 | When does prediction miss? | Mostly when somebody hits you. Then about 60% land within 1 cm at 100 ms, and 95% within 27 cm. |
 | Does the simulation run in Cloudflare's runtime? | Yes, unchanged, as a 200 KB bundle. With 16 connections it held 60.0 steps a second, and four rooms at once did too. The longest gap between updates was 63 ms, against an ideal 50. |
 
 Three limits on those results:
 
-- **Data size** was measured with about 40 fields per contestant. The screen reads 69 of the simulation's 108, some of which only the player concerned needs. The plan budgets 12 KB a second.
+- **Data size** does not count what a WebSocket and the network add around each message, which at 30 messages a second is more than the messages themselves. The plan budgets 12 KB a second.
 - **The Cloudflare test ran on one machine**, not on Cloudflare's network. Their documentation says a deployed room's clock only moves between events, which a local test does not reproduce. Step 0 settles this before anything depends on it.
 - **Nothing has been tried over a real connection**, with real delay and lost data.
 
@@ -71,7 +74,7 @@ flowchart TB
 
 **The server.** A room owns one `World` and steps it 60 times a second. Players are ids in `MatchOpts.humans`; the constructor already accepts any number of them. Bots think only on the server.
 
-**The mirror.** The browser keeps a `World` of its own and overwrites its fields with what the server sends. The renderer, HUD, audio and hosts go on reading a `World` as they do now, so most of the 26,900 lines of client code do not change. This is safe because the client never writes to the live match except through the player's command. The replay system already draws from a stand-in `World` in the same way.
+**The mirror.** The browser keeps a `World` of its own and overwrites its fields with what the server sends (`src/net/mirror.ts`). The renderer, HUD, audio and hosts go on reading a `World` as they do now, so most of the 26,900 lines of client code do not change. This is safe because the client never writes to the live match except through the player's command. The replay system already draws from a stand-in `World` in the same way.
 
 **Your own contestant.** The browser runs `stepShopper` and `stepCart` for you alone, straight away. When an update arrives it returns to the server's state and replays the commands the server has not seen yet; replaying costs about 15 millionths of a second per step. Small differences are blended away over about 100 ms. Large ones, such as being thrown by a ram, snap to the server's version under the impact effect.
 
@@ -88,18 +91,27 @@ Binary over a WebSocket, which works in every browser the game supports. The tra
 | From the player | Contents |
 | --- | --- |
 | `join` | Room code, build version, contestant wanted, outfit and decals, and a private token for coming back |
-| `input` | Two steps of commands, the last update seen, and the step each belongs to |
+| `input` | Two steps of commands, numbered; the last step on the screen; and whom a player who is out is watching |
 | `seat`, `ready`, `start`, `rematch` | Lobby actions; the server accepts host actions only from the host |
 
 | From the server | Contents |
 | --- | --- |
 | `welcome` | Your seat, the match settings and seed, and the full state |
-| `update` | The step number, the last command of yours it used, and every field that changed |
-| `events` | Hits, scores, announcements, each stamped with its step, played when the picture reaches it |
+| `update` | Two steps. For each: what changed, the hits, scores and announcements that happened in it, the last command of yours it used, and what only you may know |
 | `lobby` | Who is in which seat, who is ready, the settings, who is host |
 | `bye` | Why you were disconnected, in words the game can show |
 
-One table lists each field with its precision and who may receive it, and both ends are generated from it. A check compares that table with what the client actually reads and fails the build if a field is missing. Both ends carry the same build version; a player on an old version is asked to reload.
+One table lists each field with its precision and who may receive it (`src/net/table.ts`), and both ends are that table: a single function, given a pen, writes a step and, given a message, reads it (`src/net/sheet.ts`). `npm run typecheck` compares the table with what the client actually reads and fails if a field is missing.
+
+Three things keep it small:
+
+- **Both ends guess.** A clock will have run down by a step, somebody running will have moved on by their speed, whoever is pushing a cart is behind it. Only a wrong guess is put right. The guesses use nothing but plain arithmetic, because browsers round sines differently and the two ends have to agree exactly.
+- **Every yes or no is coded by how likely it has been so far**, so a field that hardly ever changes costs next to nothing.
+- **What everybody is told is written once**, however many are playing. Each player gets that and a few bytes of their own: what they are pointing at, what they are waiting for, and announcements worded for them.
+
+Places are right to 2 mm, angles to a quarter of a degree, and clocks, scores and who has what exactly. The price is that messages have to be read in order, all of them, which a WebSocket promises. Somebody who joins late, or loses the thread, is sent the full state, and both ends start guessing afresh from there.
+
+ Both ends carry the same build version; a player on an old version is asked to reload.
 
 ## Changes to the game code
 
@@ -109,12 +121,12 @@ One table lists each field with its precision and who may receive it, and both e
 | `src/sim/segments.ts`, `modes.ts` | About a dozen announcements have a "you" version chosen by checking for the name "You". An announcement will carry the neutral line plus a personal line for each contestant it is about, and each browser picks its own. All 653 recorded host lines still apply. |
 | `src/sim` (new `commands.ts`) | One function cleans every command: numbers finite and in range, at most four menu actions. (The match already brings a build spot within reach.) It clears `target`, which today lets a command name any object within reach without aiming at it. That is meant for bots. |
 | `src/sim` (new `leaving.ts`) | The design document's disconnect rules. Drops, returns and departures are noted between steps and take effect at the start of the next one. |
-| `src/client/main.ts` | The match loop is behind a `Session` (`src/client/session.ts`), the only thing in the client that calls `new World` or `w.step()`. The local version is built; the online one comes with the mirror. |
+| `src/client/main.ts` | The match loop is behind a `Session` (`src/client/session.ts`), the only thing in the client that calls `new World` or `w.step()`. The online version is `src/client/net/remote.ts`. |
 | `src/client/main.ts`, `gfx/impact.ts` | Hit-stop and knockout slow motion hold the local simulation still, which one player cannot do to fifteen others. Online they become effects on the picture while the match runs on. The session already keeps the match on the clock; how the picture catches up is step 6. |
 | `src/client/ui/skip.ts` | Knocked-out players cannot fast-forward a shared match. They can watch others or leave. |
 | Pause | Online, the menu opens over a match that carries on. Your contestant stands where you left them. |
 | `src/client/finale.ts`, `replay.ts` | The replay is recorded from the mirror. The server names the hit of the night so everyone sees the same one. |
-| New folders | `src/net` (messages, mirror), `src/client/net` (connection, prediction), `src/server` (the room, with a Cloudflare and a Node wrapper) |
+| New folders | `src/net` (messages, mirror), `src/client/net` (the online session; later the connection and prediction), `src/server` (one match with its players; later the room, with a Cloudflare and a Node wrapper) |
 
 ## Rules for a messy match
 
@@ -130,7 +142,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | Somebody drops out of Last Shopper Standing | The document does not say. They get the same 20 seconds, then they are out. |
 | The host leaves | The player who has been there longest becomes host. |
 | Somebody joins a match in progress | They watch, and take a seat in the next one. |
-| Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. |
+| Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. |
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save. |
 
 ## Fighting across a delay
@@ -196,7 +208,7 @@ Each step is one pull request that leaves the offline game working and is merged
 | **0. Prove the host** | A small test room (one match, no screens) on a real Cloudflare account | 60 steps a second for 15 minutes with 16 connections, and updates no more than 100 ms apart 99% of the time. If not, use the fallback host. |
 | **1. No special player** (built) | Names, personal announcements, command cleaning and disconnect rules | Offline matches with the same seed give the same results as before; every host line still matches; 16 outside players survive the soak test |
 | **2. Sessions** (built) | The match loop behind one interface | Same picture and same results as before, frame for frame |
-| **3. Messages and mirror** | The game played through the network format inside one page, with fake delay and loss | The mirror equals the match on every field the client reads, for full matches in both modes; at most 12 KB a second |
+| **3. Messages and mirror** (built) | The game played through the network format inside one page, with fake delay and loss | The mirror equals the match on every field the client reads, for full matches in both modes; at most 12 KB a second |
 | **4. The room** | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
 | **5. Prediction** | Your own movement, driving and swings, immediate | At 100 ms, when nobody is hitting you: within 1 cm 95% of the time on a cart and 88% on foot. No visible jumps in recorded clips. |
 | **6. Fair fights** | Rewound hits, late guards, effects that do not stop the match | Scripted duels come out even between a 20 ms and a 150 ms player, then people playtest it |
@@ -209,7 +221,7 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 
 ## Testing
 
-- **On every pull request:** the existing checks, plus the mirror comparison and a match with 16 scripted players at 50, 100 and 200 ms, with uneven arrival and dropped connections. Step 1 put the existing checks on every pull request; steps 3 and 4 add the other two.
+- **On every pull request:** the existing checks and the mirror comparison (`npm run mirror`): whole matches in both modes over good, distant and bad lines, with every field held against the match after every step. Step 4 adds 16 scripted players in a room at 50, 100 and 200 ms, with dropped connections.
 - **The design document's own test:** two thieves reach a handle as its owner returns, at the buzzer, with one of them delayed. Every screen must show the same tag, box count and result.
 - **Before each release:** 20 rooms of scripted players for an hour on the test site.
 - **In use:** steps a second, gaps between updates, round trip, corrections over 10 cm and dropped connections, recorded per match with nothing that identifies a player.

@@ -1,7 +1,7 @@
 // A match being played, and the only thing that moves it on. The shell (main.ts), the picture, the interface, the sound
 // and the hosts read the session's World; none of them makes one or steps one. LocalSession is the match this page plays
-// by itself. A match played on a server will be another kind behind the same interface, with a World that is a copy of
-// the server's (docs/multiplayer-plan.md), so nothing that reads it has to know which it is.
+// by itself. A match played on a server is another kind behind the same interface (net/remote.ts), with a World that is a
+// copy of the server's (docs/multiplayer-plan.md), so nothing that reads it has to know which it is.
 import { World, type MatchOpts } from '../sim/world';
 import { MAX_ACTIONS, giveCommand } from '../sim/commands';
 import { TICK } from '../sim/defs';
@@ -28,6 +28,9 @@ export interface Session {
   readonly part: number;
   /** a menu choice (open this box, unfold that kit): they go in with the next steps, in the order they were made */
   choose(a: WheelAction): void;
+  /** the contestant the picture is following: what only a player's own screen is told (what they are pointing at, what
+   *  they are waiting for) is theirs once this player is out of it */
+  follow(id: number): void;
   /** `dt` seconds have gone by, and `cmd` is what the player's controls ask for (null: nobody is at them). Takes the steps
    *  that are due, `most` of them at the most: a page that cannot keep up slows down rather than falling ever further
    *  behind. Returns how many it took. */
@@ -51,6 +54,7 @@ export class LocalSession implements Session {
   get part() { return this.clock / TICK; }
 
   choose(a: WheelAction) { this.queue.push(a); }
+  follow() { /* everything about everybody is here already */ }
 
   advance(dt: number, cmd: Cmd | null, on: Watcher, most: number): number {
     this.clock += dt;
@@ -79,14 +83,12 @@ export class LocalSession implements Session {
   }
 }
 
-/** The match a player asked for, against bots. */
-export function localMatch(req: MatchRequest, alone = true): Session {
-  const { mode, seat = 0 } = req;
-  return new LocalSession({
-    mode, seed: seed(), duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
-    shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[req.difficulty] ?? 0.62,
-  }, seat, alone);
+/** What a player asked for, as a match is made: one of them against bots. */
+export function matchOpts({ mode, minutes, difficulty, seat = 0 }: MatchRequest): MatchOpts {
+  return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62 };
 }
+/** The match a player asked for, against bots. */
+export const localMatch = (req: MatchRequest, alone = true): Session => new LocalSession(matchOpts(req), req.seat ?? 0, alone);
 
 /** The match behind the title screen: sixteen bots, and nobody playing. */
 export function demoMatch(): Session {

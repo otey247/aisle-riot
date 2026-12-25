@@ -506,10 +506,9 @@ function complete(w: World, s: Shopper, act: Act) {
       s.act = null; s.consumed = true;
       if (s.cartId >= 0) return; // the rack checks ownership on completion
       const sp = w.map.spawns[act.a];
-      const c: Cart = { id: w.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: s.id, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9, ...freshFlight() };
+      const c = w.addCart(sp, s.id);
       // nudge clear of anything already parked in the bay
-      for (const o of w.carts) if (Math.hypot(o.x - c.x, o.y - c.y) < 1) { c.x += Math.cos(sp.yaw) * 1.3; c.y += Math.sin(sp.yaw) * 1.3; }
-      w.carts.push(c);
+      for (const o of w.carts) if (o !== c && Math.hypot(o.x - c.x, o.y - c.y) < 1) { c.x += Math.cos(sp.yaw) * 1.3; c.y += Math.sin(sp.yaw) * 1.3; }
       s.cartId = c.id;
       w.emit('rackCart', { a: s.id, b: c.id });
       return;
