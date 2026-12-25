@@ -205,9 +205,10 @@ function mess(seeds = [21, 22, 23]) {
 // ---------- whole matches ----------
 function match(mode: Mode, seed: number, trip: number) {
   const s = new Stage(seed, { delay: trip / 2000, jitter: trip / 5000, loss: 0.005 }), r = dice(seed * 13);
-  for (let i = 0; i < SEATS; i++) s.player(i).come(s.cable()); s.run(5, () => s.players.every(p => p.view?.people.length === SEATS));
+  // (whoever is heard first is host, and on a line like this that need not be whoever came first)
+  for (let i = 0; i < SEATS; i++) { const p = s.player(i).come(s.cable()); if (!i) s.run(5, () => !!p.view); } s.run(5, () => s.players.every(p => p.view?.people.length === SEATS));
   const [host] = s.players; host.online.set({ mode: mode as 'lss', minutes: 5, difficulty: 1 }); s.run(5, () => host.view!.settings.minutes === 5); host.online.start(); s.run(5, () => s.players.every(p => p.session));
-  if (!s.players.every(p => p.session)) throw new Error('not everybody has a match'); const { w } = s; s.busy = s.ran = 0;
+  if (!host.online.host || !s.players.every(p => p.session)) throw new Error(`not everybody has a match: ${s.players.filter(p => !p.session).length} without, and player 0 is ${host.online.host ? '' : 'not '}host`); const { w } = s; s.busy = s.ran = 0;
   // some lose their connection, and all but one of them are back in time. One page is put away
   const plans = s.players.slice(1, 7).map((p, i) => ({ p, at: 25 + i * 22 + r() * 20, away: i ? 1 + r() * 15 : 30, back: 0 })), put = s.players[8]; let cuts = 0;
   while (s.room.game) {
