@@ -32,7 +32,8 @@ export interface FrameInfo {
   fps: number;
 }
 
-export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; }
+/** seat: which of the sixteen the local player is (0 unless said otherwise; the menus always play as contestant 01) */
+export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; seat?: number; }
 
 export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' | 'stamp' | 'level' | 'deny';
 

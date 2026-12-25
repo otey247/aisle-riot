@@ -86,6 +86,12 @@ npm run selftest
 # Four bot-only Toy Run matches, headless, with balance figures
 npm run soak
 
+# Matches played from outside: bad commands, lost connections, sixteen players
+npm run players
+
+# Every line the hosts can be asked for has a recording
+npm run voices
+
 # Development build with test hooks (writes out/dev.html)
 npm run dev
 
@@ -93,7 +99,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 

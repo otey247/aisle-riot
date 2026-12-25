@@ -1,0 +1,18 @@
+{
+  "bank": "vo-ace.mp3",
+  "credit": "Host and store PA voices: contestant 01, Ace (the name, and the host's introduction)",
+  "refs": ["host.open.0", "host.sponsor.kapow.1", "host.closeAfter.0.party"],
+  "refsPa": ["pa.restock", "pa.finalRoom", "pa.carpet"],
+  "glossary": "The contestants: Ace, Jules, Ren, Mika, Odette, Bram, Sunny, Dex, Pilar, Koji, Wren, Tavi, Lux, Nell, Gus, Faye.",
+  "clips": {
+    "host.cast.ace": {"text": "Ace, 11. Has been training for this since the commercial break.", "say": "Ace, eleven. Has been training for this since the commercial break."},
+    "name.host.ace.ex": {"text": "Ace!", "kind": "name"},
+    "name.host.ace.st": {"text": "Ace.", "kind": "name"},
+    "name.host.ace.q": {"text": "Ace?", "kind": "name"},
+    "name.pa.ace.ex": {"text": "Ace!", "kind": "name"},
+    "name.pa.ace.st": {"text": "Ace.", "kind": "name"},
+    "name.pa.ace.co": {"text": "Ace", "say": "Ace,", "kind": "name"}
+  },
+  "lines": {},
+  "calls": []
+}

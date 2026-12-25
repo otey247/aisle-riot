@@ -997,7 +997,7 @@ export class Commentary {
         break;
       case 'goldDrop':
         if (!B) break;
-        if (mine) this.say('you_goldLost', 2, { a: nb }); else if (this.chance(0.5)) this.say('goldLoose', 1, { a: nb, b: na });
+        if (mine) this.say('you_goldLost', 2, { a: nb }); else if (this.chance(0.5)) this.say('goldLoose', 1, { a: onMe ? 'somebody' : nb, b: na });
         break;
       case 'segWarn': this.jumpLed = -1; break;
       case 'segStart': if (ev.k === 'bounty' && mine) this.say('you_wanted', 3, {}, 6); break;
@@ -1043,7 +1043,7 @@ export class Commentary {
         // a contestant card that ends before the horn (the PA has the floor then): seconds left of intro + countdown
         const left = INTRO_TIME - ms.t + 3 - 0.4;
         const ids: number[] = [];
-        for (let i = 1; i < w.shoppers.length; i++) if (i !== me) ids.push(i);
+        for (let i = 0; i < w.shoppers.length; i++) if (i !== me) ids.push(i);
         for (let i = ids.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
         for (const id of ids) {
           const name = w.shoppers[id].name, lid = `host.cast.${name.toLowerCase()}`;

@@ -7,7 +7,8 @@
 // 2. Host: every commentary line (commentary.ts, all lists and indices), contestant card, sponsor read, disclaimer and
 //    aside has a voiced line, and its composed caption matches the commentary's own text for the same slot values.
 // 3. PA: every PA string the sim emits in whole matches (Toy Run at three lengths, Last Shopper Standing; all-bot
-//    matches whose shopper 0 is "You", so the .you variants come up) plus the practice aisle's lines, matched with the
+//    matches, each line in every wording of it: by name, and as each contestant it is about hears it, sim/announce.ts)
+//    plus the practice aisle's lines, matched with the
 //    index's exact table and patterns, then composed. Reports the match rate, what failed, and how long the
 //    end-of-match calls run: each must be over by 5 s after the buzzer (vo/director.ts END_BY: the short chime's lead
 //    or, for the Toy Run, the 1 s buzzer cue, plus the call; the director takes the call's short form when the whole
@@ -19,11 +20,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { World } from '../src/sim/world';
+import type { SimEvent } from '../src/sim/state';
 import { CONTESTANTS, DEPT_SHORT } from '../src/sim/defs';
 import { VoBank, type VoIndex, type Slots } from '../src/client/vo/bank';
 import { __LINES } from '../src/client/commentary';
 import { SPONSORS } from '../src/client/sponsors';
 import { castLine } from '../src/client/cast';
+import { heardBy } from '../src/sim/announce';
 
 const args = process.argv.slice(2);
 const flag = (n: string, d: string) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d; };
@@ -36,8 +39,9 @@ const bank = new VoBank(idx);
 for (const b of Object.keys((idx as unknown as { banks: Record<string, unknown> }).banks)) bank.addBank(b, new ArrayBuffer(8));
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-// the other contestants (shopper 0 is "You": the PA's .you lines bake that in, and the host never names the player)
-const OTHERS = CONTESTANTS.slice(1).map(c => c.name);
+// any of them can be named to somebody else; whoever is listening is "You" (the PA's .you lines bake that in, and the
+// host never names the player)
+const NAMES = CONTESTANTS.map(c => c.name);
 const ORD = ['second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth'];
 const fails: string[] = [];
 let composed = 0, capMismatch = 0, shownMismatch = 0, reworded = 0;
@@ -50,7 +54,7 @@ const rewordedEx: string[] = [];
 
 // ---------- 1. every index line with every slot value ----------
 function slotValues(slot: string, voice: string): (string | number)[] {
-  if (slot === 'a' || slot === 'b' || slot === 'name') return voice === 'host' ? [...OTHERS, 'Somebody'] : OTHERS;
+  if (slot === 'a' || slot === 'b' || slot === 'name') return voice === 'host' ? [...NAMES, 'Somebody'] : NAMES;
   if (slot === 'n' || slot === 'score') return [...Array(100).keys()];
   if (slot === 'p') return ORD;
   if (slot === 'm') return [...Array(220).keys()].map(i => ((i + 60) / 10).toFixed(1)); // 6.0 .. 27.9 metres
@@ -103,12 +107,13 @@ for (const key in __LINES) __LINES[key].forEach((t, i) => {
   else if (/\{p\}/.test(t)) for (const p of ORD) host(id, t, { ...base, p });
   else host(id, t, base);
 });
-CONTESTANTS.forEach((c, i) => { if (i > 0) host(`host.cast.${c.name.toLowerCase()}`, castLine(c.name, i)); });
+CONTESTANTS.forEach((c, i) => host(`host.cast.${c.name.toLowerCase()}`, castLine(c.name, i)));
 for (const s of SPONSORS) s.read.forEach((t, i) => host(`host.sponsor.${s.id}.${i}`, t));
 
 // ---------- 3. the PA strings the sim emits ----------
 const pas = new Map<string, number>();
 const seen = (t: string) => pas.set(t, (pas.get(t) ?? 0) + 1);
+const all = (evs: SimEvent[]) => { for (const e of evs) if (e.type === 'pa') { seen(e.s!); for (const id in e.you) seen(heardBy(e, +id)); } };
 let matches = 0;
 const t0 = Date.now();
 const runs: [string, number][] = [['toyrun', 180], ['toyrun', 300], ['toyrun', 600], ['lss', 600]];
@@ -117,9 +122,8 @@ for (const [mode, dur] of runs) for (let s = 0; s < seeds; s++) {
   let guard = 0;
   while (w.ms.phase !== 'ended' && guard++ < 60 * (dur + 400)) {
     w.step();
-    for (const ev of w.events) if (ev.type === 'pa' && ev.s) seen(ev.s);
+    all(w.events);
   }
-  for (const ev of w.events) if (ev.type === 'pa' && ev.s) seen(ev.s);
   matches++;
 }
 // the practice aisle's lines (a scripted tutorial: its strings, from src/sim/modes.ts)
@@ -132,8 +136,9 @@ for (let d = 0; d < DEPT_SHORT.length; d++) {
   seen(`Cleanup in ${name}. One display bin, slightly used. Gary, we are sorry.`);
   seen(`Cleanup in ${name}. One dollhouse, slightly used. No refunds.`);
 }
+const HEARD = [...NAMES, 'You']; // who a line can be about, to somebody listening
 // the end calls for every contestant and the ties the sim can make (two to four names)
-for (const n of CONTESTANTS.map(c => c.name)) { // "You" included: the .you lines
+for (const n of HEARD) {
   const you = n === 'You';
   seen(`That is the buzzer! ${n} ${you ? 'take' : 'takes'} the Toy Run with 47 boxes.`);
   seen(`${n} ${you ? 'are' : 'is'} the last shopper standing! Somebody get that kid a towel.`);
@@ -142,10 +147,10 @@ for (const n of CONTESTANTS.map(c => c.name)) { // "You" included: the .you line
 // the longest score the PA can say (by its longest take)
 const takeDurs = (id: string) => { const c = idx.clips[id]; return c ? [c.dur, ...(c.alt ?? []).map(t => t.dur)] : [0]; };
 const longScore = [...Array(100).keys()].sort((a, b) => Math.max(...takeDurs(`num.pa.${b}`)) - Math.max(...takeDurs(`num.pa.${a}`)))[0];
-for (const n of CONTESTANTS.map(c => c.name)) seen(`That is the buzzer! ${n} ${n === 'You' ? 'take' : 'takes'} the Toy Run with ${longScore} boxes.`);
+for (const n of HEARD) seen(`That is the buzzer! ${n} ${n === 'You' ? 'take' : 'takes'} the Toy Run with ${longScore} boxes.`);
 for (let k = 2; k <= 16; k++) {
-  for (const off of k === 2 ? [0, 1, 3, 7, 11] : [0, 1]) { // shopper 0 is "You": with and without the player
-    const ns = [...CONTESTANTS, ...CONTESTANTS].slice(off, off + k).map(c => c.name);
+  for (const off of k === 2 ? [0, 1, 3, 7, 11] : [0, 1]) for (const you of [-1, 0, k - 1]) { // as everybody else hears it, and as the first and the last of them do
+    const ns = [...NAMES, ...NAMES].slice(off, off + k).map((n, i) => (i === you ? 'You' : n));
     for (const sc of [22, longScore]) seen(`That is the buzzer! ${ns.join(' and ')} share first place with ${sc}. Split the prize nicely.`);
     seen(`${ns.join(' and ')} go down together and share the win. The lawyers will sort it out.`);
   }
@@ -161,7 +166,7 @@ for (const d of ['the Building Yard', 'Plush', 'Sports', 'Checkouts']) {
   seen(`Carts at the ready over in ${d}! One ramp, one very hard floor, one life each. It is the Big Jump!`);
 }
 seen('That is the bell, and not one of you got off the ground. The ramp is very hurt.');
-for (const n of CONTESTANTS.map(c => c.name)) for (const bell of ['That is the bell!', 'It came down after the bell and it counts!']) for (const prize of ['3 prize boxes', 'a big breath of composure'])
+for (const n of HEARD) for (const bell of ['That is the bell!', 'It came down after the bell and it counts!']) for (const prize of ['3 prize boxes', 'a big breath of composure'])
   seen(`${bell} ${n} ${n === 'You' ? 'take' : 'takes'} the Big Jump with 18.6 metres. That is ${prize}, and a word with the insurers.`);
 // the other four segments (sim/segments.ts), the same way
 for (const d of ['Games', 'Plush', 'Wheels', 'the Building Yard', 'the Demo Court', 'Sports', 'Dolls', 'Checkouts', 'the Party aisle']) {
@@ -172,7 +177,7 @@ for (const d of ['Games', 'Plush', 'Wheels', 'the Building Yard', 'the Demo Cour
   seen(`We did not pay the electric in ${d}. Glow boxes for anyone brave or badly supervised.`);
   seen(`Somebody is about to trip a breaker in ${d}. Get in, grab the glow boxes, stay on your feet.`);
 }
-for (const n of CONTESTANTS.map(c => c.name)) {
+for (const n of HEARD) {
   const you = n === 'You', v = n === 'Lux' ? 'Gus' : 'Lux';
   for (const prize of ['3 prize boxes', 'a big breath of composure']) {
     seen(`And that is the bell! ${n} ${you ? 'keep' : 'keeps'} the golden box. That is ${prize}.`);
@@ -249,7 +254,7 @@ for (const h of hostMiss) fails.push('host line not voiced: ' + h);
 
 // cold open: open line, then a card that must end before the horn (intro 7.5 s + countdown 3 s)
 const open = Object.keys(idx.lines).filter(k => k.startsWith('host.open.')).map(k => bank.compose(k, {})!.dur);
-const cast = CONTESTANTS.slice(1).map(c => bank.compose(`host.cast.${c.name.toLowerCase()}`, {})?.dur ?? NaN);
+const cast = CONTESTANTS.map(c => bank.compose(`host.cast.${c.name.toLowerCase()}`, {})?.dur ?? NaN);
 const left = (o: number) => 7.5 + 3 - 0.4 - (0.5 + o + 0.4);
 const cardFit = open.map(o => cast.filter(c => c <= left(o)).length);
 const endsLong = ends.filter(e => !e.fits);

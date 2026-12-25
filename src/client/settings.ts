@@ -2,6 +2,7 @@
 // Storage may be unavailable inside an embedded frame: every access is guarded and falls back to memory.
 import type { World } from '../sim/world';
 import { ITEMS, T } from '../sim/defs';
+import { counted } from '../sim/modes';
 import type { QualitySetting } from './gfx/quality';
 
 export type Action =
@@ -153,7 +154,7 @@ export function awardMatch(p: Profile, w: World, meId: number): Rewards {
   const me = w.shoppers[meId];
   const lines: { label: string; xp: number }[] = [];
   const add = (label: string, xp: number) => { if (xp > 0) lines.push({ label, xp: Math.round(xp) }); };
-  const n = w.shoppers.length;
+  const n = counted(w).length;
   const place = me.place || n;
   const won = place === 1;
   const practice = w.mode === 'practice';

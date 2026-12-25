@@ -23,6 +23,7 @@ import { mmssFloor } from './ui/dom';
 import { Recorder, Tape, tapeWorld, cloneShopper, BLOW, Clip } from './replay';
 import { CX, CY, STEPS, stepTop, CANNONS, CANNON_TOP } from './gfx/podium';
 import { castCard } from './cast';
+import { counted } from '../sim/modes';
 import { ordinal } from './settings';
 import { grandPrize, consolationPrize } from './sponsors';
 
@@ -243,7 +244,7 @@ export class Finale {
     const { view: v, ui } = this.h, w = this.w, me = this.me, lss = w.mode === 'lss';
     this.part = 'podium'; this.t = 0; this.tape = null; this.cues = [];
     ui.replay(null); ui.plate(null);
-    const ord = this.order = w.shoppers.slice();
+    const ord = this.order = w.shoppers.filter(s => !s.gone);
     ord.sort((a, b) => (a.place || 99) - (b.place || 99) || b.score - a.score || a.id - b.id);
     // who is called together: a tie shares its step and its call (three to a step; the player is never the one left off it)
     this.groups = []; this.on.clear();
@@ -348,6 +349,7 @@ export class Finale {
       const d = cloneShopper(o);
       Object.assign(d, { state: 'foot', cartId: d.cartId, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, speed: 0, gadget: null, hands: true, act: null, gold: false, glow: 0, atkT: 0, atkKind: '', charge: 0, comboT: 0, tackleT: 0, downT: 0, gunkT: 0, tauntT: 0, dodgeT: 0,
         stun: 0, koT: 0, protect: 0, brace: false, aiming: false, vaultT: 0, airT: 0, pushT: 0, rattle: 0, flyT: 0, braceT: 0, comp: 100, tellT: 0, tellK: '' });
+      if (o.gone) d.z = -60; // whoever left the show is not on the floor for the end of it
       Object.assign(d.cmd, { mx: 0, my: 0, throttle: 0, sprint: false, attack: false, brace: false, interact: false });
       return d;
     });
@@ -374,7 +376,7 @@ export class Finale {
 
   // ---------- the player's own ----------
   private openYou() {
-    const { view: v, ui } = this.h, p = this.seat.get(this.me)!, w = this.w, n = w.shoppers.length;
+    const { view: v, ui } = this.h, p = this.seat.get(this.me)!, w = this.w, n = counted(w).length;
     this.part = 'you'; this.t = 0; this.cues = []; this.len = 3.6;
     const sx = Math.sign(CX - p.x) || 1;
     // (in the clear between the show tables: they stand 3 m south of the row)

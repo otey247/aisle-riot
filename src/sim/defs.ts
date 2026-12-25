@@ -236,7 +236,7 @@ export const DEPT_HUE = [208, 28, 356, 48, 0, 96, 322, 190, 268];
 export type Mode = 'toyrun' | 'lss' | 'practice';
 
 export const CONTESTANTS: { name: string; hue: number; sat: number; lit: number }[] = [
-  { name: 'You', hue: 48, sat: 100, lit: 52 },
+  { name: 'Ace', hue: 48, sat: 100, lit: 52 },
   { name: 'Jules', hue: 356, sat: 82, lit: 52 },
   { name: 'Ren', hue: 208, sat: 90, lit: 52 },
   { name: 'Mika', hue: 142, sat: 70, lit: 42 },

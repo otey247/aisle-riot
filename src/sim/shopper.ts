@@ -82,7 +82,7 @@ export function exitRide(w: World, s: Shopper, eject: boolean) {
   w.emit(eject ? 'eject' : 'rideExit', { a: s.id, b: r.id });
 }
 
-function clearMoves(v: Shopper) {
+export function clearMoves(v: Shopper) {
   v.atkT = 0; v.atkKind = ''; v.charge = 0; v.holdT = v.cmd.attack ? -1 : 0; v.atkBuf = 0;
   v.combo = 0; v.comboT = 0; v.tauntT = 0; v.tackleT = 0;
 }

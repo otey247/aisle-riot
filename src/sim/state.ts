@@ -157,6 +157,7 @@ export interface Shopper {
   prevDodge: boolean; prevRelease: boolean; prevAttack: boolean;
   cmd: Cmd;
   dept: DeptId;
+  away: number; gone: boolean; // connection lost: seconds left to come back in (0: here); left the show for good (leaving.ts)
   // results
   score: number; sTote: number; sCart: number; sBin: number;
   prize: number; // show prizes: count as boxes, cannot be stolen
@@ -256,6 +257,8 @@ export type EvType =
   // cartDrop {a: whose, b: cart, x, y} the crew bring it round · bop {a: who | -1, b: bag, n: speed x 10, x, y}
   | 'rampUp' | 'cartDrop' | 'jumpScore' | 'bop'
   | 'launch' | 'trickGo' | 'trick' | 'slam' | 'smash' | 'wipeout' | 'bigAir'
+  // connections: away {b, n: seconds to come back in, x, y} · back {b, x, y} in time · left {b, x, y} gone for good
+  | 'away' | 'back' | 'left'
   | 'restockWarn' | 'restock' | 'closeWarn' | 'close' | 'carpet' | 'leader' | 'pa' | 'eliminated' | 'end' | 'score' | 'cartJump' | 'cartLand' | 'tutorial' | 'drain';
 
 export interface SimEvent {
@@ -263,4 +266,5 @@ export interface SimEvent {
   a?: number; b?: number; n?: number;
   x?: number; y?: number; z?: number;
   s?: string; k?: string;
+  you?: Record<number, string>; // pa: the same line as the contestants it is about hear it, by id (announce.ts)
 }

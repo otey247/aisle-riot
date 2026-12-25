@@ -11,7 +11,7 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
 ## Changes and review
 
 1. Create a focused branch and keep unrelated changes out of the pull request.
-2. Write TypeScript that passes `npm run typecheck` with the strict settings in `tsconfig.json`. Match the style of the file you are editing; source files use CRLF line endings.
+2. Write TypeScript that passes `npm run typecheck` with the strict settings in `tsconfig.json`. Match the style of the file you are editing; source files use LF line endings.
 3. Keep `src/sim` deterministic and free of rendering, audio and DOM code. Presentation reads the simulation; it never writes to it.
 4. Run the checks before opening the pull request:
 
@@ -20,13 +20,18 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
    npm run selftest
    npm run soak
    npm run ramps
+   npm run players
+   npm run voices
    npm run build
    python3 scripts/validate_readme.py README.md --check-linked-docs
    ```
 
-5. For rendering changes, compare frames before and after with `node tools/capture.cjs <url> <dir> parity` and `node tools/capture.cjs compare <dirA> <dirB>`.
-6. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes. `node tools/clips.cjs` films a stretch of an autopilot match frame by frame, so the clip is smooth however slow the machine; join the frames with ffmpeg.
-7. Describe the reason for the change, the checks you ran with their results, and anything you could not verify.
+   GitHub runs the same checks on every pull request.
+
+5. For a change to `src/sim` that should not alter how matches play, prove it: `node tools/parity.mjs <checkout of main>` plays a fixed set of matches in both versions and compares every event and position.
+6. For rendering changes, compare frames before and after with `node tools/capture.cjs <url> <dir> parity` and `node tools/capture.cjs compare <dirA> <dirB>`.
+7. Include screenshots for visual or interface changes, and update the README media in `docs/readme/assets/` when what they show changes. `node tools/clips.cjs` films a stretch of an autopilot match frame by frame, so the clip is smooth however slow the machine; join the frames with ffmpeg.
+8. Describe the reason for the change, the checks you ran with their results, and anything you could not verify.
 
 ## Assets
 

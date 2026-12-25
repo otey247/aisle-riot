@@ -407,7 +407,7 @@ const q = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) =
     // LSS: everyone but one CPU shopper out on the next tick (the sim's own finishing order and end call)
     const outNext = (keep) => page.evaluate((keep) => {
       const w = window.__game.w, alive = w.shoppers.filter(s => s.state !== 'out');
-      const stay = alive.filter(s => s.name !== 'You').slice(0, keep);
+      const stay = alive.filter(s => s.id !== window.__game.me).slice(0, keep);
       for (const s of alive) if (!stay.includes(s)) { s.state = 'out'; s.outAt = w.tick + 1; }
       return stay.map(s => s.name);
     }, keep);

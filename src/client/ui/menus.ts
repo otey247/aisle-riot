@@ -282,7 +282,7 @@ export class Menus {
       const bib = span('cc-bib', top, String(i + 1).padStart(2, '0')); bib.style.background = chipCss(i); bib.style.color = bibInk(i);
       const nm = div('cc-nm', top);
       div('cc-n', nm, i === 0 ? 'YOU' : CONTESTANTS[i % CONTESTANTS.length].name.toUpperCase());
-      div('cc-a', nm, `AGE ${cd.age} · ${cd.from.toUpperCase()}`);
+      div('cc-a', nm, `AGE ${cd.age} · ${i === 0 ? 'RIGHT HERE' : cd.from.toUpperCase()}`);
       div('cc-bio', c, cd.bio);
       const sk = div('cc-sk', c); span('cc-skl', sk, 'SPECIAL SKILL'); span('cc-skv', sk, cd.skill);
       this.reg(c, {}); // focusable so a controller can read down the roster

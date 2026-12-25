@@ -43,7 +43,7 @@ export function pickCourse(w: World, clear: (d: number) => boolean, last: number
 /** With one life each nobody pushes a cart about, so the crew fetch them: people at home first, then whoever is nearest. */
 export function lineUp(w: World, j: BigJump) {
   const r = course(j.dir, RUN), far = (s: Shopper) => (s.bot ? 1000 : 0) + Math.hypot(s.x - r.x, s.y - r.y);
-  j.grid = w.shoppers.filter(s => s.state === 'foot' && s.cartId >= 0 && w.carts[s.cartId].owner === s.id && w.carts[s.cartId].driver < 0)
+  j.grid = w.shoppers.filter(s => s.state === 'foot' && s.away <= 0 && s.cartId >= 0 && w.carts[s.cartId].owner === s.id && w.carts[s.cartId].driver < 0)
     .sort((a, b) => far(a) - far(b)).slice(0, T.jumpGrid).map(s => s.id);
 }
 function wheelOut(w: World, j: BigJump) {
