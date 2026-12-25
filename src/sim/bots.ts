@@ -14,6 +14,9 @@ import { FOOT, JUMP_DIR, LIP, RUN, alongOf, course, sideOf } from './bigjump';
 
 const dt = TICK;
 
+/** Bot skill by the difficulty setting. */
+export const SKILL = [0.3, 0.62, 0.95];
+
 type GoalKind = 'stand' | 'run' | 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show' | 'ramp' | 'jump';
 // step meaning for 'fight': 0 scrap, 1 shake a driver off a cart worth taking, 2 answering an attack
 interface Goal { k: GoalKind; id: number; x: number; y: number; t: number; step: number; }

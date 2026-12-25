@@ -1,0 +1,89 @@
+// This page's end of a connection to a room (src/server/room.ts): what is said about the line-up goes back and forth in
+// words, and when a match starts there is a session to play it with. Nothing is drawn here. The screens that let people
+// do this are step 7 of docs/multiplayer-plan.md; until then only the dev build has it (window.__game.online).
+import { VERSION } from '../../net/version';
+import { WHY, readCode, type Ask, type Look, type RoomView, type Say, type Settings, type Why } from '../../net/talk';
+import { WELCOME } from '../../net/frame';
+import { RemoteSession } from './remote';
+
+/** As much of a WebSocket as this needs. The checks have one that never leaves the page. */
+export interface Socket {
+  binaryType: string; /** more than 1: it is closing, or closed */ readonly readyState?: number; send(m: Uint8Array<ArrayBuffer> | string): void; close(): void;
+  onopen: ((e: any) => void) | null; onmessage: ((e: any) => void) | null; onclose: ((e: any) => void) | null;
+}
+
+/** Who somebody would like to be. `token` is known to nobody else: with it they get their place back. */
+export interface Me extends Look { token: string; seat: number }
+
+export interface Listening {
+  /** how things stand in the room, every time something in it changes */
+  room?(v: RoomView): void;
+  /** A match has started, or there is one on, or it is the same one again after the line was down: play this, in place of
+   *  any there was before. */
+  match(s: RemoteSession): void;
+  /** the connection is over, and why, as far as anybody knows */
+  over?(why: Why | 'lost' | 'left', say: string): void;
+}
+
+const LOST = 'The connection to the room was lost.';
+
+export class Online {
+  /** how things stood when last heard */
+  view: RoomView | null = null;
+  /** the match that is on, or the last one that was */
+  session: RemoteSession | null = null;
+  private inbox: Uint8Array[] = []; private done = false;
+
+  constructor(private readonly socket: Socket, me: Me, private readonly on: Listening) {
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, outfit: me.outfit, decal: me.decal });
+    socket.onmessage = e => (typeof e.data === 'string' ? this.told(JSON.parse(e.data) as Say) : this.heard(new Uint8Array(e.data)));
+    socket.onclose = () => this.over('lost', LOST);
+  }
+
+  /** the contestant this player will be, or -1 */
+  get seat() { return this.view?.people.find(p => p.id === this.view!.you)?.seat ?? -1; }
+  get host() { return !!this.view && this.view.host === this.view.you; }
+
+  sit(seat: number) { this.ask({ t: 'seat', seat }); }
+  wear(l: Look) { this.ask({ t: 'look', ...l }); }
+  ready(on: boolean) { this.ask({ t: 'ready', on }); }
+  set(s: Settings) { this.ask({ t: 'settings', ...s }); }
+  /** (the host's) again: on the same floor as the last one */
+  start(again = false) { this.ask({ t: 'start', again }); }
+  leave() { this.ask({ t: 'leave' }); this.over('left', ''); this.socket.close(); }
+
+  private get open() { return !this.done && !(this.socket.readyState! > 1); }
+  private ask(a: Ask) { if (this.open) this.socket.send(JSON.stringify(a)); }
+  private over(why: Why | 'lost' | 'left', say: string) { if (this.done) return; this.done = true; this.on.over?.(why, say); }
+
+  private told(m: Say) {
+    // (answered here and now, and not by the frame: a page that nobody is looking at draws none)
+    if (m.t === 'ping') this.ask({ t: 'pong', n: m.n });
+    else if (m.t === 'bye') this.over(m.why, m.say ?? WHY[m.why] ?? LOST);
+    else if (m.t === 'room') { this.view = m; this.on.room?.(m); }
+  }
+
+  private heard(m: Uint8Array) {
+    if ((m[0] & 3) !== WELCOME) { this.inbox.push(m); return; }
+    // a match, from here on. What is still to be read of the one before stays with the session that was playing it
+    const inbox: Uint8Array[] = this.inbox = [], current = () => this.inbox === inbox && this.open;
+    this.on.match(this.session = new RemoteSession({
+      send: x => { if (current()) this.socket.send(x as Uint8Array<ArrayBuffer>); },
+      receive: () => inbox.splice(0),
+      broken: () => { if (current()) { this.over('lost', LOST); this.socket.close(); } },
+    }, m));
+  }
+}
+
+/** Open a room on the server at `at` ('' for the one this page came from). Its code, or null when there is none to be had. */
+export async function openRoom(at = ''): Promise<string | null> {
+  try { const r = await fetch(`${at}/rooms`, { method: 'POST' }); return r.ok ? ((await r.json()) as { code: string }).code : null; } catch { return null; }
+}
+/** Go into a room. The code may be typed any old way; one that cannot be a code is refused by the server like any other. */
+export function enterRoom(code: string, me: Me, on: Listening, at = ''): Online {
+  const url = new URL(`${at}/rooms/${encodeURIComponent(readCode(code) ?? code)}`, location.href); url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return new Online(new WebSocket(url) as Socket, me, on);
+}
+/** Something only this player knows. */
+export const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');

@@ -1,5 +1,5 @@
 // One match as a server runs it: everybody's commands go in, it takes a step, and the messages for every browser that is
-// following come out. Nothing here knows what carries them (step 4 of docs/multiplayer-plan.md puts it on the internet).
+// following come out. Nothing here knows who they are to each other (room.ts) or what carries the messages (keeper.ts).
 import { giveCommand } from '../sim/commands';
 import { World, type MatchOpts } from '../sim/world';
 import { Caster, type Listener } from '../net/cast';
@@ -11,10 +11,11 @@ export interface Seat { readonly me: number; readonly to: Listener; inbox: Inbox
 export class Game {
   readonly w: World;
   private readonly cast: Caster; private readonly seats: Seat[] = [];
-  constructor(opts: MatchOpts) { this.w = new World(opts); this.cast = new Caster(this.w); }
+  /** `run`: its number, to tell what is meant for it from what was meant for the match before (net/frame.ts) */
+  constructor(opts: MatchOpts, private readonly run = 0) { this.w = new World(opts); this.cast = new Caster(this.w, run); }
 
   /** Somebody has come in. The first message in `to.out` is how things stand, and an update follows every two steps. */
-  join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox() }; this.seats.push(s); return s; }
+  join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox(this.run) }; this.seats.push(s); return s; }
   leave(s: Seat) { const i = this.seats.indexOf(s); if (i >= 0) this.seats.splice(i, 1); this.cast.leave(s.to); }
 
   /** The next step. True when there are messages to send. */
@@ -28,3 +29,7 @@ export class Game {
     return this.cast.step();
   }
 }
+
+/** The first match a program makes takes half a second longer than the rest (it works out where ramps can go, and keeps
+ *  it). Better while nobody is playing. */
+export const warm = () => { new World({ mode: 'toyrun', seed: 1, duration: 600, shoppers: 16, humans: [], skill: 0.5 }); };

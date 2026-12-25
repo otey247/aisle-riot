@@ -42,7 +42,9 @@ jobs:
         # soak: bots · ramps: every ramp and jump · players: sixteen outside players, bad commands, lost connections
         # mirror: whole matches as a player's browser would be told them, against the match · voices: every line the hosts
         # can be asked for has a recording
-        check: [soak, ramps, players, mirror, voices]
+        # room: seats, hosts, coming and going, and sixteen scripted players from 50 to 200 ms away · room-node,
+        # room-cloudflare: the same players over real sockets, on both kinds of server
+        check: [soak, ramps, players, mirror, voices, room, room-node, room-cloudflare]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

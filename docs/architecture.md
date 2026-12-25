@@ -41,7 +41,7 @@ The renderer, interface and audio never write to the simulation. That keeps matc
 
 A `Session` (`src/client/session.ts`) is a match being played: its `World`, which contestant is played from here, and how far the clock is between two steps. The shell calls `advance` once a frame with the time that has passed and the player's command, and gets told about each step before and after it happens. Everything else reads `session.w`.
 
-There are two kinds. `LocalSession` is the match this page plays by itself, and the only one the shipped game has. `RemoteSession` (`src/client/net/remote.ts`) shows a match that is played somewhere else, with a `World` that copies the server's.
+There are two kinds. `LocalSession` is the match this page plays by itself, and the only one the shipped game has so far. `RemoteSession` (`src/client/net/remote.ts`) shows a match that is played somewhere else, with a `World` that copies the server's.
 
 `alone` says whether anybody else is in the match. The pause menu, the hold on a blow, the slow motion after a knockout and the fast-forward to the buzzer stop or bend time, so they only touch the match when it is `alone`. Otherwise the match goes by the clock, and the contestant stands still while their player is in the menu.
 
@@ -53,7 +53,7 @@ The simulation treats all sixteen contestants alike. `MatchOpts.humans` lists th
 
 - **Commands** come in through `giveCommand` (`src/sim/commands.ts`), which turns whatever was sent into something a controller could have sent: numbers finite and in range, at most four menu actions, no naming an object without aiming at it. Bots think inside the match and do not use it.
 - **Announcements** about people carry two wordings (`src/sim/announce.ts`): the line by name, and the same line said to each contestant it is about ("You take the Toy Run"). The match shell picks the one its player should hear.
-- **Leaving** is in `src/sim/leaving.ts`. A player whose connection drops lets go of their cart and can be hit for 20 seconds. Back in time, they carry on with what they still have. In Toy Run they then leave the standings, their cart becomes neutral, their boxes drop and their builds come down; in Last Shopper Standing they are knocked out. Nothing in the offline game calls it yet.
+- **Leaving** is in `src/sim/leaving.ts`. A player whose connection drops lets go of their cart and can be hit for 20 seconds. Back in time, they carry on with what they still have. In Toy Run they then leave the standings, their cart becomes neutral, their boxes drop and their builds come down; in Last Shopper Standing they are knocked out. Only a room calls it (below).
 
 `npm run players` checks all three, then plays whole matches with sixteen outside players, bad commands and dropped connections.
 
@@ -76,6 +76,30 @@ A server runs the match and tells each browser what has happened, two steps to a
 **A new field that the screen reads has to be sent.** `npm run typecheck` fails and names the place that reads it until the field is in `src/net/table.ts` (or, for a list or record that seldom changes, in `PARTS` in `sheet.ts`). Put it with what only the player concerned is told (`OWN`) if rivals should not know it.
 
 `npm run mirror` plays whole matches through all of this and compares every field with the match after every step. `node tools/net-match.cjs <url> toyrun` (or `lss`, or `practice`) plays the real game through it in a browser, and reports anything the screen reads that its player was not sent.
+
+### Rooms
+
+A room is some people, the line-up they make and the match they are playing. `src/server/room.ts` decides everything that happens in one, and knows nothing about sockets, timers or where it is running, so the same code runs on both kinds of server and, in the checks, on a clock that only moves when it is told to.
+
+| File | Responsibility |
+| --- | --- |
+| `src/net/talk.ts` | What a player and a room say to each other in words, room codes, and how a match came out |
+| `src/net/version.ts` | The build number both ends have to share |
+| `src/server/room.ts` | Seats, host, start, the clock of a match, coming back, looking on, and what one connection may send |
+| `src/server/keeper.ts` | One room on real sockets and a real timer |
+| `src/server/node.ts` | A server for Node: opens rooms, finds them by code, and serves the game's files |
+| `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it |
+| `src/client/net/online.ts` | The page's end: joins, says what its player wants, and hands over a `RemoteSession` for each match |
+
+Three rules hold it together:
+
+- **A place belongs to a token, not to a connection.** The token is made by the page and told to nobody but the room. Whoever comes back with it within 20 seconds is the same person, in the same seat, and the same contestant if a match is on.
+- **Matches are numbered.** The last few commands for one match may come in after the next has started; they carry its number, and are ignored.
+- **The room believes nothing it is told.** Anything that is not one of the things a player can say ends the connection, and so does sending far more than a player would.
+
+`npm run rooms` builds the game and serves it with rooms on this machine. There is nothing in the game to join one with yet; in the development build, `await __game.online()` has the functions for it.
+
+`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets. `node tools/room-match.cjs` puts two real pages in one room.
 
 ## Data and integration paths
 

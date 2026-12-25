@@ -28,6 +28,23 @@ There is no automated release pipeline. Versions are not tagged.
 - Host limits matter: the largest single asset is under 32 MiB (the build enforces this), and the folder is about 75 MiB.
 - The page needs no special headers. It does not use cross-origin isolation, service workers or cookies.
 
+## Rooms
+
+The game does not connect to a server yet, so nobody needs this to play it. It is here for trying out the multiplayer that is [being built](multiplayer-plan.md).
+
+**On your own machine or server:** `npm run rooms` builds the game and serves it with rooms on http://localhost:8080 ([settings](configuration.md#the-server-for-rooms)). Told to stop (Ctrl+C, or `SIGTERM`), it opens no more rooms and leaves when the last match is over, or after half an hour. Put a proxy with a certificate in front of it: a page served over HTTPS can only use secure WebSockets.
+
+**On Cloudflare:** `npm run rooms:cloudflare` runs it in Cloudflare's own runtime on your machine and needs no account. `npm run deploy` puts it on an account: sign in first with `npx wrangler login`, or set `CLOUDFLARE_API_TOKEN`. `wrangler.jsonc` says what is deployed: the files in `dist/`, and one Durable Object for each room.
+
+To see whether a server keeps up, have sixteen scripted players finish both modes on it:
+
+```bash
+npm run room-node
+node out/room-live.cjs https://aisle-riot.example.workers.dev
+```
+
+The first command builds the scripted players, and tries them on this machine. The second, with the address of your own server, plays at the speed of life and takes about ten minutes. It reports whether every screen had the same result, how evenly the updates came in, and how long a message takes to get there and back.
+
 ## Rollback and recovery
 
 A release is a set of static files. To roll back, upload the previous `dist/` folder. Players' saved settings and progress live in their own browsers and are not affected by a redeploy.

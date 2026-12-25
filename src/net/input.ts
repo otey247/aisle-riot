@@ -64,6 +64,8 @@ export class Outbox {
   private list: Cmd[] = []; private quiet = 0;
   /** the number of the last command made */
   made = 0;
+  /** `run`: which match they are for (frame.ts) */
+  constructor(private readonly run = 0) {}
 
   /** One step's command (null: nobody is at the controls). Every second step there is a message to send. */
   add(cmd: Cmd | null, r: Report): Uint8Array | null {
@@ -72,7 +74,7 @@ export class Outbox {
     this.quiet = 0;
     message(this.pen, this.last, this.made - this.list.length + 1, this.list, r); this.list = [];
     const body = this.pen.done(), m = new Uint8Array(body.length + 1);
-    m[0] = INPUT; m.set(body, 1);
+    m[0] = INPUT | (this.run << 4); m.set(body, 1);
     return m;
   }
 }
@@ -96,11 +98,12 @@ export class Inbox implements Report {
   /** the numbers of the last command that has come in, and the last one the match has had */
   got = 0; used = 0;
   seen = 0; watch = -1;
-  constructor(from = 0) { this.got = this.used = from; }
+  constructor(private readonly run = 0) {}
 
   /** A message has come in. Throws BadMessage when it is not one of ours. */
   hear(m: Uint8Array) {
     if ((m[0] & 3) !== INPUT) throw new BadMessage('not commands');
+    if (m[0] >> 4 !== this.run) return; // (the last few for the match before this one)
     const { first, list, seen, watch } = message(this.pen.open(m.subarray(1)), this.last, 0, [], this);
     this.seen = seen; this.watch = watch;
     list.forEach((c, i) => {
