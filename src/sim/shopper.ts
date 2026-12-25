@@ -446,7 +446,7 @@ export function startReload(w: World, s: Shopper) {
   w.emit('reload', { a: s.id });
 }
 
-const GUNK_G = 14;
+export const GUNK_G = 14;
 // Lob a balloon so it comes down on the aim point (clamped to a sensible throw).
 function throwGunk(w: World, s: Shopper) {
   const g = s.gadget!;

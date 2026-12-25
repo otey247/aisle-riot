@@ -11,7 +11,7 @@ import { TICK, CONTESTANTS, T } from '../sim/defs';
 import { knockout } from '../sim/shopper';
 import { emptyCmd, SimEvent } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
-import { localMatch, demoMatch, type Session, type Watcher } from './session';
+import { localMatch, demoMatch, matchOpts, type Session, type Watcher } from './session';
 import { View } from './gfx/view';
 import { stepDown } from './gfx/quality';
 import { Input } from './input';
@@ -520,6 +520,7 @@ function boot(): Booted {
     // presentation
     const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && (finale.active ? !!finale.world : endT > 1.2);
     // (a frame not drawn leaves the last one on the canvas: the fast-forward's held picture)
+    session.follow(watch);
     if (draw) view.render(finale.world ?? w, watch < 0 ? 0 : watch, me, dt, stopped());
     frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
@@ -577,7 +578,10 @@ function boot(): Booted {
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
     __game: { get w() { return w; }, finale, tape, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
-      rampSites, /** test hook: has the last word on the player's command each tick */ hold: null,
+      rampSites,
+      // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
+      netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),
+      /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },

@@ -55,6 +55,7 @@ export class World {
   events: SimEvent[] = [];
   partings: { id: number; how: Parting }[] = []; // connections lost, found and given up since the last step (leaving.ts)
   log: string[] = [];
+  transfers: number[] = []; // every box that changed hands in this step, in order (what a player elsewhere is told: src/net)
   private projId = 0;
   private hazardId = 0;
   dropId = 0;
@@ -91,8 +92,7 @@ export class World {
     if (opts.mode === 'practice') { bays.length = 0; bays.push(0, 1); }
     for (let i = 0; i < n; i++) {
       const sp = this.map.spawns[bays[i]];
-      const c: Cart = { id: i, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner: i, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9, ...freshFlight() };
-      this.carts.push(c);
+      this.addCart(sp, i);
       const s: Shopper = {
         id: i, name: opts.names?.[i] ?? CONTESTANTS[i % CONTESTANTS.length].name, bot: !opts.humans.includes(i),
         x: sp.x, y: sp.y, z: 0, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, yaw: sp.yaw, aimYaw: sp.yaw,
@@ -159,6 +159,7 @@ export class World {
     it.vx = it.vy = it.vz = 0;
     const to = this.container(loc, ref);
     if (to) to.push(it.id);
+    this.transfers.push(it.id);
   }
   toGround(it: Item, x: number, y: number, z: number, vx: number, vy: number, vz: number) {
     this.moveItem(it, Loc.Ground, -1);
@@ -365,7 +366,7 @@ export class World {
 
   // ---------- step ----------
   step() {
-    this.events.length = 0;
+    this.events.length = 0; this.transfers.length = 0;
     this.tick++;
     stepModePre(this);
     const live = this.ms.phase === 'play';
@@ -449,17 +450,27 @@ export class World {
     this.nav.setPiece(p, true);
     return p;
   }
-  removePiece(p: Piece, how: 'break' | 'dismantle' | 'closed') {
-    if (!p.alive) return;
+  /** a new cart, parked where a starting bay has room for one */
+  addCart(sp: World['map']['spawns'][number], owner: number): Cart {
+    const c: Cart = { id: this.carts.length, x: sp.cartX, y: sp.cartY, z: 0, vz: 0, vx: 0, vy: 0, yaw: sp.yaw, yawRate: 0, owner, driver: -1, items: [], spillProt: 0, thief: -1, loose: -1, steer: 0, rattle: 0, skid: 0, speed: 0, doorT: 0, home: sp.id, air: false, lastHit: -9, ...freshFlight() };
+    this.carts.push(c);
+    return c;
+  }
+  /** it no longer stands in anybody's way */
+  takeDown(p: Piece) {
     p.alive = false;
     if (p.slope >= 0) { const s = this.dynSlopes[p.slope]; s.x0 = s.x1 = 1e9; s.y0 = s.y1 = 1e9; }
+    this.nav.setPiece(p, false);
+  }
+  removePiece(p: Piece, how: 'break' | 'dismantle' | 'closed') {
+    if (!p.alive) return;
+    this.takeDown(p);
     // a destroyed or dismantled bin immediately drops all contents as loose boxes
     for (const id of p.items.slice()) {
       const it = this.items[id];
       const a = this.rng.range(0, 6.28), sp = this.rng.range(1.5, 4);
       this.toGround(it, p.x + Math.cos(a) * 0.3, p.y + Math.sin(a) * 0.3, 0.6, Math.cos(a) * sp, Math.sin(a) * sp, this.rng.range(3, 5.5));
     }
-    this.nav.setPiece(p, false);
     this.emit('pieceBreak', { b: p.id, a: p.owner, x: p.x, y: p.y, k: p.kind, s: how });
   }
   pieceCount(owner: number) { let n = 0; for (const p of this.pieces) if (p.alive && p.owner === owner) n++; return n; }

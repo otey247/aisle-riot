@@ -40,8 +40,9 @@ jobs:
       fail-fast: false
       matrix:
         # soak: bots · ramps: every ramp and jump · players: sixteen outside players, bad commands, lost connections
-        # voices: every line the hosts can be asked for has a recording
-        check: [soak, ramps, players, voices]
+        # mirror: whole matches as a player's browser would be told them, against the match · voices: every line the hosts
+        # can be asked for has a recording
+        check: [soak, ramps, players, mirror, voices]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

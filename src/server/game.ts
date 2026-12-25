@@ -1,0 +1,30 @@
+// One match as a server runs it: everybody's commands go in, it takes a step, and the messages for every browser that is
+// following come out. Nothing here knows what carries them (step 4 of docs/multiplayer-plan.md puts it on the internet).
+import { giveCommand } from '../sim/commands';
+import { World, type MatchOpts } from '../sim/world';
+import { Caster, type Listener } from '../net/cast';
+import { Inbox } from '../net/input';
+
+/** Somebody's place at the match: a contestant they play, or only a view of it (me: -1). */
+export interface Seat { readonly me: number; readonly to: Listener; inbox: Inbox }
+
+export class Game {
+  readonly w: World;
+  private readonly cast: Caster; private readonly seats: Seat[] = [];
+  constructor(opts: MatchOpts) { this.w = new World(opts); this.cast = new Caster(this.w); }
+
+  /** Somebody has come in. The first message in `to.out` is how things stand, and an update follows every two steps. */
+  join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox() }; this.seats.push(s); return s; }
+  leave(s: Seat) { const i = this.seats.indexOf(s); if (i >= 0) this.seats.splice(i, 1); this.cast.leave(s.to); }
+
+  /** The next step. True when there are messages to send. */
+  step(): boolean {
+    for (const { me, to, inbox } of this.seats) {
+      const c = me >= 0 ? inbox.next() : null;
+      if (c) giveCommand(this.w, me, c);
+      to.used = inbox.used; to.watching = inbox.watch;
+    }
+    this.w.step();
+    return this.cast.step();
+  }
+}
