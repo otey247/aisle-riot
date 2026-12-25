@@ -154,6 +154,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | The same person comes in twice | The new page has their place, and the old one is told so. |
 | Everybody drops out | The match runs on without them for 20 seconds and is then over. The room stays open for ten minutes. |
 | A page is put away for a while | The connection stays up and the match goes on. When the page is looked at again it goes straight to what is happening now. |
+| A page can only draw a few frames a second | It misses some of the match out rather than showing all of it late: never more than about two seconds behind. |
 | Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. A command or two to spare is only caught up with after some seconds, because each step the server makes up or leaves out is one the player's own screen did not expect. |
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save. |
 

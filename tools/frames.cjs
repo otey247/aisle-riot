@@ -66,13 +66,15 @@ function setup() {
       hash(() => { V.camera.matrixWorld.elements.forEach(num); num(V.camera.fov); str(V.mode); plain(V.hold); num(V.timeScale); num(watch); num(me); num(dt); plain(paused); })];
   };
   const body = document.getElementById('app');
+  /** what there is to read: not what is there and put away, which one build may have more of than the other */
+  const words = e => { for (const n of e.childNodes) if (n.nodeType === 3) str(n.data); else if (n.nodeType === 1 && !n.classList.contains('off')) words(n); };
   window.__count = {};
   const count = k => { window.__count[k] = (window.__count[k] || 0) + 1; };
   let was = 0;
   /** one frame of the show, and what there was to see of it */
   window.__frame = dt => {
     drew = null; window.__tick(dt); const w = g.w;
-    log.push([drew ? drew[0] : 0, drew ? drew[1] : 0, drew ? drew[2] : 0, hash(() => str(body.textContent)), heard, (shell ^ hash(() => { str(g.state); plain(g.paused); num(g.lockId); })) >>> 0, snap]);
+    log.push([drew ? drew[0] : 0, drew ? drew[1] : 0, drew ? drew[2] : 0, hash(() => words(body)), heard, (shell ^ hash(() => { str(g.state); plain(g.paused); num(g.lockId); })) >>> 0, snap]);
     if (!drew) count('not drawn'); if (V.hold) count('held on a hit'); if (V.timeScale < 1) count('slow motion'); if (g.paused) count('paused'); if (w.tick - was > 6) count('run ahead'); else if (w.tick - was >= 5) count('catching up'); was = w.tick; count(g.state);
   };
   // the scripted player: goes for the nearest rival or cart, and presses things
