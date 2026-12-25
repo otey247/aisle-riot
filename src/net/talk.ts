@@ -52,6 +52,7 @@ export const WHY = {
   closed: 'The room has closed.',
   silent: 'The connection went quiet.',
   rubbish: 'The room could not make sense of this page. Reload it and come back in.',
+  broken: 'Something went wrong in the room, and it had to close. Open a new one.',
   restart: 'The server is restarting. Open a new room in a minute.',
 } as const;
 export type Why = keyof typeof WHY;

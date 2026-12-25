@@ -91,11 +91,13 @@ A room is some people, the line-up they make and the match they are playing. `sr
 | `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it |
 | `src/client/net/online.ts` | The page's end: joins, says what its player wants, and hands over a `RemoteSession` for each match |
 
-Three rules hold it together:
+Three rules hold a room together:
 
 - **A place belongs to a token, not to a connection.** The token is made by the page and told to nobody but the room. Whoever comes back with it within 20 seconds is the same person, in the same seat, and the same contestant if a match is on.
 - **Matches are numbered.** The last few commands for one match may come in after the next has started; they carry its number, and are ignored.
 - **The room believes nothing it is told.** Anything that is not one of the things a player can say ends the connection, and so does sending far more than a player would.
+
+If something nobody thought of goes wrong in a room, that room closes and tells the people in it. The others on the same server carry on.
 
 `npm run rooms` builds the game and serves it with rooms on this machine. There is nothing in the game to join one with yet; in the development build, `await __game.online()` has the functions for it.
 

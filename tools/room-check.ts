@@ -11,6 +11,7 @@ import { TICK, type Mode } from '../src/sim/defs';
 import { Line, type Weather } from '../src/net/wire';
 import { SEATS, ONLOOKERS, newCode, outcome, readCode, type Why } from '../src/net/talk';
 import { EMPTY, LONGEST, Room, type Caller } from '../src/server/room';
+import { Keeper } from '../src/server/keeper';
 import type { Socket } from '../src/client/net/online';
 import { quit } from '../src/sim/leaving';
 import { differences } from './net-compare';
@@ -68,7 +69,7 @@ class Stage {
 }
 
 // ---------- the rules ----------
-const RULES = { codes, lineUp, starting, comingAndGoing, hidden, again, strangers, emptying, stopping };
+const RULES = { codes, lineUp, starting, comingAndGoing, hidden, again, strangers, emptying, stopping, faults };
 const rules = () => { for (const f of Object.values(RULES)) f(); mess(); };
 function codes() {
   const r = dice(1), all = Array.from({ length: 2000 }, () => newCode(r));
@@ -162,6 +163,15 @@ function emptying() {
 function stopping() {
   const s = new Stage(10), a = s.come(1), b = s.come(2); a.online.start(); s.run(12); s.room.closing = true; s.run(1); ok(s.room.game && !a.over, 'a server that is to stop sees the match to its end');
   s.buzzer(); s.run(9); ok(a.over === 'restart' && b.over === 'restart' && s.room.closed && !!a.result, 'and then sends everybody home', [a.over, b.over]);
+}
+/** Something nobody thought of goes wrong in a room: that one closes, and says so. */
+function faults() {
+  const say = console.error, heard: string[] = []; let closed = 0, logged = 0; console.error = () => { logged++; };
+  const room = new Room('BBBBB', Date.now(), dice(1)), k = new Keeper(room, { closed: () => { closed++; } }), on: Record<string, (e: any) => void> = {};
+  k.open({ send: m => { if (typeof m === 'string') heard.push(m); }, close: () => { on.close?.({}); }, addEventListener: (t, f) => { on[t] = f; } });
+  on.message({ data: JSON.stringify({ t: 'join', v: 'dev', token: 'x'.repeat(20), seat: 3, outfit: '', decal: '' }) }); const fine = heard.length;
+  room.run = () => { throw new Error('nobody thought of this'); }; k.call(); on.message({ data: '{"t":"ready","on":true}' }); k.call(); console.error = say;
+  ok(fine > 0 && room.closed && closed === 1 && logged === 1 && heard[heard.length - 1].includes('"broken"'), 'when something goes wrong in a room, that room closes and everybody in it is told', [fine, room.closed, closed, logged, heard[heard.length - 1]]);
 }
 /** All of it at once, by people who do not know what they are doing. Nothing may be thrown, and the line-up has to make sense throughout. */
 function mess(seeds = [21, 22, 23]) {

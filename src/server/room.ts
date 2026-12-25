@@ -115,7 +115,7 @@ export class Room {
   private end(c: Caller, why: Why, now: number) { this.say(c, { t: 'bye', why, say: WHY[why] }); this.gone(c, now); c.door.close(); }
 
   /** Everybody out. */
-  close(why: Why, now: number) { for (const c of [...this.callers]) this.end(c, why, now); this.people.length = 0; this.game = null; this.closed = true; }
+  close(why: Why, now: number) { this.closed = true; for (const c of [...this.callers]) this.end(c, why, now); this.people.length = 0; this.game = null; }
 
   // ---------- what people ask for ----------
   private answer(c: Caller, a: Ask, now: number) {
