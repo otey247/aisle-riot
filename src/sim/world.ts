@@ -4,7 +4,8 @@ import { T, TICK, ITEMS, ItemKind, GadgetKind, Mode, CONTESTANTS, PIECES, SHOW_R
 import { buildMap, StoreMap, Slope, slopeHeight, deptAt, HASH_CELL, HASH_N, HASH_ORG, baySlot, Door } from './map';
 import { Rng, segAabb } from './util';
 import { Item, Loc, Shopper, Cart, Ride, Piece, Proj, Hazard, Drop, Stand, SimEvent, emptyCmd, EvType } from './state';
-import { stepShopper, stepProjectiles, respawnTick } from './shopper';
+import { stepShopper, stepProjectiles, respawnTick, settle } from './shopper';
+import { Past, type Distant, type Owed, type Spot } from './distance';
 import { stepHazards } from './hazards';
 import { stepCart, stepFreeCarts, stepRides } from './cart';
 import { freshFlight, rampSites } from './ramps';
@@ -58,6 +59,11 @@ export class World {
   transfers: number[] = []; // every box that changed hands in this step, in order (what a player elsewhere is told: src/net)
   private projId = 0;
   private hazardId = 0;
+  /** who plays this over a connection, by number (distance.ts). Nobody does, in a match on one machine */
+  readonly far: (Distant | null)[] = [];
+  /** blows that have touched one of them and are waiting to hear what they did about it */
+  readonly owed: Owed[] = [];
+  private readonly past = new Past();
   dropId = 0;
 
   // collision scratch
@@ -118,6 +124,12 @@ export class World {
   emit(type: EvType, e: Omit<SimEvent, 'type'> = {}) { this.events.push({ type, ...e }); }
   /** over the store's speakers. A line about somebody comes with their own wording of it (announce.ts). */
   pa(line: string | Announcement, kind = 'host') { this.events.push(typeof line === 'string' ? { type: 'pa', s: line, k: kind } : { type: 'pa', s: line.s, you: line.you, k: kind }); }
+
+  // ---------- distance (distance.ts) ----------
+  /** where `t` was when `a` swung at them, on the screen of whoever plays `a` */
+  saw(a: Shopper, t: Shopper): Spot { return this.far[a.id] ? this.past.spot(this, a, t) : t; }
+  /** `t` has been in a dodge that `a` had not seen yet */
+  dodged(a: Shopper, t: Shopper): boolean { return !!this.far[a.id] && this.past.dodged(this, a, t); }
 
   // ---------- items ----------
   spawnItemInBay(kind: ItemKind, bayId: number): Item {
@@ -385,6 +397,7 @@ export class World {
       else if (s.state !== 'out') stepShopper(this, s);
     }
     if (live) {
+      if (this.owed.length) settle(this);
       stepProjectiles(this);
       stepFreeCarts(this);
       stepRides(this);
@@ -396,6 +409,7 @@ export class World {
     }
     stepModePost(this);
     this.snapshotScores();
+    if (this.far.length) this.past.keep(this);
   }
 
   private idleShopper(s: Shopper) {

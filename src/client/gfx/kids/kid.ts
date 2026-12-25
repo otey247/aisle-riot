@@ -18,6 +18,7 @@
 // stack up under a held clip. Layer weights and procedural angles ride on springs: nothing switches on or off
 // within one frame.
 // Time comes from the same dt the procedural rig gets: a frame with dt = 0 (hit-stop, pause) holds the pose.
+import { FALL, REELS, reeled } from '../impact';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Shopper } from '../../../sim/state';
@@ -33,7 +34,7 @@ import { PoseLayer, Spring, armMask, fingerMask, rotateWorld, twoBoneIK } from '
 /** The procedural rig's bookkeeping that the skinned kid reads (timers and slapstick state). */
 export interface RigState {
   anim: string; animT: number; prone: number; downKind: 'back' | 'slip' | 'ram' | 'face'; downAge: number; upT: number;
-  hurtT: number; hurtK: string; grabT: number; grabArm: number; landT: number; staggerT: number; boostT: number; lurchT: number;
+  hurtT: number; hurtK: string; grabT: number; grabArm: number; landT: number; staggerT: number; reelT: number; boostT: number; lurchT: number;
   spin: number; tauntT: number; tauntN: number; recoil: number; gunk: number; side: number; chargeHeld: number;
   cur: Float32Array;
   act: string; actT: number; mood: string; // a part in the staged ending (ActorsGfx.direct)
@@ -598,11 +599,13 @@ export class SkinnedKid {
       } else {
         const mk = this.meta('hit-knockback');
         this.fade = 20;
-        this.want('hit-knockback', 1, Math.min(mk.dur - 1e-3, (age / 0.5) * mk.dur * (s.z > 0.35 ? 0.6 : 1)));
+        this.want('hit-knockback', 1, Math.min(mk.dur - 1e-3, (age / FALL) * mk.dur * (s.z > 0.35 ? 0.6 : 1)));
       }
       return;
     }
 
+    // rocked back by a blow that may be about to put them down: the start of the same fall
+    if (r.reelT < REELS) { this.fade = 30; this.want('hit-knockback', 1, reeled(r.reelT) * this.meta('hit-knockback').dur); return; }
     // a broken guard, a long stun (a short one only wobbles: post())
     if (r.staggerT < T.guardBreakStun || (s.stun > 0.4 && s.state === 'foot')) { this.dizzy = true; this.fade = 14; this.want('dizzy', 1, undefined, 1.4); return; }
 

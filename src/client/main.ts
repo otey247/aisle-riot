@@ -127,7 +127,7 @@ function boot(): Booted {
   });
 
   // ---------- flow ----------
-  function join(s: Session) { session = s; w = s.w; me = s.me; }
+  function join(s: Session) { session = s; w = s.w; me = s.me; view.live = !s.alone; }
   function attract() {
     join(demoMatch()); watch = 0;
     view.setWorld(w, -1, profile);

@@ -3,7 +3,7 @@ import { T, TICK, ITEMS, STORE } from './defs';
 import type { World } from './world';
 import { Shopper, Cart, Ride } from './state';
 import { clamp, lerp } from './util';
-import { tickTimers, evade, dodging, releaseHandle, hurt, exitRide, knockdown, launch, ranOver, shakeTote } from './shopper';
+import { tickTimers, evade, inLine, dodging, releaseHandle, hurt, exitRide, knockdown, launch, ranOver, shakeTote } from './shopper';
 import { deptAt } from './map';
 import { flight, leaves, onWheels, skim, splat, wantTrick } from './ramps';
 
@@ -76,12 +76,13 @@ function strikeShoppers(w: World, x: number, y: number, vx: number, vy: number, 
     if (d > r + T.shopperR + 0.05) { if (by >= 0 && !driving && speed >= T.impactSpeed && d < r + T.shopperR + 1.1 && dodging(t)) evade(w, t, by, 'cart'); continue; }
     if (dx * ux + dy * uy < -0.05) continue;
     const pace = driving ? speed - (t.vx * ux + t.vy * uy) : speed; // running down a cart that is already moving takes more
-    if (pace >= T.impactSpeed && t.dodgeT > 0 && by >= 0) evade(w, t, by, 'cart');
-    if (pace >= T.impactSpeed && t.downT <= 0 && t.impactImm <= 0 && t.protect <= 0 && t.dodgeT <= 0) {
+    const said = pace >= T.impactSpeed && !driving ? inLine(w, t, ux, uy) : 'none', out = t.dodgeT > 0 || said === 'dodge';
+    if (pace >= T.impactSpeed && out && by >= 0) evade(w, t, by, 'cart');
+    if (pace >= T.impactSpeed && t.downT <= 0 && t.impactImm <= 0 && t.protect <= 0 && !out) {
       const side = dx * -uy + dy * ux >= 0 ? 1 : -1;
       t.impactImm = T.impactImmune;
       // the faster the wheels, the harder the hit; a shopper braced square-on takes half and keeps their feet
-      const braced = t.brace && t.downT <= 0 && Math.cos(t.yaw) * -ux + Math.sin(t.yaw) * -uy > 0.5;
+      const braced = (t.brace && t.downT <= 0 && Math.cos(t.yaw) * -ux + Math.sin(t.yaw) * -uy > 0.5) || said === 'guard';
       const dmg = Math.min(T.ramDmgMax, T.impactDmg + (pace - T.impactSpeed) * T.ramDmgPerSpeed);
       const cause = air ? 'slam' : by >= 0 && w.shoppers[by].state === 'ride' ? 'ride-on' : 'cart';
       hurt(w, t, braced ? dmg * 0.5 : dmg, by, cause, ux, uy);

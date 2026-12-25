@@ -519,6 +519,24 @@ export class FxGfx {
     sp.position.x += e[0] * mx + e[4] * my; sp.position.y += e[1] * mx + e[5] * my; sp.position.z += e[2] * mx + e[6] * my;
   }
 
+  /** What flies off a blow going home. Once: when it is seen to land, or, if nothing was shown of that, when the match says
+   *  what came of it. */
+  private smack(ev: SimEvent, k: string, step: number, rs: Interp) {
+    const v = rs.shoppers[ev.b ?? -1], a = rs.shoppers[ev.a ?? -1]; if (!v) return;
+    const dx = a ? a.x - v.x : 0, dy = a ? a.y - v.y : 0, d = Math.hypot(dx, dy) || 1, hx = v.x + (dx / d) * 0.28, hz = v.y + (dy / d) * 0.28;
+    switch (k) {
+      case 'jab': if (step < 3) { this.stars3(hx, v.z + 1.3, hz, 3, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.28, 0.14, 0xffffff); } break;
+      case 'haymaker': this.stars3(hx, v.z + 1.35, hz, 10, 3.6); break;
+      case 'charge': this.stars3(v.x, v.z + 1.2, v.y, 10, 4); this.burst(v.x, v.z + 1.1, v.y, 8, 4, 0xffffff, 0.06); break;
+      case 'tackle': this.stars3(v.x, v.z + 1.0, v.y, 12, 4.2); break;
+      case 'bat': case 'homer': {
+        const big = k === 'homer', known = ev.type === 'batHit', x = known ? ev.x! : v.x, y = known ? ev.y! : v.y;
+        this.burst(x, 1.3, y, big ? 12 : 6, big ? 5 : 3.2, BAT_FOAM, 0.06); this.stars3(x, 1.4, y, big ? 12 : 5, big ? 4.5 : 2.8); break;
+      }
+      case 'noodle': this.burst(v.x, v.z + 1.25, v.y, 5, 2.6, 0xff6fbd, 0.05); this.puff(v.x, v.z + 1.25, v.y, 0, 0.3, 0, 0.32, 0.16, 0xffffff); break;
+    }
+  }
+
   // ---------- events ----------
   event(ev: SimEvent, w: World, rs: Interp, me: number, fb: Feedback) {
     this.me = me;
@@ -539,7 +557,7 @@ export class FxGfx {
         // n 1 is the wound-up home-run swing
         // (the flash, sparks, ring, shake and hit-stop come from the hit's tier: see impacts())
         const big = ev.n === 1;
-        this.burst(ev.x!, 1.3, ev.y!, big ? 12 : 6, big ? 5 : 3.2, BAT_FOAM, 0.06); this.stars3(ev.x!, 1.4, ev.y!, big ? 12 : 5, big ? 4.5 : 2.8);
+        if (!ev.felt) this.smack(ev, big ? 'homer' : 'bat', 0, rs);
         if (big) this.dust(ev.x!, 0.25, ev.y!, 8, 2.6, 0.6);
         this.word(big ? 'KA-BONK!' : 'BONK!', ev.x!, big ? 2.3 : 2.1, ev.y!, big && mine(ev.b) ? '#ff4136' : '#f5c400', big ? 1.45 : 1, -1, big ? 3 : 2);
         break;
@@ -566,18 +584,16 @@ export class FxGfx {
         break;
       }
       // ----- brawling -----
+      case 'contact': this.smack(ev, ev.k!, ev.n ?? 1, rs); break;
       case 'jabHit': {
-        const v = S(ev.b), a = S(ev.a), n = ev.n ?? 1;
+        const v = S(ev.b), n = ev.n ?? 1;
         if (!v) break;
-        const dx = a ? a.x - v.x : 0, dy = a ? a.y - v.y : 0, d = Math.hypot(dx, dy) || 1, hx = v.x + (dx / d) * 0.28, hz = v.y + (dy / d) * 0.28;
+        if (!ev.felt) this.smack(ev, n >= 3 ? 'haymaker' : 'jab', n, rs);
         const involved = mine(ev.a) || mine(ev.b);
         if (n >= 3) {
-          this.stars3(hx, v.z + 1.35, hz, 10, 3.6); this.dust(v.x, v.z + 0.2, v.y, 6, 2.0, 0.5);
+          this.dust(v.x, v.z + 0.2, v.y, 6, 2.0, 0.5);
           this.word('WHAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.3, -1, 3);
-        } else {
-          this.stars3(hx, v.z + 1.3, hz, 3, 2.2); this.puff(hx, v.z + 1.3, hz, 0, 0.3, 0, 0.28, 0.14, 0xffffff);
-          if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7, -1, 1);
-        }
+        } else if (involved) this.word(n === 2 ? 'BIFF!' : 'BAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.7, -1, 1);
         break;
       }
       case 'evade': {
@@ -588,7 +604,8 @@ export class FxGfx {
       case 'chargeStart': { const v = S(ev.a); if (v) this.dust(v.x, v.z + 0.1, v.y, 4, 0.8, 0.3); break; }
       case 'chargeHit': {
         const v = S(ev.b); if (!v) break;
-        this.stars3(v.x, v.z + 1.2, v.y, 10, 4); this.burst(v.x, v.z + 1.1, v.y, 8, 4, 0xffffff, 0.06); this.dust(v.x, v.z + 0.2, v.y, 8, 2.6, 0.6);
+        if (!ev.felt) this.smack(ev, 'charge', 0, rs);
+        this.dust(v.x, v.z + 0.2, v.y, 8, 2.6, 0.6);
         // n 1: the guard broke, and that already said CRACK!
         if (ev.n !== 1) this.word('BLAM!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25, -1, 3);
         break;
@@ -603,7 +620,8 @@ export class FxGfx {
       case 'tackle': { const v = S(ev.a); if (v) { this.dust(v.x, v.z + 0.12, v.y, 6, 1.8, 0.45); if (mine(ev.a)) fb.shake(0.12); } break; }
       case 'tackleHit': {
         const v = S(ev.b); if (!v) break;
-        this.stars3(v.x, v.z + 1.0, v.y, 12, 4.2); this.dust(v.x, v.z + 0.2, v.y, 9, 2.6, 0.7);
+        if (!ev.felt) this.smack(ev, 'tackle', 0, rs);
+        this.dust(v.x, v.z + 0.2, v.y, 9, 2.6, 0.7);
         this.word('OOMPH!', v.x, v.z + 2.4, v.y, mine(ev.b) ? '#ff4136' : '#f5c400', 1.25, -1, 3);
         break;
       }
@@ -666,7 +684,7 @@ export class FxGfx {
       }
       case 'noodleHit': {
         const v = S(ev.b); if (!v) break;
-        this.burst(v.x, v.z + 1.25, v.y, 5, 2.6, 0xff6fbd, 0.05); this.puff(v.x, v.z + 1.25, v.y, 0, 0.3, 0, 0.32, 0.16, 0xffffff);
+        if (!ev.felt) this.smack(ev, 'noodle', 0, rs);
         if (mine(ev.a) || mine(ev.b)) this.word('THWAP!', v.x, v.z + 2.3, v.y, '#ffffff', 0.8, -1, 1);
         break;
       }
@@ -1100,7 +1118,7 @@ export class FxGfx {
     this.darts.instanceMatrix.needsUpdate = true; this.balls.instanceMatrix.needsUpdate = true;
     this.updateBrawl(w, rs, time, dt, cam, back, tick);
     this.glow.update(dt, rdt, cam); this.ringP.update(rdt, cam); this.board.update(dt);
-    this.squash(dt);
+    this.squash(dt, rs);
 
     // dropped gadgets
     for (const d of w.drops) {
@@ -1395,10 +1413,11 @@ export class FxGfx {
   private fbShake: ((a: number) => void) | null = null;
 
   // squash springs: snap to the hit's depth, hold through the hit-stop (dt 0), then wobble back out
-  private squash(dt: number) {
+  private squash(all: number, rs: Interp) {
     const sq = this.sq, sv = this.sqv, n = sq.length;
-    if (dt > 0) for (let i = 0; i < n; i++) {
-      if (!sq[i] && !sv[i]) continue;
+    if (all > 0) for (let i = 0; i < n; i++) {
+      const dt = all * (rs.pace[i] ?? 1);
+      if ((!sq[i] && !sv[i]) || dt <= 0) continue;
       const om = 30, ze = 0.32;
       let left = Math.min(dt, 0.05);
       while (left > 1e-6) { const h = Math.min(left, 1 / 240); left -= h; sv[i] += (-om * om * sq[i] - 2 * ze * om * sv[i]) * h; sq[i] += sv[i] * h; }

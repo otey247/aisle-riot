@@ -1115,7 +1115,7 @@ class Engine {
     const at = (who: typeof sa, local: boolean, dur: number, vol = 1, key?: string, gap = 0.05): Dest | null => {
       if (!local && key && !this.throttle(key, gap)) return null;
       if (local) return this.spot(0, 0, true, dur, vol);
-      if (ev.x !== undefined && ev.y !== undefined && ev.type !== 'hurt') return this.spot(ev.x, ev.y, false, dur, vol);
+      if (ev.x !== undefined && ev.y !== undefined && ev.type !== 'hurt' && ev.type !== 'contact') return this.spot(ev.x, ev.y, false, dur, vol);
       if (!who) return null;
       return this.spot(who.x, who.y, false, dur, vol);
     };
@@ -1124,7 +1124,7 @@ class Engine {
       if (!this.sb.has(key)) return false;
       if (!local && tkey && !this.throttle(tkey, gap)) return true;
       if (local) return this.sx(key, undefined, undefined, true, vol, o);
-      if (ev.x !== undefined && ev.y !== undefined && ev.type !== 'hurt') return this.sx(key, ev.x, ev.y, false, vol, o);
+      if (ev.x !== undefined && ev.y !== undefined && ev.type !== 'hurt' && ev.type !== 'contact') return this.sx(key, ev.x, ev.y, false, vol, o);
       if (!who) return true;
       return this.sx(key, who.x, who.y, false, vol, o);
     };
@@ -1146,7 +1146,41 @@ class Engine {
     const near = (who: typeof sa, r = 14) => !!who && Math.hypot(who.x - this.lx, who.y - this.ly) < r;
     const big = (mine || onMe) && this.mus.hasSting('big_hit') ? () => this.mus.stinger('big_hit') : () => null;
     let d: Dest | null;
+    // a blow going home. Heard once: when it is seen to land, or, if nothing was shown of that, when the match says so
+    const smack = (k: string, step: number) => {
+      const local = mine || onMe;
+      if (ev.felt) return;
+      switch (k) {
+        case 'jab': case 'haymaker': {
+          const n = k === 'haymaker' ? 3 : step;
+          if (smp(n >= 3 ? 'jabHit.big' : 'jabHit', sb, local, 1.1, 'jabHit', 0.04, { cat: 'hit', rate: n === 2 ? 1.06 : 1 })) return;
+          d = at(sb, local, 0.45, 1.1, 'jabHit', 0.04);
+          if (d) { if (n >= 3) this.pow(d, now, 1); else this.bap(d, now, 0.9, n === 2 ? 1.18 : 1); }
+          return;
+        }
+        case 'charge':
+          if (smp('chargeHit', sb, local, 1.15, 'chargeHit', 0.06, { cat: 'hit' })) return;
+          d = at(sb, local, 0.5, 1.15, 'chargeHit', 0.06);
+          if (d) { this.whoosh(d, now, 1, 300, 1400, 0.14); this.pow(d, now + 0.02, 0.9); this.thunk(d, now + 0.03, 1, 0.6); }
+          return;
+        case 'tackle':
+          if (smp('tackleHit', sb, local, 1.2, 'tackleHit', 0.08, { cat: 'hit' })) { smp('knockdown', sb, local, 0.8, undefined, 0, { cat: 'hit', delay: 0.11 }); return; }
+          d = at(sb, local, 0.7, 1.2, 'tackleHit', 0.08);
+          if (d) { this.thud(d, now, 1); this.thud(d, now + 0.11, 0.7); this.tone(d, now + 0.02, 'sine', 620, 280, 0.16, 0.14, 0.004); }
+          return;
+        case 'bat': case 'homer':
+          if (smp('batHit', sb, local, 1.1, 'batHit', 0.05, { cat: 'hit' })) return;
+          d = at(sb, local, 0.35, 1.1, 'batHit'); if (!d) return;
+          this.tone(d, now, 'sine', 430, 150, 0.17, 0.5); this.tone(d, now, 'triangle', 860, 300, 0.09, 0.2); this.noise(d, now, true, 0.07, 0.3, 'lowpass', 900, 400, 0.8);
+          return;
+        case 'noodle':
+          if (smp('noodleHit', sb, local, 1, 'noodleHit', 0.04, { cat: 'hit' })) return;
+          d = at(sb, local, 0.25, 1, 'noodleHit', 0.04); if (!d) return;
+          this.noise(d, now, false, 0.05, 0.45, 'bandpass', 950, 700, 2.2, 0.001); this.tone(d, now, 'sine', 250, 195, 0.09, 0.4, 0.001); this.tone(d, now, 'triangle', 500, 390, 0.05, 0.12, 0.001);
+      }
+    };
     switch (ev.type) {
+      case 'contact': smack(ev.k!, ev.n ?? 1); break;
       case 'grab': case 'pickup': {
         if (!smp(ev.type === 'pickup' ? 'pickup' : 'grab', sa, mine, mine ? 1 : 0.85, 'grab', 0.06)) {
           d = at(sa, mine, 0.25, 1, 'grab', 0.06); if (!d) break;
@@ -1211,10 +1245,7 @@ class Engine {
         break;
       }
       case 'batHit':
-        if (!smp('batHit', sb, mine || onMe, 1.1, 'batHit', 0.05, { cat: 'hit' })) {
-          d = at(sb, mine || onMe, 0.35, 1.1, 'batHit'); if (!d) break;
-          this.tone(d, now, 'sine', 430, 150, 0.17, 0.5); this.tone(d, now, 'triangle', 860, 300, 0.09, 0.2); this.noise(d, now, true, 0.07, 0.3, 'lowpass', 900, 400, 0.8);
-        }
+        smack('bat', 0);
         break;
       case 'dart':
         if (!smp('dart', sa, mine, 0.85, 'dart', 0.04)) {
@@ -1718,10 +1749,7 @@ class Engine {
       }
       case 'jabHit': {
         const n = ev.n ?? 1, local = mine || onMe;
-        if (!smp(n >= 3 ? 'jabHit.big' : 'jabHit', sb, local, 1.1, 'jabHit', 0.04, { cat: 'hit', rate: n === 2 ? 1.06 : 1 })) {
-          d = at(sb, local, 0.45, 1.1, 'jabHit', 0.04);
-          if (d) { if (n >= 3) this.pow(d, now, 1); else this.bap(d, now, 0.9, n === 2 ? 1.18 : 1); }
-        }
+        smack(n >= 3 ? 'haymaker' : 'jab', n);
         if (n >= 3) {
           if (!this.payoff(a, true)) this.crowd('ooh', 0.75 * this.heed(sb?.x, sb?.y, local));
           if (local) { this.duck(0.7, 0.25); big(); }
@@ -1737,10 +1765,7 @@ class Engine {
         break;
       case 'chargeHit': {
         const local = mine || onMe;
-        if (!smp('chargeHit', sb, local, 1.15, 'chargeHit', 0.06, { cat: 'hit' })) {
-          d = at(sb, local, 0.5, 1.15, 'chargeHit', 0.06);
-          if (d) { this.whoosh(d, now, 1, 300, 1400, 0.14); this.pow(d, now + 0.02, 0.9); this.thunk(d, now + 0.03, 1, 0.6); }
-        }
+        smack('charge', 0);
         if (!this.payoff(a, true)) this.crowd('ooh', 0.55 * this.heed(sb?.x, sb?.y, local));
         if (mine) big();
         break;
@@ -1765,11 +1790,7 @@ class Engine {
         break;
       case 'tackleHit': {
         const local = mine || onMe;
-        if (smp('tackleHit', sb, local, 1.2, 'tackleHit', 0.08, { cat: 'hit' })) smp('knockdown', sb, local, 0.8, undefined, 0, { cat: 'hit', delay: 0.11 });
-        else {
-          d = at(sb, local, 0.7, 1.2, 'tackleHit', 0.08);
-          if (d) { this.thud(d, now, 1); this.thud(d, now + 0.11, 0.7); this.tone(d, now + 0.02, 'sine', 620, 280, 0.16, 0.14, 0.004); }
-        }
+        smack('tackle', 0);
         if (!this.payoff(a, true)) { this.crowd('ooh', 0.85 * this.heed(sb?.x, sb?.y, local)); this.crowd('cheer', 0.4 * this.heed(sb?.x, sb?.y, mine), 0.35); }
         if (local) { this.duck(0.65, 0.3); big(); }
         break;
@@ -1824,10 +1845,7 @@ class Engine {
         }
         break;
       case 'noodleHit':
-        if (!smp('noodleHit', sb, mine || onMe, 1, 'noodleHit', 0.04, { cat: 'hit' })) {
-          d = at(sb, mine || onMe, 0.25, 1, 'noodleHit', 0.04); if (!d) break;
-          this.noise(d, now, false, 0.05, 0.45, 'bandpass', 950, 700, 2.2, 0.001); this.tone(d, now, 'sine', 250, 195, 0.09, 0.4, 0.001); this.tone(d, now, 'triangle', 500, 390, 0.05, 0.12, 0.001);
-        }
+        smack('noodle', 0);
         if (mine && !onMe) { const f = this.flat(0.1); this.tone(f, now, 'sine', 1800, 1800, 0.035, 0.06, 0.001); }
         break;
       case 'gunkSplat': {

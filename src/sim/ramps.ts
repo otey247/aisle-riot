@@ -6,7 +6,7 @@ import { T, TICK, PIECES, STORE } from './defs';
 import type { World } from './world';
 import type { Shopper, Cart, Ride, Piece } from './state';
 import { angleDiff, clamp } from './util';
-import { evade, exitRide, hurt, knockdown, launch, ranOver, releaseHandle } from './shopper';
+import { evade, inLine, exitRide, hurt, knockdown, launch, ranOver, releaseHandle } from './shopper';
 import { cartLoad, spillCart } from './cart';
 import { award } from './segments';
 import { jumped } from './bigjump';
@@ -181,7 +181,7 @@ function slam(w: World, o: Flier, by: number) {
   const sp = Math.hypot(o.vx, o.vy) || 1, fx = o.vx / sp, fy = o.vy / sp;
   const floor = (t: Shopper) => {
     if (t.id === by || (t.state !== 'foot' && t.state !== 'cart') || t.downT > 0 || t.protect > 0) return;
-    if (t.dodgeT > 0) { if (by >= 0) evade(w, t, by, 'cart'); return; }
+    if (t.dodgeT > 0 || inLine(w, t, 0, 0) === 'dodge') { if (by >= 0) evade(w, t, by, 'cart'); return; }
     let ux = t.x - o.x, uy = t.y - o.y; const d = Math.hypot(ux, uy) || 1;
     ux = ux / d + fx * 0.6; uy = uy / d + fy * 0.6; const m = Math.hypot(ux, uy) || 1; ux /= m; uy /= m;
     t.impactImm = T.impactImmune;

@@ -11,6 +11,9 @@
 // once a frame (camera, flash, sparks, squash); the shell reads `hitStop` right after each tick and `timeScale`
 // every frame. Nothing here touches the simulation: slow motion only changes how fast real time feeds it.
 //
+// In a match over a connection a blow can be shown to land first (`contact`), and what came of it follows in a moment,
+// marked as felt (client/net/felt.ts). Only what is stronger than what was shown already gets a response of its own then.
+//
 // Tuning: everything a designer would touch is in TIERS, ATTACKER and SLOWMO below.
 import type { World } from '../../sim/world';
 import type { SimEvent } from '../../sim/state';
@@ -76,6 +79,9 @@ export function hurtTier(cause: string, dmg: number): Tier {
   }
 }
 
+/** Tier of a blow that has only been seen to land. */
+export const touchTier = (k: string): Tier => (k === 'jab' || k === 'noodle' ? LIGHT : k === 'bat' ? MEDIUM : HEAVY);
+
 export interface Hit {
   tick: number;
   /** attacker (-1: a hazard, the floor, closing time) and victim */
@@ -91,6 +97,12 @@ export interface Hit {
    *  shopper). Without contact (closing time draining composure, a hazard) there is no flash, no sparks and no air
    *  ring, the hit-stop is a light one and the camera only gets a soft cue. */
   contact: boolean;
+  /** it has only been seen to land: what comes of it is not known yet */
+  touch: boolean;
+  /** it was shown landing before, and this is what came of it */
+  felt: boolean;
+  /** the hit-stop it asked for, seconds */
+  stop: number;
 }
 
 export class Impacts {
@@ -115,7 +127,7 @@ export class Impacts {
   private find(tick: number, b: number): Hit | null { for (const h of this.open) if (h.tick === tick && h.b === b) return h; return null; }
   private add(w: World, a: number, b: number, tier: Tier, ux: number, uy: number, cause: string, dmg: number): Hit {
     let h = this.find(w.tick, b);
-    if (!h) { h = { tick: w.tick, a, b, tier, ux, uy, cause, dmg, blocked: false, down: false, ko: false, out: false, trip: false, contact: false }; this.open.push(h); }
+    if (!h) { h = { tick: w.tick, a, b, tier, ux, uy, cause, dmg, blocked: false, down: false, ko: false, out: false, trip: false, contact: false, touch: false, felt: false, stop: 0 }; this.open.push(h); }
     else { if (tier > h.tier) h.tier = tier; if (h.a < 0 && a >= 0) h.a = a; if (!h.ux && !h.uy) { h.ux = ux; h.uy = uy; } }
     return h;
   }
@@ -125,6 +137,7 @@ export class Impacts {
     if (w.tick !== this.tick) { this.flush(); this.tick = w.tick; }
     let h: Hit | null = null;
     switch (ev.type) {
+      case 'contact': { h = this.add(w, ev.a!, ev.b!, touchTier(ev.k!), ev.x ?? 0, ev.y ?? 0, ev.k!, 0); h.contact = h.touch = true; break; }
       case 'hurt': {
         if (ev.b === undefined || ev.b < 0) return;
         const dmg = ev.n ?? 0;
@@ -164,23 +177,26 @@ export class Impacts {
       }
       default: return;
     }
-    if (h && me >= 0 && (h.a === me || h.b === me)) {
+    if (h && ev.felt) h.felt = true;
+    if (h && me >= 0 && (h.a === me || h.b === me) && !muted(h)) {
       // the request for this tick is the strongest reading so far; a quick second stop is shortened
       const since = this.clock - this.lastStop;
       const k = since < STOP_RECOVER && h.tier < HEAVY ? STOP_REPEAT : 1;
       const s = TIERS[h.contact ? h.tier : LIGHT].stop * k;
+      h.stop = Math.max(h.stop, s);
       if (s > this.hitStop) { this.hitStop = s; this.lastStop = this.clock; }
     }
   }
 
   /** Our own cart or ride slamming into something: a short stop on a hard crash (severity n, m/s into the obstacle). */
-  crash(n: number) {
-    if (this.calm() || n < 7) return;
+  crash(n: number): number {
+    if (this.calm() || n < 7) return 0;
     const s = n >= 10 ? 0.07 : 0.05;
-    if (s > this.hitStop && this.clock - this.lastStop > STOP_RECOVER) { this.hitStop = s; this.lastStop = this.clock; }
+    if (s > this.hitStop && this.clock - this.lastStop > STOP_RECOVER) { this.hitStop = s; this.lastStop = this.clock; return s; }
+    return 0;
   }
 
-  private flush() { if (this.open.length) { for (const h of this.open) this.done.push(h); this.open.length = 0; } }
+  private flush() { if (this.open.length) { for (const h of this.open) { if (muted(h)) h.tier = 0; this.done.push(h); } this.open.length = 0; } }
 
   /** Finished hits since the last call (the current tick counts as finished: call after stepping). */
   drain(): Hit[] {
@@ -217,6 +233,15 @@ export class Impacts {
   }
 }
 
+/** seconds from a knock to lying on the floor (the fall clip, played to this length) */
+export const FALL = 0.5;
+/** the longest somebody stays rocked back, seconds, before they are taken to have got away with it */
+export const REELS = 0.45;
+/** How much of the fall somebody has done who has been hit hard, before it is known if they go down: doubled over, and no
+ *  further than that while their feet are on the floor */
+export const reeled = (t: number) => (t < REELS ? 0.03 + 0.06 * Math.min(1, t / REELS) : 0);
+/** all there is to it was shown when it landed */
+const muted = (h: Hit) => h.felt && h.tier <= touchTier(h.cause);
 const EMPTY: Hit[] = [];
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (u: number) => { const x = clamp01(u); return x * x * (3 - 2 * x); };

@@ -15,8 +15,8 @@ export class Game {
   constructor(opts: MatchOpts, private readonly run = 0) { this.w = new World(opts); this.cast = new Caster(this.w, run); }
 
   /** Somebody has come in. The first message in `to.out` is how things stand, and an update follows every two steps. */
-  join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox(this.run) }; this.seats.push(s); return s; }
-  leave(s: Seat) { const i = this.seats.indexOf(s); if (i >= 0) this.seats.splice(i, 1); this.cast.leave(s.to); }
+  join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox(this.run) }; this.seats.push(s); if (me >= 0) this.w.far[me] = s.inbox; return s; }
+  leave(s: Seat) { const i = this.seats.indexOf(s); if (i >= 0) this.seats.splice(i, 1); this.cast.leave(s.to); if (s.me >= 0) this.w.far[s.me] = null; }
 
   /** The next step. True when there are messages to send. */
   step(): boolean {

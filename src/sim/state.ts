@@ -240,7 +240,9 @@ export type EvType =
   // taunt {a, n: variant} · tauntDone {a} · noodleHit {a, b} · gunkSplat {a: owner, b: hazard id, x, y, z} · gunked {a: victim, b: owner}
   // marbles {a: owner, b: hazard id, x, y} · slip {a: victim, b: hazard owner, k: 'gunk' | 'marbles', x, y} · hazardEnd {b: hazard id}
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
-  | 'tell' | 'evade' | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
+  // contact {a, b, x, y: which way it was going, k: which blow (distance.ts), n: how far into a run of them}: it has touched somebody who plays from
+  // a long way off, and what comes of it follows in a moment. Only in a match with such people in it
+  | 'tell' | 'evade' | 'contact' | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
   | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
   // rattled {a: victim, b: by} · stagger {a: thrown off balance by a crash} · bowl {a: launcher, b: victim, x, y} · strike {a, n: floored in one run, x, y}
   // ballCatch {a: catcher, b: thrower, x, y, z} · standGrab {a, b: stand, k} · standStock {b: stand, k, x, y} · standBump {a, b: stand}
@@ -267,4 +269,5 @@ export interface SimEvent {
   x?: number; y?: number; z?: number;
   s?: string; k?: string;
   you?: Record<number, string>; // pa: the same line as the contestants it is about hear it, by id (announce.ts)
+  felt?: true; // never set by a match: this page has shown the blow landing already, and this is what came of it (client/net/felt.ts)
 }

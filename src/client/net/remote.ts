@@ -2,6 +2,7 @@
 // step at a time and evenly, so that a message that is late is not seen to be; and what the controls ask for goes the
 // other way, a command for every sixtieth of a second, whatever the picture is doing. This player's own contestant does
 // not wait for the news: ahead.ts.
+import { frontal } from '../../sim/shopper';
 import { TICK } from '../../sim/defs';
 import { MAX_ACTIONS } from '../../sim/commands';
 import type { Cmd, WheelAction } from '../../sim/state';
@@ -12,6 +13,7 @@ import { BadMessage } from '../../net/bits';
 import type { Wire } from '../../net/wire';
 import type { Led, Session, Watcher } from '../session';
 import { Ahead } from './ahead';
+import { Felt } from './felt';
 
 /** how far behind the best a message may be before the picture no longer waits for it, seconds: a line that is worse than
  *  this now and then is seen to stop, rather than everything being seen late */
@@ -41,6 +43,7 @@ export class RemoteSession implements Session {
   /** this player's own contestant, ahead of the news. Without it (they are only watching) everybody is shown as the match
    *  has them */
   ahead: Ahead | null; led: readonly Led[] = [];
+  private readonly felt = new Felt();
 
   /** `welcome` is the first message that came in on the wire. */
   constructor(private readonly wire: Wire, welcome: Uint8Array) { this.mirror = new Mirror(welcome); this.outbox = new Outbox(this.mirror.run); this.heard = this.mirror.sheet.tick; this.ahead = this.me >= 0 ? new Ahead(this.w, this.me) : null; }
@@ -62,7 +65,9 @@ export class RemoteSession implements Session {
       if (!cmd) continue;
       on.heard?.();
       const own = this.ahead?.ask(this.outbox.made, rounded(cmd), this.part);
-      if (own?.length) on.own?.(own);
+      if (!own?.length) continue;
+      for (const e of own) if (e.type === 'contact') this.felt.land(e, this.w.tick);
+      on.own?.(own);
     }
     const over = this.over();
     if (over > SKIP) this.skip(over);
@@ -85,7 +90,11 @@ export class RemoteSession implements Session {
   private show(told?: () => void): boolean {
     try { if (!this.mirror.step(this.ahead?.ahead)) return false; } catch (e) { if (!(e instanceof BadMessage)) throw e; this.broken = true; this.wire.broken?.(e); return false; }
     told?.();
-    if (this.ahead) this.w.events = this.ahead.hear(this.mirror.used, this.beat / TICK);
+    const { w, me, ahead } = this;
+    // (somebody who is in a dodge on this screen, or has a guard up, has not been hit on it. That they were in time is what the match is waiting to hear)
+    if (ahead?.ahead) { const s = ahead.s; w.events = w.events.filter(e => e.type !== 'contact' || e.b !== me || !(s.dodgeT > 0 || (s.brace && frontal(s, e.x!, e.y!, s.yaw)))); }
+    if (ahead) w.events = ahead.hear(this.mirror.used, this.beat / TICK);
+    w.events = this.felt.read(w.events, w.tick);
     return true;
   }
   /** Go through what there is to catch up with without showing it: nobody saw it, and it is over. */

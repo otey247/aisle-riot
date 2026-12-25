@@ -11,9 +11,13 @@ export class Interp {
   carts: Pose[] = [];
   rides: Pose[] = [];
   alpha = 1;
+  /** how fast each contestant is going on the picture (1: as the match has it), and how far behind it they are drawn,
+   *  seconds: for a moment after a blow, in a match that does not stop for one (held.ts) */
+  pace: number[] = []; lag: number[] = [];
 
   reset(w: World) {
     this.shoppers = w.shoppers.map(mk); this.carts = w.carts.map(mk); this.rides = w.rides.map(mk);
+    this.pace = w.shoppers.map(() => 1); this.lag = w.shoppers.map(() => 0);
     this.pre(w); this.blend(w, 1);
   }
   // call immediately before every World.step()

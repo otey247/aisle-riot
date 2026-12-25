@@ -7,6 +7,7 @@ import { cancelAct } from './interact';
 import { deptAt } from './map';
 import { wantTrick } from './ramps';
 import { award, onFloored, remember } from './segments';
+import { LATE, type Answer, type Blow, type Owed } from './distance';
 
 const dt = TICK;
 const meleeArmed = (s: Shopper) => !!s.gadget && !s.hands && !s.gold;
@@ -260,7 +261,7 @@ export function respawnTick(w: World, s: Shopper) {
   w.emit('respawn', { a: s.id, x: s.x, y: s.y });
 }
 
-function frontal(t: Shopper, dx: number, dy: number, facing: number) {
+export function frontal(t: Shopper, dx: number, dy: number, facing: number) {
   // dx,dy: unit vector from attacker to target
   return Math.cos(facing) * -dx + Math.sin(facing) * -dy > 0.5;
 }
@@ -287,18 +288,71 @@ export function evade(w: World, t: Shopper, by: number, kind: string) {
 
 // One melee contact. ux,uy: unit vector from attacker to target. Returns true when it connected (blocked counts).
 function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, uy: number): boolean {
-  if (t.dodgeT > 0) evade(w, t, a.id, kind);
-  if (t.dodgeT > 0 || t.protect > 0) return false;
+  const dodge = t.dodgeT > 0 || w.dodged(a, t);
+  if (dodge) evade(w, t, a.id, kind);
+  if (dodge || t.protect > 0) return false;
   a.protect = 0;
   const facing = t.state === 'cart' ? w.carts[t.cartId].yaw : t.state === 'ride' ? w.rides[t.rideId].yaw : t.yaw;
   const front = frontal(t, ux, uy, facing);
   const blocked = t.state === 'foot' && t.brace && front && t.downT <= 0;
+  if (!blocked && owe(w, kind, a, t, ux, uy, front)) return true;
+  land(w, a, t, kind, ux, uy, a.combo, front, blocked);
+  return true;
+}
+/** Somebody a long way off may have had a guard up already: what comes of this waits to hear (distance.ts). */
+function owe(w: World, k: Blow, a: Shopper, t: Shopper, ux: number, uy: number, front: boolean): boolean {
+  if (!w.far[t.id]) return false;
+  w.owed.push({ k, a: a.id, b: t.id, tick: w.tick, ux, uy, step: a.combo, front });
+  w.emit('contact', { a: a.id, b: t.id, x: ux, y: uy, k, n: a.combo });
+  return true;
+}
+/** What somebody a long way off has asked for that has come in, and is only in line to be used: a guard or a dodge is as
+ *  good as done, whatever it is that is coming at them. `before`: and was asked for before that step was on their screen */
+export function inLine(w: World, t: Shopper, ux: number, uy: number, before = w.tick): Answer {
+  const f = w.far[t.id];
+  if (!f || t.state !== 'foot') return 'none';
+  let held = t.prevDodge, soon = 0;
+  for (const { c, seen } of f.coming) {
+    if (seen >= before) break;
+    soon += TICK;
+    if (c.dodge && !held && mayDodge(w, t, soon)) return 'dodge';
+    if (c.brace && mayGuard(t, soon) && !shoots(t) && frontal(t, ux, uy, c.aimYaw)) return 'guard';
+    held = c.dodge;
+  }
+  return 'none';
+}
+/** What they had done about it, on their own screen, before it got there. Null: it may yet turn up. */
+function answer(w: World, o: Owed): Answer | null {
+  const t = w.shoppers[o.b], f = w.far[o.b];
+  if (!f || f.seen >= o.tick) return 'none';
+  if (t.dodgeT > 0) return 'dodge';
+  // (at a handle, on the floor or reeling there is nothing they can do about it, so there is nothing to wait for)
+  if (t.state !== 'foot' || Math.max(t.downT, t.stun) > LATE * TICK) return 'none';
+  if (t.brace && frontal(t, o.ux, o.uy, t.yaw)) return 'guard';
+  const said = inLine(w, t, o.ux, o.uy, o.tick), last = f.coming[f.coming.length - 1];
+  return said !== 'none' || (last && last.seen >= o.tick) || w.tick - o.tick >= LATE ? said : null;
+}
+/** Every blow that is waiting, and whose time has come. */
+export function settle(w: World) {
+  let n = 0;
+  for (const o of w.owed) {
+    const t = w.shoppers[o.b], a = w.shoppers[o.a];
+    if (!alive(t)) continue;
+    const said = answer(w, o);
+    if (!said) { w.owed[n++] = o; continue; }
+    if (o.k === 'tackle') { tackled(w, a, t, o.ux, o.uy, said); continue; }
+    if (said === 'dodge') evade(w, t, o.a, o.k); else land(w, a, t, o.k, o.ux, o.uy, o.step, o.front, said === 'guard');
+  }
+  w.owed.length = n;
+}
+
+/** What comes of it. */
+function land(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, uy: number, step: number, front: boolean, blocked: boolean) {
   const push = (p: number) => { if (t.state === 'foot') { t.kx += ux * p; t.ky += uy * p; } };
   const live = () => t.state !== 'ko' && t.state !== 'out';
   switch (kind) {
     case 'jab': {
-      const step = a.combo;
-      if (blocked) { hurt(w, t, 1, a.id, 'jab', ux, uy, 0); w.emit('braceBlock', { a: a.id, b: t.id }); return true; }
+      if (blocked) { hurt(w, t, 1, a.id, 'jab', ux, uy, 0); w.emit('braceBlock', { a: a.id, b: t.id }); return; }
       hurt(w, t, step >= 2 ? T.jab2Dmg : T.jabDmg, a.id, 'jab', ux, uy, 0.18);
       if (live()) {
         // a side or rear hit shakes a driver off the handle
@@ -307,15 +361,15 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
         else push(T.jabPush);
       }
       w.emit('jabHit', { a: a.id, b: t.id, n: step });
-      return true;
+      return;
     }
     case 'haymaker': {
-      if (blocked) { hurt(w, t, 3, a.id, 'haymaker', ux, uy, 0); push(T.haymakerPush * 0.6); w.emit('braceBlock', { a: a.id, b: t.id }); return true; }
+      if (blocked) { hurt(w, t, 3, a.id, 'haymaker', ux, uy, 0); push(T.haymakerPush * 0.6); w.emit('braceBlock', { a: a.id, b: t.id }); return; }
       hurt(w, t, T.haymakerDmg, a.id, 'haymaker', ux, uy);
       if (live()) { knockdown(w, t, a.id, 'haymaker', T.downTime, true, ux, uy); t.kx = ux * T.haymakerPush; t.ky = uy * T.haymakerPush; }
       a.stat.combos++;
       w.emit('jabHit', { a: a.id, b: t.id, n: 3 });
-      return true;
+      return;
     }
     case 'charge': {
       if (blocked) {
@@ -323,12 +377,12 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
         push(T.chargePush * 0.5);
         w.emit('guardBreak', { a: a.id, b: t.id });
         w.emit('chargeHit', { a: a.id, b: t.id, n: 1 });
-        return true;
+        return;
       }
       hurt(w, t, T.chargeDmg, a.id, 'charge', ux, uy);
       if (live()) { knockdown(w, t, a.id, 'charge', T.downTime, true, ux, uy); t.kx = ux * T.chargePush; t.ky = uy * T.chargePush; }
       w.emit('chargeHit', { a: a.id, b: t.id, n: 0 });
-      return true;
+      return;
     }
     case 'bat': {
       // brace halves frontal damage
@@ -340,7 +394,7 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
         else { if (t.state === 'cart' && !front) releaseHandle(w, t, true); push(T.batPush); rattle(w, t, a.id); }
       }
       w.emit('batHit', { a: a.id, b: t.id, x: t.x, y: t.y, n: 0 });
-      return true;
+      return;
     }
     case 'homer': {
       hurt(w, t, blocked ? T.homerDmg / 2 : T.homerDmg, a.id, 'homer', ux, uy, blocked ? 0.5 : 0.28);
@@ -351,19 +405,19 @@ function strike(w: World, a: Shopper, t: Shopper, kind: MeleeKind, ux: number, u
         else push(T.homerPush);
       }
       w.emit('batHit', { a: a.id, b: t.id, x: t.x, y: t.y, n: 1 });
-      return true;
+      return;
     }
     case 'noodle': {
-      if (blocked) { hurt(w, t, 1, a.id, 'noodle', ux, uy, 0); w.emit('braceBlock', { a: a.id, b: t.id }); return true; }
+      if (blocked) { hurt(w, t, 1, a.id, 'noodle', ux, uy, 0); w.emit('braceBlock', { a: a.id, b: t.id }); return; }
       hurt(w, t, T.noodleDmg, a.id, 'noodle', ux, uy, 0.1);
       if (live()) {
         push(0.8);
         if (t.state === 'cart' && !front) releaseHandle(w, t, true);
         // every fourth lick in a row sweeps the legs, and so does any lick on somebody seeing stars
-        if (a.combo + 1 >= T.noodleTrip || t.rattle > 0) knockdown(w, t, a.id, 'noodle', T.noodleTripDown, false, ux, uy);
+        if (step + 1 >= T.noodleTrip || t.rattle > 0) knockdown(w, t, a.id, 'noodle', T.noodleTripDown, false, ux, uy);
       }
       w.emit('noodleHit', { a: a.id, b: t.id, x: t.x, y: t.y });
-      return true;
+      return;
     }
   }
 }
@@ -383,20 +437,21 @@ function melee(w: World, s: Shopper, kind: MeleeKind): boolean {
   let nearest: Shopper | null = null, nd = 1e9;
   for (const t of w.shoppers) {
     if (t === s || t.state === 'ko' || t.state === 'out') continue;
-    if (Math.abs(t.z - s.z) > 1.3) continue;
-    const dx = t.x - s.x, dy = t.y - s.y;
+    const p = w.saw(s, t);
+    if (Math.abs(p.z - s.z) > 1.3) continue;
+    const dx = p.x - s.x, dy = p.y - s.y;
     const d = Math.hypot(dx, dy);
     if (d > m.range + T.shopperR) {
       if (dodging(t) && d < m.range + T.shopperR + 1.5 && Math.abs(angleDiff(Math.atan2(dy, dx), s.aimYaw)) < 0.9) evade(w, t, s.id, kind);
       continue;
     }
     if (d > 0.5 && Math.abs(angleDiff(Math.atan2(dy, dx), s.aimYaw)) > m.arc) continue;
-    if (d > 0.9 && !w.los(s.x, s.y, t.x, t.y)) continue;
+    if (d > 0.9 && !w.los(s.x, s.y, p.x, p.y)) continue;
     if (m.multi) { if (strike(w, s, t, kind, d > 0.01 ? dx / d : ax, d > 0.01 ? dy / d : ay)) hitShopper = true; }
     else if (d < nd) { nd = d; nearest = t; }
   }
   if (!m.multi && nearest) {
-    const dx = nearest.x - s.x, dy = nearest.y - s.y, d = Math.hypot(dx, dy);
+    const p = w.saw(s, nearest), dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy);
     if (strike(w, s, nearest, kind, d > 0.01 ? dx / d : ax, d > 0.01 ? dy / d : ay)) hitShopper = true;
   }
   hitAny = hitShopper;
@@ -615,32 +670,42 @@ function tackleContact(w: World, s: Shopper): boolean {
   const R = T.shopperR;
   for (const o of w.shoppers) {
     if (o === s || o.state === 'ko' || o.state === 'out') continue;
-    if (Math.abs(o.z - s.z) > 1.2) continue;
-    const dx = o.x - s.x, dy = o.y - s.y, d = Math.hypot(dx, dy);
+    const p = w.saw(s, o);
+    if (Math.abs(p.z - s.z) > 1.2) continue;
+    const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy);
     if (d > (o.state === 'ride' ? R + T.rideR + 0.3 : 2 * R + 0.4)) continue;
     if (dx * s.ddx + dy * s.ddy < 0) continue;
-    if (o.dodgeT > 0) evade(w, o, s.id, 'tackle');
-    if (o.dodgeT > 0 || o.protect > 0) continue;
+    const dodge = o.dodgeT > 0 || w.dodged(s, o);
+    if (dodge) evade(w, o, s.id, 'tackle');
+    if (dodge || o.protect > 0) continue;
     const ux = s.ddx, uy = s.ddy;
     s.protect = 0;
     const blocked = o.state === 'foot' && o.brace && o.downT <= 0 && frontal(o, ux, uy, o.yaw);
     s.tackleT = 0; s.atkKind = '';
-    if (blocked) {
-      // bounced off a braced shopper: the tackler eats the floor
-      hurt(w, o, T.tackleDmg * 0.5, s.id, 'tackle', ux, uy, 0);
-      o.kx += ux * 4; o.ky += uy * 4;
-      w.emit('braceBlock', { a: s.id, b: o.id });
-      w.emit('tackleMiss', { a: s.id });
-      s.downT = T.tackleMissProne; s.stun = Math.max(s.stun, s.downT); s.vx = s.vy = 0; s.kx = -ux * 3; s.ky = -uy * 3;
-      return true;
-    }
-    hurt(w, o, T.tackleDmg, s.id, 'tackle', ux, uy);
-    if (alive(o)) { knockdown(w, o, s.id, 'tackle', T.downTime + 0.2, true, ux, uy); if (o.state === 'foot') { o.kx = ux * 9; o.ky = uy * 9; } }
-    w.emit('tackleHit', { a: s.id, b: o.id, x: o.x, y: o.y });
-    s.downT = T.tackleHitProne; s.stun = Math.max(s.stun, s.downT); s.vx = ux * 3; s.vy = uy * 3;
+    if (!blocked && owe(w, 'tackle', s, o, ux, uy, false)) { prone(s, T.tackleHitProne); s.vx = ux * 3; s.vy = uy * 3; }
+    else tackled(w, s, o, ux, uy, blocked ? 'guard' : 'none');
     return true;
   }
   return false;
+}
+const prone = (s: Shopper, t: number) => { s.downT = t; s.stun = Math.max(s.stun, s.downT); };
+/** What comes of it. */
+function tackled(w: World, s: Shopper, o: Shopper, ux: number, uy: number, said: Answer) {
+  // (they were out of the way already, by their own screen)
+  if (said === 'dodge') { evade(w, o, s.id, 'tackle'); if (s.downT > 0) prone(s, Math.max(s.downT, T.tackleMissProne)); w.emit('tackleMiss', { a: s.id }); return; }
+  if (said === 'guard') {
+    // bounced off a braced shopper: the tackler eats the floor
+    hurt(w, o, T.tackleDmg * 0.5, s.id, 'tackle', ux, uy, 0);
+    o.kx += ux * 4; o.ky += uy * 4;
+    w.emit('braceBlock', { a: s.id, b: o.id });
+    w.emit('tackleMiss', { a: s.id });
+    prone(s, T.tackleMissProne); s.vx = s.vy = 0; s.kx = -ux * 3; s.ky = -uy * 3;
+    return;
+  }
+  hurt(w, o, T.tackleDmg, s.id, 'tackle', ux, uy);
+  if (alive(o)) { knockdown(w, o, s.id, 'tackle', T.downTime + 0.2, true, ux, uy); if (o.state === 'foot') { o.kx = ux * 9; o.ky = uy * 9; } }
+  w.emit('tackleHit', { a: s.id, b: o.id, x: o.x, y: o.y });
+  if (s.downT <= 0) { prone(s, T.tackleHitProne); s.vx = ux * 3; s.vy = uy * 3; }
 }
 function tackleMiss(w: World, s: Shopper) {
   s.tackleT = 0; s.atkKind = '';
@@ -649,6 +714,12 @@ function tackleMiss(w: World, s: Shopper) {
   for (const o of w.shoppers) if (o !== s && o.state === 'foot' && dodging(o) && Math.hypot(o.x - s.x, o.y - s.y) < 2.2) evade(w, o, s.id, 'tackle');
   w.emit('tackleMiss', { a: s.id });
 }
+
+/** with these in hand, the guard button aims */
+const shoots = (s: Shopper) => meleeArmed(s) && (s.gadget!.kind === 'blaster' || s.gadget!.kind === 'balls' || s.gadget!.kind === 'gunk');
+/** they can put up a guard, or throw themselves out of the way: now, or `soon`, seconds */
+const mayGuard = (s: Shopper, soon = 0) => s.downT <= soon && s.stun <= soon && s.dodgeT <= soon && s.atkT <= soon && s.vaultT <= soon && s.tackleT <= 0 && s.charge <= 0 && s.tauntT <= 0 && !s.gold;
+const mayDodge = (w: World, s: Shopper, soon = 0) => s.dodgeCd <= soon && s.stun <= soon && s.vaultT <= soon && s.tackleT <= 0 && s.tauntT <= 0 && s.z - w.groundAt(s.x, s.y, s.z, false) < 0.1;
 
 export function stepShopper(w: World, s: Shopper) {
   tickTimers(w, s);
@@ -662,12 +733,12 @@ export function stepShopper(w: World, s: Shopper) {
   }
   s.braceT = cmd.brace ? (s.braceT < 0 ? 9 : s.braceT + dt) : s.braceT > 0 ? -0.5 : Math.min(0, s.braceT + dt);
   const armed = meleeArmed(s);
-  const ranged = armed && (s.gadget!.kind === 'blaster' || s.gadget!.kind === 'balls' || s.gadget!.kind === 'gunk');
+  const ranged = armed && shoots(s);
   const down = s.downT > 0;
   const grounded = s.z - w.groundAt(s.x, s.y, s.z, false) < 0.1;
   s.aiming = cmd.brace && ranged && !down;
   // a guard needs both feet planted and a clear head: no bracing while reeling from a broken guard or flat on the floor
-  s.brace = cmd.brace && !ranged && !down && s.stun <= 0 && s.dodgeT <= 0 && s.atkT <= 0 && s.vaultT <= 0 && s.tackleT <= 0 && s.charge <= 0 && s.tauntT <= 0 && !s.gold;
+  s.brace = cmd.brace && !ranged && mayGuard(s);
 
   let mx = cmd.mx, my = cmd.my;
   let mag = Math.hypot(mx, my);
@@ -696,7 +767,7 @@ export function stepShopper(w: World, s: Shopper) {
   }
 
   // --- dodge ---
-  if (cmd.dodge && !s.prevDodge && s.dodgeCd <= 0 && s.stun <= 0 && s.vaultT <= 0 && s.tackleT <= 0 && s.tauntT <= 0 && grounded) {
+  if (cmd.dodge && !s.prevDodge && mayDodge(w, s)) {
     s.dodgeT = T.dodgeTime; s.dodgeCd = T.dodgeCd;
     if (mag > 0.2) { s.ddx = mx / mag; s.ddy = my / mag; } else { s.ddx = -Math.cos(s.yaw); s.ddy = -Math.sin(s.yaw); }
     cancelAct(w, s, 'move');
@@ -925,6 +996,7 @@ export function stepProjectiles(w: World) {
       const sp = Math.hypot(p.vx, p.vy) || 1, dx = p.vx / sp, dy = p.vy / sp;
       // a braced shopper tucked behind low cover is safe from darts and throws
       let covered = false;
+      const guarded = () => v.state === 'foot' && ((v.brace && frontal(v, dx, dy, v.yaw)) || inLine(w, v, dx, dy) === 'guard');
       if (v.brace) covered = w.rayHit(v.x - dx * 1.7, v.y - dy * 1.7, v.x, v.y, 0.72) <= 1;
       p.dead = true;
       if (covered || v.protect > 0) { w.emit('dartHit', { b: -1, x: v.x - dx * 0.5, y: v.y - dy * 0.5, z: p.z }); continue; }
@@ -937,7 +1009,7 @@ export function stepProjectiles(w: World) {
       if (p.kind === 'dart') {
         hurt(w, v, T.dartDmg, p.owner, 'blaster', dx, dy);
         // three in a row rattle, three more take the legs away
-        if (!(v.state === 'foot' && v.brace && frontal(v, dx, dy, v.yaw))) { v.darts++; v.dartT = T.dartWindow; }
+        if (!guarded()) { v.darts++; v.dartT = T.dartWindow; }
         if (v.darts >= T.dartRattle && alive(v)) {
           v.darts = 0;
           if (v.rattle > 0) { if (knockdown(w, v, p.owner, 'blaster', T.dartDown, true, dx, dy)) { v.kx = dx * 4; v.ky = dy * 4; } }
@@ -945,8 +1017,7 @@ export function stepProjectiles(w: World) {
         }
         w.emit('dartHit', { a: p.owner, b: v.id, x: v.x, y: v.y, z: p.z });
       } else {
-        const guard = v.state === 'foot' && v.brace && frontal(v, dx, dy, v.yaw);
-        const running = v.state === 'foot' && (v.speed >= T.beanSpeed || v.tackleT > 0 || v.tauntT > 0);
+        const guard = guarded(), running = v.state === 'foot' && (v.speed >= T.beanSpeed || v.tackleT > 0 || v.tauntT > 0);
         hurt(w, v, guard ? T.ballDmg / 2 : T.ballDmg, p.owner, 'dodgeball', dx, dy);
         // beaned: a ball takes a runner clean off their feet, and anyone already seeing stars
         if (!guard && alive(v)) {
