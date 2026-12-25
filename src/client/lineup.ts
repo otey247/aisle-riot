@@ -56,7 +56,7 @@ export class Lineup {
   }
 
   private cam(): Cam {
-    const v = this.view, asp = v.width / Math.max(1, v.height), i = this.at;
+    const v = this.view, asp = v.width / Math.max(1, v.height), i = Math.max(0, this.at);
     // (the part of the picture that is free, as the lens has it: -1 to 1 across it, and 1 at the top of it)
     const l = -1 + 2 * this.left + 0.04, foot = -1 + 2 * this.foot;
     if (this.wide) {

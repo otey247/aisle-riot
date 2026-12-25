@@ -140,7 +140,7 @@ Then comes the receipt, with the set still lit behind it. Press A, Enter or tap 
 
 Where the game is served together with [rooms](deployment.md#rooms), the title has *Play online*.
 
-- **Open a room**, and send the others its link, let them scan the square, or read the five letters out. **Enter a code** with the keyboard, by pasting, by touch, or on the grid with the stick.
+- **Open a room**, and send the others its link, let them scan the square, or read the five characters out. **Enter a code** with the keyboard, by pasting, by touch, or on the grid with the stick.
 - **The line-up:** left and right (or the bumpers, or Q and E) choose who you are. The main button (Enter, or Menu on a controller) says that you are ready; for the host it starts the show. The host can start without the rest, and picks the show, the clock and the bots.
 - **Places with nobody in them are bots.** Come in while a show is on and you look on until the next one.
 - **The menu does not stop the show.** Your contestant stands where you left them.

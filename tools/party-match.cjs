@@ -57,7 +57,9 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   await at(one, "[...document.querySelectorAll('.rm-show .seg-o')].find(e => e.textContent === '5 MIN').click()"); ok(await till(two, '__game.party.view.settings.minutes === 5', 5) && /5 minutes/.test(await words(three, '.rm-show-s')), 'the host picks a shorter show, and everybody sees it', await words(three, '.rm-show-s'));
 
   // ---------- three in a row ----------
-  const pages = [one, two, three], all = async (what, secs) => (await Promise.all(pages.map(p => till(p, what, secs)))).every(Boolean), seats = await Promise.all(pages.map(p => at(p, '__game.party.seat')));
+  // (an ending is half a minute of show, and several on a machine with no graphics: everybody skips ahead, as anybody may)
+  const receipt = async (p, what, secs = 60) => { for (const t = Date.now(); Date.now() - t < secs * 1000; await wait(400)) { if (await at(p, what)) return true; await at(p, "__game.state === 'ending' && __game.ui.nav('accept')"); } return false; };
+  const pages = [one, two, three], receipts = async () => (await Promise.all(pages.map(p => receipt(p, "__game.state === 'results'")))).every(Boolean), all = async (what, secs) => (await Promise.all(pages.map(p => till(p, what, secs)))).every(Boolean), seats = await Promise.all(pages.map(p => at(p, '__game.party.seat')));
   await one.keyboard.press('Enter'); if (await at(one, "__game.state") === 'lineup' && !room.game) { await wait(400); if (!room.game) await at(one, '__game.ui.main()'); }
   need(await all("__game.state === 'play'", 20), 'the first: the host starts the show, and it is on every screen'); const first = room.game.w;
   ok((await Promise.all(pages.map(p => at(p, '__game.me')))).join() === seats.join(), 'everybody is who they picked', seats.join(' '));
@@ -66,7 +68,7 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   // the menu does not stop a show that other people are in, and the way out says what it costs
   await one.keyboard.press('Escape'); await at(one, "__game.ui.screen === 'pause' || __game.host.pause?.()"); const tick = await at(one, '__game.w.tick'); await wait(500);
   ok(await at(one, '__game.w.tick') > tick, 'the show goes on behind the menu', await at(one, "[...document.querySelectorAll('.menus .btn-big')].map(e => e.textContent).join(', ')")); if (await at(one, "__game.ui.screen === 'pause'")) await at(one, '__game.host.resume()');
-  first.ms.duration = first.time + 1.5; need(await all("__game.state === 'results'", 90), 'the buzzer, the ending, and a receipt for everybody');
+  first.ms.duration = first.time + 1.5; need(await receipts(), 'the buzzer, the ending, and a receipt for everybody');
   if (shots) await shot(one, 'receipt');
   await press(two, 0); await tap(three, '.res-foot .btn'); ok(await till(one, "/2 of 7 ready/.test(document.querySelector('.res-room').textContent)", 10), 'two of them would like another', await words(one, '.res-room'));
   await at(one, "document.querySelector('.res-foot .btn').click()"); need(await all(`__game.state === 'play' && __game.w.tick < 3000`, 30) && room.game.w !== first, 'the second: a rematch'); const second = room.game.w; ok(second.opts.seed === first.opts.seed, 'on the same floor');
@@ -76,14 +78,14 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   const who = await words(four, '.rm-watch-n'); await four.keyboard.press('ArrowRight'); await wait(400); ok(await words(four, '.rm-watch-n') !== who, 'at whoever they like', `${who}, ${await words(four, '.rm-watch-n')}`);
   await at(two, "(__game.w.__same = 1, __game.party.online.socket.close())"); ok(await till(two, "!document.querySelector('.net-down').classList.contains('off') || __game.party.line === 'in' && !__game.w.__same", 5), 'two loses the line, and is told');
   ok(await till(two, "__game.party.line === 'in' && !__game.w.__same && __game.state === 'play' && document.querySelector('.net-down').classList.contains('off')", 15) && await at(two, '__game.me') === seats[1], 'and is back in it as the same contestant, without having done anything', `${await at(two, '__game.me')}`);
-  second.ms.duration = second.time + 1.5; need(await all("__game.state === 'results'", 90), 'the second one ends for everybody'); ok(await till(four, "__game.state === 'lineup' && __game.party.seat >= 0", 60), 'whoever was looking on is in the line for the next', `as ${await at(four, '__game.party.seat')}`);
+  second.ms.duration = second.time + 1.5; need(await receipts(), 'the second one ends for everybody'); ok(await receipt(four, "__game.state === 'lineup' && __game.party.seat >= 0"), 'whoever was looking on is in the line for the next', `as ${await at(four, '__game.party.seat')}`);
 
   // a different show, from the line-up
   await at(one, "document.querySelectorAll('.res-foot .btn')[1].click()"); need(await till(one, "__game.state === 'lineup'", 10), 'back to the line-up'); await till(one, '!__game.party.view.playing', 12);
   await at(one, "[...document.querySelectorAll('.rm-show .seg-o')].find(e => e.textContent === 'LAST SHOPPER').click()"); await wait(200); await at(one, '__game.ui.main()'); pages.push(four);
   need(await all("__game.state === 'play' && __game.w.mode === 'lss'", 30), 'the third: Last Shopper Standing, with nine, straight from the receipt for those who were still reading it'); const last = room.game.w; await all("__game.w.ms.phase === 'play'", 40);
-  for (const s of last.shoppers) if (s.id !== seats[1]) { knockout(last, s, -1, 'test'); await wait(120); }
-  const done = await all("__game.state === 'results'", 100); ok(done && last.ms.winners.join() === String(seats[1]), 'and it ends too', `winner ${last.ms.winners.join()}`); ok(await words(two, '.res-title') === 'LAST SHOPPER STANDING', 'three matches in a row, and the winner has it in writing', await words(two, '.res-title'));
+  for (const s of last.shoppers) if (s.id !== seats[1]) { knockout(last, s, -1, 'test'); s.outAt = last.tick + 1; await wait(120); } // (between two steps: it counts in the next)
+  need(await till(two, "__game.w.ms.phase === 'ended'", 10), 'and it ends too'); need(await receipts(), 'with a receipt for everybody'); ok(last.ms.winners.join() === String(seats[1]), 'for the last one standing', `${last.ms.winners.join()}`); ok(await words(two, '.res-title') === 'LAST SHOPPER STANDING', 'three matches in a row, and the winner has it in writing', await words(two, '.res-title'));
 
   // ---------- going home ----------
   await at(one, "document.querySelectorAll('.res-foot .btn')[2].click()"); ok(await till(one, "__game.state === 'title' && __game.party.line === 'off'", 10) && await at(one, 'location.hash') === '', 'the host goes home, to the title');

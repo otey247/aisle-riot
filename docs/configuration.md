@@ -30,6 +30,18 @@ Saved as JSON in `localStorage` under `aisle-riot.settings`. Defaults come from 
 
 Saved as JSON in `localStorage` under `aisle-riot.profile`: experience points (which set the level and unlocks), matches played and won, best Toy Run score and best placing, stamps, the chosen outfit and cart decal, whether the Practice Aisle is done, and the coaching hints already seen. A profile saved by an incompatible version is replaced by defaults. Clearing the site's data in the browser resets both settings and progress.
 
+## Rooms
+
+Kept by the page when somebody plays with friends, so that a page that is reloaded, or closed by mistake, gets its place back:
+
+| Key | Where | What |
+| --- | --- | --- |
+| `aisle-riot.kid` | `localStorage` | The contestant last picked in a line-up, offered again in the next |
+| `aisle-riot.seat` | `sessionStorage` | The room this window is in, and a random token that is its place there |
+| `aisle-riot.seats` | `localStorage` | The same, for the next window if this one goes; ignored after ten minutes |
+
+Leaving a room forgets its token.
+
 ## The server for rooms
 
 Read by `npm run rooms` (`src/server/node.ts`), all optional:

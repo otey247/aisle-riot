@@ -238,6 +238,7 @@ export class Results {
     if (this.host.room.line === 'off') mk('', 'MAIN MENU', () => this.host.quitToMenu());
     this.focus = -1; this.setFocus(0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });
+    if (this.root.closest('.tall')) body.scrollTop = 0; // (held upright it is one long page, read from the top)
   }
   // ---------- in a room ----------
   private again: HTMLElement | null = null; private room: HTMLElement | null = null; private asked = false;

@@ -979,7 +979,7 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .room.tall .rm-code { font-size: 7.4em; }
 .room.tall .rm-qr { position: absolute; right: 1.6em; top: 1.4em; width: 8.8em; height: 8.8em; }
 .room.tall .rm-way { margin-top: 0.3em; } .room.tall .rm-way-t, .room.tall .rm-link { display: none; } .room.tall .rm-copy { width: 100%; text-align: center; padding: 1em 1em 0.9em; }
-.room.tall .is-wide .rm-tag:not(.is-me) { padding: 0.3em 0.36em 0.22em; } .room.tall .is-wide .rm-tag:not(.is-me) span { display: none; }
+.is-tight .rm-tag:not(.is-me) { padding: 0.3em 0.36em 0.22em; } .is-tight .rm-tag:not(.is-me) span { display: none; }
 .room.tall .rm-show { margin-top: 0.9em; } .room.tall .rm-show .seg > *, .room.tall .rm-nav .btn { padding-top: 1em; padding-bottom: 0.9em; } .room.tall .rm-show .seg { flex: 1; } .room.tall .rm-show .seg > * { flex: 1; text-align: center; }
 .room.tall .rm-pick { left: 1em; right: 1em; bottom: calc(54% + 0.8em); } .room.tall .rm-who { flex: 1; } .room.tall .rm-who-b { display: none; } .room.tall .rm-no { font-size: 3.4em; } .room.tall .rm-who-n { font-size: 2.3em; }
 .room.tall .rm-letter { padding: 0.74em 0 0.64em; } .room.tall .rm-doorfoot .btn { padding: 1.1em 0 1em; }
@@ -987,6 +987,21 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 
 .res-room { margin-top: auto; padding-top: 0.9em; text-align: right; font: 500 1.05em/1.3 'Inter Tight', sans-serif; }
 .res-room + .res-foot { margin-top: 0.5em; }
+/* The receipt on a phone held upright: one page to read down (who won, how everybody did, the honours, the receipt itself),
+   with the way on always in reach at the foot of it. */
+.tall .res { inset: 1.4em 1.4em 0; }
+.tall .res-title { font-size: 4.4em; } .tall .res-kick { letter-spacing: 0.2em; } .tall .lss .wintag { display: none; }
+.tall .p-stamps { position: static; margin-top: 0.8em; flex-wrap: wrap; gap: 0.7em; }
+.tall .res-body { flex-direction: column; gap: 0; overflow-y: auto; scrollbar-width: none; }
+.tall .res-side, .tall .closing { display: contents; }
+.tall .pod { flex: none; } .tall .ftable { order: 1; flex: none; margin-top: 0.4em; } .tall .frows { overflow: visible; } .tall .aw { order: 2; flex: none; margin-top: 0.4em; }
+.tall .paper-wrap { order: 3; width: auto; margin-top: 1.2em; overflow: visible; }
+.tall .res-room, .tall .res-foot { order: 4; position: sticky; background: #0b0c0f; }
+.tall .res-foot { bottom: 0; flex-wrap: wrap; margin-top: 0; padding: 0.7em 0.3em 1.4em; }
+.tall .res-foot .btn { flex: 1; min-width: 0; padding-left: 0.4em; padding-right: 0.4em; } .tall .res-foot .btn-primary { flex: 1 0 100%; }
+.tall .res-room { bottom: 0; margin-top: 0; padding-top: 1em; text-align: left; }
+.tall .frow { grid-template-columns: 2.6em 1fr 5em; padding-top: 0.42em; padding-bottom: 0.34em; } .tall .ftable:not(.lss) .fc:nth-child(n + 3):not(.t) { display: none; }
+.tall .ftable.lss .frow { grid-template-columns: 4.4em 1fr 10.5em 3.6em; } .tall .ftable.lss .fc:nth-child(4), .tall .ftable.lss .fc:nth-child(5) { display: none; }
 
 /* a sheet of the menus over the line-up has the picture to itself */
 .room.is-under .rm-pick, .room.is-under .rm-tags { visibility: hidden; }

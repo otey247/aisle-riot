@@ -24,10 +24,10 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
     layer.style.fontSize = (16 * clamp(Math.min(w / 1600, h / 900), 0.44, 1.7)).toFixed(2) + 'px';
     layer.classList.toggle('narrow', w / h < 1.45);
     // the menus are read on a phone held upright (a link to a room is opened that way up), and the show is not
-    tall = w / h < 0.9; layer.classList.toggle('tall', tall); if (menuRoot) menuRoot.style.fontSize = tall ? clamp(Math.min(w / 31, h / 56), 9, 20).toFixed(2) + 'px' : '';
+    tall = w / h < 0.9; layer.classList.toggle('tall', tall); for (const e of [menuRoot, receipt]) if (e) e.style.fontSize = tall ? clamp(Math.min(w / 31, h / 56), 9, 20).toFixed(2) + 'px' : '';
     room?.fit(w, h);
   };
-  let room: RoomUi | null = null, menuRoot: HTMLElement | null = null, tall = false;
+  let room: RoomUi | null = null, menuRoot: HTMLElement | null = null, receipt: HTMLElement | null = null, tall = false;
   fit();
   window.addEventListener('resize', fit);
 
@@ -38,7 +38,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
   const menus = new Menus(layer, host);
   const results = new Results(layer, host);
   const turn = div('turn off', layer); ico('turn', '', turn); div('turn-t', turn, 'TURN YOUR PHONE ON ITS SIDE');
-  const people = room = new RoomUi(layer, host); menuRoot = menus.root; fit();
+  const people = room = new RoomUi(layer, host); menuRoot = menus.root; receipt = results.root; fit();
   // the practice receipt's FIRST EPISODE: back on the title, with the episode's contestants introduced
   results.toLineup = (mode) => { host.quitToMenu(); menus.openLineup(mode); };
 

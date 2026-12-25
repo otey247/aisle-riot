@@ -19,6 +19,8 @@ import type { World } from '../../sim/world';
 
 export type Page = 'off' | 'door' | 'going' | 'lineup' | 'watch' | 'gone';
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'], MODE = { toyrun: 'TOY RUN', lss: 'LAST SHOPPER' };
+/** an address that leads nowhere from anybody else's machine */
+const HOME = /^https?:\/\/(localhost|127\.|\[::1\])/;
 const HEAD_UP = 1.6; // where a tag hangs, metres over the feet
 const count = (n: number, one: string, many = one + 'S') => `${n} ${n === 1 ? one : many}`;
 
@@ -41,6 +43,7 @@ export class RoomUi extends Focus {
   private at = 0; private want = -1; private wantT = 0; private sendT = 0; private show: Show | null = null; private leaving = false;
   private showEl!: HTMLElement; private mainEl!: HTMLElement; private mainL!: Txt; private noteL!: Txt; private headL!: Txt; private navEl!: HTMLElement; private showSig = '';
   private plate!: { no: HTMLElement; kick: Txt; name: Txt; bio: Txt };
+  private readonly ends = [0, 0]; private tight = false;
   private tags: { root: HTMLElement; name: Txt; vis: Vis; me: Flag; away: Flag; mark: HTMLElement; on: boolean; x: number; y: number }[] = [];
   private was = new Map<number, Person>(); private copied = 0;
   // looking on
@@ -79,7 +82,7 @@ export class RoomUi extends Focus {
     this.leaving = false;
     if (page === 'door') this.buildDoor();
     else if (page === 'going') this.buildGoing();
-    else if (page === 'lineup') { if (was !== 'lineup') { this.was.clear(); this.want = -1; this.show = null; this.at = Math.max(0, this.room.seat); } this.buildLineup(); this.news(); this.measure(); this.focusFirst('.rm-who'); this.look(); }
+    else if (page === 'lineup') { if (was !== 'lineup') { this.was.clear(); this.want = -1; this.show = null; this.at = this.room.seat; } this.buildLineup(); this.news(); this.measure(); this.focusFirst('.rm-who'); this.look(); }
     else this.buildWatch();
   }
   /** What became of the last visit. again: it is worth another try */
@@ -153,7 +156,7 @@ export class RoomUi extends Focus {
     this.headL = new Txt(div('brand-kick', c)); span('', div('rm-code', c), code);
     const way = div('rm-way', c), q = qrPath(link);
     if (q) { const box = div('rm-qr', way); box.innerHTML = `<svg viewBox="-3 -3 ${q.n + 6} ${q.n + 6}" shape-rendering="crispEdges" aria-label="Square code for this room"><path d="${q.d}"/></svg>`; }
-    const r = div('rm-way-r', way); div('rm-way-t', r, 'Scan it, send the link, or read the code out.');
+    const r = div('rm-way-r', way); div('rm-way-t', r, HOME.test(link) ? 'This address only works on this computer. To let others in, open the game at its network address.' : 'Scan it, send the link, or read the code out.');
     div('rm-link', r, link.replace(/^https?:\/\//, ''));
     const share = this.touch && typeof navigator.share === 'function', copy = this.button(r, 'btn rm-copy', share ? 'SEND THE LINK' : 'COPY LINK', () => {
       if (share) { void navigator.share({ title: 'Aisle Riot', text: `Room ${code}`, url: link }).catch(() => { /* they thought better of it */ }); return; }
@@ -188,20 +191,20 @@ export class RoomUi extends Focus {
   private step(dir: number) {
     const v = this.room.view; if (!v || this.room.line !== 'in') { this.sound('deny'); return; }
     const taken = new Set(v.people.filter(p => p.id !== v.you).map(p => p.seat));
-    let i = this.at; do i += dir; while (i >= 0 && i < SEATS && taken.has(i));
+    let i = this.at < 0 && dir < 0 ? SEATS : this.at; do i += dir; while (i >= 0 && i < SEATS && taken.has(i));
     if (i < 0 || i >= SEATS) { this.sound('deny'); return; }
     this.at = this.want = i; this.wantT = performance.now(); this.sendT = this.wantT + 140; this.sound('tick'); this.paint(); this.look();
   }
   /** The one thing to do here: for the host to start the show, for everybody else to say that they are ready. */
   main() {
     const { room } = this, v = room.view, me = v?.people.find(p => p.id === v.you); if (this.page !== 'lineup' || !v || !me) return;
-    if (room.line !== 'in' || v.playing) { this.sound('deny'); return; }
     this.flush();
+    if (room.line !== 'in' || v.playing || (this.at < 0 && !room.host)) { this.sound('deny'); return; }
     if (room.host) { this.sound('start'); room.start(false); } else { this.sound(me.ready ? 'back' : 'stamp'); room.ready(!me.ready); }
   }
   /** a contestant chosen a moment ago is asked for now */
   private flush() { if (this.sendT) { this.sendT = 0; if (this.want >= 0 && this.want !== this.room.seat) this.room.sit(this.want); } }
-  private look() { const wide = !!this.me?.ready || !this.focus || !this.pick.contains(this.focus); this.tagsEl.classList.toggle('is-wide', wide); this.onLook(this.at, wide); }
+  private look() { const wide = this.at < 0 || !!this.me?.ready || !this.focus || !this.pick.contains(this.focus); this.tagsEl.classList.toggle('is-wide', wide); this.onLook(this.at, wide); }
   private get me() { const v = this.room.view; return v?.people.find(p => p.id === v.you); }
   protected override setFocus(e: HTMLElement | null, scroll = false) { super.setFocus(e, scroll); if (this.page === 'lineup') this.look(); }
 
@@ -216,7 +219,7 @@ export class RoomUi extends Focus {
   news() {
     const { room } = this, v = room.view; if (!v || this.page !== 'lineup') return;
     if (this.want >= 0 && room.seat === this.want) this.want = -1;
-    if (this.want < 0 && room.seat >= 0) { if (this.at !== room.seat) { this.at = room.seat; } }
+    if (this.want < 0) this.at = room.seat;
     // who came, went and is ready is heard as well as seen
     const first = !this.was.size;
     if (!first) for (const p of v.people) { const o = this.was.get(p.id); if (p.id === v.you) continue; if (!o) this.sound('toggle'); else if (p.ready && !o.ready) this.sound('stamp'); }
@@ -246,15 +249,18 @@ export class RoomUi extends Focus {
     const people = v.people.filter(p => p.seat >= 0), others = people.filter(p => p !== me), ready = others.filter(p => p.ready).length, on = v.people.length - people.length;
     this.headL.set(`${count(people.length, 'PLAYER')} \u00b7 ${count(SEATS - people.length, 'BOT')}`);
     const wait = v.playing;
-    this.mainL.set(wait ? 'SWEEPING UP' : room.host ? 'START THE SHOW' : me.ready ? 'READY' : 'I\u2019M READY');
-    this.mainEl.classList.toggle('is-done', wait || (!room.host && me.ready));
+    const idle = this.at < 0 && !room.host; // (a seventeenth: there is no place for them until somebody leaves one)
+    this.mainL.set(wait ? 'SWEEPING UP' : room.host ? 'START THE SHOW' : idle ? 'LOOKING ON' : me.ready ? 'READY' : 'I\u2019M READY');
+    this.mainEl.classList.toggle('is-done', wait || idle || (!room.host && me.ready));
     this.mainEl.querySelector('.key')!.textContent = this.touch ? 'TAP' : this.device === 'pad' ? 'MENU' : 'ENTER';
     const looking = on ? ` ${on === 1 ? 'One is' : `${on} are`} looking on.` : '';
     this.noteL.set(wait ? 'The last show is still coming down. One moment.'
       : room.host ? (!others.length ? 'Nobody else is here yet. Send them the code, or start against fifteen bots.' : ready === others.length ? `${others.length === 1 ? 'The other player is' : `All ${others.length} of the others are`} ready.${looking}` : `${ready} of ${others.length} ready. You can start without the rest.${looking}`)
+      : idle ? (people.length < SEATS ? 'There is a place free. Pick who you are to be in the show.' : 'All sixteen places are taken. You will see the show, and can have the first place that comes free.')
       : me.ready ? `You are in. The host starts the show.${looking}` : `Pick who you are, then say when.${looking}`);
-    const i = this.at, c = CONTESTANTS[i], card = castCard(i); this.number(this.plate.no, i);
-    this.plate.kick.set(room.host ? 'YOU ARE \u00b7 HOST' : 'YOU ARE'); this.plate.name.set(c.name.toUpperCase()); this.plate.bio.set(`${card.age}. ${card.bio}`);
+    const i = this.at; this.plate.no.classList.toggle('off', i < 0); this.plate.kick.set(room.host ? 'YOU ARE \u00b7 HOST' : 'YOU ARE');
+    if (i < 0) { this.plate.name.set('LOOKING ON'); this.plate.bio.set('In nobody\u2019s shoes, for now.'); }
+    else { const card = castCard(i); this.number(this.plate.no, i); this.plate.name.set(CONTESTANTS[i].name.toUpperCase()); this.plate.bio.set(`${card.age}. ${card.bio}`); }
     const by = new Map<number, Person>(); for (const p of v.people) if (p !== me && p.seat >= 0) by.set(p.seat, p);
     this.tags.forEach((t, k) => {
       const p = k === i ? me : by.get(k), mine = p === me;
@@ -308,11 +314,15 @@ export class RoomUi extends Focus {
       const now = performance.now();
       if (this.sendT && now >= this.sendT) this.flush();
       if (this.want >= 0 && now - this.wantT > 1500 && !this.sendT) { this.want = -1; this.news(); } // (somebody else got there first)
-      const px = parseFloat(this.root.style.fontSize) || 16;
+      const px = parseFloat(this.root.style.fontSize) || 16; let tight = false; this.ends.fill(-1e9);
       this.tags.forEach((t, i) => {
         const on = t.on && view.project(placeX(i), placeY(i), placeZ(i) + HEAD_UP, P) && P.x > -80 && P.x < view.width + 80; t.vis.set(on); if (!on) return;
-        const x = Math.round(P.x), y = Math.round(Math.max(P.y, 2 * px)); if (x !== t.x || y !== t.y) { t.x = x; t.y = y; t.root.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; }
+        const x = Math.round(clamp(P.x, 1.4 * px, view.width - 1.4 * px)), y = Math.round(Math.max(P.y, 2 * px)); if (x !== t.x || y !== t.y) { t.x = x; t.y = y; t.root.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`; }
+        // (one row and the other are a head apart: only neighbours in the same one get in each other's way)
+        const half = ((i === this.at ? 3 : CONTESTANTS[i].name.length) * 0.29 + 1.23) * 1.12 * px * (this.tight ? 1.04 : 1); if (x - half < this.ends[i & 1]) tight = true; this.ends[i & 1] = x + half;
       });
+      // no room for every name: everybody's sign, and one's own name
+      if (tight !== this.tight) { this.tight = tight; this.tagsEl.classList.toggle('is-tight', tight); }
     }
     this.trouble(dt);
   }
@@ -323,8 +333,10 @@ export class RoomUi extends Focus {
     this.down.classList.toggle('off', !dim);
     if (dim) { this.downN.set(secs); this.downS.set(screen === 'room' ? 'Getting you back in. Your place in the line is being kept.' : 'Getting you back in. Your contestant is standing where you left them.'); }
     // a word about a line that is only slow has to be true for a moment before it is said, and for a while after
-    const say = dim || !t ? '' : lost ? `CONNECTION LOST \u00b7 ${secs}` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
-    this.tipFor = say ? Math.min(2, this.tipFor + dt) : Math.max(0, this.tipFor - dt);
+    // (and not to somebody reading a menu or their receipt, who has no use for it)
+    const reading = screen === 'pause' || screen === 'results' || this.parent.classList.contains('is-ending');
+    const say = dim || !t || (reading && !lost) ? '' : lost ? `CONNECTION LOST \u00b7 ${secs}` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
+    this.tipFor = say ? Math.min(2, this.tipFor + dt) : reading ? 0 : Math.max(0, this.tipFor - dt);
     if (say) this.tipWas = say;
     const on = !dim && (say ? this.tipFor > 0.25 || lost : this.tipFor > 1.2);
     this.tip.classList.toggle('off', !on); if (on) { this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
