@@ -43,9 +43,10 @@ jobs:
         # mirror: whole matches as a player's browser would be told them, against the match
         # ahead: a player's own contestant, worked out before the server has said, against the match · voices: every line the hosts
         # can be asked for has a recording
+        # duels: the same fighter 20 ms and 150 ms away from the server, against themselves: neither should be the better off
         # room: seats, hosts, coming and going, and sixteen scripted players from 50 to 200 ms away · room-node,
         # room-cloudflare: the same players over real sockets, on both kinds of server
-        check: [soak, ramps, players, mirror, ahead, voices, room, room-node, room-cloudflare]
+        check: [soak, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -233,7 +233,6 @@ export class Impacts {
   }
 }
 
-/** all there is to it was shown when it landed */
 /** seconds from a knock to lying on the floor (the fall clip, played to this length) */
 export const FALL = 0.5;
 /** the longest somebody stays rocked back, seconds, before they are taken to have got away with it */
@@ -241,6 +240,7 @@ export const REELS = 0.45;
 /** How much of the fall somebody has done who has been hit hard, before it is known if they go down: doubled over, and no
  *  further than that while their feet are on the floor */
 export const reeled = (t: number) => (t < REELS ? 0.03 + 0.06 * Math.min(1, t / REELS) : 0);
+/** all there is to it was shown when it landed */
 const muted = (h: Hit) => h.felt && h.tier <= touchTier(h.cause);
 const EMPTY: Hit[] = [];
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);

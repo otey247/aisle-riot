@@ -1091,14 +1091,14 @@ export class View implements ViewApi {
   }
 
   /** Whoever is in a blow that asked for it is held on it. One that has only been seen to land may turn out to be a big one,
-   *  and whoever took that reels until it is known. */
-  private holdOn(hits: Hit[], w: World) {
+   *  and whoever took that reels until it is known. (Not this player: they still have the controls) */
+  private holdOn(hits: Hit[], w: World, me: number) {
     if (this.settings.reduceMotion) return;
     for (const h of hits) {
       if (h.felt) this.held.free(h.b);
       if (!h.stop || !h.tier) continue;
       if (h.a >= 0) this.held.stop(w, this.interp, h.a, h.stop);
-      this.held.stop(w, this.interp, h.b, h.stop, h.touch && h.tier >= HEAVY ? UNSURE : 0);
+      this.held.stop(w, this.interp, h.b, h.stop, h.touch && h.tier >= HEAVY && h.b !== me ? UNSURE : 0);
     }
   }
 
@@ -1156,7 +1156,7 @@ export class View implements ViewApi {
     // feel (camfeel.ts): tiered hits kick and punch the lens; trauma shake, landing dips, idle drift and speed lines
     const hits = this.impact.drain();
     if (hits.length && w && w.shoppers[watch]) this.hitCam(hits, w, watch, cam);
-    if (w && this.live && !this.stagedK) this.holdOn(hits, w);
+    if (w && this.live && !this.stagedK) this.holdOn(hits, w, me);
     // (paused, the knockout beat waits behind the menu: its slow motion and push-in resume with the game)
     this.impact.update(paused ? 0 : dt, this.hold);
     const subj = w ? w.shoppers[watch] : null;
