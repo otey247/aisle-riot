@@ -191,8 +191,10 @@ function machines() {
 }
 
 // ---------- whole matches ----------
-/** what went into a step, so that it can be taken again: who thought about it, what they were heard to ask for, who left */
-interface Before { minds: number[]; cmds: { id: number; c: Cmd }[]; partings: World['partings'] }
+/** what went into a step, so that it can be taken again: who thought about it, what they were heard to ask for, what they
+ *  had on their screens and what else had come in from them (sim/distance.ts), who left */
+interface Before { minds: number[]; cmds: { id: number; c: Cmd }[]; far: World['far']; partings: World['partings'] }
+const far = (w: World): World['far'] => Array.from(w.far, f => f && { seen: f.seen, coming: f.coming.map(({ c, seen }) => ({ c: { ...c }, seen })) });
 /** Outside players are played by a bot's brain, which looks at the match they are in and writes a command. */
 const minds = (w: World, ids: number[]) => { for (const id of ids) { const s = w.shoppers[id]; s.bot = true; initBot(w, s); s.bot = false; } };
 function think(w: World, id: number): Cmd | null {
@@ -210,7 +212,7 @@ class Looker {
   /** the match as it was at step `tick`: the same commands, the same dice */
   private upTo(tick: number) {
     const r = this.ref;
-    while (r.tick < tick) { const b = this.past[r.tick]; for (const id of b.minds) think(r, id); for (const { id, c } of b.cmds) Object.assign(r.shoppers[id].cmd, c, { actions: c.actions.slice() }); r.partings.push(...b.partings.map(p => ({ ...p }))); r.step(); }
+    while (r.tick < tick) { const b = this.past[r.tick]; for (const id of b.minds) think(r, id); for (const { id, c } of b.cmds) Object.assign(r.shoppers[id].cmd, c, { actions: c.actions.slice() }); r.far.splice(0, r.far.length, ...b.far); r.partings.push(...b.partings.map(p => ({ ...p }))); r.step(); }
   }
   sent(m: Uint8Array) { this.bytes += m.length; this.second += m.length; }
   aSecond() { this.worst = Math.max(this.worst, this.second); this.second = 0; }
@@ -240,7 +242,7 @@ function play(mode: Mode, seed: number, n: number, duration: number, line: strin
   const how = LINES[line], humans = Array.from({ length: n }, (_, i) => (i * 5 + 2) % 16), opts = { mode, seed, duration, shoppers: 16, humans, skill: 0.62, skipIntro: seed % 2 === 0 };
   const game = new Game(opts), w = game.w, r = dice(seed * 31), past: Before[] = [];
   minds(w, humans); let thought: number[] = [];
-  const step = w.step.bind(w); w.step = () => { past.push({ minds: thought, cmds: humans.map(id => ({ id, c: { ...w.shoppers[id].cmd, actions: w.shoppers[id].cmd.actions.slice() } })), partings: w.partings.map(p => ({ ...p })) }); thought = []; step(); };
+  const step = w.step.bind(w); w.step = () => { past.push({ minds: thought, cmds: humans.map(id => ({ id, c: { ...w.shoppers[id].cmd, actions: w.shoppers[id].cmd.actions.slice() } })), far: far(w), partings: w.partings.map(p => ({ ...p })) }); thought = []; step(); };
   const [first] = humans, lookers = [new Looker(opts, first, 0, past, seed), new Looker(opts, late ? -1 : humans[1] ?? -1, late, past, seed + 1)], seats: (Seat | null)[] = lookers.map(() => null);
   // everybody else only sends: what they are sent is weighed and not opened
   const others = humans.filter(id => !lookers.some(l => l.me === id)).map(id => ({ id, seat: game.join(id), out: new Outbox(), up: new Line(how, dice(seed * 7 + id)) }));

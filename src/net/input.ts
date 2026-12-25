@@ -4,6 +4,7 @@
 import type { Cmd, WheelAction } from '../sim/state';
 import { emptyCmd } from '../sim/state';
 import { MAX_ACTIONS, letGo } from '../sim/commands';
+import type { Distant } from '../sim/distance';
 import { BadMessage, Memory, NUM, Reader, Writer, num, pick, type Bits } from './bits';
 import { INPUT } from './frame';
 
@@ -50,6 +51,7 @@ const num2 = (b: Bits, at: number, had: number, v: number) => (b.bit(at + had, v
 
 /** What goes with the commands: the last step of the match that has reached the screen, and whom they are watching. */
 export interface Report { seen: number; watch: number }
+const NOTHING: Report = { seen: 0, watch: -1 };
 
 function message(b: Bits, last: Last, first: number, list: Cmd[], r: Report): { first: number; list: Cmd[]; seen: number; watch: number } {
   const n = pick(b, C_COUNT, 2, list.length);
@@ -96,14 +98,18 @@ const SPARE = 240, PATIENT = 960;
  *  pressed it for: it is not pressed for them again when the commands come back. */
 const PRESSES = ['attack', 'dodge', 'release', 'dismantle', 'taunt'] as const;
 
+/** A command, its number, and the last step of the match that was on the screen when it was made. */
+interface Sent { n: number; c: Cmd; seen: number }
+
 /** The server's end, for one connection. */
-export class Inbox implements Report {
+export class Inbox implements Distant {
   private readonly pen = new Reader(new Memory(SIZE)); private readonly last = new Last();
-  private readonly waiting: { n: number; c: Cmd }[] = [];
+  private readonly waiting: Sent[] = [];
   private now = emptyCmd(); private readonly spent = new Set<typeof PRESSES[number]>(); private dry = 0; private spare = 0; private least = 0;
   private patience = SPARE; private since = 0;
   /** the numbers of the last command that has come in, and the last one the match has had */
   got = 0; used = 0;
+  /** what was on their screen when they asked for what the match is doing for them now */
   seen = 0; watch = -1;
   constructor(private readonly run = 0) {}
 
@@ -111,15 +117,18 @@ export class Inbox implements Report {
   hear(m: Uint8Array) {
     if ((m[0] & 3) !== INPUT) throw new BadMessage('not commands');
     if (m[0] >> 4 !== this.run) return; // (the last few for the match before this one)
-    const { first, list, seen, watch } = message(this.pen.open(m.subarray(1)), this.last, 0, [], this);
-    this.seen = seen; this.watch = watch;
+    const { first, list, seen, watch } = message(this.pen.open(m.subarray(1)), this.last, 0, [], NOTHING);
+    this.watch = watch;
     list.forEach((c, i) => {
       const n = first + i;
       if (n <= this.got || !(n < this.got + 2 ** 20)) return; // (a repeat, or nonsense)
       this.got = n;
-      this.waiting.push({ n, c }); if (this.waiting.length > MOST) this.waiting.shift();
+      this.waiting.push({ n, c, seen: seen - (list.length - 1 - i) }); if (this.waiting.length > MOST) this.waiting.shift();
     });
   }
+
+  /** (what has come in and has not been used: distance.ts) */
+  get coming(): readonly Sent[] { return this.waiting; }
 
   /** The command for the next step, to be given to the match. Null when there has never been one. */
   next(): Cmd | null {
@@ -129,12 +138,12 @@ export class Inbox implements Report {
       this.spare = 0;
       if (!this.used) return null;
       // nothing has come in: they carry on as they were for a moment and then stand still. A choice is only made once
-      this.now.actions = [];
+      this.now.actions = []; this.seen++;
       if (!this.dry && this.since < this.patience * 2) this.patience = Math.min(PATIENT, this.patience * 2);
       if (++this.dry > COAST) { for (const k of PRESSES) if (this.now[k]) this.spent.add(k); letGo({ cmd: this.now }); }
       return this.now;
     }
-    this.dry = 0; this.now = had.c; this.used = had.n;
+    this.dry = 0; this.now = had.c; this.used = had.n; this.seen = had.seen;
     // after a hitch they come in a heap, and playing them one a step would leave the contestant that far behind the
     // controls for good. So when there have been some to spare for a while, two go into one step: no press is lost
     this.least = this.spare ? Math.min(this.least, q.length) : q.length;
@@ -143,11 +152,11 @@ export class Inbox implements Report {
     for (const k of this.spent) if (this.now[k]) this.now[k] = false; else this.spent.delete(k);
     return this.now;
   }
-  private merge({ n, c }: { n: number; c: Cmd }) {
+  private merge({ n, c, seen }: Sent) {
     const was = this.now;
-    if (was.actions.length + c.actions.length > MAX_ACTIONS) { this.waiting.unshift({ n, c }); return; }
+    if (was.actions.length + c.actions.length > MAX_ACTIONS) { this.waiting.unshift({ n, c, seen }); return; }
     for (const k of HELD) c[k] ||= was[k];
     c.actions = [...was.actions, ...c.actions];
-    this.now = c; this.used = n;
+    this.now = c; this.used = n; this.seen = seen;
   }
 }

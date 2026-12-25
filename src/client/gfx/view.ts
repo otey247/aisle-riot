@@ -12,6 +12,7 @@ import { buildStore, storeOccluders, storeHeaders, HEADER, StoreGfx, CEIL } from
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
+import { Held } from './held';
 import { Podium } from './podium';
 import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
 import { CamFeel } from './camfeel';
@@ -112,6 +113,8 @@ const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _p = new THREE.Vector3
 const FOLLOW_H = 30, FOLLOW_V = 14, FOLLOW_VMAX = 0.6;
 /** metres from the lens to a winner's orbit past which the move there is a cut, not a blend */
 const ORBIT_CUT = 15;
+/** the longest anybody reels from a big blow while the match has yet to say what came of it, seconds */
+const UNSURE = 0.4;
 const _cs = { x: 0, v: 0 };
 /** One step of a critically damped spring toward `goal` (exact for a goal held still over the step). */
 function crit(x: number, v: number, goal: number, omega: number, dt: number) {
@@ -250,6 +253,9 @@ export class View implements ViewApi {
   impact = new Impacts(() => this.settings.reduceMotion);
   /** camera feel on top of the rig: shake, kicks, FOV punches, landing dips, idle drift, speed lines (see camfeel.ts) */
   feel = new CamFeel(() => this.settings);
+  /** The match on the screen has other people in it, and stops for nobody: a blow is held, and somebody going down is
+   *  slowed, for the two of them and on the picture only (held.ts) */
+  live = false; readonly held = new Held();
   /** real time → sim time, for the shell's fixed-step loop */
   get timeScale() { return this.impact.timeScale; }
   interp = new Interp();
@@ -674,7 +680,7 @@ export class View implements ViewApi {
     this.studio.setWorld(w, me);
     this.stagedK = false; this.rate = 1; this.podium(false); this.studio.seal(false);
     if (!w) return;
-    this.interp.reset(w);
+    this.interp.reset(w); this.held.reset();
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);
     this.fx = new FxGfx(w, this.actors); this.scene.add(this.fx.group);
@@ -688,6 +694,7 @@ export class View implements ViewApi {
   event(ev: SimEvent, w: World, me: number) {
     this.impact.note(ev, w, this.stagedK ? -1 : me); // (the ending's replay is slowed by its own clock)
     this.actors?.tags.note(ev, w, me);
+    if (ev.felt && ev.type === 'evade') this.held.free(ev.a!);
     // landings: the lens drops with the shopper (or the cart they ride) and springs back
     if (me >= 0 && this.mode === 'chase') {
       if (ev.type === 'land' && ev.a === me) this.feel.dip(ev.n ?? 0);
@@ -701,7 +708,8 @@ export class View implements ViewApi {
           const k = clamp(((ev.n ?? 0) - 4) / 6, 0, 1), yaw = s.state === 'cart' && w.carts[s.cartId] ? w.carts[s.cartId].yaw : s.yaw;
           this.feel.kick(Math.cos(yaw), Math.sin(yaw), 0.7 + 1.5 * k, this.camera);
           this.feel.punch(-(1 + 2.5 * k));
-          this.impact.crash(ev.n ?? 0);
+          const stop = this.impact.crash(ev.n ?? 0);
+          if (this.live) this.held.stop(w, this.interp, me, stop);
         }
       }
     }
@@ -798,7 +806,7 @@ export class View implements ViewApi {
     if (on) this.impact.reset();
   }
   /** A jump cut to another time and place: nothing in motion carries over. */
-  cutTo(w: World) { this.actors?.cut(); this.fx?.cut(); this.impact.reset(); this.feel.reset(); this.interp.reset(w); this.setMode('still', 0); }
+  cutTo(w: World) { this.actors?.cut(); this.fx?.cut(); this.impact.reset(); this.feel.reset(); this.interp.reset(w); this.held.reset(); this.setMode('still', 0); }
   /** The set for the staged ending, built the first time it is wanted. */
   private set: Podium | null = null;
   podium(on: boolean) {
@@ -1082,6 +1090,18 @@ export class View implements ViewApi {
     }
   }
 
+  /** Whoever is in a blow that asked for it is held on it. One that has only been seen to land may turn out to be a big one,
+   *  and whoever took that reels until it is known. */
+  private holdOn(hits: Hit[], w: World) {
+    if (this.settings.reduceMotion) return;
+    for (const h of hits) {
+      if (h.felt) this.held.free(h.b);
+      if (!h.stop || !h.tier) continue;
+      if (h.a >= 0) this.held.stop(w, this.interp, h.a, h.stop);
+      this.held.stop(w, this.interp, h.b, h.stop, h.touch && h.tier >= HEAVY ? UNSURE : 0);
+    }
+  }
+
   /** The house lights, for a department with its breaker pulled on the low tier (no post chain to black out one room). */
   private dimK = 0;
   private dim(k: number) {
@@ -1093,6 +1113,8 @@ export class View implements ViewApi {
 
   // ---------- frame ----------
   render(w: World | null, watch: number, me: number, dt: number, paused: boolean) {
+    // (before anything looks at where they are: the lens follows them too)
+    if (w && this.live && !this.stagedK) { const b = this.impact.beat; this.held.step(dt, w, this.interp, b.by >= 0 && b.by !== me ? [b.id, b.by] : [b.id], this.impact.timeScale); }
     this.renderer.info.reset();
     this.time += dt;
     const time = this.time;
@@ -1134,6 +1156,7 @@ export class View implements ViewApi {
     // feel (camfeel.ts): tiered hits kick and punch the lens; trauma shake, landing dips, idle drift and speed lines
     const hits = this.impact.drain();
     if (hits.length && w && w.shoppers[watch]) this.hitCam(hits, w, watch, cam);
+    if (w && this.live && !this.stagedK) this.holdOn(hits, w);
     // (paused, the knockout beat waits behind the menu: its slow motion and push-in resume with the game)
     this.impact.update(paused ? 0 : dt, this.hold);
     const subj = w ? w.shoppers[watch] : null;
@@ -1164,7 +1187,7 @@ export class View implements ViewApi {
     if (w) {
       // hit-stop holds poses and effects; slow motion runs them at the sim's pace. heldT is the animation time
       // lost to both, so poses resume where they left off.
-      const frozen = paused || this.hold, ts = this.impact.timeScale * this.rate;
+      const frozen = paused || this.hold, ts = (this.live ? 1 : this.impact.timeScale) * this.rate;
       if (!paused) this.heldT += this.hold ? dt : dt * (1 - ts);
       const at = time - this.heldT, adt = frozen ? 0 : dt * ts;
       if (this.actors) {

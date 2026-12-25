@@ -26,6 +26,7 @@ import { castCard } from './cast';
 import { counted } from '../sim/modes';
 import { ordinal } from './settings';
 import { grandPrize, consolationPrize } from './sponsors';
+import { Felt } from './net/felt';
 
 export interface FinaleHost {
   view: View; ui: FinaleUi; audio: AudioCtl; commentary: Commentary;
@@ -65,7 +66,7 @@ export class Finale {
   private cutting = false; // a wipe is on its way over
   private called = false; // the winner has been announced
   // replay
-  private tape: Tape | null = null; private shots: Shot[] = []; private shot = 0; private slammed = false;
+  private tape: Tape | null = null; private shots: Shot[] = []; private shot = 0; private slammed = false; private felt = new Felt();
   // podium
   private order: Shopper[] = []; private groups: number[][] = []; private cues: Cue[] = []; private cam: (t: number) => Cam = () => WIDE;
   private winAt = 0; private len = 0; private seat = new Map<number, { x: number; y: number }>();
@@ -172,7 +173,7 @@ export class Finale {
   private next() {
     const s = this.shots[++this.shot], tape = this.tape!;
     if (!s) { if (!this.cutting) this.cut(() => this.openPodium()); this.shot--; return; }
-    tape.cue(s.from); this.slammed = false;
+    tape.cue(s.from); this.slammed = false; this.felt = new Felt();
     this.h.view.cutTo(tape.w);
     this.h.ui.replay(s.name);
     this.frameShot(s);
@@ -181,7 +182,7 @@ export class Finale {
     const s = this.shots[this.shot], tape = this.tape!, v = this.h.view;
     const r = this.cutting && tape.t >= s.to ? 0 : s.rate(tape.t), b = tape.clip.blow;
     v.rate = r;
-    const evs = tape.seek(Math.min(s.to, tape.t + dt * r));
+    const evs = this.felt.read(tape.seek(Math.min(s.to, tape.t + dt * r)), tape.w.tick);
     v.interp.pre(tape.w); v.interp.blend(tape.w, 1);
     for (const ev of evs) { v.event(ev, tape.w, this.me); if (!s.close && ev.type !== 'hurt') this.h.audio.event(ev, tape.w, -1); }
     if (s.close && !this.slammed && tape.t >= 0) {

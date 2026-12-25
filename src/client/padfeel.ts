@@ -1,13 +1,15 @@
 // Controller vibration: one short pattern per kind of event, strongest wins (see Input.rumble).
 import type { World } from '../sim/world';
 import type { SimEvent } from '../sim/state';
-import { TIERS, hurtTier } from './gfx/impact';
+import { TIERS, hurtTier, touchTier } from './gfx/impact';
 
 type Buzz = (strong: number, weak: number, ms: number) => void;
 
 export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
   if (me < 0) return;
   const a = ev.a === me, b = ev.b === me;
+  // (it was felt when it landed: only somebody going down, or out, is news)
+  if (ev.felt && ev.type !== 'knockdown' && ev.type !== 'ko' && ev.type !== 'guardBreak') return;
   switch (ev.type) {
     // --- fists ---
     case 'jabHit': if (a) { if ((ev.n ?? 1) >= 3) buzz(0.8, 0.5, 140); else buzz(0, 0.38, 45); } break;
@@ -35,8 +37,8 @@ export function padFeel(ev: SimEvent, w: World, me: number, buzz: Buzz) {
     case 'slip': if (a) buzz(0.4, 0.9, 300); else if (b) buzz(0.1, 0.4, 80); break;
     // --- being hit ---
     // every hit lands with its tier's rumble (gfx/impact.ts), full on the one who took it, a little less on the hitter
-    case 'hurt': {
-      const r = TIERS[hurtTier(ev.k ?? '', ev.n ?? 0)].rumble;
+    case 'hurt': case 'contact': {
+      const r = TIERS[ev.type === 'contact' ? touchTier(ev.k!) : hurtTier(ev.k ?? '', ev.n ?? 0)].rumble;
       if (b) buzz(r[0], r[1], r[2]); else if (a) buzz(r[0] * 0.75, r[1] * 0.8, r[2] * 0.8);
       break;
     }

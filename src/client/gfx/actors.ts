@@ -18,6 +18,7 @@ import type { Interp } from './interp';
 import type { Quality } from './quality';
 import { kidLib, type KidPack } from './kids/pack';
 import { SkinnedKid, type KidFrame } from './kids/kid';
+import { FALL, REELS, HEAVY, reeled, touchTier } from './impact';
 
 const INK = 0x22252b;
 export const GUNK = 0x4fdc22; // the show's signature gunk
@@ -135,7 +136,7 @@ class Rig {
   balloon: THREE.Mesh; spare: THREE.Mesh[] = []; bag: THREE.Mesh;
   gunkCap: THREE.Mesh; gunkBody: THREE.Mesh; gunkHat: THREE.Mesh;
   // brawling state that lives on the rig (all cosmetic)
-  staggerT = 9; boostT = 9; lurchT = 9; prone = 0; downAge = 0; downKind: 'back' | 'slip' | 'ram' | 'face' = 'back'; wasDown = false; upT = 9;
+  staggerT = 9; reelT = 9; told = false; boostT = 9; lurchT = 9; prone = 0; downAge = 0; downKind: 'back' | 'slip' | 'ram' | 'face' = 'back'; wasDown = false; upT = 9;
   spin = 0; spinV = 0; flex = 0; flexV = 0; side = 1; coat = 0; gunk = 0; prevCharge = 0; lastAtk = ''; tauntT = -1; tauntN = 0; chargeHeld = 0;
   cur = new Float32Array(NJ); tgt = new Float32Array(NJ);
   phase = 0; anim = ''; animT = 9; recoil = 0; hurtT = 9; grabT = 9; grabArm = 0; landT = 9; cheer = 0;
@@ -680,6 +681,11 @@ export class ActorsGfx {
   }
 
   event(ev: SimEvent, w: World, me: number) {
+    this.happen(ev, w, me);
+    // it is known what came of the blow somebody was rocked back by
+    if (ev.felt) for (const id of [ev.a, ev.b]) { const r = id !== undefined ? this.rigs[id] : null; if (r) r.told = true; }
+  }
+  private happen(ev: SimEvent, w: World, me: number) {
     const r = ev.a !== undefined && ev.a >= 0 ? this.rigs[ev.a] : null;
     switch (ev.type) {
       case 'shove': if (r) { r.anim = 'shove'; r.animT = 0; } break;
@@ -698,7 +704,7 @@ export class ActorsGfx {
       case 'knockdown': if (r) {
         const k = ev.k ?? '';
         r.downKind = k === 'gunk' || k === 'marbles' || k === 'noodle' ? 'slip' : k === 'ram' || k === 'homer' || k === 'crash' || k === 'bowl' ? 'ram' : 'back';
-        r.downAge = 0; r.wasDown = true; r.hurtT = 0; r.hurtK = k;
+        r.downAge = reeled(r.reelT) * FALL; r.wasDown = true; r.hurtT = 0; r.hurtK = k; // (on from as far as they had been rocked back)
         r.spinV = r.downKind === 'slip' ? 9 * (ev.a! % 2 ? 1 : -1) : r.downKind === 'ram' ? (k === 'bowl' ? 9 : k === 'homer' ? 18 : 15) * (ev.a! % 2 ? 1 : -1) : 0;
       } break;
       case 'slip': if (r) { r.downKind = 'slip'; if (!r.spinV) r.spinV = 9 * (ev.a! % 2 ? 1 : -1); } break;
@@ -709,7 +715,7 @@ export class ActorsGfx {
       case 'ram': if (r) r.lurchT = 0; break;
       case 'stagger': if (r) { r.hurtT = 0; r.hurtK = 'guard'; } break;
       case 'standGrab': if (r) { r.grabT = 0; r.grabArm ^= 1; r.kid?.cheer(); } break;
-      case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = 'noodle'; } break; }
+      case 'noodleHit': { const v = ev.b !== undefined && ev.b >= 0 && !ev.felt ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = 'noodle'; } break; }
       case 'gunked': if (r) { r.hurtT = 0; r.hurtK = 'gunk'; } break;
       case 'gadgetBreak': if (r) { r.hurtT = 0.12; r.flexV = 0; } break;
       case 'respawn': if (r) { r.coat = 0; r.gunk = 0; r.spin = 0; r.spinV = 0; r.prone = 0; } break;
@@ -717,7 +723,7 @@ export class ActorsGfx {
       case 'grab': case 'pickup': case 'binTake': case 'snatch': if (r) { r.grabT = 0; r.grabArm ^= 1; if (ev.type !== 'grab') r.kid?.cheer(); } break;
       case 'score': if (r && (ev.b ?? 0) > 0) r.kid?.cheer(); break;
       case 'load': case 'binLoad': if (r) { r.grabT = 0; r.grabArm ^= 1; } break;
-      case 'hurt': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = ev.k ?? ''; } break; }
+      case 'hurt': case 'contact': { const v = ev.b !== undefined && ev.b >= 0 && !ev.felt ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = ev.k ?? ''; if (ev.type === 'contact' && ev.b !== me && touchTier(ev.k!) >= HEAVY) v.reelT = 0; } break; }
       case 'land': if (r) r.landT = 0; break;
       case 'impact': { const v = ev.b !== undefined && ev.b >= 0 ? this.rigs[ev.b] : null; if (v) { v.hurtT = 0; v.hurtK = 'impact'; } break; }
       case 'cartLand': if (ev.a !== undefined && this.cartTilt[ev.a]) this.cartTilt[ev.a].bv = -3.5; break;
@@ -731,7 +737,7 @@ export class ActorsGfx {
   /** A jump cut: everything still in motion on the kids and the carts is dropped, so the next frame starts clean. */
   cut(only = -1) {
     for (const r of only < 0 ? this.rigs : [this.rigs[only]]) {
-      r.anim = ''; r.animT = r.hurtT = r.grabT = r.landT = r.staggerT = r.boostT = r.lurchT = r.upT = 9; r.hurtK = ''; r.lastAtk = ''; r.lastState = '';
+      r.anim = ''; r.animT = r.hurtT = r.grabT = r.landT = r.staggerT = r.reelT = r.boostT = r.lurchT = r.upT = 9; r.hurtK = ''; r.lastAtk = ''; r.lastState = '';
       r.prone = r.downAge = r.spin = r.spinV = r.flex = r.flexV = r.coat = r.gunk = r.recoil = r.chargeHeld = r.prevCharge = 0; r.wasDown = false; r.tauntT = -1; r.vis = 1;
       r.act = ''; r.actT = 0; r.mood = ''; r.cur.fill(0);
       r.kid?.cut();
@@ -974,12 +980,13 @@ export class ActorsGfx {
       t[ALA] = t[ARA] = 0.5; t[ALS] = Math.sin(time * 9) * 0.3; t[ARS] = -Math.sin(time * 9) * 0.3;
     }
     // guard broken: arms flung wide, stumbling backwards
-    r.staggerT += dt; r.boostT += dt; r.lurchT += dt; r.upT += dt;
+    r.staggerT += dt; r.reelT = r.told ? 9 : r.reelT + dt; r.told = false; r.boostT += dt; r.lurchT += dt; r.upT += dt;
     if (r.staggerT < T.guardBreakStun && s.state !== 'ko') {
       const u = 1 - r.staggerT / T.guardBreakStun, st = Math.sin(time * 19);
       t[ALS] = t[ARS] = 2.0 + 0.5 * u; t[ALA] = t[ARA] = -1.0 * u - 0.1; t[EL] = t[ER] = 0.45; t[LEAN] = -0.42 * u; t[TP] = -0.15 * u; t[HP] = -0.35 * u;
       t[LLS] = 0.5 * st * u; t[LRS] = -0.5 * st * u; t[KL] = 0.6 * Math.max(0, st); t[KR] = 0.6 * Math.max(0, -st); t[ROLL] = 0.2 * Math.sin(time * 9) * u; t[BY] = -0.05; rate = 30;
     }
+    if (r.reelT < REELS) { const u = reeled(r.reelT) / 0.09; t[LEAN] = -0.4 * u; t[HP] = -0.35 * u; t[TP] = -0.15 * u; t[ALS] = t[ARS] = 0.7 * u; rate = 30; }
     // taunts: four ways to be insufferable
     {
       if (r.tauntT >= 0) { r.tauntT += dt; if (r.tauntT > T.tauntTime || (r.tauntT > 0.06 && s.tauntT <= 0)) r.tauntT = -1; }
@@ -1106,7 +1113,8 @@ export class ActorsGfx {
     for (let i = 0; i < NJ; i++) c[i] += (t[i] - c[i]) * k;
   }
 
-  update(w: World, rs: Interp, time: number, dt: number, cam: THREE.Camera, me: number, watch: number) {
+  update(w: World, rs: Interp, now: number, step: number, cam: THREE.Camera, me: number, watch: number) {
+    const time = now, dt = step;
     let bi = 0;
     this.warmedThisFrame = false;
     if (this.gunkPrimer && this.gunkPrimed > 3) { this.gunkPrimer.removeFromParent(); this.gunkPrimer = null; }
@@ -1165,7 +1173,8 @@ export class ActorsGfx {
       }
     }
     for (const s of w.shoppers) {
-      const r = this.rigs[s.id], p = rs.shoppers[s.id];
+      // (each of them at their own pace: somebody held on a blow stands still in a match that does not, held.ts)
+      const r = this.rigs[s.id], p = rs.shoppers[s.id], dt = step * (rs.pace[s.id] ?? 1), time = now - (rs.lag[s.id] ?? 0);
       if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (!this.linked.has(r.kid)) this.warm(r.kid); else if (r === this.dressing) this.warmDraw(r); }
       const sk = r.kid?.live ? r.kid : null;
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }

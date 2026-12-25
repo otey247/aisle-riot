@@ -15,6 +15,7 @@
     "players": "esbuild tools/selftest-players.ts --bundle --platform=node --outfile=out/selftest-players.cjs --log-level=error && node out/selftest-players.cjs",
     "mirror": "esbuild tools/mirror-check.ts --bundle --platform=node --outfile=out/mirror-check.cjs --log-level=error && node out/mirror-check.cjs",
     "ahead": "esbuild tools/ahead-check.ts --bundle --platform=node --outfile=out/ahead-check.cjs --log-level=error && node out/ahead-check.cjs",
+    "duels": "esbuild tools/duel-check.ts --bundle --platform=node --outfile=out/duel-check.cjs --log-level=error && node out/duel-check.cjs",
     "room": "esbuild tools/room-check.ts --bundle --platform=node --outfile=out/room-check.cjs --log-level=error && node out/room-check.cjs",
     "room-node": "npm run -s build && node tools/bundle.mjs src/server/node.ts out/rooms.cjs && node tools/bundle.mjs tools/room-live.ts out/room-live.cjs && node out/room-live.cjs node",
     "room-cloudflare": "npm run -s build && node tools/bundle.mjs src/server/node.ts out/rooms.cjs && node tools/bundle.mjs tools/room-live.ts out/room-live.cjs && node out/room-live.cjs cloudflare",

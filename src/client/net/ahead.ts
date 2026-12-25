@@ -4,13 +4,14 @@
 // things stood after one of those commands, it starts again from there and takes the ones since over again. Almost always
 // that comes to the same thing. When it does not, somebody else had a hand in it, and the picture is eased across.
 //
-// Moving, driving, dodging, guarding, what is being pointed at and the start of a swing are taken as read. What happens to
-// anybody else, what changes hands and what is broken is for the match to say: here it happens to copies, and is dropped.
+// Moving, driving, dodging, guarding, what is being pointed at, a swing and whether it touches somebody are taken as read.
+// What comes of that, what happens to anybody else, what changes hands and what is broken is for the match to say: here it happens to copies, and is dropped.
 import { TICK } from '../../sim/defs';
 import { World } from '../../sim/world';
 import type { Cart, Cmd, EvType, Ride, Shopper, SimEvent } from '../../sim/state';
 import { cleanCommand } from '../../sim/commands';
 import { stepShopper } from '../../sim/shopper';
+import { BLOWS } from '../../sim/distance';
 import { CART_DRIVER, bumpCarts, rollCart, stepCart, stepRide } from '../../sim/cart';
 import { interact, type Done } from '../../sim/interact';
 import { deptAt } from '../../sim/map';
@@ -43,9 +44,11 @@ const WHEELS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'speed', 'driver', 'ramp
 const TROLLEY = [...WHEELS, 'yawRate', 'steer', 'rattle', 'skid', 'air'] as const satisfies readonly (keyof Cart)[];
 
 /** what they do that is seen and heard at once, and not again when the match says so */
-const THEIRS = new Set<EvType>(['dodge', 'vault', 'land', 'jab', 'swing', 'chargeStart', 'tackle', 'tackleMiss', 'taunt', 'boost', 'grip', 'release', 'launch', 'trickGo', 'dart', 'reload', 'rideEnter', 'rideExit']);
+const THEIRS = new Set<EvType>(['contact', 'dodge', 'vault', 'land', 'jab', 'swing', 'chargeStart', 'tackle', 'tackleMiss', 'taunt', 'boost', 'grip', 'release', 'launch', 'trickGo', 'dart', 'reload', 'rideEnter', 'rideExit']);
 /** and what their wheels do, which is told by where it was */
 const ROLLING = new Set<EvType>(['cartJump', 'cartLand', 'cartCrash']);
+
+const BLOW = new Set<string>(BLOWS);
 
 /** The numbers that are told a little rounded, and by how much at the most. (`sure`: never so that what is more than nought
  *  is not) */
@@ -97,7 +100,7 @@ export class Ahead {
   /** what the controls have asked for that the match had not had when last heard from, and what was made of it here */
   private readonly asked: Asked[] = [];
   /** what has been seen and heard of it already, and which command it came of */
-  private readonly done: { type: EvType; n: number; x: number; y: number }[] = [];
+  private readonly done: { type: EvType; n: number; b: number; x: number; y: number }[] = [];
   /** they were on the floor, or on their way there, at the last step heard of, as far as had been worked out */
   private down = false;
   private on = false; private readonly body: Body; private wheels: Body | null = null;
@@ -114,6 +117,8 @@ export class Ahead {
     // (but what is gone through is not in the way again)
     g.damagePiece = (p, n) => { if (n >= 999) { g.pieces = g.pieces.slice(); g.pieces[p.id] = { ...p, alive: false }; } };
     g.spawnProj = (kind, owner, x, y, z, vx, vy, vz) => ({ id: -1, kind, owner, x, y, z, vx, vy, vz, life: 0, dead: true });
+    // (they are carried on to where they will be by then, to be run into; but a blow is thrown at where they are seen to be)
+    g.saw = (_, t) => w.shoppers[t.id];
     g.addHazard = (kind, owner, x, y) => ({ id: -1, kind, owner, x, y, r: 0, life: 0, max: 0, uses: 0, dead: true });
     this.body = new Body('shoppers', me, w.shoppers[me]);
   }
@@ -130,8 +135,13 @@ export class Ahead {
     this.take(this.asked[this.asked.length - 1]); this.drive(0, part);
     if (!this.ahead) return [];
     this.show();
-    const said = this.g.events.filter(e => (THEIRS.has(e.type) ? e.a === this.me : ROLLING.has(e.type)));
-    for (const { type, x = 0, y = 0 } of said) this.done.push({ type, n, x, y });
+    const said: SimEvent[] = [];
+    for (const e of this.g.events) {
+      // (they have hit somebody, or would have if it were theirs to say. By the rules of the match, where they are seen to be)
+      if (e.type === 'hurt' && e.a === this.me && BLOW.has(e.k!)) said.push({ ...e, type: 'contact', n: this.s.combo });
+      else if (THEIRS.has(e.type) ? e.a === this.me : ROLLING.has(e.type)) said.push(e);
+    }
+    for (const { type, b = -1, x = 0, y = 0 } of said) this.done.push({ type, n, b, x, y });
     return said;
   }
 
@@ -166,7 +176,7 @@ export class Ahead {
     if (!done.length) return events;
     const left = events.filter(e => {
       const theirs = THEIRS.has(e.type) && e.a === me; if (!theirs && !ROLLING.has(e.type)) return true;
-      const i = done.findIndex(d => d.type === e.type && d.n <= used + EARLY && (theirs || Math.hypot(d.x - e.x!, d.y - e.y!) < 3));
+      const i = done.findIndex(d => d.type === e.type && d.n <= used + EARLY && (theirs ? e.type !== 'contact' || d.b === e.b : Math.hypot(d.x - e.x!, d.y - e.y!) < 3));
       if (i < 0) return true;
       done.splice(i, 1); return false;
     });
