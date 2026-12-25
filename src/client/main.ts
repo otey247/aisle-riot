@@ -1,16 +1,17 @@
-// Aisle Riot — match shell. Owns the World, the fixed-tick loop, the camera direction and every hand-off
-// between simulation, renderer, interface and audio.
+// Aisle Riot — match shell. Owns the frame loop, the camera direction and every hand-off between the match (session.ts),
+// renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
-import { World } from '../sim/world';
+import type { World } from '../sim/world';
 import { heardBy } from '../sim/announce';
-import { MAX_ACTIONS, giveCommand } from '../sim/commands';
+import { letGo } from '../sim/commands';
 import { initBot } from '../sim/bots';
 import { Commentary } from './commentary';
 import { padFeel } from './padfeel';
-import { TICK, CONTESTANTS, Mode, T } from '../sim/defs';
+import { TICK, CONTESTANTS, T } from '../sim/defs';
 import { knockout } from '../sim/shopper';
-import { emptyCmd, WheelAction, SimEvent } from '../sim/state';
+import { emptyCmd, SimEvent } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
+import { localMatch, demoMatch, type Session, type Watcher } from './session';
 import { View } from './gfx/view';
 import { stepDown } from './gfx/quality';
 import { Input } from './input';
@@ -25,7 +26,6 @@ import { Finale } from './finale';
 
 declare const DEV: boolean;
 
-const SKILL = [0.3, 0.62, 0.95];
 type State = 'title' | 'play' | 'ending' | 'results';
 
 /** The game, started: prepared resolves once the view can draw the title (View.prepare); progress is how far that has got, 0..1. */
@@ -52,11 +52,12 @@ function boot(): Booted {
   const audio: AudioCtl = createAudio(settings);
 
   let state: State = 'title';
+  let session: Session; // the match on the screen, whoever it is played with; w and me are its own (join)
   let w: World;
   let me = 0;
   let watch = 0;
-  let paused = false;
-  let acc = 0;
+  let paused = false; // the pause menu is up. A match with other people in it goes on behind it (stopped)
+  const stopped = () => paused && session.alone;
   let redraw = false; // the window changed size: the canvas went blank with it, so this frame is drawn whatever is being held
   let ffT = -1; // Last Shopper fast-forward: seconds since its time-lapse picture was last drawn, or -1 while it is not running
   let hitFreeze = 0; // hit-stop: seconds the sim and the animation still have to wait after a hit on or by the player
@@ -76,8 +77,7 @@ function boot(): Booted {
   let padSprint = false, restT = 0;
   let lockId = -1, lockBlind = 0, flickReady = true, skipPause = false;
   let wheelOpen = false, mapOpen = false;
-  const pending: WheelAction[] = [];
-  const wish = emptyCmd(); // what the controls are asking for this frame; the match gets it through giveCommand
+  const wish = emptyCmd(); // what the controls are asking for this frame
   const mv = { x: 0, y: 0 }, lk = { x: 0, y: 0 };
 
   const host: UiHost = {
@@ -127,12 +127,12 @@ function boot(): Booted {
   });
 
   // ---------- flow ----------
+  function join(s: Session) { session = s; w = s.w; me = s.me; }
   function attract() {
-    w = new World({ mode: 'toyrun', seed: (Math.random() * 1e9) | 0, duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true });
-    me = -1; watch = 0;
+    join(demoMatch()); watch = 0;
     view.setWorld(w, -1, profile);
     // start mid-action so the store is already busy behind the menu
-    for (let i = 0; i < 60 * 14; i++) w.step();
+    session.run(60 * 14, {});
     view.interp.reset(w);
     view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 1.1; view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.speed = 0.06; view.orbit.fov = 54; view.orbit.collide = true;
     view.setMode('orbit');
@@ -145,15 +145,11 @@ function boot(): Booted {
     attract();
     ui.showTitle();
   }
-  function startMatch(req: MatchRequest) {
+  function startMatch(req: MatchRequest, match = localMatch(req)) {
     lastReq = req; finale.stop(); kept.length = 0;
-    const mode: Mode = req.mode;
-    w = new World({
-      mode, seed: (Math.random() * 1e9) | 0, duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
-      shoppers: mode === 'practice' ? 2 : 16, humans: [req.seat ?? 0], skill: SKILL[req.difficulty] ?? 0.62,
-    });
-    me = watch = req.seat ?? 0; acc = 0; paused = false; endT = 0; introCut = false; skipAhead.reset(); ffT = -1;
-    holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false; pending.length = 0;
+    join(match);
+    watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;
+    holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
     const s = w.shoppers[me];
@@ -200,7 +196,7 @@ function boot(): Booted {
     const slot = ui.hotbarAt(x, y);
     if (slot < 0) return false;
     const pick = ui.hotbar(slot);
-    if (pick) { pending.push(pick); audio.ui('tick'); }
+    if (pick) { session.choose(pick); audio.ui('tick'); }
     return true;
   };
   input.onPad = (on) => ui.toast(on ? (input.padIsGeneric() ? 'Controller connected · unfamiliar layout, check the bindings' : 'Controller connected') : 'Controller disconnected');
@@ -339,25 +335,25 @@ function boot(): Booted {
     const gear = input.down('gear');
     if (!live) { wheelOpen && (ui.wheelClose(), wheelOpen = false); }
     else if (gear && !wheelOpen && s.state !== 'ko' && s.state !== 'out') {
-      if (s.preview) pending.push({ a: 'cancel' }); else { wheelOpen = true; ui.wheelOpen(frameInfo); }
-    } else if (!gear && wheelOpen) { wheelOpen = false; const a = ui.wheelClose(); if (a) pending.push(a); }
+      if (s.preview) session.choose({ a: 'cancel' }); else { wheelOpen = true; ui.wheelOpen(frameInfo); }
+    } else if (!gear && wheelOpen) { wheelOpen = false; const a = ui.wheelClose(); if (a) session.choose(a); }
     if (wheelOpen) {
-      if (input.pressed('brace')) { const a = ui.wheelAlt('move'); if (a) pending.push(a); }
-      if (input.pressed('dismantle')) { const a = ui.wheelAlt('drop'); if (a) pending.push(a); }
+      if (input.pressed('brace')) { const a = ui.wheelAlt('move'); if (a) session.choose(a); }
+      if (input.pressed('dismantle')) { const a = ui.wheelAlt('drop'); if (a) session.choose(a); }
     }
     // hotbar: number row picks a slot, D-pad left steps through them
     if (canAct && !wheelOpen) {
       const dg = input.digit();
       const pick = dg ? ui.hotbar(dg - 1) : input.padFree(14) ? ui.hotbarCycle() : null;
-      if (pick) { pending.push(pick); audio.ui('tick'); } else if (dg) audio.ui('deny');
+      if (pick) { session.choose(pick); audio.ui('tick'); } else if (dg) audio.ui('deny');
     }
     const preview = !!s.preview;
     if (preview) {
-      if (input.pressed('rotate') || input.wheelSteps !== 0) pending.push({ a: 'rot' });
-      if (input.pressed('brace')) pending.push({ a: 'cancel' });
+      if (input.pressed('rotate') || input.wheelSteps !== 0) session.choose({ a: 'rot' });
+      if (input.pressed('brace')) session.choose({ a: 'cancel' });
     } else {
-      if (input.pressed('reload')) pending.push({ a: 'reload' });
-      if (input.pressed('hands')) pending.push({ a: 'hands' });
+      if (input.pressed('reload')) session.choose({ a: 'reload' });
+      if (input.pressed('hands')) session.choose({ a: 'hands' });
     }
 
     // sprint toggle
@@ -393,6 +389,39 @@ function boot(): Booted {
     if (input.released('scores')) ui.setScores(false);
   }
 
+  // ---------- what is done about each step of the match ----------
+  const pre = () => view.interp.pre(w);
+  /** the match behind the title */
+  const looking: Watcher = { before: pre, after() { for (const ev of w.events) view.event(ev, w, -1); } };
+  const playing: Watcher = {
+    before() {
+      if (typeof DEV !== 'undefined' && DEV) (window as any).__game?.hold?.(w.shoppers[me].cmd);
+      pre();
+    },
+    after() {
+      stepped = true; tape.tick(w);
+      for (const ev of w.events) dispatch(ev);
+      const imp = view.impact;
+      if (imp.hitStop <= 0) return false;
+      // the impact tick is the frame that holds: stop stepping here, drop the catch-up and show the contact pose
+      if (session.alone && !settings.reduceMotion) hitFreeze = Math.min(HIT_STOP_MAX, imp.hitStop);
+      imp.hitStop = 0;
+      return hitFreeze > 0;
+    },
+  };
+  /** run ahead to the buzzer: 25 ms of it a frame at most, and only the step that ends the match is voiced and shown */
+  let aheadAt = 0;
+  const ahead: Watcher = {
+    before: pre,
+    after() {
+      tape.tick(w);
+      if (w.ms.phase !== 'play') { for (const ev of w.events) dispatch(ev); return true; }
+      return performance.now() - aheadAt >= 25;
+    },
+  };
+  /** the floor after the buzzer, kept alive for the celebration */
+  const after: Watcher = { before: pre, after() { if (finale.active) tape.tick(w); for (const ev of w.events) view.event(ev, w, me); } };
+
   // ---------- frame ----------
   let last = performance.now();
   function frame(now: number) {
@@ -404,15 +433,14 @@ function boot(): Booted {
     // the picture is held while a tier's programs compile (View.holdFor: behind the splash, and after a change of
     // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
     const held = view.busy;
+    // (a match with other people in it waits for nobody's picture, and no knockout beat slows it down)
+    const waits = held && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)
 
     if (state === 'title') {
       // attract: a live bot match under a broadcast camera
-      if (!held) acc += dt;
-      let n = 0;
-      while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); for (const ev of w.events) view.event(ev, w, -1); acc -= TICK; n++; }
-      if (n === 3) acc = 0;
-      view.interp.blend(w, acc / TICK);
+      session.advance(held ? 0 : dt, null, looking, 3);
+      view.interp.blend(w, session.part);
       attractT += dt;
       let cutTo = false;
       if (attractT > 9) { attractT = 0; attractId = (attractId + 5) % w.shoppers.length; cutTo = true; }
@@ -423,11 +451,12 @@ function boot(): Booted {
       view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.z = 1.1;
       if (w.ms.phase === 'ended' && w.ms.t > 6) attract();
     } else {
-      if (state === 'play' && !paused) {
-        if (input.pressed('pause') && !skipPause) pause();
-        else {
-          // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
-          control(dt);
+      if (state === 'play') {
+        if (!paused && input.pressed('pause') && !skipPause) pause();
+        // input and camera run every frame; during a hit-stop only the sim waits, so presses stay latched for the next step
+        // (behind the menu of a match that goes on, the contestant stands where they were left)
+        if (paused) letGo({ cmd: wish }); else control(dt);
+        if (!stopped()) {
           if (skipAhead.on && w.ms.phase === 'play') {
             // a cut to one wide shot of the centre court, and from there a time-lapse (SKIP_FRAME): followed and
             // drawn every frame, each frame was a different place, a full-screen strobe for as long as the skip ran
@@ -436,39 +465,19 @@ function boot(): Booted {
             ffT += dt;
             draw = first || (ffT >= SKIP_FRAME && !settings.reduceMotion);
             if (draw && !first) ffT = 0;
-            // the same sim run ahead at the skip's pace, 25 ms a frame at most; only the step that ends the match is voiced and shown
-            const t0 = performance.now();
-            for (let n = skipAhead.steps(dt, w.ms.duration - w.time, TICK); n > 0 && w.ms.phase === 'play' && performance.now() - t0 < 25; n--) { view.interp.pre(w); w.step(); tape.tick(w); if (w.ms.phase !== 'play') for (const ev of w.events) dispatch(ev); }
-            acc = 0; warm = 0; slow = 0; // (long frames by design: not a reason to drop the quality)
+            aheadAt = performance.now();
+            session.run(skipAhead.steps(dt, w.ms.duration - w.time, TICK), ahead);
+            warm = 0; slow = 0; // (long frames by design: not a reason to drop the quality)
             if (w.ms.phase !== 'play') draw = true; // the buzzer: straight to the winner
           } else if (ffT >= 0) {
             // stopped before the buzzer: back behind whoever is being watched, as a cut
             ffT = -1; view.snapBehind(w.shoppers[watch].yaw); view.setMode('chase', 0);
           }
-          const imp = view.impact;
           view.hold = hitFreeze > 0;
           if (hitFreeze > 0) hitFreeze -= dt;
-          else if (!held) {
+          else if (!waits) {
             // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
-            acc += dt * view.timeScale;
-            let n = 0;
-            while (acc >= TICK && n < 5) {
-              const s = w.shoppers[me];
-              wish.actions = pending.splice(0, MAX_ACTIONS);
-              giveCommand(w, me, wish);
-              if (typeof DEV !== 'undefined' && DEV) (window as any).__game?.hold?.(s.cmd);
-              view.interp.pre(w); w.step(); stepped = true;
-              tape.tick(w);
-              for (const ev of w.events) dispatch(ev);
-              acc -= TICK; n++;
-              if (imp.hitStop > 0) {
-                // the impact tick is the frame that holds: stop stepping here, drop the catch-up and show the contact pose
-                if (!settings.reduceMotion) { hitFreeze = Math.min(HIT_STOP_MAX, imp.hitStop); acc = TICK * 0.98; }
-                imp.hitStop = 0;
-                if (hitFreeze > 0) break;
-              }
-            }
-            if (n === 5) acc = 0;
+            session.advance(dt * pace, wish, playing, 5);
             if (stepped) for (const k in latch) latch[k as Action] = false;
           }
         }
@@ -476,24 +485,21 @@ function boot(): Booted {
         // the staged ending has its own floor (finale.ts): the live one is over and stays as it was
         if (!held) finale.update(dt);
       } else if (state === 'ending' || state === 'results') {
-        // keep the floor alive for the celebration (a final knockout's slow motion plays out into it)
-        if (!held) acc += dt * view.timeScale;
-        let n = 0;
-        while (acc >= TICK && n < 3) { view.interp.pre(w); w.step(); if (finale.active) tape.tick(w); for (const ev of w.events) view.event(ev, w, me); acc -= TICK; n++; }
-        if (n === 3) acc = 0;
+        // (a final knockout's slow motion plays out into the celebration)
+        session.advance(waits ? 0 : dt * pace, null, after, 3);
         if (finale.active && !held) finale.update(dt);
       }
       if (redraw) { draw = true; redraw = false; }
       // (between two frames of the fast-forward's time-lapse the floor holds too)
-      if (draw && !finale.world) view.interp.blend(w, paused ? 1 : acc / TICK);
-      if (state !== 'play' || paused) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
+      if (draw && !finale.world) view.interp.blend(w, stopped() ? 1 : session.part);
+      if (state !== 'play' || stopped()) { hitFreeze = 0; view.hold = false; view.impact.hitStop = 0; }
 
       // camera direction through the match phases
       const ms = w.ms;
       if (state === 'play') {
         if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
         else if (ms.phase !== 'intro' && view.mode !== 'chase' && ffT < 0) { introCut = true; view.setMode('chase', 0.8); }
-        if (ms.phase === 'ended') { state = 'ending'; endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
+        if (ms.phase === 'ended') { state = 'ending'; endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (paused) { paused = false; ui.hidePause(); } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
       }
       if (state === 'ending' && !finale.active) {
         // a rehearsal ends on its winner; a broadcast has the staged ending
@@ -514,7 +520,7 @@ function boot(): Booted {
     // presentation
     const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && (finale.active ? !!finale.world : endT > 1.2);
     // (a frame not drawn leaves the last one on the canvas: the fast-forward's held picture)
-    if (draw) view.render(finale.world ?? w, watch < 0 ? 0 : watch, me, dt, paused);
+    if (draw) view.render(finale.world ?? w, watch < 0 ? 0 : watch, me, dt, stopped());
     frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
     fpsAvg += (1 / dt - fpsAvg) * 0.05; frameInfo.fps = fpsAvg;
@@ -522,14 +528,14 @@ function boot(): Booted {
       ui.frame(frameInfo);
       const lp = view.interp.shoppers[Math.max(0, watch)];
       if (finale.world) audio.setListener(finale.ear.x, finale.ear.y, finale.ear.yaw); else audio.setListener(lp.x, lp.y, view.camYaw);
-      audio.frame(w, me, dt, paused || state !== 'play');
-      if (state === 'play' && !paused && !held) commentary.frame(w, me, dt);
+      audio.frame(w, me, dt, stopped() || state !== 'play');
+      if (state === 'play' && !stopped() && !held) commentary.frame(w, me, dt);
     } else ui.frame(frameInfo);
 
     // automatic quality: step down when frames run long (not while the picture is held: nothing is drawn then, and
     // where the driver compiles in turns the frames between are long for a reason a lower tier would not cure)
     if (held) { warm = 0; slow = 0; }
-    else if (settings.quality === 'auto' && !paused && !document.hidden) {
+    else if (settings.quality === 'auto' && !stopped() && !document.hidden) {
       warm += dt;
       if (warm > 4) {
         if (dt > 1 / 34) slow += dt; else slow = Math.max(0, slow - dt * 0.5);
@@ -570,7 +576,7 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, tape, view, input, ui, audio, assets, host, settings, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, finale, tape, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites, /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),

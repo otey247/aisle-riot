@@ -1,0 +1,94 @@
+// A match being played, and the only thing that moves it on. The shell (main.ts), the picture, the interface, the sound
+// and the hosts read the session's World; none of them makes one or steps one. LocalSession is the match this page plays
+// by itself. A match played on a server will be another kind behind the same interface, with a World that is a copy of
+// the server's (docs/multiplayer-plan.md), so nothing that reads it has to know which it is.
+import { World, type MatchOpts } from '../sim/world';
+import { MAX_ACTIONS, giveCommand } from '../sim/commands';
+import { TICK } from '../sim/defs';
+import type { Cmd, WheelAction } from '../sim/state';
+import type { MatchRequest } from './api';
+
+/** What is done about each step as it goes by. */
+export interface Watcher {
+  /** the match is about to move: where everything is now is what the picture blends from */
+  before?(): void;
+  /** it has moved, and `w.events` is what happened. True: no further for now, and this step is shown as it stands
+   *  (the blow lands, and the picture holds on it). A match that is not `alone` goes on regardless. */
+  after?(): boolean | void;
+}
+
+export interface Session {
+  readonly w: World;
+  /** the contestant played from here, or -1: this one is only being watched */
+  readonly me: number;
+  /** nobody else is in it, so it waits for this player: it can be paused, held on a blow, slowed down and run ahead.
+   *  Otherwise it goes by the clock, whatever this screen is doing. */
+  readonly alone: boolean;
+  /** how far the clock is on its way from the last step to the next, 0..1: what the picture blends by */
+  readonly part: number;
+  /** a menu choice (open this box, unfold that kit): they go in with the next steps, in the order they were made */
+  choose(a: WheelAction): void;
+  /** `dt` seconds have gone by, and `cmd` is what the player's controls ask for (null: nobody is at them). Takes the steps
+   *  that are due, `most` of them at the most: a page that cannot keep up slows down rather than falling ever further
+   *  behind. Returns how many it took. */
+  advance(dt: number, cmd: Cmd | null, on: Watcher, most: number): number;
+  /** take `n` steps now, whatever the clock says, unless the watcher stops it. Only for a match that is `alone`. */
+  run(n: number, on: Watcher): number;
+}
+
+/** Bot skill by the difficulty setting. */
+const SKILL = [0.3, 0.62, 0.95];
+const seed = () => (Math.random() * 1e9) | 0;
+
+export class LocalSession implements Session {
+  readonly w: World;
+  private clock = 0; // seconds on from the last step
+  private queue: WheelAction[] = [];
+
+  /** alone: false makes it keep time like a match that other people are in (a stand-in for one, for the checks) */
+  constructor(opts: MatchOpts, readonly me: number, readonly alone = true) { this.w = new World(opts); }
+
+  get part() { return this.clock / TICK; }
+
+  choose(a: WheelAction) { this.queue.push(a); }
+
+  advance(dt: number, cmd: Cmd | null, on: Watcher, most: number): number {
+    this.clock += dt;
+    let n = 0;
+    while (this.clock >= TICK && (n < most || !this.alone)) {
+      if (cmd) { cmd.actions = this.queue.splice(0, MAX_ACTIONS); giveCommand(this.w, this.me, cmd); }
+      const stop = this.step(on);
+      this.clock -= TICK; n++;
+      // (all but the whole way to the next step: the picture shows this one, and the wait for the next is short)
+      if (stop && this.alone) { this.clock = TICK * 0.98; break; }
+    }
+    if (n === most && this.alone) this.clock = 0;
+    return n;
+  }
+
+  run(n: number, on: Watcher): number {
+    let k = 0;
+    while (k < n) { k++; if (this.step(on)) break; }
+    this.clock = 0;
+    return k;
+  }
+
+  private step(on: Watcher): boolean {
+    on.before?.(); this.w.step();
+    return !!on.after?.();
+  }
+}
+
+/** The match a player asked for, against bots. */
+export function localMatch(req: MatchRequest, alone = true): Session {
+  const { mode, seat = 0 } = req;
+  return new LocalSession({
+    mode, seed: seed(), duration: mode === 'toyrun' ? (req.minutes || 10) * 60 : 600,
+    shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[req.difficulty] ?? 0.62,
+  }, seat, alone);
+}
+
+/** The match behind the title screen: sixteen bots, and nobody playing. */
+export function demoMatch(): Session {
+  return new LocalSession({ mode: 'toyrun', seed: seed(), duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true }, -1);
+}

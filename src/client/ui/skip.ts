@@ -33,10 +33,11 @@ export class SkipAhead {
   /** seconds the player has been out, up to SKIP_GRACE (update runs only while they are) */
   private out = 0;
   /** this run's pace, times real time (0: not picked yet), and the fraction of a sim step carried over */
-  private rate = 0; private owed = 0;
+  private rate = 0; private owed = 0; private can = true;
   /** past the grace: a press now arms the skip, and the pill says so */
   get ready() { return this.out >= SKIP_GRACE; }
-  reset() { this.on = false; this.t = -1; this.out = 0; this.rate = 0; this.owed = 0; }
+  /** can: the match may be run ahead at all (nobody else is in it: Session.alone) */
+  reset(can = true) { this.can = can; this.on = false; this.t = -1; this.out = 0; this.rate = 0; this.owed = 0; }
   /**
    * Sim steps to run this frame while `on`: `left` is the most sim seconds the episode can still take and `tick`
    * the sim step. The pace is picked when the run starts, so it holds steady to the buzzer.
@@ -49,6 +50,7 @@ export class SkipAhead {
     return n;
   }
   update(dt: number, pressed: boolean, down: boolean, latch: boolean) {
+    if (!this.can) return;
     this.latch = latch;
     if (this.on) { if (pressed) { this.on = false; this.rate = 0; this.owed = 0; } return; }
     if (this.out < SKIP_GRACE) { this.out += dt; return; }
