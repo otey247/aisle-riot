@@ -581,6 +581,8 @@ function boot(): Booted {
       rampSites,
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),
+      // a room on a server that is running somewhere (src/client/net/online.ts)
+      online: () => import('./net/online'),
       /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),

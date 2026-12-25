@@ -19,6 +19,7 @@ import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync, copyFileSync } from 'node:fs';
 import { dirname, resolve, relative, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { netDefine } from './net-version.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -157,7 +158,7 @@ const res = await build({
   // licence headers of bundled code (three.js, MIT) stay in the page, gathered at the end of the script
   format: 'iife', target: 'es2022', minify: !dev, legalComments: 'eof',
   loader: { '.css': 'css' }, logLevel: 'warning',
-  define: { DEV: dev ? 'true' : 'false' },
+  define: { DEV: dev ? 'true' : 'false', ...netDefine() },
 });
 let js = '', css = '';
 for (const f of res.outputFiles) { if (f.path.endsWith('.js')) js += f.text; else if (f.path.endsWith('.css')) css += f.text; }

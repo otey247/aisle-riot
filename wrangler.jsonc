@@ -1,0 +1,16 @@
+// Rooms on Cloudflare (src/server/cloudflare.ts), and the game's files next to them.
+//   npm run rooms:cloudflare   the same thing on this machine, in Cloudflare's own runtime
+//   npm run deploy             the real one: needs an account (npx wrangler login, or CLOUDFLARE_API_TOKEN)
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aisle-riot",
+  "main": "out/worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "build": { "command": "node tools/bundle.mjs src/server/cloudflare.ts out/worker.mjs --worker", "watch_dir": ["src/sim", "src/net", "src/server"] },
+  // files are served without running anything, and cost nothing. Only what is asked of /rooms comes to the program
+  "assets": { "directory": "dist", "run_worker_first": ["/rooms", "/rooms/*"] },
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RoomObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }],
+  "observability": { "enabled": true },
+  "send_metrics": false
+}

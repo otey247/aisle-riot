@@ -12,6 +12,8 @@ export class Mirror {
   readonly w: World;
   /** the contestant played from here, or -1 */
   readonly me: number;
+  /** which match it is (frame.ts) */
+  readonly run: number;
   readonly sheet: Sheet; readonly own = new OwnSheet();
   private readonly all = new Reader(new Memory(PUBLIC_SIZE)); private readonly mine = new Reader(new Memory(OWN_SIZE));
   private readonly queue: Uint8Array[] = [];
@@ -23,7 +25,7 @@ export class Mirror {
     const { mode, seed, duration, shoppers, names } = hello;
     // (nobody in it is a bot from here: whoever they are, somebody else is doing their thinking)
     const w = this.w = new World({ mode: mode as Mode, seed, duration, shoppers, names, humans: names.map((_, i) => i), skill: 0 });
-    this.me = hello.me;
+    this.me = hello.me; this.run = hello.run;
     const sh = this.sheet = new Sheet({ shoppers, rides: w.rides.length, stands: w.stands.length }, w.map.startStock);
     sh.tick = hello.tick; sh.now = hello.now;
     step(b, sh, null, true);

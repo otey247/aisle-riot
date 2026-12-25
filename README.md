@@ -92,6 +92,11 @@ npm run players
 # The same matches through the network format, over good and bad lines, compared field by field
 npm run mirror
 
+# Rooms: the rules, sixteen scripted players at 50 to 200 ms, and the same over real sockets on both kinds of server
+npm run room
+npm run room-node
+npm run room-cloudflare
+
 # Every line the hosts can be asked for has a recording
 npm run voices
 
@@ -102,7 +107,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the match loop, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the match loop, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run room` fills a room with scripted players and checks that every screen ends with the same result. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 
@@ -110,7 +115,7 @@ npm run build
 
 The game reads no environment variables and needs no secrets. Players change everything in the in-game Settings screen (graphics quality, audio levels, captions, controls, accessibility), and the game saves settings and progress in the browser's `localStorage`. Some scripts in `tools/` read optional environment variables for testing.
 
-**Authentication and authorization:** none. There are no accounts, servers or online features.
+**Authentication and authorization:** none. There are no accounts, and the game as it is built has no online features. The repository also has a server for the multiplayer that is [being built](docs/multiplayer-plan.md); nothing in the game connects to it yet.
 
 **Sensitive data and secrets:** the game collects no personal data and sends nothing over the network. Saved settings and progress stay in the player's browser.
 

@@ -1,6 +1,6 @@
 # Configuration reference
 
-The game reads no environment variables, configuration files or secrets at runtime. Everything a player can change is in the in-game Settings screen, saved in the browser.
+The game reads no environment variables, configuration files or secrets at runtime. (The server for rooms does: see below.) Everything a player can change is in the in-game Settings screen, saved in the browser.
 
 ## In-game settings
 
@@ -30,9 +30,22 @@ Saved as JSON in `localStorage` under `aisle-riot.settings`. Defaults come from 
 
 Saved as JSON in `localStorage` under `aisle-riot.profile`: experience points (which set the level and unlocks), matches played and won, best Toy Run score and best placing, stamps, the chosen outfit and cart decal, whether the Practice Aisle is done, and the coaching hints already seen. A profile saved by an incompatible version is replaced by defaults. Clearing the site's data in the browser resets both settings and progress.
 
+## The server for rooms
+
+Read by `npm run rooms` (`src/server/node.ts`), all optional:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | 8080 | Where it listens |
+| `ROOMS` | 40 | The most rooms at once |
+| `FILES` | `dist` | The folder with the game in it |
+| `SPEED` | 1 | For the checks only: matches play this many times as fast as life |
+
+On Cloudflare the settings are in `wrangler.jsonc`.
+
 ## Build and test tooling
 
-Only the scripts in `tools/` read environment variables, all optional and all for testing:
+Otherwise only the scripts in `tools/` read environment variables, all optional and all for testing:
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |

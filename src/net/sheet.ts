@@ -44,7 +44,7 @@ function give(f: Fields<any>, v: Float64Array, o: Thing) {
     if (c.as === As.Flag) x = n !== 0; else if (c.as === As.One) x = c.words ? c.words[n] : n - 1; else x = n >= NEVER ? Infinity : n / c.fine.unit;
     if (p.length > 1) o[p[0]][p[1]] = x;
     // something that is there or is not: its own fields come after it
-    else if (MADE.has(p[0]) && c.as === As.Flag) { if (!n) o[p[0]] = null; else o[p[0]] ??= { reason: '' }; }
+    else if (c.as === As.Flag && MADE.has(p[0])) { if (!n) o[p[0]] = null; else o[p[0]] ??= { reason: '' }; }
     else o[p[0]] = x;
   }
 }

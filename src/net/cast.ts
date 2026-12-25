@@ -33,8 +33,8 @@ export class Caster {
   private readonly listeners: Listener[] = [];
   private told = 0; private afresh = false;
 
-  /** for a match that has just been made, or one that is under way */
-  constructor(readonly w: World) {
+  /** for a match that has just been made, or one that is under way. `run` is its number (frame.ts) */
+  constructor(readonly w: World, readonly run = 0) {
     this.stock = w.map.startStock.length;
     this.sheet = new Sheet({ shoppers: w.shoppers.length, rides: w.rides.length, stands: w.stands.length }, w.map.startStock);
     this.from = new FromWorld(w).start(this.stock);
@@ -54,7 +54,7 @@ export class Caster {
 
   private welcome(l: Listener) {
     const { mode, seed, duration, shoppers } = this.w.opts, pen = new Writer(new Memory(PUBLIC_SIZE + PLAIN));
-    const hello: Welcome = { mode, seed, duration, shoppers, names: this.w.shoppers.map(s => s.name), me: l.me, tick: this.sheet.tick, now: this.sheet.now };
+    const hello: Welcome = { mode, seed, duration, shoppers, names: this.w.shoppers.map(s => s.name), me: l.me, tick: this.sheet.tick, now: this.sheet.now, run: this.run };
     plain(pen, PUBLIC_SIZE, { ...hello });
     const s = new Sheet({ shoppers, rides: this.w.rides.length, stands: this.w.stands.length }, this.w.map.startStock);
     s.tick = this.sheet.tick; s.now = this.sheet.now;

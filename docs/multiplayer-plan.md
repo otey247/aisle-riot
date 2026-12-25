@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: agreed, December 2026. Steps 1 to 3 are built. The game is still offline only.
+Status: agreed, December 2026. Steps 1 to 4 are built. There is a server with rooms, and scripted players finish matches on it. The game people play is still offline only: the screens for joining a room are step 7.
 
 ## The plan in short
 
@@ -88,18 +88,22 @@ Sending only button presses and letting each browser run its own match would use
 
 Binary over a WebSocket, which works in every browser the game supports. The transport sits behind a small interface so it can be replaced.
 
+The match itself is numbers, packed tight. What is said about the room, before and after a match, is a line of JSON now and then on the same connection (`src/net/talk.ts`).
+
 | From the player | Contents |
 | --- | --- |
-| `join` | Room code, build version, contestant wanted, outfit and decals, and a private token for coming back |
-| `input` | Two steps of commands, numbered; the last step on the screen; and whom a player who is out is watching |
-| `seat`, `ready`, `start`, `rematch` | Lobby actions; the server accepts host actions only from the host |
+| `join` | Build version, contestant wanted, outfit and decal, and a private token for coming back. The room's code is in the address. |
+| `seat`, `look`, `ready` | Another contestant for the next match, or none, to look on; other clothes; ready or not |
+| `settings`, `start` | From the host: mode, clock and how hard the bots are; the horn, on a new floor or on the last one again |
+| `leave`, `pong` | Going for good; still here |
+| input (numbers) | Two steps of commands, numbered, with the number of the match they are for; the last step on the screen; and whom a player who is out is watching |
 
 | From the server | Contents |
 | --- | --- |
-| `welcome` | Your seat, the match settings and seed, and the full state |
-| `update` | Two steps. For each: what changed, the hits, scores and announcements that happened in it, the last command of yours it used, and what only you may know |
-| `lobby` | Who is in which seat, who is ready, the settings, who is host |
-| `bye` | Why you were disconnected, in words the game can show |
+| `room` | Who is here, in which seat, who is ready, who is host, the settings, and how the last match came out. Sent to everybody when any of it changes. |
+| `bye`, `ping` | Why you were disconnected, in words the game can show; are you there? |
+| welcome (numbers) | Which contestant you are, or that you are looking on; the match settings and seed, and the full state |
+| update (numbers) | Two steps. For each: what changed, the hits, scores and announcements that happened in it, the last command of yours it used, and what only you may know |
 
 One table lists each field with its precision and who may receive it (`src/net/table.ts`), and both ends are that table: a single function, given a pen, writes a step and, given a message, reads it (`src/net/sheet.ts`). `npm run typecheck` compares the table with what the client actually reads and fails if a field is missing.
 
@@ -111,7 +115,7 @@ Three things keep it small:
 
 Places are right to 2 mm, angles to a quarter of a degree, and clocks, scores and who has what exactly. The price is that messages have to be read in order, all of them, which a WebSocket promises. Somebody who joins late, or loses the thread, is sent the full state, and both ends start guessing afresh from there.
 
- Both ends carry the same build version; a player on an old version is asked to reload.
+Both ends carry the same build version, worked out from the files in `src/sim` and `src/net`; a player on an old version is asked to reload.
 
 ## Changes to the game code
 
@@ -126,7 +130,7 @@ Places are right to 2 mm, angles to a quarter of a degree, and clocks, scores an
 | `src/client/ui/skip.ts` | Knocked-out players cannot fast-forward a shared match. They can watch others or leave. |
 | Pause | Online, the menu opens over a match that carries on. Your contestant stands where you left them. |
 | `src/client/finale.ts`, `replay.ts` | The replay is recorded from the mirror. The server names the hit of the night so everyone sees the same one. |
-| New folders | `src/net` (messages, mirror), `src/client/net` (the online session; later the connection and prediction), `src/server` (one match with its players; later the room, with a Cloudflare and a Node wrapper) |
+| New folders | `src/net` (messages, mirror), `src/client/net` (the online session and the connection; later prediction), `src/server` (one match with its players, the room, and a Cloudflare and a Node wrapper) |
 
 ## Rules for a messy match
 
@@ -142,6 +146,10 @@ The design document's section "Multiplayer rules that must survive a messy match
 | Somebody drops out of Last Shopper Standing | The document does not say. They get the same 20 seconds, then they are out. |
 | The host leaves | The player who has been there longest becomes host. |
 | Somebody joins a match in progress | They watch, and take a seat in the next one. |
+| Somebody is not ready | The host may start all the same. Whoever has a seat plays it. Whoever is not connected just then has 20 seconds from the horn. |
+| The same person comes in twice | The new page has their place, and the old one is told so. |
+| Everybody drops out | The match runs on without them for 20 seconds and is then over. The room stays open for ten minutes. |
+| A page is put away for a while | The connection stays up and the match goes on. When the page is looked at again it goes straight to what is happening now. |
 | Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. |
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save. |
 
@@ -163,7 +171,7 @@ Everything works from a controller, as the rest of the game does.
 
 - **Play online** joins the title menu, with two choices: *Open a room* and *Enter a code*. A room also has a link that joins directly, and a square code to scan with a phone.
 - **The line-up is the lobby.** The sixteen contestants stand at the store doors under the studio lights. Move along the line to choose one, and the camera frames them. A player who is ready raises a hand; an empty place is a bot, already warming up. The room code is the largest thing on the screen.
-- **The host's settings** are one row: mode, clock, bots on or off and how hard they are, start. A room can start with two people.
+- **The host's settings** are one row: mode, clock, bots on or off and how hard they are, start. (The room does all of this but bots off, which needs matches with fewer than sixteen in them.) A room can start with two people.
 - **Codes** are five characters without look-alikes or vowels, entered on a grid with the stick or typed.
 - **During a match** the HUD gains one item, shown only when needed: a plain connection icon with a few words. Losing the connection dims the picture and counts down the seconds left to return.
 - **After the match** everyone sees the same ending, then *Rematch* on the same floor, *Change the line-up*, or *Leave*.
@@ -209,7 +217,7 @@ Each step is one pull request that leaves the offline game working and is merged
 | **1. No special player** (built) | Names, personal announcements, command cleaning and disconnect rules | Offline matches with the same seed give the same results as before; every host line still matches; 16 outside players survive the soak test |
 | **2. Sessions** (built) | The match loop behind one interface | Same picture and same results as before, frame for frame |
 | **3. Messages and mirror** (built) | The game played through the network format inside one page, with fake delay and loss | The mirror equals the match on every field the client reads, for full matches in both modes; at most 12 KB a second |
-| **4. The room** | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
+| **4. The room** (built) | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
 | **5. Prediction** | Your own movement, driving and swings, immediate | At 100 ms, when nobody is hitting you: within 1 cm 95% of the time on a cart and 88% on foot. No visible jumps in recorded clips. |
 | **6. Fair fights** | Rewound hits, late guards, effects that do not stop the match | Scripted duels come out even between a 20 ms and a 150 ms player, then people playtest it |
 | **7. Private rooms** | Title menu, line-up, codes, links, rematch, shared ending. **First version to play with friends.** | Eight people on a mix of controllers, keyboards and phones finish three matches in a row |
@@ -221,7 +229,7 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 
 ## Testing
 
-- **On every pull request:** the existing checks and the mirror comparison (`npm run mirror`): whole matches in both modes over good, distant and bad lines, with every field held against the match after every step. Step 4 adds 16 scripted players in a room at 50, 100 and 200 ms, with dropped connections.
+- **On every pull request:** the existing checks and the mirror comparison (`npm run mirror`): whole matches in both modes over good, distant and bad lines, with every field held against the match after every step. `npm run room` adds 16 scripted players in a room at 50, 100 and 200 ms, with dropped connections, and `npm run room-node` and `npm run room-cloudflare` have them play over real sockets on both kinds of server.
 - **The design document's own test:** two thieves reach a handle as its owner returns, at the buzzer, with one of them delayed. Every screen must show the same tag, box count and result.
 - **Before each release:** 20 rooms of scripted players for an hour on the test site.
 - **In use:** steps a second, gaps between updates, round trip, corrections over 10 cm and dropped connections, recorded per match with nothing that identifies a player.
@@ -239,7 +247,7 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 ## What is needed to begin
 
 - Steps 1 to 3 need nothing.
-- Step 0 needs a Cloudflare account and a deploy token stored in the repository's GitHub secrets. The free plan is enough for the test; the $5 plan is needed before regular play.
+- Step 0 needs a Cloudflare account and a deploy token. The free plan is enough for the test; the $5 plan is needed before regular play. With the account signed in, `npm run deploy` puts the rooms on it, and `node out/room-live.cjs https://<its address>` plays both modes there with 16 scripted players and reports the gaps between updates. See [Deployment](deployment.md#rooms).
 - Step 7 needs a web address for the game and a group of people to play it.
 
 ## Sources

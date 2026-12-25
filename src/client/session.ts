@@ -4,6 +4,7 @@
 // copy of the server's (docs/multiplayer-plan.md), so nothing that reads it has to know which it is.
 import { World, type MatchOpts } from '../sim/world';
 import { MAX_ACTIONS, giveCommand } from '../sim/commands';
+import { SKILL } from '../sim/bots';
 import { TICK } from '../sim/defs';
 import type { Cmd, WheelAction } from '../sim/state';
 import type { MatchRequest } from './api';
@@ -39,8 +40,6 @@ export interface Session {
   run(n: number, on: Watcher): number;
 }
 
-/** Bot skill by the difficulty setting. */
-const SKILL = [0.3, 0.62, 0.95];
 const seed = () => (Math.random() * 1e9) | 0;
 
 export class LocalSession implements Session {

@@ -98,10 +98,17 @@ function commands() {
   }
   // the same message twice (somebody sending again what they are not sure arrived) counts once
   {
-    const a = new Outbox(), b = new Outbox(), inbox = new Inbox(), c = emptyCmd(); c.actions = [{ a: 'rot' }];
-    a.add(c, { seen: 0, watch: -1 }); inbox.hear(a.add(c, { seen: 0, watch: -1 })!); const got = inbox.got;
-    const again = new Inbox(got); b.add(c, { seen: 0, watch: -1 }); again.hear(b.add(c, { seen: 0, watch: -1 })!);
-    ok(got === 2 && !again.next()!.actions.length && again.got === 2 && again.used === 2, 'a command that arrives twice is ignored the second time');
+    const out = new Outbox(), inbox = new Inbox(), c = emptyCmd(), r = { seen: 0, watch: -1 }; c.actions = [{ a: 'rot' }];
+    out.add(c, r); inbox.hear(out.add(c, r)!); inbox.next(); inbox.next();
+    out.made = 0; out.add(c, r); inbox.hear(out.add(c, r)!);
+    ok(inbox.got === 2 && !inbox.next()!.actions.length && inbox.used === 2, 'a command that arrives twice is ignored the second time');
+  }
+  // the last few commands for a match that is over come in when the next one has started: they are not for that one
+  {
+    const old = new Outbox(4), out = new Outbox(5), inbox = new Inbox(5), c = emptyCmd(), r = { seen: 0, watch: -1 }; c.mx = 1;
+    for (let i = 0; i < 9; i++) { const m = old.add(c, r); if (m) inbox.hear(m); } const none = inbox.next(); c.mx = -1;
+    out.add(c, r); inbox.hear(out.add(c, r)!);
+    ok(none === null && inbox.next()!.mx === -1, 'commands for the match before are not taken for this one');
   }
 }
 
