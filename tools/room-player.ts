@@ -14,9 +14,9 @@ import { outcome, type RoomView } from '../src/net/talk';
 export const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 export class Player {
-  // (a browser works out one contestant ahead of the news. Sixteen of them in one process would be most of what it does, so
-  // two of every sixteen do)
-  private static made = 0; private readonly leads = Player.made++ % 8 === 0;
+  /** their contestant is ahead of the news, as in a browser. (A browser has one of them. A process full of players would do
+   *  little else, so in the checks only some are) */
+  leads = false;
   online!: Online; session: RemoteSession | null = null; view: RoomView | null = null;
   /** matches begun, how the last one ended on this screen, and why the connection did */
   matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
@@ -70,6 +70,9 @@ export class Hands {
       this.press += TICK; c.interact = this.press % 0.25 < 0.12; c.aimX = x; c.aimY = y; c.aimYaw = Math.atan2(y - s.y, x - s.x);
     }
     if (now === 'foot' && s.state === 'cart') c.release = true;
+    // a bot has only to name what it reaches for. A player has to look at it
+    const t = c.target, o = !t ? null : t.kind === 'bay' ? w.map.bays[t.id] : t.kind === 'item' ? w.items[t.id] : t.kind === 'drop' ? w.drops.find(d => d.id === t.id) : t.kind === 'side' ? w.carts[t.id] : t.kind === 'piece' || t.kind === 'bin' ? w.pieces[t.id] : t.kind === 'ride' ? w.rides[t.id] : null;
+    if (o) { c.aimX = o.x; c.aimY = o.y; c.aimYaw = Math.atan2(o.y - s.y, o.x - s.x); }
     return c;
   }
 }

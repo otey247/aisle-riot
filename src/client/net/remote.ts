@@ -38,8 +38,8 @@ export class RemoteSession implements Session {
   waits = 0;
   /** the two ends no longer agree, and this is as far as it goes (Wire.broken) */
   private broken = false;
-  /** this player's own contestant, unless they are only watching */
-  /** this player's own contestant ahead of the news. Without it they are shown like everybody else, as the match has them */
+  /** this player's own contestant, ahead of the news. Without it (they are only watching) everybody is shown as the match
+   *  has them */
   ahead: Ahead | null; led: readonly Led[] = [];
 
   /** `welcome` is the first message that came in on the wire. */

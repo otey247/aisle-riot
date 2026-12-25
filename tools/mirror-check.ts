@@ -284,5 +284,5 @@ else {
   const jobs = [['match', 'toyrun', '1', '16', '600', 'far'], ['match', 'toyrun', '2', '2', '600', 'good', '250'], ['match', 'lss', '3', '16', '600', 'bad', '100'], ['match', 'lss', '4', '3', '600', 'none'], ['match', 'toyrun', '6', '5', '180', 'bad'], ['format']];
   const run = (args: string[]) => new Promise<number>(res => { const p = spawn(process.execPath, [process.argv[1], ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let s = ''; for (const o of [p.stdout, p.stderr]) o.on('data', d => { s += d; }); p.on('close', c => { console.log((c ? `FAIL ${args.join(' ')}\n` : '') + s.trimEnd()); res(c ? 1 : 0); }); });
   let bad = 0;
-  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) bad += await run(j); })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
+  Promise.all(Array.from({ length: Math.max(1, availableParallelism()) }, async () => { for (let j; (j = jobs.shift());) { const n = await run(j); bad += n; } })).then(() => { if (bad) console.log(`${bad} failed`); process.exit(bad ? 1 : 0); });
 }

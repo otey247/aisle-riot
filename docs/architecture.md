@@ -82,7 +82,7 @@ A server runs the match and tells each browser what has happened, two steps to a
 - **Not predicted:** anything that happens to somebody else, anything that changes hands or breaks, and being hit. In the copies, those functions do nothing.
 - **What a step depends on has to be sent**, or the replay starts from the wrong place. If a new field on a contestant, cart or ride-on changes how its owner moves, add it to `OWN`, `CART` or `RIDE` in `src/net/table.ts`. `WHY=1 node out/ahead-check.cjs match toyrun 1 100 trouble 30` names the fields that came out different.
 
-`npm run ahead` plays parts of matches at 100 and 200 ms, plainly, looking for trouble and over every ramp, and measures how far out each command was, what was put right in view, what was seen twice or too late, and the cost.
+`npm run ahead` plays parts of matches at 100 and 200 ms, plainly, looking for trouble, over every ramp, and on and off the cart. It measures how far out each command was, what was put right in view, whether anybody was drawn leaping, what was seen twice or too late, and the cost.
 
 `npm run mirror` plays whole matches through all of this and compares every field with the match after every step. `node tools/net-match.cjs <url> toyrun` (or `lss`, or `practice`) plays the real game through it in a browser, and reports anything the screen reads that its player was not sent.
 

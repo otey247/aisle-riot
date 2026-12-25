@@ -86,10 +86,11 @@ export class Outbox {
 const COAST = 6;
 /** a second's worth. When more than that has come in at once, what is older than a second is too late to be meant */
 const MOST = 60;
-/** this many steps in a row with commands to spare, and they are caught up with. When that turns out to have been too
- *  soon, and they run out again, it is twice as many the next time, up to the second of these: every step that is made up
- *  or left out is one that the player's own screen did not see coming (src/client/net/ahead.ts) */
-const SPARE = 30, PATIENT = 960;
+/** this many steps in a row with a command to spare, and it is caught up with; half as many for each one more than that.
+ *  When it turns out to have been too soon, and they run out again, it is twice as many the next time, up to the second of
+ *  these: every step that is made up or left out is one that the player's own screen did not see coming, and everything
+ *  that was on its way is then a step out (src/client/net/ahead.ts) */
+const SPARE = 240, PATIENT = 960;
 
 /** What is pressed rather than held on to. Somebody whose commands stopped with one of these down has had what they
  *  pressed it for: it is not pressed for them again when the commands come back. */
@@ -137,7 +138,7 @@ export class Inbox implements Report {
     // after a hitch they come in a heap, and playing them one a step would leave the contestant that far behind the
     // controls for good. So when there have been some to spare for a while, two go into one step: no press is lost
     this.least = this.spare ? Math.min(this.least, q.length) : q.length;
-    if (q.length > PER_INPUT + 12 || (++this.spare >= this.patience && this.least >= PER_INPUT)) { this.merge(q.shift()!); this.spare = this.since = 0; }
+    if (q.length > PER_INPUT + 12 || (++this.spare >= this.patience >> Math.max(0, this.least - PER_INPUT) && this.least >= PER_INPUT)) { this.merge(q.shift()!); this.spare = this.since = 0; }
     else if (this.spare >= this.patience) this.spare = 0;
     for (const k of this.spent) if (this.now[k]) this.now[k] = false; else this.spent.delete(k);
     return this.now;

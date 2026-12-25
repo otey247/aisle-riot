@@ -23,8 +23,12 @@ const FAR = 60;
 /** how long a difference takes to ease away, seconds (to a third of what it was): when the match has put this page right,
  *  and when it goes on ahead again (off the start line, back on their feet), which nobody need notice */
 const EASE = 0.05, SET_OFF = 0.25;
-/** and further than this it is not eased but gone to: they are somewhere else altogether */
-const JUMP = 2.5;
+/** and no faster than this, metres a second: somebody who was thought to be in the way and was not can make it a long way.
+ *  Hit, they are wanted where the blow is, and quickly: a dodge that the match never saw is three metres of it */
+const RUSH = 5, HIT = 25;
+/** and further than this it is not eased but gone to: they are somewhere else altogether. (As they are when one step takes
+ *  them further than the other) */
+const APART = 5, JUMP = 2.5;
 /** steps after the match has had a command by which it has said what came of it */
 const LATE = 30;
 /** and commands sooner that it may have come of there: a step the match took when it had run out of them is one more */
@@ -59,8 +63,10 @@ interface Asked { n: number; c: Cmd; made: Was[]; down: boolean }
 interface Pose { x: number; y: number; z: number; yaw: number }
 const pose = (o: Pose): Pose => ({ x: o.x, y: o.y, z: o.z, yaw: o.yaw });
 const between = (a: Pose, b: Pose, k: number): Pose => (Math.abs(b.x - a.x) + Math.abs(b.y - a.y) > JUMP ? pose(b) : { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, yaw: a.yaw + wrapAngle(b.yaw - a.yaw) * k });
-/** nothing they press matters to somebody on their back or in the air */
-const helpless = (s: Shopper) => s.downT > 0 || s.flyT > 0;
+/** nothing they press matters to somebody on their back, in the air, or sent flying off a cart at more than this, metres a
+ *  second (what is left of a slap or a shove is less, and they go on ahead through that) */
+const HURLED = 5.5;
+const helpless = (s: Shopper) => s.downT > 0 || s.flyT > 0 || Math.hypot(s.kx, s.ky) > HURLED;
 const playing = (s: Shopper) => s.state === 'foot' || s.state === 'cart' || s.state === 'ride';
 
 /** One thing that is drawn from here: by this page's steps while it is ahead, by the match's when it is not. */
@@ -73,10 +79,10 @@ class Body {
   /** where it is, so far on the way to the next command and to the next step of the match */
   at(beat: number, part: number): Pose { return this.ahead ? between(...this.mine, beat) : between(...this.told, part); }
   /** it is worked out to be somewhere else than it was a moment ago: `from` is where that was */
-  moved(from: Pose, to: Pose, wear = EASE) {
-    const o = this.off; if (Math.hypot(from.x - to.x, from.y - to.y) > 0.02) this.wear = wear;
+  moved(from: Pose, to: Pose, wear = EASE, rush = RUSH) {
+    const o = this.off, far = Math.hypot(o.x + from.x - to.x, o.y + from.y - to.y); if (Math.hypot(from.x - to.x, from.y - to.y) > 0.02) this.wear = Math.max(wear, Math.min(0.5, far / rush));
     o.x += from.x - to.x; o.y += from.y - to.y; o.z += from.z - to.z; o.yaw = wrapAngle(o.yaw + from.yaw - to.yaw);
-    if (Math.hypot(o.x, o.y) > JUMP) o.x = o.y = o.z = o.yaw = 0;
+    if (Math.hypot(o.x, o.y) > APART) o.x = o.y = o.z = o.yaw = 0;
   }
   ease(dt: number) { const k = Math.exp(-dt / this.wear), o = this.off; o.x *= k; o.y *= k; o.z *= k; o.yaw *= k; }
   /** as good as in place */
@@ -148,7 +154,7 @@ export class Ahead {
     if (!this.on) body.ahead = false;
     else if (were ? helpless(s) && !this.down : !helpless(this.s)) body.ahead = !were;
     this.down = helpless(s);
-    for (const { b, at } of from) { if (b !== body) b.ahead = body.ahead; b.moved(at, b.at(beat, 0), body.ahead && !were ? SET_OFF : EASE); }
+    for (const { b, at } of from) { if (b !== body) b.ahead = body.ahead; b.moved(at, b.at(beat, 0), body.ahead && !were ? SET_OFF : EASE, body.ahead ? RUSH : HIT); }
     this.drive(beat, 0);
     if (body.ahead) this.show(); else this.done.length = 0;
     return events;

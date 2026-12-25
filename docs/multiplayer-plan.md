@@ -41,9 +41,9 @@ These numbers come from this repository's code, on a 2.1 GHz server processor, w
 | How big is the state a player joins with? | 1 KB at the start of a match, up to about 6 KB late in one. |
 | What does sending it cost the server? | A step with sixteen players took 0.6 to 0.75 ms, messages to all of them included, with four matches sharing the machine. |
 | How far behind the match is the picture? | About 50 ms on a perfect line, 75 to 110 ms where messages take 30 to 45 ms, and about 200 ms where they take 100 to 140 ms and one in 200 is lost. |
-| Can a browser predict its own player? | Yes, while nobody is hitting them or up against them. With a 100 ms round trip, @C1 of commands on a cart or a ride-on ended within 1 cm of the server and @F1 on foot. At 200 ms it was @C2 and @F2. (Built: `npm run ahead`, sixteen stretches of play.) |
-| When does prediction miss? | When somebody else has a hand in it. While being hit, @H1 of commands land within 1 cm at 100 ms, and up against another contestant or their cart, @T1. |
-| Is that seen? | Hardly. Of @N frames with nobody hitting the player, @J put the picture right by more than 10 cm at once. |
+| Can a browser predict its own player? | Yes, while nobody is hitting them or up against them. With a 100 ms round trip, 97% of commands on a cart or a ride-on ended within 1 cm of the server and 99% on foot. At 200 ms it was 94% and 98%. (`npm run ahead`: eighteen stretches of play, 50 seconds each.) |
+| When does prediction miss? | When somebody else has a hand in it. While being hit, about 80% of commands land within 1 cm at 100 ms, and up against another contestant or their cart, about a third. |
+| Is that seen? | Hardly. Of 38,590 frames with nobody hitting the player, none put the picture right by more than 10 cm at once, and 1.4% by more than 3 cm. |
 | What does prediction cost? | 0.1 ms for each command and 0.4 ms for each step heard of, in Chromium on the test machine. With the processor slowed to a quarter, and another browser busy beside it, 1.0 and 2.8 ms. A step has 16.7 ms. |
 | Does the simulation run in Cloudflare's runtime? | Yes, unchanged, as a 200 KB bundle. With 16 connections it held 60.0 steps a second, and four rooms at once did too. The longest gap between updates was 63 ms, against an ideal 50. |
 
@@ -78,7 +78,7 @@ flowchart TB
 
 **The mirror.** The browser keeps a `World` of its own and overwrites its fields with what the server sends (`src/net/mirror.ts`). The renderer, HUD, audio and hosts go on reading a `World` as they do now, so most of the 26,900 lines of client code do not change. This is safe because the client never writes to the live match except through the player's command. The replay system already draws from a stand-in `World` in the same way.
 
-**Your own contestant.** The browser takes your own step straight away, with the simulation's own code and for you alone (`src/client/net/ahead.ts`). When an update arrives it returns to the server's state and replays the commands the server had not used yet. Differences are blended away over about 100 ms. When somebody knocks you down, you are drawn where the server has you, along with everybody else, until you are on your feet again; otherwise the blow would be seen to land on nobody.
+**Your own contestant.** The browser takes your own step straight away, with the simulation's own code and for you alone (`src/client/net/ahead.ts`). When an update arrives it returns to the server's state and replays the commands the server had not used yet. Differences are blended away over about 100 ms, and no faster than a run however large they are. When somebody knocks you down or throws you off your cart, you are drawn where the server has you, along with everybody else, until you have your feet again; otherwise the blow would be seen to land on nobody.
 
 **Everybody else** is drawn about 50 ms in the past, so there are always two updates to move between. With a 60 ms round trip, a rival is seen roughly 100 ms late: 0.7 m behind at a sprint, 1 m behind for a dashing cart. "Fighting across a delay" deals with that.
 
@@ -152,7 +152,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | The same person comes in twice | The new page has their place, and the old one is told so. |
 | Everybody drops out | The match runs on without them for 20 seconds and is then over. The room stays open for ten minutes. |
 | A page is put away for a while | The connection stays up and the match goes on. When the page is looked at again it goes straight to what is happening now. |
-| Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. One or two to spare are caught up with more slowly, since each step the server makes up or leaves out is one the player's own screen did not expect. |
+| Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. A command or two to spare is only caught up with after some seconds, because each step the server makes up or leaves out is one the player's own screen did not expect. |
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save. |
 
 ## Fighting across a delay

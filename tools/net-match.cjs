@@ -13,7 +13,7 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
   await p.evaluate(([kept, own]) => {
     window.__traps = new Map(); let quiet = 0;
     // (the ending and the replay put copies of things on a stage of their own: a copy takes everything, and reads nothing)
-    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|Finale\.dress|cloneShopper|Ahead\.again/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
+    const caught = (what) => { if (quiet) return; const all = new Error().stack || ''; if (/new Tape|Finale\.dress|cloneShopper/.test(all.split('\n').slice(3, 6).join())) return; const at = all.split('\n').slice(3, 6).map(l => l.trim().replace(/\(?https?:.*?([^/]*:\d+:\d+)\)?/, '$1')).join(' < '); const k = what + ' ' + at; __traps.set(k, (__traps.get(k) || 0) + 1); };
     const trap = (o, k, what, when) => { let v = o[k]; const d = Object.getOwnPropertyDescriptor(o, k); if (d && d.get) return; Object.defineProperty(o, k, { configurable: true, enumerable: true, get() { if (when()) caught(what); return v; }, set(x) { v = x; } }); };
     const always = () => true, own1 = [...new Set(own)].filter(k => k !== 'cmd');
     /** Every field that is not sent, on everything there is now. (The player's own are as they were left once they are out,
@@ -36,6 +36,8 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
       // (a place is right to 2 mm, so a rounding may fall either way)
       const near = (a, b) => a === b || (() => { const x = a.match(/-?\d+/g), y = b.match(/-?\d+/g); return x.length === y.length && a.replace(/-?\d+/g, '') === b.replace(/-?\d+/g, '') && x.every((n, i) => Math.abs(n - y[i]) <= 1); })();
       mirror.step = all => __quiet(() => { const r = step(all); if (r) { __set(); __steps++; const a = was.get(s.w.tick), b = facts(s.w); if (!near(a, b) && __wrong.length < 3) __wrong.push(`${s.w.tick}: ${a} not ${b}`.slice(0, 1500)); was.delete(s.w.tick); } return r; });
+      // (so does whatever works out the player's next steps, which then goes by its copies)
+      const a = s.ahead, again = a.again.bind(a); a.again = (...x) => __quiet(() => again(...x));
       // (the recorder copies everything there is about somebody. What it is played back with is looked at by net-fields.mjs)
       if (!g.tape.asWas) { const t = g.tape.asWas = g.tape.tick.bind(g.tape); g.tape.tick = w => __quiet(() => t(w)); }
       g.startMatch(req, s); if (auto) window.__auto();
