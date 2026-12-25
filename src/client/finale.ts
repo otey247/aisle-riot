@@ -12,7 +12,6 @@
 // A press skips ahead one step: the replay, then to the winner, then to the receipt. The simulation is over by the time
 // any of this runs; the cast on the set are copies (replay.ts tapeWorld) and the real World is only read.
 import type { World } from '../sim/world';
-import { Loc } from '../sim/state';
 import type { Shopper } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
 import type { View } from './gfx/view';
@@ -20,7 +19,8 @@ import type { AudioCtl } from './api';
 import type { Commentary } from './commentary';
 import type { FinaleUi } from './ui/finale';
 import { mmssFloor } from './ui/dom';
-import { Recorder, Tape, tapeWorld, cloneShopper, BLOW, Clip } from './replay';
+import { Recorder, Tape, BLOW, Clip } from './replay';
+import { clearFloor, ease, mix, mixCam, type Cam } from './stage';
 import { CX, CY, STEPS, stepTop, CANNONS, CANNON_TOP } from './gfx/podium';
 import { castCard } from './cast';
 import { counted } from '../sim/modes';
@@ -43,14 +43,10 @@ export interface FinaleHost {
 }
 
 type Part = 'off' | 'beat' | 'replay' | 'podium' | 'you' | 'hold';
-interface Cam { px: number; py: number; pz: number; lx: number; ly: number; lz: number; fov: number }
 interface Shot { from: number; to: number; rate(t: number): number; cam: Cam; close: boolean; name: string }
 interface Cue { t: number; fn: () => void }
 
 const BEAT = 1.25;
-const ease = (k: number) => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
-const mix = (a: number, b: number, k: number) => a + (b - a) * k;
-const mixCam = (a: Cam, b: Cam, k: number): Cam => ({ px: mix(a.px, b.px, k), py: mix(a.py, b.py, k), pz: mix(a.pz, b.pz, k), lx: mix(a.lx, b.lx, k), ly: mix(a.ly, b.ly, k), lz: mix(a.lz, b.lz, k), fov: mix(a.fov, b.fov, k) });
 /** the wide shot of the set, from the south of the court */
 const WIDE: Cam = { px: 42, py: 51.6, pz: 2.7, lx: 42, ly: 42, lz: 1.75, fov: 44 };
 
@@ -132,7 +128,7 @@ export class Finale {
     this.look(this.cam(this.t));
     if (this.called && this.t < this.winAt + 4 && Math.random() < dt * (this.h.calm() ? 12 : 40)) v.rain(CX, CY, 5, 2.4, 1);
     if (this.t > this.len && !this.cutting) {
-      if (this.part === 'podium' && !this.on.has(this.me)) this.openYou(); else this.h.finish();
+      if (this.part === 'podium' && this.me >= 0 && !this.on.has(this.me)) this.openYou(); else this.h.finish();
     }
   }
   private look(c: Cam) {
@@ -338,22 +334,7 @@ export class Finale {
 
   /** The set's own floor: the real store with the middle of the court cleared, three on the steps, the rest in two rows. */
   private dress(ord: Shopper[]): World {
-    const w = this.w, s = tapeWorld(w);
-    const inside = (x: number, y: number) => x > 31.5 && x < 52.5 && y > 37 && y < 54;
-    s.ms.phase = 'play'; s.ms.seg = null; s.closed = w.closed.map(() => false); s.warn = w.warn.map(() => -1); s.carpetR = Infinity;
-    s.projs = []; s.hazards = w.hazards.filter(h => !inside(h.x, h.y)); s.drops = w.drops.map(d => ({ ...d, alive: d.alive && (d.stand !== undefined || !inside(d.x, d.y)) }));
-    s.items = w.items.map(it => ({ ...it, loc: it.loc === Loc.Ground && inside(it.x, it.y) ? Loc.Gone : it.loc }));
-    s.pieces = w.pieces.map(p => { const gone = p.alive && (!!p.show || inside(p.x, p.y)); if (gone) for (const id of p.items) s.items[id].loc = Loc.Gone; return { ...p, alive: p.alive && !gone }; });
-    s.carts = w.carts.map(c => ({ ...c, speed: 0, skid: 0, rattle: 0, yawRate: 0, air: false, driver: -1, loose: -1, z: inside(c.x, c.y) ? -60 : c.z }));
-    s.rides = w.rides.map(r => ({ ...r, speed: 0, driver: -1, z: inside(r.x, r.y) ? -60 : r.z }));
-    s.shoppers = w.shoppers.map(o => {
-      const d = cloneShopper(o);
-      Object.assign(d, { state: 'foot', cartId: d.cartId, vx: 0, vy: 0, vz: 0, kx: 0, ky: 0, speed: 0, gadget: null, hands: true, act: null, gold: false, glow: 0, atkT: 0, atkKind: '', charge: 0, comboT: 0, tackleT: 0, downT: 0, gunkT: 0, tauntT: 0, dodgeT: 0,
-        stun: 0, koT: 0, protect: 0, brace: false, aiming: false, vaultT: 0, airT: 0, pushT: 0, rattle: 0, flyT: 0, braceT: 0, comp: 100, tellT: 0, tellK: '' });
-      if (o.gone) d.z = -60; // whoever left the show is not on the floor for the end of it
-      Object.assign(d.cmd, { mx: 0, my: 0, throttle: 0, sprint: false, attack: false, brace: false, interact: false });
-      return d;
-    });
+    const w = this.w, s = clearFloor(w, (x, y) => x > 31.5 && x < 52.5 && y > 37 && y < 54);
     this.seat.clear();
     // two rows either side of the steps. A player who will be staying there stands nearest them; whoever is about to be
     // called waits in among the rest, and the steps are empty until they are (rise)

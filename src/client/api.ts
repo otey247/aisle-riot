@@ -5,6 +5,9 @@ import type { SimEvent, WheelAction } from '../sim/state';
 import type { Mode } from '../sim/defs';
 import type { Settings, Profile, Action, Rewards } from './settings';
 import type { FinaleUi } from './ui/finale';
+import type { RoomUi } from './ui/room';
+import type { RoomView, Settings as Show } from '../net/talk';
+import type { Line } from './net/party';
 
 export interface ViewApi {
   // Sim-space point (x east, y south, z up) → CSS pixels. Returns false when the point is behind the camera.
@@ -37,10 +40,33 @@ export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 |
 
 export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' | 'stamp' | 'level' | 'deny';
 
+/** A visit to a room with other people in it, as the screens see it and what they may ask of it (net/party.ts, main.ts). */
+export interface RoomHost {
+  /** there are rooms to be had where this page came from: without them the game is played alone, and says nothing about it */
+  readonly offered: boolean;
+  readonly line: Line;
+  readonly code: string;
+  /** how things stand in the room when last heard; whether this player is its host; and the contestant they are next, or -1 */
+  readonly view: RoomView | null; readonly host: boolean; readonly seat: number;
+  /** what is wrong with the line, if anything is, and the seconds left to get back in once it is down */
+  readonly trouble: 'lost' | 'patchy' | 'slow' | null; readonly left: number;
+  /** the address that leads into the room */
+  readonly link: string;
+  open(): void; // a new room, and into it
+  enter(code: string): void;
+  sit(seat: number): void;
+  ready(on: boolean): void;
+  set(s: Show): void; // the host's: what is played
+  start(again: boolean): void; // the host's. again: on the same floor as the last one
+  lineup(): void; // from the receipt back to the line
+  leave(): void;
+}
+
 // Everything the interface may ask of the shell.
 export interface UiHost {
   settings: Settings;
   profile: Profile;
+  readonly room: RoomHost;
   applySettings(): void; // persist settings and push them to renderer / audio / input
   saveProfile(): void;
   startMatch(req: MatchRequest): void; // called from a click or key handler (pointer lock + audio unlock happen inside)
@@ -61,19 +87,29 @@ export interface UiHost {
   rumbleTest(): void; // a short pulse at the current strength, for the settings row
 }
 
-export type Screen = 'boot' | 'title' | 'play' | 'pause' | 'results';
+/** room: anything to do with other people that is not a match being played (ui/room.ts) */
+export type Screen = 'boot' | 'title' | 'room' | 'play' | 'pause' | 'results';
 export type NavKey = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'tabPrev' | 'tabNext';
 
 export interface Ui {
   readonly screen: Screen;
   readonly finale: FinaleUi; // what is written over the staged ending (driven by finale.ts)
+  readonly room: RoomUi; // going into a room, the line-up, and looking on
   // --- shell ---
   showTitle(): void; // main menu over the attract camera
+  offerRooms(): void; // it has turned out that there are rooms to be had
+  showRoom(page: 'door' | 'going' | 'lineup' | 'watch'): void;
+  /** the visit is over: why, in words, over the title */
+  showGone(title: string, say: string, again: boolean): void;
+  /** something changed in the room (any screen) */
+  roomNews(): void;
   showPlay(w: World, me: number): void; // match starts: build per-match HUD state
   showPause(): void;
   hidePause(): void;
   showResults(w: World, me: number, rewards: Rewards): void;
   nav(k: NavKey): void; // gamepad / keyboard menu navigation
+  type(key: string): boolean; // a key as it would be typed: true when the screen that is up wanted it
+  main(): void; // the controller's Menu button outside a match: the one thing this screen is for
   // --- per frame (play, pause, results all keep receiving frames) ---
   frame(f: FrameInfo): void;
   event(ev: SimEvent, f: FrameInfo): void; // every sim event, in order, before frame()

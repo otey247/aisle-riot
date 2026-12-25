@@ -889,3 +889,121 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
   /* the caption takes the whole foot of a small picture: the button goes to the top corner */
   .fin-skip { top: 3.4em; bottom: auto; right: 4em; }
 }
+
+/* ============================ other people ============================
+   Going into a room, the line-up, looking on, and the state of the connection (ui/room.ts). The line-up is mostly the
+   picture: the column has the code, the biggest thing on the screen, and one button. The type has a size of its own
+   (RoomUi.fit), because this is read on phones held upright as well as across a room. */
+.subnav.is-one { grid-template-columns: 1fr; margin-top: 0.5em; }
+.subnav.is-one + .subnav { margin-top: 0.3em; }
+/* (the title has that much less to say for itself, so that everything still fits) */
+.ar-ui:not(.tall) .menus[data-kind='title'] .has-rooms :is(.brand-sub, .foot-note) { display: none; }
+.ar-ui:not(.tall) .menus[data-kind='title'] .has-rooms .wordmark { font-size: 6.2em; }
+.btn-online { padding: 0.78em 0.8em 0.7em; font-size: 1.12em; }
+.btn-online .ic { font-size: 0.95em; margin-top: -0.08em; }
+.room { position: absolute; inset: 0; pointer-events: none; }
+.room > .col, .room > .rm-over, .rm-pick { pointer-events: auto; }
+.rm-col { width: 34em; }
+.rm-wm { font-size: 6.2em; }
+.rm-or { margin-top: 1.7em; }
+.rm-slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.4em; margin-top: 0.7em; }
+.rm-slot { height: 1.5em; font: 400 2.9em/1.52 Anton, sans-serif; text-align: center; background: var(--ink3); border-radius: 0.08em; }
+.rm-slots { font-size: 1em; }
+.rm-slot.next { background: #fff; }
+.rm-say { min-height: 1.4em; margin: 0.7em 0 0.5em; font: 600 1em/1.4 'Inter Tight', sans-serif; }
+.rm-letters { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.3em; }
+.rm-letter { padding: 0.36em 0 0.3em; text-align: center; font: 400 1.6em/1 Anton, sans-serif; background: var(--ink3); border-radius: 0.14em; cursor: pointer; }
+.rm-letter.is-focus { background: #fff; color: #000; }
+.rm-doorfoot { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3em; margin-top: 0.4em; }
+.rm-open { margin-top: 1.4em; }
+.rm-code { display: flex; align-items: center; font: 400 10.6em/1 Anton, sans-serif; letter-spacing: 0.035em; margin: 0.06em 0 0.02em -0.03em; white-space: nowrap; }
+.rm-going { font: 500 1.1em/1.4 'Inter Tight', sans-serif; color: var(--dim); }
+.rm-gone-t { font: 400 4.2em/1.02 Anton, sans-serif; margin: 0.28em 0 0.24em; }
+.rm-way { display: flex; gap: 1.1em; align-items: stretch; margin-top: 0.5em; }
+.rm-qr { flex: none; width: 9.4em; height: 9.4em; background: #fff; border-radius: 0.3em; overflow: hidden; }
+.rm-qr svg { display: block; width: 100%; height: 100%; }
+.rm-way-r { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; }
+.rm-way-t { font: 500 1em/1.35 'Inter Tight', sans-serif; color: var(--dim); }
+.rm-link { font: 600 1em/1.35 'Inter Tight', sans-serif; margin-top: 0.4em; max-width: 100%; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; user-select: text; -webkit-user-select: text; pointer-events: auto; }
+.rm-copy { margin-top: auto; padding: 0.66em 1.2em 0.58em; }
+.rm-show { margin-top: 1.9em; display: flex; flex-direction: column; gap: 0.4em; }
+.rm-show-t { font: 400 2.3em/1.05 Anton, sans-serif; }
+.rm-show-s { font: 500 1em/1.35 'Inter Tight', sans-serif; color: var(--dim); }
+.rm-note { margin-top: auto; padding-bottom: 0.8em; font: 500 1.05em/1.4 'Inter Tight', sans-serif; }
+.rm-main { margin-top: 0; }
+.rm-main.is-done { background: #fff; }
+.res-foot .is-done, .res-foot .is-done.is-focus { background: #fff; color: #000; }
+.rm-nav { margin-top: 0.4em; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.3em; }
+.rm-nav.is-leaving { grid-template-columns: 1fr 1.4fr; }
+.rm-ask { grid-column: 1 / -1; font: 700 1.05em/1.2 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; padding: 0.4em 0 0.1em; }
+
+.rm-pick { position: absolute; right: 3em; bottom: 3em; left: 37em; display: flex; justify-content: center; align-items: stretch; gap: 0.5em; }
+.rm-who { flex: 0 1 40em; min-width: 0; display: flex; background: var(--ink); border-radius: 0.3em; overflow: hidden; box-shadow: 0 0.8em 2.6em rgba(0, 0, 0, 0.5); cursor: pointer; }
+.rm-no { flex: none; display: grid; place-items: center; min-width: 1.45em; padding: 0.06em 0.2em 0; font: 400 4.7em/1 Anton, sans-serif; }
+.rm-who-t { min-width: 0; padding: 0.85em 1.5em 0.85em 1.2em; display: flex; flex-direction: column; justify-content: center; }
+.rm-who-k { font: 700 0.95em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.24em; color: var(--dim); }
+.rm-who-n { font: 400 2.9em/1.04 Anton, sans-serif; margin-top: 0.06em; }
+.rm-who-b { font: 500 1em/1.35 'Inter Tight', sans-serif; color: #e4e7ec; margin-top: 0.25em; min-height: 2.7em; }
+.rm-arrow { flex: none; width: 3.4em; display: grid; place-items: center; background: var(--ink); border-radius: 0.3em; cursor: pointer; box-shadow: 0 0.8em 2.6em rgba(0, 0, 0, 0.5); }
+.rm-arrow .ic { font-size: 1.7em; }
+.rm-arrow.l .ic { transform: scaleX(-1); }
+.rm-arrow:active { background: #fff; color: #000; }
+
+.rm-tags { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
+.rm-tag { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 0.35em; padding: 0.34em 0.6em 0.26em; font: 700 1.12em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; white-space: nowrap; background: #fff; color: #000; border-radius: 0.2em; will-change: transform; }
+.rm-tag .ic { margin-top: -0.08em; }
+.rm-tag.is-me { background: var(--yel); z-index: 2; }
+.rm-tag.is-away { background: var(--ink); color: #fff; }
+
+.rm-over { position: absolute; inset: 0; }
+.rm-over .rm-pick { left: 3em; } .rm-over .rm-who { flex: 0 1 30em; }
+.rm-top { position: absolute; left: 2.6em; top: 2.4em; background: var(--ink); border-radius: 0.3em; padding: 1.2em 1.5em 1.2em 1.4em; }
+.rm-watch-s { font: 500 1.1em/1.35 'Inter Tight', sans-serif; margin: 0.5em 0 0.9em; }
+
+/* a phone on its side: everything there is room for, and the store for the rest */
+.room.short .rm-col { width: 34em; padding: 1.4em 3.6em 1.2em 2.6em; }
+.room.short .rm-code { font-size: 7.6em; }
+.room.short .rm-way { margin-top: 0.2em; } .room.short .rm-way-t { display: none; } .room.short .rm-qr { width: 7em; height: 7em; }
+.room.short .rm-link { margin-top: 0; }
+.room.short .rm-show { margin-top: 0.8em; gap: 0.25em; }
+.room.short .rm-note { padding-bottom: 0.4em; font-size: 0.98em; }
+.room.short .rm-wm, .room.short[data-page='door'] .brand-sub { display: none; }
+.room.short .rm-open { margin-top: 0.8em; } .room.short .rm-or { margin-top: 1em; } .room.short .rm-slot { font-size: 2.6em; }
+.room.short .rm-say { margin: 0.4em 0 0.3em; }
+.room.short .rm-pick { bottom: 1.4em; right: 1.6em; left: 35em; } .room.short .rm-who-b { display: none; } .room.short .rm-arrow { width: 4em; }
+.room.short .rm-gone-t { font-size: 3.4em; }
+
+/* a phone held upright: the line-up over the top half, and the words under it */
+.room.tall .rm-col { width: auto; right: 0; clip-path: none; padding: 2em 1.6em 1.8em; }
+.room.tall[data-page='lineup'] .rm-col { top: 46%; padding-top: 1.2em; }
+.room.tall .rm-code { font-size: 7.4em; }
+.room.tall .rm-qr { position: absolute; right: 1.6em; top: 1.4em; width: 8.8em; height: 8.8em; }
+.room.tall .rm-way { margin-top: 0.3em; } .room.tall .rm-way-t, .room.tall .rm-link { display: none; } .room.tall .rm-copy { width: 100%; text-align: center; padding: 1em 1em 0.9em; }
+.room.tall .is-wide .rm-tag:not(.is-me) { padding: 0.3em 0.36em 0.22em; } .room.tall .is-wide .rm-tag:not(.is-me) span { display: none; }
+.room.tall .rm-show { margin-top: 0.9em; } .room.tall .rm-show .seg > *, .room.tall .rm-nav .btn { padding-top: 1em; padding-bottom: 0.9em; } .room.tall .rm-show .seg { flex: 1; } .room.tall .rm-show .seg > * { flex: 1; text-align: center; }
+.room.tall .rm-pick { left: 1em; right: 1em; bottom: calc(54% + 0.8em); } .room.tall .rm-who { flex: 1; } .room.tall .rm-who-b { display: none; } .room.tall .rm-no { font-size: 3.4em; } .room.tall .rm-who-n { font-size: 2.3em; }
+.room.tall .rm-letter { padding: 0.74em 0 0.64em; } .room.tall .rm-doorfoot .btn { padding: 1.1em 0 1em; }
+.room.tall .rm-top { left: 1em; right: 1em; top: 1em; } .room.tall .rm-over .rm-pick { bottom: 1.4em; }
+
+.res-room { margin-top: auto; padding-top: 0.9em; text-align: right; font: 500 1.05em/1.3 'Inter Tight', sans-serif; }
+.res-room + .res-foot { margin-top: 0.5em; }
+
+/* a sheet of the menus over the line-up has the picture to itself */
+.room.is-under .rm-pick, .room.is-under .rm-tags { visibility: hidden; }
+.menus[data-kind='over'] { z-index: 5; } .menus[data-kind='over'] .col { display: none; } .menus[data-kind='over'] .sheet { left: 2.4em; margin: 0 auto; }
+
+/* the menus on a phone held upright: the whole of it, and big enough to read */
+.ar-ui.tall .menus .col { width: auto; right: 0; clip-path: none; padding: 1.8em 1.6em 1.5em; }
+.ar-ui.tall .menus .sheet { left: 0; right: 0; top: 0; bottom: 0; max-width: none; border-radius: 0; } .ar-ui.tall .menus .sheet-tabs { flex-wrap: wrap; } .ar-ui.tall .menus .adcard { display: none; }
+.turn { position: absolute; left: 50%; top: 14%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 0.7em; background: var(--ink); color: #fff; border-radius: 0.2em; padding: 0.8em 1.1em 0.7em 0.9em; white-space: nowrap; font: 700 15px/1 'Barlow Condensed', sans-serif; letter-spacing: 0.1em; }
+.turn .ic { font-size: 1.9em; }
+
+/* the connection. Nothing is said about it while it is well */
+.net-tip { position: absolute; left: 50%; top: 5.6em; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 0.55em; background: var(--ink); color: #fff; border-radius: 0.2em; padding: 0.55em 0.95em 0.48em 0.75em; font: 700 max(1.1em, 12px)/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; white-space: nowrap; }
+.net-tip .ic { font-size: 1.15em; margin-top: -0.06em; }
+.net-down { position: absolute; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(11, 12, 15, 0.82); }
+.net-down-c { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 2em; }
+.net-down-i { font-size: 2.6em; }
+.net-down-t { font: 700 max(1.5em, 15px)/1 'Barlow Condensed', sans-serif; letter-spacing: 0.24em; margin-top: 0.7em; }
+.net-down-n { font: 400 max(12em, 92px)/1 Anton, sans-serif; margin: 0.06em 0 0.02em; }
+.net-down-s { font: 500 max(1.25em, 14px)/1.4 'Inter Tight', sans-serif; max-width: 26em; }

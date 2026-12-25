@@ -33,6 +33,8 @@ export class Input {
   lockFailed = false;
   gameplay = false; // true while a match has control of the cursor
   onNav: (k: NavKey) => void = () => {};
+  /** A key pressed outside a match, as it would be typed. True: it has been taken for a letter, and is not a way to move about. */
+  onType: (key: string) => boolean = () => false;
   onLockLost: () => void = () => {};
   onPad: (connected: boolean, id: string) => void = () => {};
   onPadBlocked: () => void = () => {};
@@ -81,7 +83,7 @@ export class Input {
       if (this.touch) { this.touch = false; this.vdown.clear(); this.tax[0] = this.tax[1] = this.tax[2] = this.tax[3] = 0; }
       this.keys.add(e.code); this.edge.add(e.code);
       this.onAnyKey();
-      if (!this.gameplay && !typing) this.menuKey(e, false);
+      if (!this.gameplay && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { if (this.onType(e.key)) { e.preventDefault(); return; } this.menuKey(e, false); }
     };
     const ku = (e: KeyboardEvent) => { this.keys.delete(e.code); this.up.add(e.code); };
     window.addEventListener('keydown', kd, true);

@@ -12,9 +12,9 @@ import { chipCss } from './hud';
 import { CONTESTANTS } from '../../sim/defs';
 import { CAST } from '../cast';
 import { SPONSORS } from '../sponsors';
+import { Focus } from './focus';
 import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
 
-interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; }
 type SheetId = 'locker' | 'settings' | 'how' | 'lineup' | 'credits';
 type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access' | 'credits';
 const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY'], ['credits', 'CREDITS']];
@@ -29,23 +29,21 @@ const LINEUP_LINE: Record<Mode, string> = {
 // dark type on the bright jerseys, white on the rest
 const bibInk = (i: number) => { const c = CONTESTANTS[i % CONTESTANTS.length]; return c.lit >= 56 || (c.hue >= 40 && c.hue <= 190 && c.lit >= 42) ? '#000' : '#fff'; };
 
-export class Menus {
+export class Menus extends Focus {
   root: HTMLElement;
-  private props = new WeakMap<HTMLElement, NavProps>();
-  private focus: HTMLElement | null = null;
   private col: HTMLElement; private colBody: HTMLElement;
   private sheet: HTMLElement; private sheetTitle: HTMLElement; private sheetBody: HTMLElement; private sheetTabs: HTMLElement;
   private sheetOpen: SheetId | null = null; private opener: HTMLElement | null = null;
   private tab: Tab = 'controls'; private bindDevice: 'kbm' | 'pad' = 'kbm';
   private mode: Mode = 'toyrun';
   private practiceWas = false;
-  private kind: 'title' | 'pause' | null = null;
-  private capturing = false;
+  private kind: 'title' | 'pause' | 'over' | null = null;
   private confirmQuit = false;
   private adTimer = 0; private adIx = Math.floor(Math.random() * SPONSORS.length);
   device: 'kbm' | 'pad' = 'kbm';
 
   constructor(parent: HTMLElement, private host: UiHost) {
+    super(id => host.sound(id));
     this.root = div('menus off', parent);
     div('menus-scrim', this.root);
     this.col = div('col', this.root);
@@ -62,38 +60,13 @@ export class Menus {
   }
 
   get open() { return this.kind !== null; }
+  /** a sheet that was put over another screen has been put away (ui/index.ts) */
+  onOver: () => void = () => {};
+  /** One of the sheets on its own, over whatever is on the screen. */
+  openOver(id: 'settings' | 'how') { this.kind = 'over'; this.root.classList.remove('off'); this.root.dataset.kind = 'over'; this.openSheet(id, this.sheet); }
 
   // ---------- focus ----------
-  private reg<T extends HTMLElement>(e: T, p: NavProps): T {
-    e.classList.add('nav');
-    this.props.set(e, p);
-    e.addEventListener('pointerenter', () => { if (this.focus !== e && !this.capturing) { this.setFocus(e); this.host.sound('hover'); } });
-    e.addEventListener('click', ev => { ev.stopPropagation(); if (this.capturing) return; this.setFocus(e); this.activate(e); });
-    return e;
-  }
-  private setFocus(e: HTMLElement | null, scroll = false) {
-    if (this.focus === e) return;
-    if (this.focus) this.focus.classList.remove('is-focus');
-    this.focus = e;
-    if (e) { e.classList.add('is-focus'); if (scroll) e.scrollIntoView({ block: 'nearest' }); }
-  }
-  private activate(e: HTMLElement) {
-    const p = this.props.get(e);
-    if (!p) return;
-    if (p.deny) { this.host.sound('deny'); return; }
-    if (p.act) p.act();
-  }
-  private scope(): HTMLElement { return this.sheetOpen ? this.sheet : this.col; }
-  private focusables(): HTMLElement[] {
-    const out: HTMLElement[] = [];
-    this.scope().querySelectorAll<HTMLElement>('.nav').forEach(e => { if (e.offsetParent !== null) out.push(e); });
-    return out;
-  }
-  private focusFirst(pref?: string) {
-    const list = this.focusables();
-    const e = (pref ? list.find(x => x.matches(pref)) : null) ?? list[0] ?? null;
-    this.setFocus(e, true);
-  }
+  protected scope(): HTMLElement { return this.sheetOpen ? this.sheet : this.col; }
   nav(k: NavKey) {
     if (!this.open || this.capturing) return;
     if (k === 'back') {
@@ -110,69 +83,15 @@ export class Menus {
       }
       return;
     }
-    if (!this.focus || !this.focus.isConnected || this.focus.offsetParent === null) { this.focusFirst(); return; }
-    if (k === 'accept') { this.host.sound('click'); this.activate(this.focus); return; }
-    const p = this.props.get(this.focus);
-    if ((k === 'left' || k === 'right') && p && p.adj) { p.adj(k === 'left' ? -1 : 1); return; }
-    // spatial move
-    const cur = this.focus.getBoundingClientRect();
-    const cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2;
-    let best: HTMLElement | null = null, bs = Infinity;
-    for (const e of this.focusables()) {
-      if (e === this.focus) continue;
-      const r = e.getBoundingClientRect();
-      const ex = clamp(cx, r.left, r.right), ey = clamp(cy, r.top, r.bottom);
-      const dx = ex - cx, dy = ey - cy;
-      let main: number, cross: number;
-      if (k === 'up') { main = cur.top - r.bottom + 1; cross = Math.abs(dx); if (r.top + r.height / 2 >= cy) continue; }
-      else if (k === 'down') { main = r.top - cur.bottom + 1; cross = Math.abs(dx); if (r.top + r.height / 2 <= cy) continue; }
-      else if (k === 'left') { main = cur.left - r.right + 1; cross = Math.abs(dy); if (r.left + r.width / 2 >= cx) continue; }
-      else { main = r.left - cur.right + 1; cross = Math.abs(dy); if (r.left + r.width / 2 <= cx) continue; }
-      const sc = Math.max(0, main) + cross * 3;
-      if (sc < bs) { bs = sc; best = e; }
-    }
-    if (best) { this.setFocus(best, true); this.host.sound('hover'); }
+    if (this.go(k)) return;
     // nothing further to land on, but there is more page: a stick or D-pad has to be able to read it too
-    else if (this.sheetOpen && (k === 'up' || k === 'down')) {
+    if (this.sheetOpen && (k === 'up' || k === 'down')) {
       const b = this.sheetBody, at = b.scrollTop, end = b.scrollHeight - b.clientHeight;
       const to = clamp(at + (k === 'down' ? 1 : -1) * b.clientHeight * 0.45, 0, Math.max(0, end));
       if (Math.abs(to - at) > 1) { b.scrollTo({ top: to, behavior: this.host.settings.reduceMotion ? 'auto' : 'smooth' }); this.host.sound('hover'); }
     }
   }
 
-  // ---------- widgets ----------
-  private button(parent: HTMLElement, cls: string, label: string, act: () => void, deny = false): HTMLElement {
-    const b = div(cls, parent);
-    span('btn-l', b, label);
-    return this.reg(b, { act: () => { this.host.sound(deny ? 'deny' : 'click'); act(); }, deny });
-  }
-  private seg<V>(parent: HTMLElement, options: [V, string][], get: () => V, set: (v: V) => void, cls = ''): HTMLElement {
-    const s = div('seg ' + cls, parent);
-    const cells: HTMLElement[] = [];
-    const paint = () => { const v = get(); options.forEach((o, i) => cells[i].classList.toggle('on', o[0] === v)); };
-    const choose = (v: V) => { if (v === get()) return; set(v); paint(); this.host.sound('toggle'); };
-    options.forEach(o => { const c = span('seg-o', s, o[1]); c.addEventListener('click', ev => { ev.stopPropagation(); this.setFocus(s); choose(o[0]); }); cells.push(c); });
-    paint();
-    const step = (d: number) => { const i = options.findIndex(o => o[0] === get()); const n = options[clamp(i + d, 0, options.length - 1)]; choose(n[0]); };
-    this.reg(s, { act: () => { const i = options.findIndex(o => o[0] === get()); choose(options[(i + 1) % options.length][0]); }, adj: step });
-    return s;
-  }
-  private slider(parent: HTMLElement, min: number, max: number, stepV: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string): HTMLElement {
-    const s = div('slider', parent);
-    const track = div('slider-track', s); const fill = div('slider-fill', track); const thumb = div('slider-thumb', track);
-    const val = span('slider-val', s);
-    const paint = () => { const v = get(), t = clamp((v - min) / (max - min), 0, 1) * 100; fill.style.width = t + '%'; thumb.style.left = t + '%'; val.textContent = fmt(v); };
-    const put = (v: number) => { const q = clamp(Math.round(v / stepV) * stepV, min, max); const r = Math.round(q * 1000) / 1000; if (r === get()) return; set(r); paint(); };
-    const fromEvent = (ev: PointerEvent) => { const r = track.getBoundingClientRect(); put(min + clamp((ev.clientX - r.left) / r.width, 0, 1) * (max - min)); };
-    let drag = false;
-    track.addEventListener('pointerdown', ev => { drag = true; try { track.setPointerCapture(ev.pointerId); } catch { /* fine */ } this.setFocus(s); fromEvent(ev); });
-    track.addEventListener('pointermove', ev => { if (drag) fromEvent(ev); });
-    const end = () => { if (drag) { drag = false; this.host.sound('tick'); } };
-    track.addEventListener('pointerup', end); track.addEventListener('pointercancel', end);
-    paint();
-    this.reg(s, { adj: d => { put(get() + d * stepV); this.host.sound('tick'); } });
-    return s;
-  }
   private row(parent: HTMLElement, label: string, note = ''): HTMLElement {
     const r = div('row', parent);
     const l = div('row-l', r); div('row-label', l, label); if (note) div('row-note', l, note);
@@ -240,6 +159,9 @@ export class Menus {
     });
     paint();
 
+    // (only where there are rooms to be had: ui/room.ts)
+    c.classList.toggle('has-rooms', this.host.room.offered);
+    if (this.host.room.offered) { const on = this.button(div('subnav is-one', c), 'btn btn-online', 'PLAY ONLINE', () => this.onOnline()); on.prepend(ico('person')); }
     const sub = div('subnav', c);
     const b1 = this.button(sub, 'btn', 'LOCKER', () => this.openSheet('locker', b1));
     const b2 = this.button(sub, 'btn', 'SETTINGS', () => this.openSheet('settings', b2));
@@ -252,6 +174,10 @@ export class Menus {
     const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
   }
+  /** the way to other people (ui/index.ts) */
+  onOnline: () => void = () => {};
+  /** it has turned out that there are rooms */
+  offer() { if (this.kind !== 'title' || this.sheetOpen) return; const at = this.focus?.className; this.buildTitle(); this.focusFirst(at?.includes('start') || !at ? '.start' : undefined); }
   /** the title with this mode picked and tonight's contestants up, ROLL TAPE focused (the practice receipt's way on) */
   openLineup(mode: Mode) {
     if (this.kind !== 'title') return;
@@ -324,19 +250,20 @@ export class Menus {
     const brand = div('brand', c);
     div('brand-kick', brand, 'AISLE RIOT WILL BE RIGHT BACK');
     const wm = div('wordmark wm-brk', brand); span('', wm, 'COMMERCIAL'); span('wm-2', wm, 'BREAK');
-    div('brand-sub', brand, 'The floor is frozen. Nobody is touching your cart. Probably.');
+    const room = this.host.room, online = room.line !== 'off';
+    div('brand-sub', brand, online ? 'Other people are still on the floor, and so are you. Somebody is certainly touching your cart.' : 'The floor is frozen. Nobody is touching your cart. Probably.');
     const list = div('plist', c);
     this.button(list, 'btn btn-primary btn-big', 'BACK TO THE SHOW', () => this.host.resume());
     const s = this.button(list, 'btn btn-big', 'SETTINGS', () => this.openSheet('settings', s));
     const h = this.button(list, 'btn btn-big', 'HOW TO PLAY', () => this.openSheet('how', h));
-    this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
-    if (!this.confirmQuit) this.button(list, 'btn btn-big', 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
+    if (!online) this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
+    if (!this.confirmQuit) this.button(list, 'btn btn-big', online ? `LEAVE ROOM ${room.code}` : 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
     else {
       const q = div('confirm', list);
-      div('confirm-t', q, 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');
+      div('confirm-t', q, online ? 'WALK OFF THE SET? A BOT GETS YOUR CART, AND YOU GET NOTHING.' : 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');
       const r = div('confirm-r', q);
       this.button(r, 'btn btn-keep', 'KEEP SHOPPING', () => { this.confirmQuit = false; this.buildPause(); this.focusFirst(); });
-      this.button(r, 'btn btn-danger', 'QUIT', () => this.host.quitToMenu());
+      this.button(r, 'btn btn-danger', online ? 'LEAVE' : 'QUIT', () => (online ? room.leave() : this.host.quitToMenu()));
     }
   }
 
@@ -355,6 +282,7 @@ export class Menus {
     this.focusFirst(id === 'settings' ? '.tab.on' : id === 'lineup' ? '.btn-roll' : undefined);
   }
   private closeSheet(refocus: boolean) {
+    if (this.kind === 'over' && this.sheetOpen && refocus) { this.hide(); this.onOver(); return; }
     this.sheetOpen = null;
     this.sheet.classList.add('off'); this.root.classList.remove('has-sheet');
     if (refocus) { if (this.opener && this.opener.isConnected) this.setFocus(this.opener); else this.focusFirst(); }

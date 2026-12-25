@@ -154,7 +154,7 @@ class Rig {
   kid: SkinnedKid | null = null; kidMeshes: THREE.Mesh[] = []; far = false;
   hurtK = ''; // what hit them last (picks the flinch)
   /** a part in the staged ending (finale.ts): the clip they play, how long for, and the face that goes with it */
-  act = ''; actT = 0; mood = '';
+  act = ''; actT = 0; mood = ''; hand = false;
   numberM: THREE.Material; look: Look; col: THREE.Color; id: number;
 
   constructor(id: number, sh: Shared, isMe: boolean, look: Look) {
@@ -739,13 +739,13 @@ export class ActorsGfx {
     for (const r of only < 0 ? this.rigs : [this.rigs[only]]) {
       r.anim = ''; r.animT = r.hurtT = r.grabT = r.landT = r.staggerT = r.reelT = r.boostT = r.lurchT = r.upT = 9; r.hurtK = ''; r.lastAtk = ''; r.lastState = '';
       r.prone = r.downAge = r.spin = r.spinV = r.flex = r.flexV = r.coat = r.gunk = r.recoil = r.chargeHeld = r.prevCharge = 0; r.wasDown = false; r.tauntT = -1; r.vis = 1;
-      r.act = ''; r.actT = 0; r.mood = ''; r.cur.fill(0);
+      r.act = ''; r.actT = 0; r.mood = ''; r.hand = false; r.cur.fill(0);
       r.kid?.cut();
     }
     if (only < 0) { for (const c of this.cartTilt) c.roll = c.bounce = c.bv = 0; for (const f of [...this.flights, ...this.rideFlights]) { f.rot = f.pitch = 0; f.on = false; } }
   }
-  /** Give somebody a part: a clip from its start, and a face. '' hands them back to themselves. */
-  direct(id: number, clip: string, mood = '') { const r = this.rigs[id]; if (r) { r.act = clip; r.actT = 0; r.mood = mood; } }
+  /** Give somebody a part: a clip from its start, and a face, and whether they have a hand up. '' hands them back to themselves. */
+  direct(id: number, clip: string, mood = '', hand = false) { const r = this.rigs[id]; if (r) { r.act = clip; r.actT = 0; r.mood = mood; r.hand = hand; } }
 
   private pose(s: Shopper, r: Rig, w: World, time: number, dt: number) {
     const t = r.tgt; t.fill(0);
@@ -1100,7 +1100,9 @@ export class ActorsGfx {
       rate = 12;
     } else if ((ended || r.act) && s.state !== 'ride') {
       const win = r.act ? /^(victory|cheer|dance)/.test(r.act) : w.ms.winners.includes(s.id);
-      if (win) {
+      if (r.act && r.hand) { t[ARS] = 2.95; t[ARA] = 0.12; t[ER] = 0.08; t[ALA] = 0.12; t[EL] = 0.3; t[HP] = -0.06; } // one hand up, and kept there
+      else if (r.act && !win && r.act !== 'clapping' && !/fold|cry/.test(r.act)) { const b = Math.sin(time * 3 + r.idleSeed * 5); t[BY] = 0.03 * Math.abs(b); t[ALA] = t[ARA] = 0.2; t[EL] = t[ER] = 0.5; t[LEAN] = 0.04 * b; t[HY] = 0.35 * Math.sin(time * 0.9 + r.idleSeed); }
+      else if (win) {
         const hop = Math.abs(Math.sin(time * 6.5 + r.idleSeed));
         t[BY] = hop * 0.28; t[ALS] = t[ARS] = 2.9; t[ALA] = t[ARA] = 0.35; t[EL] = t[ER] = 0.2 + 0.3 * hop; t[KL] = t[KR] = 0.6 * (1 - hop); t[HP] = -0.25; t[LEAN] = -0.05;
       } else if (r.act ? r.act === 'clapping' : s.place > 0 && s.place <= 3) {

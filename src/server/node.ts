@@ -8,7 +8,8 @@ import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
-import { WHY, newCode, readCode } from '../net/talk';
+import { WHY, newCode, readCode, type Rooms } from '../net/talk';
+import { VERSION } from '../net/version';
 import { warm } from './game';
 import { Keeper, type Socket } from './keeper';
 import { LONGEST, Room } from './room';
@@ -48,7 +49,9 @@ export async function serve({ port = 8080, most = 40, files = null, speed = 1 }:
   const server = http.createServer((req, res) => {
     const pathname = path(req);
     if (pathname === '/rooms') {
-      if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return; }
+      // (a page asks whether there are rooms to be had where it came from)
+      if (req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ rooms: true, v: VERSION } satisfies Rooms)); return; }
+      if (req.method !== 'POST') { res.writeHead(405, { allow: 'GET, POST' }).end(); return; }
       const code = open();
       if (code) res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({ code })); else res.writeHead(503, { 'retry-after': '60' }).end();
     } else if (pathname.startsWith('/rooms/')) res.writeHead(426, { upgrade: 'websocket' }).end();

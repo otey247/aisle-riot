@@ -1,8 +1,8 @@
 // This page's end of a connection to a room (src/server/room.ts): what is said about the line-up goes back and forth in
-// words, and when a match starts there is a session to play it with. Nothing is drawn here. The screens that let people
-// do this are step 7 of docs/multiplayer-plan.md; until then only the dev build has it (window.__game.online).
+// words, and when a match starts there is a session to play it with. Nothing is drawn here, and nothing is tried twice: a
+// visit to a room, which outlasts a connection or two, is party.ts.
 import { VERSION } from '../../net/version';
-import { WHY, readCode, type Ask, type Look, type RoomView, type Say, type Settings, type Why } from '../../net/talk';
+import { WHY, readCode, type Ask, type Look, type RoomView, type Rooms, type Say, type Settings, type Why } from '../../net/talk';
 import { WELCOME } from '../../net/frame';
 import { RemoteSession } from './remote';
 
@@ -32,12 +32,15 @@ export class Online {
   view: RoomView | null = null;
   /** the match that is on, or the last one that was */
   session: RemoteSession | null = null;
+  /** how long a message takes to get there and back, milliseconds, as the room has measured it (0: not yet), and when
+   *  anything was last heard from it, by the page's clock */
+  trip = 0; heard = performance.now();
   private inbox: Uint8Array[] = []; private done = false;
 
   constructor(private readonly socket: Socket, me: Me, private readonly on: Listening) {
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, outfit: me.outfit, decal: me.decal });
-    socket.onmessage = e => (typeof e.data === 'string' ? this.told(JSON.parse(e.data) as Say) : this.heard(new Uint8Array(e.data)));
+    socket.onmessage = e => { this.heard = performance.now(); typeof e.data === 'string' ? this.told(JSON.parse(e.data) as Say) : this.took(new Uint8Array(e.data)); };
     socket.onclose = () => this.over('lost', LOST);
   }
 
@@ -52,6 +55,8 @@ export class Online {
   /** (the host's) again: on the same floor as the last one */
   start(again = false) { this.ask({ t: 'start', again }); }
   leave() { this.ask({ t: 'leave' }); this.over('left', ''); this.socket.close(); }
+  /** Let go of the line without a word: the place is kept, and there is another connection to come (or nothing to say). */
+  drop() { this.done = true; this.socket.close(); }
 
   private get open() { return !this.done && !(this.socket.readyState! > 1); }
   private ask(a: Ask) { if (this.open) this.socket.send(JSON.stringify(a)); }
@@ -59,12 +64,12 @@ export class Online {
 
   private told(m: Say) {
     // (answered here and now, and not by the frame: a page that nobody is looking at draws none)
-    if (m.t === 'ping') this.ask({ t: 'pong', n: m.n });
+    if (m.t === 'ping') { this.trip = m.trip; this.ask({ t: 'pong', n: m.n }); }
     else if (m.t === 'bye') this.over(m.why, m.say ?? WHY[m.why] ?? LOST);
     else if (m.t === 'room') { this.view = m; this.on.room?.(m); }
   }
 
-  private heard(m: Uint8Array) {
+  private took(m: Uint8Array) {
     if ((m[0] & 3) !== WELCOME) { this.inbox.push(m); return; }
     // a match, from here on. What is still to be read of the one before stays with the session that was playing it
     const inbox: Uint8Array[] = this.inbox = [], current = () => this.inbox === inbox && this.open;
@@ -76,6 +81,12 @@ export class Online {
   }
 }
 
+/** Which build of the match the rooms at `at` play, or null when there are none there: the game can be served by anything
+ *  that serves files, and then it is played alone. */
+export async function roomsAt(at = ''): Promise<string | null> {
+  if (!/^https?:$/.test(location.protocol)) return null;
+  try { const r = await fetch(`${at}/rooms`); if (r.status !== 200) return null; const a = (await r.json()) as Rooms; return a.rooms === true ? a.v : null; } catch { return null; }
+}
 /** Open a room on the server at `at` ('' for the one this page came from). Its code, or null when there is none to be had. */
 export async function openRoom(at = ''): Promise<string | null> {
   try { const r = await fetch(`${at}/rooms`, { method: 'POST' }); return r.ok ? ((await r.json()) as { code: string }).code : null; } catch { return null; }

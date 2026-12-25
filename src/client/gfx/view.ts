@@ -14,6 +14,7 @@ import { cutUniforms } from './batch';
 import { Interp } from './interp';
 import { Held } from './held';
 import { Podium } from './podium';
+import { Doors } from './doors';
 import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact';
 import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
@@ -678,7 +679,7 @@ export class View implements ViewApi {
     if (this.show) { this.scene.remove(this.show.group); this.show.dispose(); this.show = null; this.dim(0); }
     if (this.stands) { this.scene.remove(this.stands.group); this.stands.dispose(); this.stands = null; }
     this.studio.setWorld(w, me);
-    this.stagedK = false; this.rate = 1; this.podium(false); this.studio.seal(false);
+    this.stagedK = false; this.rate = 1; this.podium(false); this.doors(false); this.studio.seal(false);
     if (!w) return;
     this.interp.reset(w); this.held.reset();
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
@@ -807,13 +808,17 @@ export class View implements ViewApi {
   }
   /** A jump cut to another time and place: nothing in motion carries over. */
   cutTo(w: World) { this.actors?.cut(); this.fx?.cut(); this.impact.reset(); this.feel.reset(); this.interp.reset(w); this.held.reset(); this.setMode('still', 0); }
-  /** The set for the staged ending, built the first time it is wanted. */
-  private set: Podium | null = null;
+  /** The sets for the staged ending and for the line-up, each built the first time it is wanted. */
+  private set: Podium | null = null; private front: Doors | null = null;
   podium(on: boolean) {
     if (on && !this.set) { this.set = new Podium(); this.scene.add(this.set.group); }
     if (this.set) this.set.group.visible = on;
   }
-  direct(id: number, clip: string, mood = '') { this.actors?.direct(id, clip, mood); }
+  doors(on: boolean) {
+    if (on && !this.front) { this.front = new Doors(); this.scene.add(this.front.group); }
+    if (this.front) this.front.group.visible = on;
+  }
+  direct(id: number, clip: string, mood = '', hand = false) { this.actors?.direct(id, clip, mood, hand); }
   /** One contestant has been moved to another mark between two shots. */
   moved(id: number) { this.actors?.cut(id); }
   /** the studio scoreboard keeps the result to itself */

@@ -37,7 +37,7 @@ export interface RigState {
   hurtT: number; hurtK: string; grabT: number; grabArm: number; landT: number; staggerT: number; reelT: number; boostT: number; lurchT: number;
   spin: number; tauntT: number; tauntN: number; recoil: number; gunk: number; side: number; chargeHeld: number;
   cur: Float32Array;
-  act: string; actT: number; mood: string; // a part in the staged ending (ActorsGfx.direct)
+  act: string; actT: number; mood: string; hand: boolean; // a part in a scene (ActorsGfx.direct)
 }
 
 export interface KidFrame {
@@ -208,7 +208,7 @@ export class SkinnedKid {
   private tips: Record<Side, THREE.Object3D[]> = { l: [], r: [] };
   // procedural angles and layer weights
   private hip = new Spring(); private hipTgt = 0; private backMode = false;
-  private lookS = new Spring(); private wChest = new Spring(); private wAim = new Spring(); private wFist = new Spring();
+  private lookS = new Spring(); private wChest = new Spring(); private wAim = new Spring(); private wFist = new Spring(); private wHand = new Spring();
   private idleW = 0; private idleSlot: Slot | null = null;
   private wCart = new Spring(); private wGuard = new Spring(); private wReach = new Spring(); private wTrudge = new Spring(); private wWobble = new Spring(); private wPedal = new Spring();
   private wBack = new Spring(1); private wLoad = new Spring(); private wCord = new Spring(); private wSwing = new Spring();
@@ -285,6 +285,8 @@ export class SkinnedKid {
     // fists from the guard of the fighting idle: the right one round whatever is held, both on the cart bar
     const fist = pack.clips.get('fighting-idle');
     if (fist) { this.layers.set('fist', new PoseLayer(fist, this.bones, fingerMask('r'))); this.layers.set('fistL', new PoseLayer(fist, this.bones, fingerMask('l'))); }
+    // a hand up, off the top of the winner's leap, over whatever the rest of them is doing
+    const leap = pack.clips.get('victory'); if (leap) this.layers.set('hand', new PoseLayer(leap, this.bones, armMask(['r'])));
     this.mountFrames();
     this.bindAxes();
     this.dyn = new KidDyn(this.scene, this.bones, pack.rt);
@@ -846,6 +848,8 @@ export class SkinnedKid {
     // a fist round whatever is held, and round the cart bar
     const fw = this.wFist.to((armed && armed !== 'blaster' && !down) || cart ? 1 : 0, LAYER, dt);
     if (fw > 0.001) this.layers.get('fist')?.apply(0, fw);
+    const hw = this.wHand.to(r.act && r.hand && s.state === 'foot' ? 1 : 0, LAYER, dt);
+    if (hw > 0.001) this.layers.get('hand')?.apply(0.87, hw);
     // blaster: arms up on the aim, a kick on every shot
     const aw = this.wAim.to(armed === 'blaster' && !busy ? (s.aiming || s.fireCd > 0 || s.cmd.attack ? 1 : 0.45) : 0, LAYER, dt);
     if (aw > 0.001) {

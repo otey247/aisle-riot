@@ -1,7 +1,8 @@
 // Rooms on Cloudflare: one Durable Object to a room, found by its code. The game's files are served without coming through
 // here (wrangler.jsonc). There is nothing to pay for a room while nobody is in it: it leaves the memory, and all that is
 // kept is that it is open and what its host had set.
-import { newCode, readCode, WHY, type Settings } from '../net/talk';
+import { newCode, readCode, WHY, type Rooms, type Settings } from '../net/talk';
+import { VERSION } from '../net/version';
 import { warm } from './game';
 import { Keeper, type Socket } from './keeper';
 import { EMPTY, Room } from './room';
@@ -59,7 +60,9 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(req.url);
     if (pathname === '/rooms') {
-      if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+      // (a page asks whether there are rooms to be had where it came from)
+      if (req.method === 'GET') return Response.json({ rooms: true, v: VERSION } satisfies Rooms, { headers: { 'cache-control': 'no-store' } });
+      if (req.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'GET, POST' } });
       // (four million codes: the first one drawn is nearly always free)
       for (let i = 0; i < 8; i++) {
         const code = newCode(Math.random);

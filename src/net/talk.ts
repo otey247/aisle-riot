@@ -43,6 +43,9 @@ export interface Person extends Look {
 /** How things stand in a room. Everybody is told whenever anything in it changes. */
 export interface RoomView { code: string; /** which of the people this is told to */ you: number; host: number; settings: Settings; /** a match is on */ playing: boolean; people: Person[]; last: Outcome | null }
 
+/** What a server with rooms answers to `GET /rooms`. (A page that was put somewhere without them gets something else.) */
+export interface Rooms { rooms: true; v: string }
+
 /** Why a connection was ended from the other side, and how the game puts it. */
 export const WHY = {
   old: 'The game has been updated since this page was opened. Reload it to join.',
@@ -58,7 +61,11 @@ export const WHY = {
 export type Why = keyof typeof WHY;
 
 /** What a room says to a player. */
-export type Say = { t: 'room' } & RoomView | { t: 'bye'; why: Why; say: string } | { t: 'ping'; n: number };
+export type Say = { t: 'room' } & RoomView | { t: 'bye'; why: Why; say: string }
+  /** trip: how long this player's messages take to get there and back, milliseconds, as far as the room knows (0: not yet) */
+  | { t: 'ping'; n: number; trip: number };
+/** a round trip longer than this is one the player is told about, milliseconds */
+export const SLOW = 250;
 
 const whole = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 const seat = (v: unknown) => whole(v, -1, SEATS - 1);

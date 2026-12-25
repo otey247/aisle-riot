@@ -107,7 +107,11 @@ A room is some people, the line-up they make and the match they are playing. `sr
 | `src/server/keeper.ts` | One room on real sockets and a real timer |
 | `src/server/node.ts` | A server for Node: opens rooms, finds them by code, and serves the game's files |
 | `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it |
-| `src/client/net/online.ts` | The page's end: joins, says what its player wants, and hands over a `RemoteSession` for each match |
+| `src/client/net/online.ts` | The page's end of one connection: joins, says what its player wants, and hands over a `RemoteSession` for each match |
+| `src/client/net/party.ts` | A visit to a room, which outlasts a connection: tries again for as long as the place is kept, and knows a match it was already in |
+| `src/client/lineup.ts`, `src/client/gfx/doors.ts` | The line-up behind the words: who stands where, what they are doing, and the cameras |
+| `src/client/ui/room.ts` | Opening a room and entering a code, the line-up's words, looking on, and what is said about the connection |
+| `src/client/ui/qr.ts` | The square code, made in the page, so that no other website is told the way into a private room |
 
 Three rules hold a room together:
 
@@ -117,9 +121,11 @@ Three rules hold a room together:
 
 If something nobody thought of goes wrong in a room, that room closes and tells the people in it. The others on the same server carry on.
 
-`npm run rooms` builds the game and serves it with rooms on this machine. There is nothing in the game to join one with yet; in the development build, `await __game.online()` has the functions for it.
+The title asks the address it came from whether there are rooms (`GET /rooms`), and offers to play online only if there are. A page can be opened at a room directly (`https://the.address/#K7FQX`). `src/client/main.ts` has two states for it besides playing: `lineup`, the wait for the next match, and `watch`, looking on at one. Both draw a scene through the same renderer as everything else; the line-up, like the ending, is played by copies on a floor of its own (`src/client/stage.ts`).
 
-`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets. `node tools/room-match.cjs` puts two real pages in one room.
+`npm run rooms` builds the game and serves it with rooms on this machine.
+
+`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets. `node tools/room-match.cjs` puts two real pages in one room and compares what they show, and `npm run party` takes several through a whole evening: every way in, three matches, a rematch, a lost line, looking on and going home.
 
 ## Data and integration paths
 
