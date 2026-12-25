@@ -92,6 +92,9 @@ npm run players
 # The same matches through the network format, over good and bad lines, compared field by field
 npm run mirror
 
+# A player's own contestant, ahead of the server, held against where the match put them
+npm run ahead
+
 # Rooms: the rules, sixteen scripted players at 50 to 200 ms, and the same over real sockets on both kinds of server
 npm run room
 npm run room-node
@@ -107,7 +110,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the match loop, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run room` fills a room with scripted players and checks that every screen ends with the same result. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the match loop, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run ahead` checks that a player's own moves, shown before the server has answered, come out where the server puts them. `npm run room` fills a room with scripted players and checks that every screen ends with the same result. GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 

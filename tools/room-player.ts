@@ -14,6 +14,9 @@ import { outcome, type RoomView } from '../src/net/talk';
 export const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 export class Player {
+  // (a browser works out one contestant ahead of the news. Sixteen of them in one process would be most of what it does, so
+  // two of every sixteen do)
+  private static made = 0; private readonly leads = Player.made++ % 8 === 0;
   online!: Online; session: RemoteSession | null = null; view: RoomView | null = null;
   /** matches begun, how the last one ended on this screen, and why the connection did */
   matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
@@ -26,7 +29,7 @@ export class Player {
     this.over = ''; this.view = null;
     const on: Listening = {
       room: v => { this.view = v; this.heard++; },
-      match: s => { this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; this.hands.take(s.w, s.me); },
+      match: s => { if (!this.leads) s.ahead = null; this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; this.hands.take(s.w, s.me); },
       over: why => { this.over = why; },
     };
     this.online = new Online(socket, this.me, on);

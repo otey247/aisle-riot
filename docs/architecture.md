@@ -71,9 +71,18 @@ A server runs the match and tells each browser what has happened, two steps to a
 | `src/net/wire.ts` | What carries messages, and a stand-in with delay, jitter and loss |
 | `src/server/game.ts` | One match with its players: commands in, a step, messages out |
 | `src/client/net/remote.ts` | The session: shows steps evenly however unevenly they come in, as close behind the match as the line allows |
+| `src/client/net/ahead.ts` | Prediction: this player's own contestant, ahead of what the server has said |
 | `src/client/net/pretend.ts` | A server inside the page, in the development build only: `__game.startMatch(req, await __game.netMatch(req, { delay, jitter, loss }))` |
 
 **A new field that the screen reads has to be sent.** `npm run typecheck` fails and names the place that reads it until the field is in `src/net/table.ts` (or, for a list or record that seldom changes, in `PARTS` in `sheet.ts`). Put it with what only the player concerned is told (`OWN`) if rivals should not know it.
+
+**A player's own contestant does not wait for the server.** `Ahead` keeps copies of whatever they could run into and takes their step the moment a command is given, with the same `stepShopper`, `stepCart` and `stepRide` the match uses. Each time the server says how things stood after one of those commands, it starts again from there and replays the ones since. The result is written over that contestant (and their wheels) in the session's `World`, so everything that reads the `World` sees it; where they are drawn between steps comes from `session.led`.
+
+- **Predicted:** moving, driving, jumps, dodging, guarding, what is being pointed at, and the start of a swing, with its sound. A sound or effect that has been played already is taken out of the server's step when it arrives.
+- **Not predicted:** anything that happens to somebody else, anything that changes hands or breaks, and being hit. In the copies, those functions do nothing.
+- **What a step depends on has to be sent**, or the replay starts from the wrong place. If a new field on a contestant, cart or ride-on changes how its owner moves, add it to `OWN`, `CART` or `RIDE` in `src/net/table.ts`. `WHY=1 node out/ahead-check.cjs match toyrun 1 100 trouble 30` names the fields that came out different.
+
+`npm run ahead` plays parts of matches at 100 and 200 ms, plainly, looking for trouble and over every ramp, and measures how far out each command was, what was put right in view, what was seen twice or too late, and the cost.
 
 `npm run mirror` plays whole matches through all of this and compares every field with the match after every step. `node tools/net-match.cjs <url> toyrun` (or `lss`, or `practice`) plays the real game through it in a browser, and reports anything the screen reads that its player was not sent.
 

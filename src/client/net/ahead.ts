@@ -51,12 +51,10 @@ type Kind = keyof typeof ROUND;
 /** how one of them was after a command, as it was worked out here: to the last place */
 interface Was { of: Kind; id: number; v: number[] }
 const was = (g: World, of: Kind, id: number): Was => ({ of, id, v: ROUND[of].map(r => (g[of][id] as any)[r.k]) });
-/** and what nobody is told: how long they have been walking and getting nowhere, and where */
-const LOST = ['penT', 'penX', 'penY'] as const;
 
 /** A command that the match has not had yet, and what was made of it here: how they were after it, and whether that was on
  *  the floor. */
-interface Asked { n: number; c: Cmd; made: Was[]; lost: number[]; down: boolean }
+interface Asked { n: number; c: Cmd; made: Was[]; down: boolean }
 
 interface Pose { x: number; y: number; z: number; yaw: number }
 const pose = (o: Pose): Pose => ({ x: o.x, y: o.y, z: o.z, yaw: o.yaw });
@@ -95,7 +93,7 @@ export class Ahead {
   /** what has been seen and heard of it already, and which command it came of */
   private readonly done: { type: EvType; n: number; x: number; y: number }[] = [];
   /** they were on the floor, or on their way there, at the last step heard of, as far as had been worked out */
-  private down = false; private lost = [0, 0, 0];
+  private down = false;
   private on = false; private readonly body: Body; private wheels: Body | null = null;
   private readonly ready: Done[] = [];
   private readonly spare: Pick<World, 'rng' | 'events' | 'transfers' | 'log' | 'stands'>;
@@ -121,7 +119,7 @@ export class Ahead {
   // ---------- a command ----------
   /** The controls have asked for something: command `n`. What comes of it that is to be seen and heard now. */
   ask(n: number, c: Cmd, part: number): SimEvent[] {
-    this.asked.push({ n, c, made: [], lost: [], down: false }); if (this.asked.length > FAR * 2) this.asked.shift();
+    this.asked.push({ n, c, made: [], down: false }); if (this.asked.length > FAR * 2) this.asked.shift();
     if (!this.on || this.asked.length > FAR) return [];
     this.take(this.asked[this.asked.length - 1]); this.drive(0, part);
     if (!this.ahead) return [];
@@ -180,8 +178,6 @@ export class Ahead {
     g.carts = w.carts.map(c => ({ ...c })); g.rides = w.rides.map(r => ({ ...r })); g.drops = w.drops.map(d => ({ ...d, g: { ...d.g } }));
     // what nobody is told, from how it was worked out here
     const s = g.shoppers[me]; s.cmd = { ...s.cmd, actions: [] };
-    if (last?.lost.length) this.lost = last.lost;
-    LOST.forEach((k, i) => { s[k] = this.lost[i]; });
     const a = s.act; if (a) { const b = had?.act, same = !!b && b.kind === a.kind && b.a === a.a; a.sx = same ? b.sx : s.x; a.sy = same ? b.sy : s.y; a.seq = same ? b.seq : 0; }
     if (carts) for (const c of g.carts) if (carts[c.id]) c.lastHit = carts[c.id].lastHit;
     // What is told is a little rounded, and a few steps on that is a centimetre, or a dodge that is over a step too soon.
@@ -198,7 +194,7 @@ export class Ahead {
     for (const b of bodies) b.mine = [b.mine[1], b.mine[1]];
     this.step(a.c, passing);
     for (const b of bodies) b.mine = [b.mine[0], pose(g[b.of][b.id])];
-    const s = g.shoppers[this.me]; a.down = helpless(s); a.lost = LOST.map(k => s[k]); a.made = [was(g, 'shoppers', this.me)];
+    const s = g.shoppers[this.me]; a.down = helpless(s); a.made = [was(g, 'shoppers', this.me)];
     if (s.state === 'cart') a.made.push(was(g, 'carts', s.cartId)); else if (s.state === 'ride') a.made.push(was(g, 'rides', s.rideId));
   }
   /** One step of theirs, in the order the match takes it. `passing`: it is on the way to another, and what they would be

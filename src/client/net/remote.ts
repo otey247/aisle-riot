@@ -39,7 +39,8 @@ export class RemoteSession implements Session {
   /** the two ends no longer agree, and this is as far as it goes (Wire.broken) */
   private broken = false;
   /** this player's own contestant, unless they are only watching */
-  readonly ahead: Ahead | null; led: readonly Led[] = [];
+  /** this player's own contestant ahead of the news. Without it they are shown like everybody else, as the match has them */
+  ahead: Ahead | null; led: readonly Led[] = [];
 
   /** `welcome` is the first message that came in on the wire. */
   constructor(private readonly wire: Wire, welcome: Uint8Array) { this.mirror = new Mirror(welcome); this.outbox = new Outbox(this.mirror.run); this.heard = this.mirror.sheet.tick; this.ahead = this.me >= 0 ? new Ahead(this.w, this.me) : null; }
