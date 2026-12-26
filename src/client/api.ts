@@ -44,16 +44,22 @@ export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' |
 export interface RoomHost {
   /** there are rooms to be had where this page came from: without them the game is played alone, and says nothing about it */
   readonly offered: boolean;
+  /** the show last asked for with whoever is there (null: any) */
+  readonly wanted: Show['mode'] | null;
   readonly line: Line;
   readonly code: string;
   /** how things stand in the room when last heard; whether this player is its host; and the contestant they are next, or -1 */
   readonly view: RoomView | null; readonly host: boolean; readonly seat: number;
   /** what is wrong with the line, if anything is, and the seconds left to get back in once it is down */
+  /** it is a match between strangers: nobody's room, with no code to give anybody. When the line-up goes in, milliseconds
+   *  from now (0: it does not by itself), and the seconds until a bot takes over from a player who is not there (0: none does) */
+  readonly anybody: boolean; readonly starts: number; readonly dozing: number;
   readonly trouble: 'lost' | 'held' | 'patchy' | 'slow' | null; readonly left: number;
   /** the server has been away, and the match goes on when this many more are back */
   readonly waiting: number;
   /** the address that leads into the room */
   readonly link: string;
+  play(show: Show['mode'] | null): void; // with whoever is there. null: whichever show is on
   open(): void; // a new room, and into it
   enter(code: string): void;
   sit(seat: number): void;
@@ -103,7 +109,7 @@ export interface Ui {
   offerRooms(): void; // it has turned out that there are rooms to be had
   showRoom(page: 'door' | 'going' | 'lineup' | 'watch'): void;
   /** the visit is over: why, in words, over the title */
-  showGone(title: string, say: string, again: boolean): void;
+  showGone(title: string, say: string, again: boolean, anybody?: boolean): void;
   /** something changed in the room (any screen) */
   roomNews(): void;
   showPlay(w: World, me: number): void; // match starts: build per-match HUD state

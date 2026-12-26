@@ -2,6 +2,7 @@
 // enough that little is lost when the server falls over. The same for every kind of server (node.ts, cloudflare.ts), which
 // only have to find the right room, hand over the socket, and know where to write.
 import { WHY, type Why } from '../net/talk';
+import { SAYS, type Vacancy } from './lobby';
 import { LONGEST, type Caller, type KeptRoom, type Room } from './room';
 
 /** As much of a WebSocket as a server's end needs, whoever made it. Its messages have to come as ArrayBuffers. */
@@ -21,6 +22,8 @@ export interface Keeping {
   closed?(): void;
   /** Write this down, before returning: it is the room itself, and moves on with it. */
   save?(k: KeptRoom): void;
+  /** What a room for anybody has for whoever comes along, whenever that is not what it was. (null: nothing any more) */
+  vacant?(v: Vacancy | null): void;
 }
 
 /** Not let in, and told why. (A page cannot see why it was refused, so it is let in to be told) */
@@ -28,25 +31,25 @@ export function turnAway(s: Socket, why: Why) { try { s.send(JSON.stringify({ t:
 /** Somebody calls from where too many wrong codes have come from (limits.ts). Only whoever has a place in the room already
  *  is let into it. Everybody else hears the same, at the same moment, whatever they say or do not say, and whether or not
  *  there is such a room: or they could go on trying codes, and see which of them is answered differently. */
-export function barred(s: Socket, room: Keeper | undefined) {
+export function barred(s: Socket, room: Keeper | undefined, from = '') {
   let over = false; const late = setTimeout(() => { if (!over) { over = true; turnAway(s, 'tries'); } }, 5000);
   s.addEventListener('message', e => {
     if (over) return; over = true; clearTimeout(late);
-    if (room && typeof e.data === 'string' && e.data.length <= LONGEST && room.room.knows(e.data)) room.open(s, e.data); else turnAway(s, 'tries');
+    if (room && typeof e.data === 'string' && e.data.length <= LONGEST && room.room.knows(e.data)) room.open(s, from, e.data); else turnAway(s, 'tries');
   });
   for (const how of ['close', 'error'] as const) s.addEventListener(how, () => { over = true; clearTimeout(late); });
 }
 
 export class Keeper {
-  private timer: ReturnType<typeof setTimeout> | undefined; private asleep = false; private over = false; private saved = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | undefined; private asleep = false; private over = false; private saved = -Infinity; private said = ''; private looked = -Infinity; private spoke = -Infinity;
   /** `speed` is for checks: a match that plays this many times as fast as life. */
   constructor(readonly room: Room, private readonly on: Keeping = {}, private readonly speed = 1) { this.call(); }
   static now(speed = 1) { return Date.now() * speed; }
   private now() { return Keeper.now(this.speed); }
 
-  /** `first`: what has been heard from it already */
-  open(s: Socket, first?: string) {
-    const c: Caller = this.room.enter({ send: m => s.send(m), close: () => { try { s.close(1000); } catch { /* it is closed */ } } }, this.now());
+  /** `from`: the address it comes from. `first`: what has been heard from it already */
+  open(s: Socket, from = '', first?: string) {
+    const c: Caller = this.room.enter({ send: m => s.send(m), close: () => { try { s.close(1000); } catch { /* it is closed */ } } }, this.now(), from);
     this.asleep = false;
     // (words may change what is due next: a match starts. Commands wait for the step they are for)
     s.addEventListener('message', e => { this.safely(() => this.room.hear(c, typeof e.data === 'string' ? e.data : new Uint8Array(e.data), this.now())); if (typeof e.data === 'string') this.call(); });
@@ -61,13 +64,23 @@ export class Keeper {
     clearTimeout(this.timer);
     let next = this.room.closed ? null : this.safely(() => this.room.run(this.now())) ?? null;
     if (this.over) return;
-    if (this.room.closed) { this.over = true; this.on.closed?.(); return; }
-    this.write();
+    if (this.room.closed) { this.over = true; if (this.room.anybody) this.on.vacant?.(null); this.on.closed?.(); return; }
+    this.write(); const soon = this.vacant();
     if (next === null) return;
     if (this.room.empty) { if (this.asleep) return; if (this.on.quiet?.(next / this.speed)) { this.asleep = true; return; } }
+    if (soon) next = Math.min(next, soon);
     if (this.on.save && this.room.changed) next = Math.min(next, this.saved + SOON);
     this.timer = setTimeout(this.call, Math.max(0, (next - this.now()) / this.speed));
   };
+  /** Have it known what there is here for whoever comes along: when that changes, and every so often when it does not.
+   *  Returns when to look again, if it is too soon to. */
+  private vacant(at = this.now()): number | void {
+    if (!this.on.vacant || !this.room.anybody) return;
+    if (at - this.looked < 250) return this.looked + 250;
+    this.looked = at; const v = this.room.vacancy(at), now = v ? `${v.mode} ${v.people} ${v.places > 0 && v.places} ${v.waiting}` : '';
+    if (now === this.said && at - this.spoke < SAYS) return;
+    this.said = now; this.spoke = at; this.on.vacant(v && { ...v, lasts: v.lasts / this.speed });
+  }
   /** Have the room written down, if it is time. (Whoever is the last to leave takes the timer with them: at once, then) */
   private write(at = this.now()) {
     const { room } = this, since = at - this.saved;

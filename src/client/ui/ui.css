@@ -915,7 +915,14 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .rm-letter { padding: 0.36em 0 0.3em; text-align: center; font: 400 1.6em/1 Anton, sans-serif; background: var(--ink3); border-radius: 0.14em; cursor: pointer; }
 .rm-letter.is-focus { background: #fff; color: #000; }
 .rm-doorfoot { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3em; margin-top: 0.4em; }
-.rm-open { margin-top: 1.4em; }
+.rm-play { margin-top: 1.3em; }
+.rm-wish { display: flex; margin-top: 0.4em; } .rm-wish > * { flex: 1; text-align: center; }
+.rm-open { margin-top: 0.7em; text-align: center; }
+.rm-orc { margin-top: 0.9em; font: 500 1em/1.35 'Inter Tight', sans-serif; color: var(--dim); }
+/* between strangers there is no code to give anybody: what is that big instead is how long it is until the doors open */
+.rm-count { display: flex; align-items: flex-end; gap: 0.7em; }
+.rm-count-n { font: 400 15em/1 Anton, sans-serif; font-variant-numeric: tabular-nums; margin: 0.03em 0 0 -0.02em; min-width: 0.98em; }
+.rm-count-t { font: 700 1.15em/1.15 'Barlow Condensed', sans-serif; letter-spacing: 0.2em; padding-bottom: 2.6em; max-width: 7em; }
 .rm-code { display: flex; align-items: center; font: 400 10.6em/1 Anton, sans-serif; letter-spacing: 0.035em; margin: 0.06em 0 0.02em -0.03em; white-space: nowrap; }
 .rm-going { font: 500 1.1em/1.4 'Inter Tight', sans-serif; color: var(--dim); }
 .rm-gone-t { font: 400 4.2em/1.02 Anton, sans-serif; margin: 0.28em 0 0.24em; }
@@ -968,7 +975,8 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .room.short .rm-show { margin-top: 0.8em; gap: 0.25em; }
 .room.short .rm-note { padding-bottom: 0.4em; font-size: 0.98em; }
 .room.short .rm-wm, .room.short[data-page='door'] .brand-sub { display: none; }
-.room.short .rm-open { margin-top: 0.8em; } .room.short .rm-or { margin-top: 1em; } .room.short .rm-slot { font-size: 2.6em; }
+.room.short .rm-count-n { font-size: 9em; } .room.short .rm-count-t { padding-bottom: 1.5em; }
+.room.short .rm-play { margin-top: 0.6em; } .room.short .rm-open { margin-top: 0.4em; padding-top: 0.6em; padding-bottom: 0.5em; } .room.short .rm-orc { margin-top: 0.4em; } .room.short .rm-or { margin-top: 1em; } .room.short .rm-slot { font-size: 2.6em; }
 .room.short .rm-say { margin: 0.4em 0 0.3em; }
 .room.short .rm-pick { bottom: 1.4em; right: 1.6em; left: 35em; } .room.short .rm-who-b { display: none; } .room.short .rm-arrow { width: 4em; }
 .room.short .rm-gone-t { font-size: 3.4em; }
@@ -976,7 +984,8 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 /* a phone held upright: the line-up over the top half, and the words under it */
 .room.tall .rm-col { width: auto; right: 0; clip-path: none; padding: 2em 1.6em 1.8em; }
 .room.tall[data-page='lineup'] .rm-col { top: 46%; padding-top: 1.2em; }
-.room.tall .rm-code { font-size: 7.4em; }
+.room.tall .rm-code { font-size: 7.4em; } .room.tall .rm-count-n { font-size: 9em; } .room.tall .rm-count-t { padding-bottom: 1.5em; max-width: none; }
+.room.tall .rm-wish > * { padding-top: 1em; padding-bottom: 0.9em; }
 .room.tall .rm-qr { position: absolute; right: 1.6em; top: 1.4em; width: 8.8em; height: 8.8em; }
 .room.tall .rm-way { margin-top: 0.3em; } .room.tall .rm-way-t, .room.tall .rm-link { display: none; } .room.tall .rm-copy { width: 100%; text-align: center; padding: 1em 1em 0.9em; }
 .is-tight .rm-tag:not(.is-me) { padding: 0.3em 0.36em 0.22em; } .is-tight .rm-tag:not(.is-me) span { display: none; }

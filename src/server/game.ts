@@ -12,8 +12,9 @@ export interface Seat { readonly me: number; readonly to: Listener; inbox: Inbox
 export class Game {
   readonly w: World;
   private readonly cast: Caster; private readonly seats: Seat[] = [];
-  /** `run`: its number, to tell what is meant for it from what was meant for the match before (net/frame.ts) */
-  constructor(from: MatchOpts | World, private readonly run = 0) { this.w = from instanceof World ? from : new World(from); this.cast = new Caster(this.w, run); }
+  /** `run`: its number, to tell what is meant for it from what was meant for the match before (net/frame.ts). A match between
+   *  strangers (MatchOpts.cover) tells nobody where everybody is */
+  constructor(from: MatchOpts | World, private readonly run = 0) { this.w = from instanceof World ? from : new World(from); this.cast = new Caster(this.w, run, !!this.w.opts.cover); }
   /** the match that was kept, from where it was */
   static again(k: KeptMatch, run: number) { return new Game(takeOut(k), run); }
 

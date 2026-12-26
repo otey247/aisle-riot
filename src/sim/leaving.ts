@@ -41,6 +41,7 @@ export function stepLeaving(w: World, live: boolean) {
     const s = w.shoppers[id];
     if (s.state === 'out' || w.ms.phase === 'ended') continue;
     if (how === 'take') { s.bot = false; s.brain = null; dropTell(s); letGo(s); s.cmd.target = null; s.protect = Math.max(s.protect, T.respawnProtect); continue; } // (they have to find their feet)
+    if (how === 'quit' && w.opts.cover) { cover(w, s); continue; }
     if (how === 'back') { if (s.away > 0) { s.away = 0; w.emit('back', { b: id, x: s.x, y: s.y }); } }
     else {
       if (s.away <= 0) standDown(w, s);
@@ -53,10 +54,13 @@ export function stepLeaving(w: World, live: boolean) {
     if (s.away <= 0) continue;
     if (s.state === 'out') s.away = 0; // put out while they were missing
     else if ((s.away -= TICK) > 0) continue;
-    else if (w.opts.cover) { s.away = 0; s.bot = true; initBot(w, s); } // (nobody need know)
+    else if (w.opts.cover) cover(w, s);
     else remove(w, s);
   }
 }
+
+/** A bot goes on from where they are. (Nobody need know) */
+function cover(w: World, s: Shopper) { s.away = 0; s.bot = true; letGo(s); initBot(w, s); }
 
 function standDown(w: World, s: Shopper) {
   s.away = T.disconnectGrace;

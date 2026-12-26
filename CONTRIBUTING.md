@@ -28,6 +28,7 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
    npm run room-node
    npm run room-cloudflare
    npm run keep
+   npm run veil
    npm run voices
    npm run build
    python3 scripts/validate_readme.py README.md --check-linked-docs

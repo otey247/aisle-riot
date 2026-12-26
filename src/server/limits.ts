@@ -8,6 +8,8 @@
 export interface Limit { readonly most: number; readonly every: number }
 /** rooms opened, and codes tried that nobody has. (An evening's worth of each, and a slip of the finger or two) */
 export const OPENING: Limit = { most: 6, every: 30_000 }, WRONG: Limit = { most: 12, every: 15_000 };
+/** times to press play. (When there is no match to be had one is opened, and that counts as opening a room as well) */
+export const FINDING: Limit = { most: 20, every: 5000 };
 
 /** What is left to one address: how much it had when last looked at, and when that was. */
 export interface Left { had: number; at: number }

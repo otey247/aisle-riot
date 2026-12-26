@@ -10,9 +10,11 @@ import { Loc } from '../sim/state';
 import type { Shopper, Cart, Ride, Proj, Hazard, Piece, Item, SimEvent } from '../sim/state';
 import { TICK } from '../sim/defs';
 import { wrapAngle } from '../sim/util';
+import { OUTSIDE } from '../net/table';
 
 /** seconds of tape kept before and after the blow */
 export const LEAD = 2.0, TAIL = 1.4;
+const SEEN = 0.9; // seconds of it before the blow that there have to be at least
 const RING = Math.ceil((LEAD + TAIL + 0.7) / TICK);
 /** a hit this good is worth stopping the show for */
 export const WORTH = 34;
@@ -129,6 +131,7 @@ export class Recorder {
 
   // ---------- judging ----------
   private score(ev: SimEvent, w: World) {
+    if (ev.x !== undefined && ev.x < OUTSIDE) return; // (it was out of sight, and there is nothing of it on the tape)
     const S = w.shoppers;
     let kind: BlowKind | null = null, a = ev.a ?? -1, b = ev.b ?? -1, add = 0;
     switch (ev.type) {
@@ -201,7 +204,10 @@ export class Recorder {
     if (c.a === this.me) s = s * 1.5 + 12; else if (c.victims.includes(this.me)) s *= 1.08;
     s += Math.min(6, w.time / 100); // nothing between two: the fresher one
     if (s < WORTH || (this.best && s <= this.best.blow.score)) return;
-    const from = c.tick - Math.round(LEAD / TICK), to = c.tick + Math.round(TAIL / TICK);
+    // (among strangers somebody may have come into sight only just before, or gone out of it)
+    let from = c.tick - Math.round(LEAD / TICK); const gone = (f: Frame, id: number) => id >= 0 && !!f.shoppers[id] && f.shoppers[id].x < OUTSIDE;
+    for (const f of this.ring) if (f.tick >= from && (gone(f, c.a) || gone(f, c.b))) { if (f.tick >= c.tick || c.tick - f.tick < SEEN / TICK) return; from = f.tick + 1; }
+    const to = c.tick + Math.round(TAIL / TICK);
     const all = new Map<number, Frame>();
     if (this.best) for (const f of this.best.frames) all.set(f.tick, f);
     for (const f of this.ring) { const had = all.get(f.tick); if (had) this.free.push(had); all.set(f.tick, f); }
