@@ -28,8 +28,20 @@ export type Ask =
   /** the horn, please. (host.) again: on the same floor as the last one */
   | { t: 'start'; again: boolean }
   | { t: 'leave' }
+  /** how the match went on this page: for whoever looks after the server, and about nobody (src/server/tally.ts) */
+  | { t: 'report' } & Report
   /** the answer to a ping */
   | { t: 'pong'; n: number };
+
+/** What a page can say about a match it has shown. */
+export interface Report {
+  /** pictures a second */ fps: number;
+  /** times it had to wait for the server, and times it went straight to what was happening */ stops: number; skips: number;
+  /** Times this player's own contestant turned out to be more than 10 cm from where they had been shown, with nobody
+   *  else to blame for it, and the furthest, centimetres */ jumps: number; far: number;
+  /** blows of theirs that were shown to land, and how many of those the match knew nothing of */ blows: number; empty: number;
+}
+export const REPORT: readonly (keyof Report)[] = ['fps', 'stops', 'skips', 'jumps', 'far', 'blows', 'empty'];
 
 /** How a match came out: by contestant, their place (0: not in the reckoning) and what it was for. */
 export interface Outcome extends Settings { places: number[]; /** boxes in a Toy Run, knockouts in Last Shopper Standing */ scores: number[]; winners: number[]; /** who was played by whom, as people were known in the room */ people: { id: number; seat: number }[] }
@@ -41,7 +53,7 @@ export interface Person extends Look {
   /** the contestant they are in the match that is on, or -1 */ playing: number;
 }
 /** How things stand in a room. Everybody is told whenever anything in it changes. */
-export interface RoomView { code: string; /** which of the people this is told to */ you: number; host: number; settings: Settings; /** a match is on */ playing: boolean; people: Person[]; last: Outcome | null }
+export interface RoomView { code: string; /** which of the people this is told to */ you: number; host: number; settings: Settings; /** a match is on */ playing: boolean; /** The server has been restarted, and the match goes on when this many more are back (0: it is going on) */ waiting: number; people: Person[]; last: Outcome | null }
 
 /** What a server with rooms answers to `GET /rooms`. (A page that was put somewhere without them gets something else.) */
 export interface Rooms { rooms: true; v: string }
@@ -57,6 +69,7 @@ export const WHY = {
   rubbish: 'The room could not make sense of this page. Reload it and come back in.',
   broken: 'Something went wrong in the room, and it had to close. Open a new one.',
   restart: 'The server is restarting. Open a new room in a minute.',
+  tries: 'Too many codes that are not anybody\u2019s have been tried from your connection. Wait a minute or two.',
 } as const;
 export type Why = keyof typeof WHY;
 
@@ -87,6 +100,7 @@ export function ask(text: string): Ask | null {
     case 'settings': return MODES.includes(m.mode) && MINUTES.includes(m.minutes) && DIFFICULTIES.includes(m.difficulty) ? { t: 'settings', mode: m.mode, minutes: m.minutes, difficulty: m.difficulty } : null;
     case 'start': return typeof m.again === 'boolean' ? { t: 'start', again: m.again } : null;
     case 'leave': return { t: 'leave' };
+    case 'report': return REPORT.every(k => whole(m[k], 0, 1e6)) ? { t: 'report', ...(Object.fromEntries(REPORT.map(k => [k, m[k]])) as unknown as Report) } : null;
     case 'pong': return whole(m.n, 0, 2 ** 31) ? { t: 'pong', n: m.n } : null;
     default: return null;
   }

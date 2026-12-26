@@ -10,6 +10,7 @@ import { Mirror } from '../../net/mirror';
 import { PER_UPDATE } from '../../net/cast';
 import { Outbox, rounded } from '../../net/input';
 import { BadMessage } from '../../net/bits';
+import type { Report } from '../../net/talk';
 import type { Wire } from '../../net/wire';
 import type { Led, Session, Watcher } from '../session';
 import { Ahead } from './ahead';
@@ -37,16 +38,16 @@ export class RemoteSession implements Session {
   // when each message came in against the step it is about: how long things take to get here, by this page's own clock
   private now = 0; private readonly late: number[] = []; private heard: number; private looked = 0; private behind = 0; private stuck = false;
   /** for the checks: times the picture has had to wait for the server */
-  waits = 0;
+  waits = 0; private skips = 0; private frames = 0;
   /** the two ends no longer agree, and this is as far as it goes (Wire.broken) */
   private broken = false;
   /** this player's own contestant, ahead of the news. Without it (they are only watching) everybody is shown as the match
    *  has them */
   ahead: Ahead | null; led: readonly Led[] = [];
-  private readonly felt = new Felt();
+  private readonly felt: Felt;
 
   /** `welcome` is the first message that came in on the wire. */
-  constructor(private readonly wire: Wire, welcome: Uint8Array) { this.mirror = new Mirror(welcome); this.outbox = new Outbox(this.mirror.run); this.heard = this.mirror.sheet.tick; this.ahead = this.me >= 0 ? new Ahead(this.w, this.me) : null; }
+  constructor(private readonly wire: Wire, welcome: Uint8Array) { this.mirror = new Mirror(welcome); this.felt = new Felt(this.mirror.me); this.outbox = new Outbox(this.mirror.run); this.heard = this.mirror.sheet.tick; this.ahead = this.me >= 0 ? new Ahead(this.w, this.me) : null; }
   get w() { return this.mirror.w; }
   get me() { return this.mirror.me; }
   get part() { return Math.min(1, this.clock / TICK); }
@@ -55,7 +56,7 @@ export class RemoteSession implements Session {
   follow(id: number) { this.watching = id; }
 
   advance(dt: number, cmd: Cmd | null, on: Watcher, _most: number): number {
-    this.now += dt; this.beat += dt;
+    this.now += dt; this.beat += dt; this.frames++;
     const got = this.wire.receive(), pile = got.length >= PILE + 1 + dt / (TICK * PER_UPDATE);
     for (const m of got) { this.mirror.hear(m); this.heard += PER_UPDATE; if (!pile) this.late.push(this.now - this.heard * TICK); }
     for (; this.beat >= TICK; this.beat -= TICK) {
@@ -66,14 +67,14 @@ export class RemoteSession implements Session {
       on.heard?.();
       const own = this.ahead?.ask(this.outbox.made, rounded(cmd), this.part);
       if (!own?.length) continue;
-      for (const e of own) if (e.type === 'contact') this.felt.land(e, this.w.tick);
+      for (const e of own) if (e.type === 'contact') { this.felt.land(e, this.w.tick); this.felt.blows++; }
       on.own?.(own);
     }
     let over = this.over();
     // (a page that draws a few frames a second gets everything in heaps, which say nothing about the line: there it is how
     // much has not been shown yet that tells how far behind it is)
     const unseen = this.mirror.waiting * TICK - WAIT; if (unseen > SKIP) over = Math.max(over, unseen);
-    if (over > SKIP) { this.skip(over); over = 0; } // (and there is nothing left to hurry for)
+    if (over > SKIP) { this.skips++; this.skip(over); over = 0; } // (and there is nothing left to hurry for)
     // a few in a hundred faster or slower than life, which nobody can see, so as to be as close behind the match as the
     // line allows without stopping short
     this.clock += dt * (over > HEAP ? 3 : 1 + Math.max(-0.06, Math.min(0.1, over * 0.6)));
@@ -88,6 +89,8 @@ export class RemoteSession implements Session {
     return n;
   }
   run() { return 0; }
+  /** how it has gone on this page */
+  get report(): Report { const n = (x: number) => Math.round(Math.max(0, x)); return { fps: n(this.frames / Math.max(1, this.now)), stops: this.waits, skips: this.skips, jumps: this.ahead?.jumps ?? 0, far: n((this.ahead?.far ?? 0) * 100), blows: this.felt.blows, empty: this.felt.empty }; }
 
   /** The next step: as the match has it, and then with this player's own contestant where the controls have got them to. */
   private show(told?: () => void): boolean {

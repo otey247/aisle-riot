@@ -74,6 +74,10 @@ const right = (c: Col, to: number, g: number) => (c.as !== As.Number ? to === g 
 /** how many steps put it right: never none */
 const steps = (c: Col, to: number, g: number) => (c.fine.sure ? grid(c, to) - grid(c, g) : Math.round((to - g) / c.fine.step) || (to > g ? 1 : -1));
 
+/** So many steps on from a guess. A guess is not a whole number of steps from nought, and on the way back over it that could
+ *  end up on the other side of it from where it should: then it is what the steps add up to. */
+const moved = (c: Col, g: number, n: number) => { const x = g + c.fine.step * n, k = c.fine.sure ? grid(c, g) + n : 0; return c.fine.sure && grid(c, x) !== k ? k * c.fine.step : x; };
+
 /** Move a row on. Writing, `to` is what it is now. `exact`: to the last unit, for somebody who has only just come in. */
 function tell(b: Bits, f: Fields<any>, r: Row, to: Float64Array | null, sh: Sheet, fresh: boolean, exact: boolean) {
   const { v, trend, miss } = r, cols = f.cols, n = cols.length;
@@ -100,7 +104,7 @@ function tell(b: Bits, f: Fields<any>, r: Row, to: Float64Array | null, sh: Shee
     const t = to ? to[i] : 0, wrong = b.bit(at + h, exact ? t !== g : !right(c, t, g));
     let x = g;
     if (wrong) {
-      if (c.as === As.Number) x = exact ? g + some(b, at + 4, t - g) : g + c.fine.step * some(b, at + 4, to ? steps(c, t, g) : 0);
+      if (c.as === As.Number) x = exact ? g + some(b, at + 4, t - g) : moved(c, g, some(b, at + 4, to ? steps(c, t, g) : 0));
       else if (c.as === As.Flag) x = g ? 0 : 1;
       else if (c.as === As.One) x = pick(b, at + 4, c.bits, t);
       else x = sh.now + num(b, at + 4, t - sh.now);

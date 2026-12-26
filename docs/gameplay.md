@@ -144,7 +144,7 @@ Where the game is served together with [rooms](deployment.md#rooms), the title h
 - **The line-up:** left and right (or the bumpers, or Q and E) choose who you are. The main button (Enter, or Menu on a controller) says that you are ready; for the host it starts the show. The host can start without the rest, and picks the show, the clock and the bots.
 - **Places with nobody in them are bots.** Come in while a show is on and you look on until the next one.
 - **The menu does not stop the show.** Your contestant stands where you left them.
-- **If your connection goes,** the game gets you back in by itself, for up to twenty seconds. Your contestant can be hit in the meantime.
+- **If your connection goes,** the game gets you back in by itself, for up to twenty seconds. Your contestant can be hit in the meantime. If it is the server that has gone, it goes on trying for a couple of minutes, and the show picks up where it was once everybody is back.
 - **Afterwards:** a rematch on the same floor, another line-up, or home. When the host leaves, whoever has been there longest is host.
 
 ## Settings worth knowing

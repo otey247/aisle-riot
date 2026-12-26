@@ -69,6 +69,8 @@ const between = (a: Pose, b: Pose, k: number): Pose => (Math.abs(b.x - a.x) + Ma
 /** nothing they press matters to somebody on their back, in the air, or sent flying off a cart at more than this, metres a
  *  second (what is left of a slap or a shove is less, and they go on ahead through that) */
 const HURLED = 5.5;
+/** out by this much is worth a note, metres (net/talk.ts, Report) */
+const APART_AT = 0.1;
 const helpless = (s: Shopper) => s.downT > 0 || s.flyT > 0 || Math.hypot(s.kx, s.ky) > HURLED;
 const playing = (s: Shopper) => s.state === 'foot' || s.state === 'cart' || s.state === 'ride';
 
@@ -103,6 +105,9 @@ export class Ahead {
   private readonly done: { type: EvType; n: number; b: number; x: number; y: number }[] = [];
   /** they were on the floor, or on their way there, at the last step heard of, as far as had been worked out */
   private down = false;
+  /** For the record: times they turned out to be more than 10 cm from where they had been shown, by nobody else's doing,
+   *  and the furthest, metres */
+  jumps = 0; far = 0;
   private on = false; private readonly body: Body; private wheels: Body | null = null;
   private readonly ready: Done[] = [];
   private readonly spare: Pick<World, 'rng' | 'events' | 'transfers' | 'log' | 'stands'>;
@@ -164,6 +169,7 @@ export class Ahead {
     if (!this.on) body.ahead = false;
     else if (were ? helpless(s) && !this.down : !helpless(this.s)) body.ahead = !were;
     this.down = helpless(s);
+    if (were && body.ahead && !helpless(s) && Math.hypot(s.kx, s.ky) < 0.5) { const at = from[0].at, to = body.at(beat, 0), d = Math.hypot(at.x - to.x, at.y - to.y); if (d > APART_AT) { this.jumps++; this.far = Math.max(this.far, d); } }
     for (const { b, at } of from) { if (b !== body) b.ahead = body.ahead; b.moved(at, b.at(beat, 0), body.ahead && !were ? SET_OFF : EASE, body.ahead ? RUSH : HIT); }
     this.drive(beat, 0);
     if (body.ahead) this.show(); else this.done.length = 0;

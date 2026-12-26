@@ -105,6 +105,9 @@ npm run room
 npm run room-node
 npm run room-cloudflare
 
+# A match put away every few seconds, and taken out again, is the same match
+npm run keep
+
 # An evening with friends: real pages with a keyboard, a controller and a phone, and three matches in a row
 npm run party
 
@@ -128,7 +131,7 @@ The game reads no environment variables and needs no secrets. Players change eve
 
 **Authentication and authorization:** none. There are no accounts. Whoever has the code of a private room can come into it; a code is one of about four million picked at random, and nothing yet stops a script from trying many, so treat a room as unlisted rather than locked.
 
-**Sensitive data and secrets:** played alone, the game sends nothing over the network but a question to the address it came from: whether there are rooms there. In a room it sends the player's button presses, which contestant they picked, and a random token that is theirs only in that room; there are no names, chat or email addresses. Whoever runs the server sees the players' internet addresses, as with any website. Saved settings and progress stay in the player's browser.
+**Sensitive data and secrets:** played alone, the game sends nothing over the network but a question to the address it came from: whether there are rooms there. In a room it sends the player's button presses, which contestant they picked, a random token that is theirs only in that room, and at the end of a match how smoothly it ran; there are no names, chat or email addresses. Whoever runs the server sees the players' internet addresses, as with any website. Saved settings and progress stay in the player's browser.
 
 See [Configuration](docs/configuration.md) for the full reference and [Security policy](SECURITY.md) for reporting vulnerabilities.
 

@@ -16,7 +16,10 @@ function pair(e: SimEvent): [number, number] | null {
 }
 
 export class Felt {
+  constructor(private readonly me = -1) {}
   private landed: { a: number; b: number; till: number; over: boolean }[] = [];
+  /** for the record: blows of this player's own that were shown to land, and those that nothing came of */
+  blows = 0; empty = 0;
   /** it has been shown to land */
   land(e: SimEvent, tick: number) { this.landed.push({ a: e.a!, b: e.b!, till: tick + LONG, over: false }); }
   /** What happened in a step, with what came of a blow that has been shown already marked as such. (Copies of those: the
@@ -30,7 +33,7 @@ export class Felt {
       l.over = true; return { ...e, felt: true as const };
     });
     // (one blow, one answer: all of it comes in the same step)
-    this.landed = this.landed.filter(l => !l.over && l.till > tick);
+    this.landed = this.landed.filter(l => { if (!l.over && l.till <= tick && l.a === this.me) this.empty++; return !l.over && l.till > tick; });
     return out;
   }
 }

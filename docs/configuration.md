@@ -51,9 +51,11 @@ Read by `npm run rooms` (`src/server/node.ts`), all optional:
 | `PORT` | 8080 | Where it listens |
 | `ROOMS` | 40 | The most rooms at once |
 | `FILES` | `dist` | The folder with the game in it |
+| `SAVES` | `out/saved-rooms` | The folder where rooms are kept, so that they outlast the program. `off` keeps none. It holds the tokens that give people their places back: keep it private to the server |
+| `PROXY` | off | `1` takes callers' addresses, for the [limits](multiplayer-plan.md#privacy-safety-and-cheating), from the last entry of `X-Forwarded-For`. Only for a server that can be reached through your own proxy and no other way |
 | `SPEED` | 1 | For the checks only: matches play this many times as fast as life |
 
-On Cloudflare the settings are in `wrangler.jsonc`.
+It prints one line of JSON about each match played. On Cloudflare the settings are in `wrangler.jsonc`.
 
 ## Build and test tooling
 

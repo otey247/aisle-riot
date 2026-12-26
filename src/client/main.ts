@@ -25,6 +25,7 @@ import { Recorder } from './replay';
 import { Finale } from './finale';
 import { Lineup } from './lineup';
 import { openRoom, roomsAt } from './net/online';
+import { VERSION } from '../net/version';
 import { Party, beat, codeInLink, forget, keepKid, lastKid, linkTo, tokenFor, type End } from './net/party';
 
 declare const DEV: boolean;
@@ -89,7 +90,7 @@ function boot(): Booted {
 
   // ---------- other people ----------
   let offered = false, opening = 0; // there are rooms where this page came from; the last time one was asked for
-  let mine = false, again = false, coming = 0; // the room was opened by us just now; a rematch as soon as there can be one; the match that is on its way in
+  let mine = false, again = false, known = 0, coming = 0; // the room was opened by us just now; a rematch as soon as there can be one; the match that is on its way in
   function enter(code: string) {
     company = true; applyOutfit();
     party.go(code, { token: tokenFor(code), seat: lastKid(), outfit: profile.outfit, decal: profile.decal });
@@ -98,21 +99,27 @@ function boot(): Booted {
   }
   const room: RoomHost = {
     get offered() { return offered; }, get line() { return party.line; }, get code() { return party.code; }, get view() { return party.view; }, get host() { return party.host; }, get seat() { return party.seat; },
-    get trouble() { return party.trouble; }, get left() { return party.left; }, get link() { return linkTo(party.code); },
+    get trouble() { return party.trouble; }, get left() { return party.left; }, get waiting() { return party.waiting; }, get link() { return linkTo(party.code); },
     open() {
       audio.unlock(); const n = ++opening; party.code = ''; ui.showRoom('going');
-      void openRoom().then(code => { if (n !== opening) return; if (code) { mine = true; enter(code); } else ui.showGone('NO ROOM TO BE HAD', 'The server could not open a room just now. Try again in a minute.', false); });
+      void openRoom().then(r => {
+        if (n !== opening) return;
+        if (typeof r !== 'string') { mine = true; enter(r.code); }
+        else if (r === 'enough') ui.showGone('THAT IS A LOT OF ROOMS', 'You have opened several in a row. Go back into one of those, or wait a minute for another.', false);
+        else ui.showGone('NO ROOM TO BE HAD', 'The server could not open a room just now. Try again in a minute.', false);
+      });
     },
     enter(code) { audio.unlock(); opening++; mine = false; enter(code); },
     sit(seat) { party.sit(seat); }, ready(on) { party.ready(on); }, set(s) { party.set(s); },
     // (the server is a few seconds behind the ending: what is still in the air comes down first)
     start(same) { audio.unlock(); if (party.view?.playing) again = same; else party.start(same); },
     lineup() { toLineup(); },
+    reload() { try { history.replaceState(null, '', '#' + party.code); } catch { /* then it is only the page */ } location.reload(); },
     leave() { opening++; if (party.line === 'off') toTitle(); else party.leave(); },
   };
   const GONE: Record<End, string> = {
     old: 'THERE IS A NEW VERSION', none: 'NO SUCH ROOM', full: 'THE LINE IS FULL', elsewhere: 'YOU ARE IN ANOTHER WINDOW', closed: 'THE ROOM HAS CLOSED', silent: 'THE LINE WENT QUIET', rubbish: 'SOMETHING GOT GARBLED',
-    broken: 'THE ROOM BROKE', restart: 'THE SERVER IS RESTARTING', late: 'THE SHOW WENT ON', unreached: 'NOBODY PICKED UP', left: '',
+    broken: 'THE ROOM BROKE', restart: 'THE SERVER IS RESTARTING', late: 'THE SHOW WENT ON', unreached: 'NOBODY PICKED UP', left: '', tries: 'TOO MANY GUESSES',
   };
   const party = new Party({
     room(v, back) {
@@ -123,7 +130,10 @@ function boot(): Booted {
         // nothing on: to the line. (With a match on, it comes next: `match`.) Somebody at an ending, or reading their receipt, is left to it
         const missed = (state === 'play' || state === 'watch') && w.ms.phase !== 'ended';
         if (!v.playing && (state === 'title' || missed)) { toLineup(); if (missed) ui.toast('The show ended while you were away'); }
+        // (gone for so long that the room had forgotten them: they are somebody new in it)
+        else if (v.playing && state === 'play' && v.you !== known) ui.toast('The show went on without you. You are in the line for the next one');
       }
+      known = v.you;
       if (again && !v.playing) { again = false; if (party.host) party.start(true); }
       ui.roomNews();
     },
@@ -143,7 +153,9 @@ function boot(): Booted {
       if (state === 'ending' || state === 'results') { ui.toast(say); ui.roomNews(); return; } // (the ending is this page's own, and so is the receipt)
       const waiting = why === 'late' && state === 'lineup'; // (there was no show to go on without them)
       if (state !== 'title') toTitle();
-      ui.showGone(waiting ? 'YOUR PLACE HAS GONE' : GONE[why], waiting ? 'You were gone for more than twenty seconds. The room may well still be there.' : say, why !== 'none' && why !== 'old' && why !== 'closed' && why !== 'broken' && why !== 'restart');
+      // two builds that do not go together: is it this page that is behind, or the room? A room plays the match it was opened with to its end
+      if (why === 'old') { const n = coming; void roomsAt().then(v => { if (n !== coming || party.line !== 'off') return; if (v === VERSION) ui.showGone('THAT ROOM IS A VERSION BEHIND', 'It was opened before the game was last updated, and will close by itself. Open a new one, and send the others its link.', false); else ui.showGone(GONE.old, say, false); }); return; }
+      ui.showGone(waiting ? 'YOUR PLACE HAS GONE' : GONE[why], waiting ? 'You were gone for more than twenty seconds. The room may well still be there.' : say, why !== 'none' && why !== 'tries' && why !== 'closed' && why !== 'broken' && why !== 'restart');
     },
   });
   // (not by the frame: a page that nobody is looking at draws none, and has a place to keep all the same)
@@ -592,7 +604,8 @@ function boot(): Booted {
           if (hitFreeze > 0) hitFreeze -= dt;
           else if (!waits) {
             // a knockout beat slows real time down for the sim (gfx/impact.ts); the sim itself is untouched
-            session.advance(dt * pace, wish, playing, 5);
+            // (while the match waits for others to be back, there is nobody to do it to)
+            session.advance(dt * pace, party.waiting ? null : wish, playing, 5);
             if (heard) for (const k in latch) latch[k as Action] = false;
           }
         }

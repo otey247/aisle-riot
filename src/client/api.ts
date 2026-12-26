@@ -49,7 +49,9 @@ export interface RoomHost {
   /** how things stand in the room when last heard; whether this player is its host; and the contestant they are next, or -1 */
   readonly view: RoomView | null; readonly host: boolean; readonly seat: number;
   /** what is wrong with the line, if anything is, and the seconds left to get back in once it is down */
-  readonly trouble: 'lost' | 'patchy' | 'slow' | null; readonly left: number;
+  readonly trouble: 'lost' | 'held' | 'patchy' | 'slow' | null; readonly left: number;
+  /** the server has been away, and the match goes on when this many more are back */
+  readonly waiting: number;
   /** the address that leads into the room */
   readonly link: string;
   open(): void; // a new room, and into it
@@ -59,6 +61,7 @@ export interface RoomHost {
   set(s: Show): void; // the host's: what is played
   start(again: boolean): void; // the host's. again: on the same floor as the last one
   lineup(): void; // from the receipt back to the line
+  reload(): void; // the page, and back into the same room
   leave(): void;
 }
 
