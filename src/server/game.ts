@@ -2,6 +2,7 @@
 // following come out. Nothing here knows who they are to each other (room.ts) or what carries the messages (keeper.ts).
 import { giveCommand } from '../sim/commands';
 import { World, type MatchOpts } from '../sim/world';
+import { takeOut, type KeptMatch } from '../sim/keep';
 import { Caster, type Listener } from '../net/cast';
 import { Inbox } from '../net/input';
 
@@ -12,7 +13,9 @@ export class Game {
   readonly w: World;
   private readonly cast: Caster; private readonly seats: Seat[] = [];
   /** `run`: its number, to tell what is meant for it from what was meant for the match before (net/frame.ts) */
-  constructor(opts: MatchOpts, private readonly run = 0) { this.w = new World(opts); this.cast = new Caster(this.w, run); }
+  constructor(from: MatchOpts | World, private readonly run = 0) { this.w = from instanceof World ? from : new World(from); this.cast = new Caster(this.w, run); }
+  /** the match that was kept, from where it was */
+  static again(k: KeptMatch, run: number) { return new Game(takeOut(k), run); }
 
   /** Somebody has come in. The first message in `to.out` is how things stand, and an update follows every two steps. */
   join(me: number): Seat { const s: Seat = { me, to: this.cast.join(me), inbox: new Inbox(this.run) }; this.seats.push(s); if (me >= 0) this.w.far[me] = s.inbox; return s; }

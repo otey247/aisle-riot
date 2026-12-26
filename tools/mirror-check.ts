@@ -178,6 +178,20 @@ function anything() {
   ok(!wrong && !never.length && all.size > 180, 'every field there is, set to anything it could be, is the same at both ends', wrong || `never set: ${never}`);
 }
 
+/** Composure runs down at every rate there is and stops at nought, over and over: by then the other end is guessing that it
+ *  goes on down, and it has to come back to nought and not to a hair above it, which is somebody who is still standing.
+ *  (In a match that is taken up in the middle, after a restart: one that is told from its beginning only has round numbers) */
+function nought() {
+  const r = dice(21), w = new World({ mode: 'lss', seed: 5, duration: 600, shoppers: 16, humans: [0], skill: 0.5, skipIntro: true }); for (const s of w.shoppers) s.comp = r() * 8;
+  const c = new Caster(w), l = c.join(0), m = new Mirror(l.out.shift()!), rate = w.shoppers.map(() => r() * 0.2); let wrong = '', stops = 0;
+  for (let i = 0; i < 6000 && !wrong; i++) {
+    w.tick++; w.time += TICK; w.events = []; w.transfers.length = 0;
+    for (const s of w.shoppers) { if (s.comp > 0) { s.comp -= rate[s.id]; if (s.comp <= 0) { s.comp = 0; stops++; } } else if (r() < 0.05) { s.comp = r() * 8; rate[s.id] = r() * 0.2; } }
+    if (c.step()) { for (const x of l.out.splice(0)) m.hear(x); m.step(); m.step(); for (const s of w.shoppers) if (s.comp > 0 !== m.w.shoppers[s.id].comp > 0) wrong = `step ${i}: ${s.comp} against ${m.w.shoppers[s.id].comp}`; }
+  }
+  ok(!wrong && stops > 300, 'what has run down to nought is at nought at both ends', wrong || `only ${stops} times`);
+}
+
 /** Two machines need not agree on the last place of a sine, and the two ends have to agree about everything: so neither
  *  may use the machine's own. (Here they are a thousandth out, for it to show at once if one does.) */
 function machines() {
@@ -278,7 +292,7 @@ function play(mode: Mode, seed: number, n: number, duration: number, line: strin
 // ---------- which of them to run ----------
 const [what, ...a] = process.argv.slice(2);
 if (what === 'format') {
-  coder(); commands(); anything(); rubbish(); machines();
+  coder(); commands(); anything(); nought(); rubbish(); machines();
   console.log(`${oks} things about the messages hold${fails ? `, ${fails} do not` : ''}`);
   process.exit(fails ? 1 : 0);
 } else if (what === 'match') play(a[0] as Mode, +a[1], +a[2], +a[3], a[4], +(a[5] ?? 0));

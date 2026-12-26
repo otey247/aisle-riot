@@ -10,7 +10,10 @@ import { availableParallelism } from 'node:os';
 import { TICK, type Mode } from '../src/sim/defs';
 import { Line, type Weather } from '../src/net/wire';
 import { SEATS, ONLOOKERS, newCode, outcome, readCode, type Why } from '../src/net/talk';
-import { EMPTY, LONGEST, Room, type Caller } from '../src/server/room';
+import { deserialize, serialize } from 'node:v8';
+import { EMPTY, LONGEST, Room, type Caller, type KeptRoom } from '../src/server/room';
+import { Allowance, OPENING, WRONG, addressOf } from '../src/server/limits';
+import type { Note } from '../src/server/tally';
 import { Keeper } from '../src/server/keeper';
 import type { Socket } from '../src/client/net/online';
 import { quit } from '../src/sim/leaving';
@@ -27,7 +30,7 @@ class Cable implements Socket {
   readonly up: Line<M>; readonly down: Line<M>; caller: Caller; dead = false; private shut = false; private left = false;
   constructor(private readonly on: Stage, how: Weather, rnd: () => number) {
     this.up = new Line<M>(how, rnd); this.down = new Line<M>(how, rnd);
-    this.caller = on.room.enter({ send: m => { if (!this.dead) this.down.send(m, on.now); }, close: () => { this.shut = true; } }, on.now * 1000);
+    this.caller = on.room.enter({ send: m => { if (!this.dead) this.down.send(m, on.now); }, close: () => { this.shut = true; } }, on.now * 1000, on.barred);
     on.cables.add(this);
   }
   send(m: M) { if (!this.dead && !this.left) this.up.send(typeof m === 'string' ? m : m.slice(), this.on.now); }
@@ -47,8 +50,15 @@ class Cable implements Socket {
 
 /** A room and the people in it, on a clock of our own. */
 class Stage {
-  now = 1000; readonly room: Room; readonly cables = new Set<Cable>(); readonly players: Player[] = []; busy = 0; ran = 0; private due: number | null = 0;
-  constructor(seed: number, readonly how: Weather = { delay: 0.03, jitter: 0.01, loss: 0 }) { this.rnd = dice(seed); this.room = new Room('TESTS'.replace(/./g, 'B'), this.now * 1000, this.rnd); }
+  now = 1000; room: Room; notes: Note[] = []; /** connections come from somewhere that has tried too many codes */ barred = false; readonly cables = new Set<Cable>(); readonly players: Player[] = []; busy = 0; ran = 0; private due: number | null = 0;
+  constructor(seed: number, readonly how: Weather = { delay: 0.03, jitter: 0.01, loss: 0 }) { this.rnd = dice(seed); this.room = new Room('TESTS'.replace(/./g, 'B'), this.now * 1000, this.rnd, null, n => this.notes.push(n)); }
+  /** The room as it is written down now. */
+  kept() { return serialize(this.room.keep()); }
+  /** The server falls over, and `secs` later there is another in its place with what was written down. Everybody finds out. */
+  restart(kept: Buffer, secs = 1, change = (_: KeptRoom) => {}) {
+    for (const c of [...this.cables]) c.cut(); this.now += secs; const k = deserialize(kept) as KeptRoom; change(k);
+    this.room = new Room(k.code, this.now * 1000, this.rnd, k, n => this.notes.push(n));
+  }
   readonly rnd: () => number;
   cable(how = this.how) { return new Cable(this, how, dice((this.rnd() * 1e9) | 0)); }
   player(seat = -1, token?: string) { const p = new Player(seat, dice((this.rnd() * 1e9) | 0), token); p.leads = this.players.length % 8 === 0; this.players.push(p); return p; }
@@ -69,7 +79,7 @@ class Stage {
 }
 
 // ---------- the rules ----------
-const RULES = { codes, lineUp, starting, comingAndGoing, hidden, again, strangers, emptying, stopping, faults };
+const RULES = { codes, lineUp, starting, comingAndGoing, hidden, again, strangers, emptying, stopping, faults, waking, limits, noting };
 const rules = () => { for (const f of Object.values(RULES)) f(); mess(); };
 function codes() {
   const r = dice(1), all = Array.from({ length: 2000 }, () => newCode(r));
@@ -167,6 +177,50 @@ function stopping() {
   const s = new Stage(10), a = s.come(1), b = s.come(2); a.online.start(); s.run(12); s.room.closing = true; s.run(1); ok(s.room.game && !a.over, 'a server that is to stop sees the match to its end');
   s.buzzer(); s.run(9); ok(a.over === 'restart' && b.over === 'restart' && s.room.closed && !!a.result, 'and then sends everybody home', [a.over, b.over]);
 }
+/** The server falls over in the middle of a match, and the room is opened again from what was written down. */
+function waking() {
+  const boxes = (w: Stage['w']) => w.shoppers.map(o => `${o.score} ${o.tote} ${o.cartId >= 0 ? w.carts[o.cartId].items : ''}`).join('|');
+  const s = new Stage(31), [a, b, c, d] = [6, 2, 3, 9].map(i => s.come(i)); a.online.set({ mode: 'toyrun', minutes: 5, difficulty: 2 }); s.run(0.3); a.online.start(); s.run(70);
+  const kept = s.kept(), then = boxes(s.w), tick = s.w.tick, pushing = s.w.shoppers.filter(o => !o.bot && o.state === 'cart').length; s.run(4); const seen = a.w.tick; s.restart(kept);
+  ok(s.w.tick === tick && boxes(s.w) === then && s.w.shoppers.some(o => o.score > 0), 'the match is where it was when it was written down, with everybody\u2019s boxes', [s.w.tick, tick]);
+  for (const p of [a, b, c]) p.come(s.cable()); s.run(1);
+  ok(s.w.tick === tick && a.view!.waiting === 1 && a.view!.playing && a.session!.me === 6 && a.w.tick === tick && seen > tick, 'it waits for whoever is not back yet, and those who are see where it stands', [s.w.tick - tick, a.view!.waiting]);
+  ok([a, b, c].every(p => !p.over), 'nobody takes the quiet for a line that is down'); d.come(s.cable()); s.run(1);
+  ok(s.w.tick > tick + 30 && a.view!.waiting === 0 && [6, 2, 3, 9].every(i => s.w.shoppers[i].away === 0) && s.w.shoppers.filter(o => !o.bot && o.state === 'cart').length >= pushing - 1, 'when they all are it goes on, and nobody has had to let go of anything', [s.w.tick - tick, pushing]);
+  ok(a.online.host && a.view!.people.map(p => p.seat).join() === '6,2,3,9' && a.view!.settings.difficulty === 2, 'the same people in the same places');
+  // one of them does not come back
+  s.run(5); s.restart(s.kept(), 3); for (const p of [a, b, c]) p.come(s.cable()); s.run(5); const waits = s.w.shoppers[9].away; s.run(3); const away = s.w.shoppers[9].away;
+  ok(waits === 0 && away > 15 && a.view!.waiting === 0, 'six seconds is as long as it waits, and then whoever is missing has twenty more', [waits, away]); s.run(19); ok(s.w.shoppers[9].gone && s.room.people.length === 3, 'after which they are out');
+  // somebody who was already missing has what was left to them, and somebody who leaves is not waited for
+  s.line(b).cut(); s.run(12); const left = s.w.shoppers[2].away; s.restart(s.kept()); a.come(s.cable()); s.run(0.5); ok(a.view!.waiting === 1, 'whoever had gone already is not waited for', a.view!.waiting); c.come(s.cable()); s.run(0.5); ok(Math.abs(s.w.shoppers[2].away - left) < 1.2 && left < 9, 'and has as long as they had', [left, s.w.shoppers[2].away]);
+  // the end of it is written down as well
+  s.buzzer(); s.run(4); const end = s.kept(), out = JSON.stringify(s.room.last); s.restart(end); a.come(s.cable()); c.come(s.cable()); s.run(8); ok(!s.room.game && JSON.stringify(a.view!.last) === out && out.length > 20 && s.notes.length === 1 && s.notes[0].restarts === 4 && s.notes[0].gap < 100, 'a restart between the buzzer and the sweeping up changes nothing', s.notes);
+  // another build cannot go on with it, and nobody comes back to a room for ever
+  a.online.start(); s.run(15); const m = s.kept(); s.restart(m, 1, k => { k.match!.v = 'yesterday'; }); a.come(s.cable()); s.run(0.5); ok(!s.room.game && a.view!.people.map(p => `${p.seat}${p.here ? '' : ' away'}`).join() === '6,2 away,3 away' && a.seat === 6 && !a.view!.playing, 'a server with another version of the match has the room, and the people, and not the match', [!s.room.game, a.view!.people.map(p => `${p.seat}${p.here ? '' : ' away'}`), a.seat, a.view!.playing]);
+  s.restart(m); s.run(25); const still = !!s.room.game; s.run(2); ok(still && !s.room.game && s.room.empty && !s.room.closed, 'and if nobody comes, it is over', [!!s.room.game, s.room.people.map(p => [p.seat, p.playing, (s.now * 1000 - p.gone) / 1000]), s.room.closed]); s.now += 600; s.run(0.1); ok(s.room.closed, 'and the room closes in the end');
+  // a line-up is as it was, too
+  const t = new Stage(32), p = t.come(4), q = t.come(7); q.online.ready(true); t.run(0.2); t.restart(t.kept(), 5); q.come(t.cable()); p.come(t.cable()); t.run(0.3); ok(p.online.host && t.room.people.map(o => o.seat).join() === '4,7' && !t.room.game, 'a line-up is as it was');
+}
+function limits() {
+  const at = 1e12, a = new Allowance(WRONG); let n = 0; while (a.may('x', at) && n < 99) { a.use('x', at); n++; }
+  ok(n === WRONG.most && a.may('y', at) && !a.may('x', at + WRONG.every * 0.9) && a.may('x', at + WRONG.every * 1.1), 'so many codes, and then one now and again', n);
+  let tries = 0; for (let t = at; t < at + 3600e3; t += 1000) if (a.may('z', t)) { a.use('z', t); tries++; } ok(tries < 300 && 21 ** 5 / tries / 24 > 500, 'at that rate it takes years to have tried them all', `${tries} an hour`);
+  a.use('x', at + 1e9); ok(a.size === 1, 'whoever has not been heard of for a while is forgotten', a.size); ok(OPENING.most >= 4, 'an evening may take a few rooms');
+  ok(addressOf('::ffff:10.0.0.7') === '10.0.0.7' && addressOf('10.0.0.7') === '10.0.0.7' && addressOf('2001:0db8:0:1::5') === addressOf('2001:db8:0:1:ffff:1:2:3') && addressOf('2001:db8:0:2::5') !== addressOf('2001:db8:0:1::5') && addressOf('::1') === '0:0:0:0::/64' && addressOf('fe80::1%eth0') === 'fe80:0:0:0::/64', 'one address, however it is written', addressOf('2001:0db8:0:1::5'));
+  // somebody at the same address has been guessing
+  const s = new Stage(33), p = s.come(4), q = s.come(5); p.online.start(); s.run(14); s.barred = true; s.line(p).cut(); s.run(1); p.come(s.cable()); s.run(0.4);
+  ok(!p.over && s.w.shoppers[4].away === 0, 'whoever has a place gets back to it whatever goes on at their address'); const x = s.come(6); ok(x.over === 'tries' && s.room.people.length === 2, 'and nobody new comes in from there', x.over); s.barred = false; ok(!s.come(6).over && !q.over, 'until they may');
+  for (let i = 0; i < 80; i++) s.cable(); s.run(0.2); ok([...s.cables].length < 60 && !p.over, 'nobody fills the doorway', [...s.cables].length); s.run(12); ok(s.come(8).seat === 8, 'and it is clear again soon');
+}
+/** What is written down about a match, for whoever looks after the server. */
+function noting() {
+  const s = new Stage(34), a = s.come(6), b = s.come(2); a.online.set({ mode: 'toyrun', minutes: 5, difficulty: 2 }); s.run(0.2); a.online.start(); s.run(20); s.line(b).cut(); s.run(3); b.come(s.cable()); s.run(10); s.buzzer(); s.run(2); a.online.report(a.session!.report); b.online.report(b.session!.report); b.online.report(b.session!.report); s.run(6);
+  const [n] = s.notes, text = JSON.stringify(n);
+  ok(s.notes.length === 1 && n.whole && n.mode === 'toyrun' && n.bots === 2 && n.people === 2 && n.drops === 1 && n.back === 1 && n.restarts === 0 && n.pages.length === 2 && n.updates > 900 && n.late === 0 && n.gap < 60, 'a match leaves a note', text);
+  ok(n.pages.every(p => p.trip >= 60 && p.trip < 140 && p.fps > 20 && p.fps < 70), 'with how it was for each of them', text);
+  ok(![a.me.token, b.me.token, s.room.code, 'BRAM', 'seat', 'id'].some(x => text.toLowerCase().includes(`"${x}`.toLowerCase())) && !text.includes(a.me.token), 'and nothing about who they were', text);
+  const t = new Stage(35), p = t.come(1); p.online.start(); t.run(15); p.online.leave(); t.run(1); ok(t.notes.length === 1 && !t.notes[0].whole, 'so does one that everybody has left');
+}
 /** Something nobody thought of goes wrong in a room: that one closes, and says so. */
 function faults() {
   const say = console.error, heard: string[] = []; let closed = 0, logged = 0; console.error = () => { logged++; };
@@ -208,10 +262,20 @@ function match(mode: Mode, seed: number, trip: number) {
   // (whoever is heard first is host, and on a line like this that need not be whoever came first)
   for (let i = 0; i < SEATS; i++) { const p = s.player(i).come(s.cable()); if (!i) s.run(5, () => !!p.view); } s.run(5, () => s.players.every(p => p.view?.people.length === SEATS));
   const [host] = s.players; host.online.set({ mode: mode as 'lss', minutes: 5, difficulty: 1 }); s.run(5, () => host.view!.settings.minutes === 5); host.online.start(); s.run(5, () => s.players.every(p => p.session));
-  if (!host.online.host || !s.players.every(p => p.session)) throw new Error(`not everybody has a match: ${s.players.filter(p => !p.session).length} without, and player 0 is ${host.online.host ? '' : 'not '}host`); const { w } = s; s.busy = s.ran = 0;
+  if (!host.online.host || !s.players.every(p => p.session)) throw new Error(`not everybody has a match: ${s.players.filter(p => !p.session).length} without, and player 0 is ${host.online.host ? '' : 'not '}host`); let { w } = s; s.busy = s.ran = 0;
   // some lose their connection, and all but one of them are back in time. One page is put away
   const plans = s.players.slice(1, 7).map((p, i) => ({ p, at: 25 + i * 22 + r() * 20, away: i ? 1 + r() * 15 : 30, back: 0 })), put = s.players[8]; let cuts = 0;
+  // and the server falls over in the middle of it, with what it had written down in the last five seconds to go on with
+  const falls = 118 + r() * 25; let kept = s.kept(), at = w.time, down = 0, then = '', gap = 0; const fell: string[] = [];
+  const boxes = (o: Stage['w']) => JSON.stringify([o.items.map(i => [i.loc, i.ref]), o.carts.map(c => c.items), o.shoppers.map(x => x.score)]);
   while (s.room.game) {
+    if (!down && w.ms.phase === 'play') {
+      if (w.time - at >= 5) { kept = s.kept(); at = w.time; then = boxes(w); }
+      if (w.time > falls && then) {
+        const here = s.players.filter(p => s.line(p)); gap = w.time - at; s.restart(kept, 1.5); w = s.w; down = s.now; if (boxes(w) !== then) fell.push('the boxes were not where they had been');
+        for (const p of here) { const plan = plans.find(x => x.p === p && x.back === Infinity) ?? { p, at: -1, away: 0, back: 0 }; plan.back = s.now + 0.2 + r() * 3; if (!plans.includes(plan)) plans.push(plan); }
+      }
+    } else if (down > 0 && s.now > down + 7.5) { down = -1; if (w.shoppers.some(x => x.away > 0 && !plans.some(o => o.p.me.seat === x.id && o.back < Infinity))) fell.push('somebody who came back is still taken to be away'); if (s.players.some(p => s.line(p) && p.w.tick < 60 * 60)) fell.push('somebody is not in the match'); }
     for (const x of plans) { if (!x.back && w.time > x.at) { const l = s.line(x.p); if (l) { l.cut(); cuts++; } x.back = s.now + x.away; } if (x.back && x.back < Infinity && s.now > x.back) { x.back = Infinity; x.p.come(s.cable()); } }
     put.hidden = w.time > 60 && w.time < 95;
     s.tick(); if (s.now > 1000 + 800) throw new Error('never ended'); if (process.env.STOP && w.time > +process.env.STOP) { console.log('stopped early', s.busy / s.ran); return; }
@@ -224,12 +288,13 @@ function match(mode: Mode, seed: number, trip: number) {
     const d = differences(w, p.w, p.session!.me, p.session!.mirror.own.who, { events: false }); if (d.length) wrong.push(`player ${p.me.seat}: ${d.slice(0, 4).join(' · ')}`);
     if (JSON.stringify(p.view!.last) !== JSON.stringify(last)) wrong.push(`player ${p.me.seat} was told of another match`);
   }
+  if (!down) wrong.push('the server never fell over'); wrong.push(...fell);
   if (s.players.some(p => p.early)) wrong.push('somebody was given a match before they had been told that it was on');
   const gone = w.shoppers.filter(x => x.gone).length, best = Math.max(...last.scores), trips = s.room.people.map(p => p.trip), waits = s.players.map(p => p.session!.waits);
   // (out of Last Shopper Standing already, they have no place to give up)
   const late = w.shoppers[plans[0].p.me.seat]; if (gone > 1 || !(late.gone || late.state === 'out')) wrong.push(`${gone} gave up their place, and contestant ${late.id} was away for half a minute`); if (best < (mode === 'lss' ? 1 : 8)) wrong.push(`nobody did anything: ${last.scores}`);
   const typical = trips.sort((a, b) => a - b)[8]; if (typical < trip || typical > trip * 2 + 60) wrong.push(`a round trip of ${trip} ms was measured as ${typical.toFixed(0)}`);
-  console.log(`${wrong.length ? 'FAIL' : 'ok  '} ${mode} seed ${seed}, 16 players ${trip} ms away, ${w.time.toFixed(0)} s: ${cuts} lost their connection and ${cuts - gone} were back in time. ${wrong.length ? wrong.slice(0, 6).join('\n     ') : `The same on all ${s.players.length} screens and the server: ${last.winners.map(i => w.shoppers[i].name).join(' and ')} on ${best}`}`);
+  console.log(`${wrong.length ? 'FAIL' : 'ok  '} ${mode} seed ${seed}, 16 players ${trip} ms away, ${w.time.toFixed(0)} s: ${cuts} lost their connection and ${cuts - gone} were back in time, and the server fell over, ${gap.toFixed(1)} s after it had last written the match down. ${wrong.length ? wrong.slice(0, 6).join('\n     ') : `The same on all ${s.players.length} screens and the server: ${last.winners.map(i => w.shoppers[i].name).join(' and ')} on ${best}`}`);
   console.log(`       ${(s.busy / s.ran).toFixed(2)} ms a step for the whole room, measured round trips ${trips[0].toFixed(0)} to ${trips[trips.length - 1].toFixed(0)} ms, the picture stopped short ${Math.min(...waits)} to ${Math.max(...waits)} times`);
   if (wrong.length) process.exit(1);
 }

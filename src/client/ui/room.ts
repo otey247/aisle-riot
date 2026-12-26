@@ -96,7 +96,7 @@ export class RoomUi extends Focus {
     div('rm-gone-t', c, title); div('brand-sub', c, say);
     const list = div('plist', c);
     if (again && code) this.button(list, 'btn btn-primary btn-big', 'TRY AGAIN', () => this.room.enter(code));
-    else if (/reload/i.test(say)) this.button(list, 'btn btn-primary btn-big', 'RELOAD THE PAGE', () => location.reload());
+    else if (/reload/i.test(say)) this.button(list, 'btn btn-primary btn-big', 'RELOAD THE PAGE', () => this.room.reload());
     this.button(list, 'btn btn-big', 'ANOTHER ROOM', () => { this.typed = ''; this.open('door'); });
     this.button(list, 'btn btn-big', 'MAIN MENU', () => this.host.quitToMenu());
     this.focusFirst();
@@ -330,16 +330,17 @@ export class RoomUi extends Focus {
   private trouble(dt: number) {
     const { room } = this, t = room.trouble, screen = this.parent.dataset.screen, lost = t === 'lost';
     // the ending and the receipt are this page's own, and go on without the room: there it is said, and not shouted
-    const dim = lost && (screen !== 'results' && !this.parent.classList.contains('is-ending')), secs = Math.ceil(room.left);
+    // (nor over the menu, or a line-up that has been out of reach for longer than anybody's place is kept: there is a way out on both)
+    const secs = Math.ceil(room.left), dim = lost && screen !== 'results' && screen !== 'pause' && !(screen === 'room' && !secs) && !this.parent.classList.contains('is-ending');
     this.down.classList.toggle('off', !dim);
-    if (dim) { this.downN.set(secs); this.downS.set(screen === 'room' ? 'Getting you back in. Your place in the line is being kept.' : 'Getting you back in. Your contestant is standing where you left them.'); }
+    if (dim) { this.downN.set(secs || ''); this.downS.set(!secs ? 'Nobody is answering. Still trying: if it is the server that is down, the show will be waiting for you. The menu is there if you would rather leave.' : screen === 'room' ? 'Getting you back in. Your place in the line is being kept.' : 'Getting you back in. Your contestant is standing where you left them.'); }
     // a word about a line that is only slow has to be true for a moment before it is said, and for a while after
     // (and not to somebody reading a menu or their receipt, who has no use for it)
     const reading = screen === 'pause' || screen === 'results' || this.parent.classList.contains('is-ending');
-    const say = dim || !t || (reading && !lost) ? '' : lost ? `CONNECTION LOST \u00b7 ${secs}` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
+    const say = dim || !t || (reading && !lost) ? '' : lost ? (secs ? `CONNECTION LOST \u00b7 ${secs}` : 'CONNECTION LOST \u00b7 STILL TRYING') : t === 'held' ? `THE SERVER WAS AWAY \u00b7 WAITING FOR ${room.waiting} MORE` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
     this.tipFor = say ? Math.min(2, this.tipFor + dt) : reading ? 0 : Math.max(0, this.tipFor - dt);
     if (say) this.tipWas = say;
-    const on = !dim && (say ? this.tipFor > 0.25 || lost : this.tipFor > 1.2);
+    const on = !dim && (say ? this.tipFor > 0.25 || lost || t === 'held' : this.tipFor > 1.2);
     this.tip.classList.toggle('off', !on); if (on) { this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
   }
   private w = 1; private h = 1;

@@ -18,11 +18,11 @@ let now = 1000;
 interface Fake { on: Listening; me: Me; heard: number; trip: number; dropped: boolean; asked: string[] }
 function visit() {
   const lines: Fake[] = [], log: string[] = [];
-  const view = (seat = 4, playing = false, you = 1): RoomView => ({ code: 'K7FQX', you, host: 1, settings: { mode: 'toyrun', minutes: 5, difficulty: 1 }, playing, people: [{ id: 1, seat, here: true, ready: false, playing: playing ? seat : -1, outfit: '', decal: '' }], last: null } as unknown as RoomView);
+  const view = (seat = 4, playing = false, you = 1): RoomView => ({ code: 'K7FQX', you, host: 1, settings: { mode: 'toyrun', minutes: 5, difficulty: 1 }, playing, waiting: 0, people: [{ id: 1, seat, here: true, ready: false, playing: playing ? seat : -1, outfit: '', decal: '' }], last: null } as unknown as RoomView);
   const p = new Party({
     room: (v, back) => { log.push((back ? 'back ' : 'room ') + (v.playing ? 'on' : 'off')); }, match: (s, _v, same) => { log.push(`match ${(s as any).name}${same ? ' again' : ''}`); }, over: (why: End) => { log.push('over ' + why); },
-  }, () => now, (_code, me, on) => { const f: Fake = { on, me, heard: now, trip: 40, dropped: false, asked: [] }; lines.push(f); return Object.assign(f, { drop() { f.dropped = true; }, leave() { f.asked.push('leave'); }, sit(n: number) { f.asked.push('sit ' + n); } }) as unknown as Online; });
-  const match = (name: string, run: number, seed: number, me = 4) => ({ name, me, mirror: { run }, w: { opts: { seed } } }) as any;
+  }, () => now, (_code, me, on) => { const f: Fake = { on, me, heard: now, trip: 40, dropped: false, asked: [] }; lines.push(f); return Object.assign(f, { drop() { f.dropped = true; }, leave() { f.asked.push('leave'); }, report(r: unknown) { f.asked.push('report ' + JSON.stringify(r)); }, sit(n: number) { f.asked.push('sit ' + n); } }) as unknown as Online; });
+  const match = (name: string, run: number, seed: number, me = 4) => ({ name, me, mirror: { run }, report: { of: name }, w: { opts: { seed }, ms: { phase: 'play' } } }) as any;
   const pass = (ms: number) => { for (let t = 0; t < ms; t += 250) { now += 250; const f = lines.at(-1)!; if (!cut) f.heard = now; p.step(); } };
   let cut = false; return { p, lines, log, view, match, pass, cut: (on: boolean) => { cut = on; }, last: () => lines.at(-1)! };
 }
@@ -41,7 +41,20 @@ const me: Me = { token: 't', seat: 4, outfit: '', decal: '' };
 { // a line that goes quiet, without saying so
   const v = visit(); v.p.go('K7FQX', me); v.last().on.room!(v.view(4, true)); v.last().on.match(v.match('one', 1, 5)); v.pass(3000); v.cut(true);
   v.pass(1000); ok(v.p.line === 'in' && v.p.trouble === 'patchy', 'nothing heard for a second of a match: said to be patchy'); v.pass(3000); ok(v.p.line === 'lost' && v.lines[0].dropped, 'nothing for three and a half: taken to be down');
-  v.pass(21000); ok(v.p.line === 'off' && v.log.at(-1) === 'over late' && v.lines.length > 3, 'twenty seconds of that, and it is over', `${v.lines.length - 1} tries`); const n = v.lines.length; v.pass(5000); ok(v.lines.length === n, 'and is left alone');
+  v.last().on.up!(); v.pass(21000); ok(v.p.line === 'off' && v.log.at(-1) === 'over late' && v.lines.length > 3, 'twenty seconds of that, and it is over', `${v.lines.length - 1} tries`); const n = v.lines.length; v.pass(5000); ok(v.lines.length === n, 'and is left alone');
+}
+{ // nobody answers at all: it may be the server that is down, and then the show waits for them
+  const v = visit(), on = () => { v.p.go('K7FQX', me); v.last().on.room!(v.view(4, true)); v.last().on.match(v.match('one', 1, 5)); v.pass(3000); v.last().on.over!('lost', ''); v.cut(true); }; on();
+  v.pass(19000); const secs = v.p.left; v.pass(41000); ok(v.p.line === 'lost' && secs > 0 && v.p.left === 0 && !v.log.at(-1)!.startsWith('over'), 'a minute without an answer, and it is still trying', `${v.lines.length - 1} tries, ${secs} s left at first, then ${v.p.left}`);
+  v.cut(false); v.last().on.up!(); v.pass(1500); ok(v.p.line === 'lost', 'it answers, and is given the time to let them in'); v.last().on.room!({ ...v.view(4, true), waiting: 3 }); v.last().on.match(v.match('one', 1, 5)); ok(v.p.line === 'in' && v.p.trouble === 'held' && v.p.waiting === 3 && v.log.at(-1) === 'match one again', 'back in the same match, which waits for three more');
+  v.last().on.room!(v.view(4, true)); v.pass(250); ok(v.p.trouble === null && v.p.waiting === 0, 'and then goes on');
+  const u = visit(); u.p.go('K7FQX', me); u.last().on.room!(u.view(4, true)); u.last().on.over!('lost', ''); u.cut(true); u.pass(149000); const still = u.p.line; u.pass(8000); ok(still === 'lost' && u.log.at(-1) === 'over unreached' && u.p.line === 'off', 'two and a half minutes is enough of that'); 
+  const x = visit(); x.p.go('K7FQX', me); x.last().on.room!(x.view(4, true)); x.last().on.over!('lost', ''); x.cut(true); x.pass(600); x.last().on.up!(); x.pass(24000); ok(x.log.at(-1) === 'over late', 'somebody answers, and it comes to nothing: the place is only kept for twenty seconds');
+}
+{ // what a page has to say about a match, once
+  const v = visit(), said = () => v.lines.flatMap(f => f.asked).filter(a => a.startsWith('report')).join(); v.p.go('K7FQX', me); v.last().on.room!(v.view(4, true)); const m = v.match('one', 1, 5); v.last().on.match(m); (v.last() as any).session = m; v.pass(2000); const early = said();
+  m.w.ms.phase = 'ended'; v.pass(2000); ok(early === '' && said() === 'report {"of":"one"}', 'how it went is said when it is over, and only once', said()); v.p.leave(); ok(said() === 'report {"of":"one"}', 'and not again on the way out');
+  const u = visit(); u.p.go('K7FQX', me); u.last().on.room!(u.view(4, true)); const n = u.match('two', 1, 5); u.last().on.match(n); (u.last() as any).session = n; u.pass(1000); u.p.leave(); ok(u.last().asked.join() === 'report {"of":"two"},leave', 'whoever goes home early says it as they go', u.last().asked.join());
 }
 { // between matches there is a lot less to hear, and a page that was asleep has not been cut off
   const v = visit(); v.p.go('K7FQX', me); v.last().on.room!(v.view()); v.pass(2500); v.cut(true); v.pass(6000); ok(v.p.line === 'in' && v.p.trouble === null, 'six quiet seconds in the line-up are nothing'); v.pass(5000); ok(v.p.line === 'lost', 'ten are something');

@@ -2,7 +2,7 @@
 // words, and when a match starts there is a session to play it with. Nothing is drawn here, and nothing is tried twice: a
 // visit to a room, which outlasts a connection or two, is party.ts.
 import { VERSION } from '../../net/version';
-import { WHY, readCode, type Ask, type Look, type RoomView, type Rooms, type Say, type Settings, type Why } from '../../net/talk';
+import { WHY, readCode, type Ask, type Look, type Report, type RoomView, type Rooms, type Say, type Settings, type Why } from '../../net/talk';
 import { WELCOME } from '../../net/frame';
 import { RemoteSession } from './remote';
 
@@ -16,6 +16,8 @@ export interface Socket {
 export interface Me extends Look { token: string; seat: number }
 
 export interface Listening {
+  /** there is somebody at the other end: whatever they say next, it is not the line that is down */
+  up?(): void;
   /** how things stand in the room, every time something in it changes */
   room?(v: RoomView): void;
   /** A match has started, or there is one on, or it is the same one again after the line was down: play this, in place of
@@ -39,7 +41,7 @@ export class Online {
 
   constructor(private readonly socket: Socket, me: Me, private readonly on: Listening) {
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () => this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, outfit: me.outfit, decal: me.decal });
+    socket.onopen = () => { this.on.up?.(); this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, outfit: me.outfit, decal: me.decal }); };
     socket.onmessage = e => { this.heard = performance.now(); typeof e.data === 'string' ? this.told(JSON.parse(e.data) as Say) : this.took(new Uint8Array(e.data)); };
     socket.onclose = () => this.over('lost', LOST);
   }
@@ -54,6 +56,8 @@ export class Online {
   set(s: Settings) { this.ask({ t: 'settings', ...s }); }
   /** (the host's) again: on the same floor as the last one */
   start(again = false) { this.ask({ t: 'start', again }); }
+  /** how the match went on this page */
+  report(r: Report) { this.ask({ t: 'report', ...r }); }
   leave() { this.ask({ t: 'leave' }); this.over('left', ''); this.socket.close(); }
   /** Let go of the line without a word: the place is kept, and there is another connection to come (or nothing to say). */
   drop() { this.done = true; this.socket.close(); }
@@ -87,9 +91,10 @@ export async function roomsAt(at = ''): Promise<string | null> {
   if (!/^https?:$/.test(location.protocol)) return null;
   try { const r = await fetch(`${at}/rooms`); if (r.status !== 200) return null; const a = (await r.json()) as Rooms; return a.rooms === true ? a.v : null; } catch { return null; }
 }
-/** Open a room on the server at `at` ('' for the one this page came from). Its code, or null when there is none to be had. */
-export async function openRoom(at = ''): Promise<string | null> {
-  try { const r = await fetch(`${at}/rooms`, { method: 'POST' }); return r.ok ? ((await r.json()) as { code: string }).code : null; } catch { return null; }
+/** Open a room on the server at `at` ('' for the one this page came from). Its code, or why there is none: the server has
+ *  no more to give, or has given this address enough of them for now. */
+export async function openRoom(at = ''): Promise<{ code: string } | 'none' | 'enough'> {
+  try { const r = await fetch(`${at}/rooms`, { method: 'POST' }); return r.status === 429 ? 'enough' : r.ok ? ((await r.json()) as { code: string }) : 'none'; } catch { return 'none'; }
 }
 /** Go into a room. The code may be typed any old way; one that cannot be a code is refused by the server like any other. */
 export function enterRoom(code: string, me: Me, on: Listening, at = ''): Online {

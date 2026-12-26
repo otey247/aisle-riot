@@ -26,6 +26,15 @@
 
 **Resolution:** open the game in its own browser tab. Press a button on the controller after the page has focus: browsers report a gamepad only after its first input.
 
+## A room will not let me in
+
+**Symptoms:** the right code, and a message instead of the line-up.
+
+- **Too many guesses:** a dozen wrong codes have come from your internet connection, which you may share with others. Wait a minute or two.
+- **A lot of rooms:** the same for opening them. Go back into one you have.
+- **A newer version:** the page is older than the server. *Reload* gets the new one, and takes you back to the same room.
+- **That room is a version behind:** it was opened before the server was updated. Open a new one.
+
 ## There is no sound
 
 **Symptoms:** silence on the title screen.

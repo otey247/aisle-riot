@@ -3,15 +3,21 @@
 //   node out/room-live.cjs node                 starts the server for Node, and plays both modes on it
 //   node out/room-live.cjs cloudflare           the same in Cloudflare's own runtime, on this machine (wrangler dev)
 //   node out/room-live.cjs https://somewhere    the same on a server that is up already, wherever it is
+// A server started here is killed in the middle of the matches, without a word, and started again: they go on from where
+// they had last been written down, with every box where it was.
 // Matches on a server started here play four times as fast as life (--speed 1 to have them as they are). `--mode lss`
 // or `--mode toyrun` plays only one; `--secs 60` looks no further than that many seconds into it.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import WebSocket from 'ws';
 import { SEATS } from '../src/net/talk';
 import { VERSION } from '../src/net/version';
 import type { World } from '../src/sim/world';
 import { warm } from '../src/server/game';
+import type { Note } from '../src/server/tally';
 import { Player, dice } from './room-player';
 
 const argv = process.argv.slice(2), opt = (name: string, or: string) => { const i = argv.indexOf(`--${name}`); return i < 0 ? or : argv[i + 1]; };
@@ -29,11 +35,14 @@ function digest(w: World) {
 }
 
 // ---------- some of the players, in a program of their own ----------
-interface Told { seat: number; result: string; last: string; tick: number; digest: string; matches: number; over: string; trip: number; /** milliseconds between updates, and how many times it was that long */ gaps: [number, number][]; bytes: number; waits: number }
+interface Told { seat: number; result: string; last: string; tick: number; digest: string; matches: number; over: string; trip: number; /** milliseconds between updates, and how many times it was that long */ gaps: [number, number][]; bytes: number; waits: number; /** the step the match was at when they were back after the server had fallen over, and whether everything was where they had seen it at that step the first time (null: they had not got that far) */ again: [number, boolean | null] | null }
+const boxes = (w: World) => { let h = 0; for (const i of w.items) h = Math.imul(h ^ (i.loc * 4001 + i.ref), 0x01000193); for (const c of w.carts) for (const i of c.items) h = Math.imul(h ^ (c.id * 4001 + i), 0x01000193); for (const s of w.shoppers) h = Math.imul(h ^ s.score, 0x01000193); return h; };
 async function crowd() {
-  const [at, code, from, many, mode, speed, secs] = [argv[1], argv[2], +argv[3], +argv[4], argv[5] as 'lss', +argv[6], +argv[7]], r = dice(from * 31 + 7);
+  const [at, code, from, many, mode, speed, secs, falls] = [argv[1], argv[2], +argv[3], +argv[4], argv[5] as 'lss', +argv[6], +argv[7], +argv[8]], r = dice(from * 31 + 7);
   const heard = new Map<Player, { at: number; gaps: number[]; trips: number[]; bytes: number }>();
   const players = Array.from({ length: many }, (_, i) => new Player(from + i, dice(from + i + 1))), lines = new Map<Player, WebSocket>();
+  // what everybody saw, step by step, for as long as the server may have to go back
+  const saw = new Map<Player, Map<number, number>>(), again = new Map<Player, [number, boolean | null]>(), back = new Set<Player>();
   const come = (p: Player) => {
     const s = socket(at, code), h = heard.get(p) ?? { at: 0, gaps: [], trips: [], bytes: 0 }; heard.set(p, h); h.at = 0; lines.set(p, s); p.come(s as any, false);
     s.on('open', () => { const ask = setInterval(() => { const t = performance.now(); s.once('pong', () => h.trips.push(performance.now() - t)); s.ping(); }, 1000); s.on('close', () => clearInterval(ask)); });
@@ -43,36 +52,52 @@ async function crowd() {
   // the first of them all is there before the rest, and so is host
   for (const p of players) { come(p); if (p.me.seat === 0) { while (!p.view) await wait(5); p.online.set({ mode, minutes: 5, difficulty: 1 }); console.log('in'); } }
   const host = players.find(p => p.me.seat === 0), cut = players[1 + ((r() * (many - 1)) | 0)]; let cutAt = 30 + r() * 60, started = false, before = performance.now(), end = 0;
+  let gone: Player | null = null, said = false; const tries = new Set<Player>(), reported = new Set<unknown>(), w0 = () => (from === 0 && players[0].session?.w.time) || 0;
   for (;;) {
     await wait(Math.max(1, 10 / speed)); const now = performance.now(), dt = (now - before) / 1000 * speed; before = now;
     if (host && !started && host.view!.people.filter(p => p.here).length === SEATS && host.view!.settings.mode === mode) { started = true; host.online.start(); }
-    for (const p of players) p.tick(dt);
+    for (const p of players) {
+      if (falls < Infinity && p.session && !again.has(p)) {
+        const { w } = p.session, seen = saw.get(p) ?? new Map<number, number>(); saw.set(p, seen);
+        if (back.has(p)) { if (w.tick > 3600) { const x = seen.get(w.tick); again.set(p, [w.tick, x === undefined ? null : x === boxes(w)]); } }
+        else p.watch = w.time > falls - 12 ? () => { const x = p.session!.w; seen.set(x.tick, boxes(x)); } : undefined;
+      }
+      p.tick(dt); if (p.session?.w.ms.phase === 'ended' && !reported.has(p.session)) { reported.add(p.session); p.online.report(p.session.report); }
+      // the server has gone: it is asked after until it is there again, as a page would
+      if (p.over === 'lost' && p !== gone && !tries.has(p)) { if (falls < Infinity && !again.has(p)) { back.add(p); p.watch = undefined; p.session = null; } tries.add(p); setTimeout(() => { tries.delete(p); come(p); }, 1200 / speed); }
+    }
+    if (w0() > falls && !said) { said = true; console.log('now'); }
     const w = players[0].session?.w;
     // one of them loses the connection, and is back in five seconds
-    if (w && w.time > cutAt) { cutAt = Infinity; lines.get(cut)!.terminate(); setTimeout(() => come(cut), 5000 / speed); }
-    if (!end && ((w && w.time > secs) || players.every(p => p.view?.last && !p.view.playing && !p.session!.mirror.waiting))) end = now + 100;
-    if (end && now > end || players.some(p => p.over && p !== cut)) break;
+    if (w && w.time > cutAt) { cutAt = Infinity; gone = cut; lines.get(cut)!.terminate(); setTimeout(() => { gone = null; come(cut); }, 5000 / speed); }
+    if (!end && ((w && w.time > secs) || players.every(p => p.view?.last && !p.view.playing && p.session && !p.session.mirror.waiting))) end = now + 100;
+    if (end && now > end || players.some(p => p.over && p.over !== 'lost')) break;
   }
   for (const p of players) {
     const h = heard.get(p)!, w = p.session?.w;
-    const t: Told = { seat: p.me.seat, result: p.result, last: JSON.stringify(p.view?.last), tick: w?.tick ?? 0, digest: w ? digest(w) : '', matches: p.matches, over: p.over, trip: h.trips.sort((a, b) => a - b)[h.trips.length >> 1] ?? 0, gaps: [...h.gaps.reduce((m, g) => m.set(Math.round(g), (m.get(Math.round(g)) ?? 0) + 1), new Map<number, number>())], bytes: h.bytes, waits: p.session?.waits ?? 0 };
+    const t: Told = { seat: p.me.seat, result: p.result, last: JSON.stringify(p.view?.last), tick: w?.tick ?? 0, digest: w ? digest(w) : '', matches: p.matches, over: p === gone ? '' : p.over, trip: h.trips.sort((a, b) => a - b)[h.trips.length >> 1] ?? 0, gaps: [...h.gaps.reduce((m, g) => m.set(Math.round(g), (m.get(Math.round(g)) ?? 0) + 1), new Map<number, number>())], bytes: h.bytes, waits: p.session?.waits ?? 0, again: again.get(p) ?? null };
     await new Promise<unknown>(done => process.stdout.write(JSON.stringify(t) + '\n', done));
   }
   for (const p of players) p.online.leave(); await wait(100); process.exit(0);
 }
 
 // ---------- a whole match ----------
-async function match(at: string, mode: string, speed: number, secs: number) {
+async function match(at: string, mode: string, speed: number, secs: number, falls = Infinity, now = () => {}) {
   const open = await fetch(`${at}/rooms`, { method: 'POST' }), { code } = (await open.json()) as { code: string }, t0 = performance.now(), told: Told[] = [], EACH = 8;
   const group = (from: number, up = () => {}) => new Promise<void>(done => {
-    const p = spawn(process.execPath, [process.argv[1], 'crowd', at, code, String(from), String(EACH), mode, String(speed), String(secs)], { stdio: ['ignore', 'pipe', 'inherit'] });
-    createInterface(p.stdout).on('line', l => { if (l === 'in') up(); else if (l[0] === '{') told.push(JSON.parse(l)); else console.log(l); }); p.on('close', () => done());
+    const p = spawn(process.execPath, [process.argv[1], 'crowd', at, code, String(from), String(EACH), mode, String(speed), String(secs), String(falls)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    createInterface(p.stdout).on('line', l => { if (l === 'in') up(); else if (l === 'now') now(); else if (l[0] === '{') told.push(JSON.parse(l)); else console.log(l); }); p.on('close', () => done());
   });
   const all: Promise<void>[] = []; await new Promise<void>(up => { all.push(group(0, up)); }); for (let i = EACH; i < SEATS; i += EACH) all.push(group(i));
   await Promise.all(all); const took = (performance.now() - t0) / 1000, [one] = told, whole = secs === Infinity;
   ok(told.length === SEATS, `${mode}: all of them have something to say`, told.length); if (!one) return;
   ok(told.every(t => !t.over), `${mode}: nobody lost the room`, told.filter(t => t.over).map(t => `${t.seat}: ${t.over}`));
-  if (whole) ok(told.filter(t => t.matches === 2).length === SEATS / EACH && told.every(t => t.matches <= 2), `${mode}: those who lost their connection were back in the match, and nobody else had to be`, told.map(t => t.matches));
+  if (falls < Infinity) {
+    const [a] = told.filter(t => t.again).map(t => t.again![0]), seen = told.filter(t => t.again && t.again[1] !== null).length;
+    ok(told.every(t => t.again && t.again[0] === a), `${mode}: the server fell over, and everybody was back at the same moment of the match`, told.map(t => t.again?.[0]));
+    ok(seen >= SEATS / 2 && told.every(t => t.again?.[1] !== false), `${mode}: with every box where it had been`, told.map(t => t.again?.[1]));
+    console.log(`       it fell over, and went on from ${(a / 60).toFixed(0)} s, as ${seen} of them had seen it the first time`);
+  } else if (whole) ok(told.filter(t => t.matches === 2).length === SEATS / EACH && told.every(t => t.matches <= 2), `${mode}: those who lost their connection were back in the match, and nobody else had to be`, told.map(t => t.matches));
   if (whole) {
     ok(one.result && told.every(t => t.result === one.result), `${mode}: the same result on every screen`, new Set(told.map(t => t.result)));
     ok(told.every(t => t.last === one.last) && one.last.includes(one.result.slice(1, -1)), `${mode}: and it is the server's`, [one.last, one.result]);
@@ -91,27 +116,45 @@ async function doors(at: string, files: boolean) {
   for (const code of ['BBBBB', 'hello', '%E0%A4%A']) { const s = socket(at, code); let said = ''; s.on('message', m => { said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(5000)]); ok(said.includes('"none"'), `there is no room called ${code}, and it says so`, said || 'nothing was said'); s.terminate(); }
 }
 
+/** Too much of anything from one address. (Last: there is no more to be had from here for a while) */
+async function enough(at: string) {
+  const { code } = (await (await fetch(`${at}/rooms`, { method: 'POST' })).json()) as { code: string };
+  const says = async (c: string, token = 'somebody-who-has-been-guessing') => { const s = socket(at, c); let said = ''; s.on('open', () => s.send(JSON.stringify({ t: 'join', v: VERSION, token, seat: 3, outfit: '', decal: '' }))); s.on('message', (m, binary) => { if (!binary) said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(1500)]); s.terminate(); return /"why":"(\w+)"/.exec(said)?.[1] ?? 'in'; };
+  ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'a room lets in whoever has its code'); let n = 0, last = ''; while (n < 20 && (last = await says(`BBBB${'BCDFGHJKMNPQRTVWXYZ'[n]}`)) === 'none') n++;
+  ok(last === 'tries' && n >= 8 && n <= 13, 'a dozen codes that are nobody\u2019s, and that is all', [n, last]); ok(await says(code) === 'tries', 'and then the right one is no different from the others'); ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'but for somebody who was in there already');
+  let rooms = 0, how = 201; while (rooms < 12 && (how = (await fetch(`${at}/rooms`, { method: 'POST' })).status) === 201) rooms++; ok(how === 429 && rooms >= 2 && rooms <= 6, 'nor are there rooms without end', [rooms, how]);
+}
+
 // ---------- servers ----------
+/** whatever a server of ours keeps, for as long as this takes */
+const keeps = mkdtempSync(join(tmpdir(), 'aisle-riot-')); process.on('exit', () => rmSync(keeps, { recursive: true, force: true }));
 function start(kind: string, port: number, speed: number): ChildProcess {
-  const env = { ...process.env, PORT: String(port), SPEED: String(speed), WRANGLER_SEND_METRICS: 'false', CI: '1' };
+  const env = { ...process.env, PORT: String(port), SPEED: String(speed), SAVES: join(keeps, 'rooms'), WRANGLER_SEND_METRICS: 'false', CI: '1' };
   return kind === 'node' ? spawn(process.execPath, ['out/rooms.cjs', '--serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    : spawn('node_modules/.bin/wrangler', ['dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', String(port + 1000), '--var', `SPEED:${speed}`, '--persist-to', `out/wrangler-${port}`, '--show-interactive-dev-session=false'], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    : spawn('node_modules/.bin/wrangler', ['dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', String(port + 1000), '--var', `SPEED:${speed}`, '--persist-to', join(keeps, 'wrangler'), '--show-interactive-dev-session=false'], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 }
 async function main() {
   const [what] = argv, here = what === 'node' || what === 'cloudflare', speed = here ? +opt('speed', '4') : 1, port = +opt('port', what === 'node' ? '8841' : '8842'), secs = +opt('secs', 'Infinity');
   const at = here ? `http://127.0.0.1:${port}` : what.replace(/\/$/, ''); let server: ChildProcess | null = null, log = '';
   const kill = () => { if (server && server.exitCode === null) { if (what === 'cloudflare') process.kill(-server.pid!, 'SIGTERM'); else server.kill(); } };
-  if (here) {
+  const up = async () => {
     server = start(what, port, speed); for (const o of [server.stdout!, server.stderr!]) o.on('data', d => { log += d; });
-    process.on('exit', kill); process.on('SIGINT', () => process.exit(1)); process.on('SIGTERM', () => process.exit(1));
-    const t = Date.now(); for (;;) { try { await fetch(`${at}/rooms`); break; } catch { if (Date.now() - t > 60000 || server.exitCode !== null) { console.log(`FAIL the server did not start\n${log}`); process.exit(1); } await wait(200); } }
-  }
+    const t = Date.now(); for (;;) { try { await fetch(`${at}/rooms`); break; } catch { if (Date.now() - t > 60000 || server.exitCode !== null) { console.log(`FAIL the server did not start\n${log}`); process.exit(1); } await wait(100); } }
+  };
+  if (here) { process.on('exit', kill); process.on('SIGINT', () => process.exit(1)); process.on('SIGTERM', () => process.exit(1)); await up(); }
   await doors(at, here || argv.includes('--files'));
   const modes = opt('mode', 'toyrun,lss').split(',');
-  await Promise.all(modes.map(m => match(at, m, speed, secs)));
-  if (server) { const over = new Promise<string>(done => server!.on('close', c => done('stopped'))); kill(); const how = await Promise.race([over, wait(8000).then(() => 'still running')]); ok(how === 'stopped', 'told to stop with nobody there, the server stops', how); if (how !== 'stopped') server.kill('SIGKILL'); }
+  // without a word, when all of the matches are far enough on: what is left of it is what it had written down
+  const falls = here && secs === Infinity ? 100 : Infinity; let so = 0; const fall = async () => { if (++so < modes.length) return; const dead = new Promise(done => server!.on('exit', done)); if (what === 'cloudflare') process.kill(-server!.pid!, 'SIGKILL'); else server!.kill('SIGKILL'); await dead; await up(); };
+  await Promise.all(modes.map(m => match(at, m, speed, secs, falls, () => void fall())));
+  if (here) await enough(at);
+  if (server) { const over = new Promise<string>(done => server!.on('close', c => done('stopped'))); kill(); const how = await Promise.race([over, wait(8000).then(() => 'still running')]); ok(how === 'stopped', 'told to stop with nobody there, the server stops', how); if (how !== 'stopped') (server as ChildProcess).kill('SIGKILL'); }
+  if (here && secs === Infinity) {
+    writeFileSync(`out/rooms-${what}.log`, log); const notes: Note[] = log.split('\n').filter(l => l.includes('{"match":')).map(l => JSON.parse(l.slice(l.indexOf('{"match":'))).match);
+    ok(notes.length === modes.length && notes.every(n => n.whole && n.people === SEATS && n.restarts === 1 && n.pages.length === SEATS && n.drops >= 1 && n.back >= 1), 'the server has a note about each match', JSON.stringify(notes).slice(0, 600));
+  }
   // (wrangler has things of its own to complain of, such as not being on the internet)
-  const cross = log.split('\n').filter(l => (here && what === 'node' ? l.trim() && !/^(Aisle Riot, with|no more rooms)/.test(l) : /uncaught|\[ERROR\]|wrangler:error/i.test(l))); ok(!cross.length, 'the server has nothing to complain of', cross.slice(0, 12).join('\n'));
+  const cross = log.split('\n').filter(l => (here && what === 'node' ? l.trim() && !/^(Aisle Riot, with|no more rooms|stopping, with|\{"match")/.test(l) : /uncaught|\[ERROR\]|wrangler:error/i.test(l))); ok(!cross.length, 'the server has nothing to complain of', cross.slice(0, 12).join('\n'));
   console.log(fails ? `${what}: ${fails} failed` : `${what}: all well`); process.exit(fails ? 1 : 0);
 }
 void (argv[0] === 'crowd' ? crowd() : main());

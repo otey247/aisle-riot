@@ -8,6 +8,9 @@ import { SLOW, WHY, readCode, type Look, type RoomView, type Settings, type Why 
 import { enterRoom, newToken, type Listening, type Me, type Online } from './online';
 import type { RemoteSession } from './remote';
 
+/** How long it goes on trying when nobody answers at all, milliseconds. The place is then kept for as long as the server is
+ *  away: it may be that which has fallen over, and it takes everything up again where it was when it is back. */
+const AWAY = 150_000;
 /** What has become of the visit when it is over: what the room said, that it could not be found, or that it was us. */
 export type End = Why | 'late' | 'unreached' | 'left';
 const SAY: Record<'late' | 'unreached' | 'left', string> = {
@@ -32,7 +35,7 @@ export type Line = 'off' | 'going' | 'in' | 'lost';
 /** how long the place is kept (the room's own GRACE), and how long a first try may take, milliseconds */
 const KEPT = T.disconnectGrace * 1000, FIRST = 9000;
 /** a try that has not come to anything by now will not, and how long to wait before the next */
-const TRY = 4000, AGAIN = 700;
+const TRY = 4000, AGAIN = 700, LATER = 2000;
 /** A line this quiet is taken to be down: in a match something comes thirty times a second, between them every four seconds */
 const QUIET_MATCH = 3500, QUIET = 10000;
 /** and one this quiet in a match is said to be patchy */
@@ -46,6 +49,8 @@ export class Party {
   view: RoomView | null = null;
   online: Online | null = null;
   private me!: Me; private since = 0; private tried = 0; private next = 0; private trying = false; private slow = false;
+  /** when somebody first answered after the line went, whatever came of it: never, so far */
+  private reached = Infinity; private told: RemoteSession | null = null;
   private last = 0; private woke = 0; private run = -1; private seed = -1; private who = -1;
 
   constructor(private readonly on: Company, private readonly now = () => performance.now(), private readonly enter: (code: string, me: Me, on: Listening) => Online = enterRoom) {}
@@ -56,14 +61,19 @@ export class Party {
   get host() { return !!this.view && this.view.host === this.view.you; }
   /** seconds left to get back in, while the line is down */
   get left() { return this.line === 'lost' ? Math.max(0, (KEPT - (this.now() - this.since)) / 1000) : 0; }
-  /** What is to be said about the line, when anything is: lost, patchy (nothing has come in for a moment, in a match), slow. */
-  get trouble(): 'lost' | 'patchy' | 'slow' | null {
+  /** What is to be said about the line, when anything is: lost, patchy (nothing has come in for a moment, in a match), slow.
+   *  Or held, which has nothing to do with this line: the server has been away, and the match waits for the others. */
+  get trouble(): 'lost' | 'held' | 'patchy' | 'slow' | null {
     if (this.line === 'lost') return 'lost';
     if (this.line !== 'in' || !this.online) return null;
+    if (this.waiting) return 'held';
     if (this.view?.playing && this.now() - Math.max(this.online.heard, this.woke) > PATCHY) return 'patchy';
     this.slow = this.online.trip > (this.slow ? SLOW * 0.8 : SLOW);
     return this.slow ? 'slow' : null;
   }
+
+  /** how many others the match is waiting for, after the server has been away */
+  get waiting() { return this.line === 'in' && this.view?.playing ? this.view.waiting : 0; }
 
   /** Go into a room. The code may be typed any old way. */
   go(code: string, me: Me) {
@@ -72,7 +82,7 @@ export class Party {
     this.try();
   }
   /** Go home. The place is given up. */
-  leave() { if (this.line === 'off') return; const o = this.online; this.line = 'off'; this.online = null; this.view = null; o?.leave(); this.on.over('left', SAY.left); }
+  leave() { if (this.line === 'off') return; const o = this.online; this.report(); this.line = 'off'; this.online = null; this.view = null; o?.leave(); this.on.over('left', SAY.left); }
   /** (what the room is told next time, if the line should go) */
   remember(l: Partial<Me>) { if (this.me) this.me = { ...this.me, ...l }; }
   sit(seat: number) { this.remember({ seat }); this.online?.sit(seat); }
@@ -80,6 +90,9 @@ export class Party {
   ready(on: boolean) { this.online?.ready(on); }
   set(s: Settings) { this.online?.set(s); }
   start(again: boolean) { this.online?.start(again); }
+
+  /** once to a match: when it is over on this page, or left */
+  private report() { const s = this.online?.session; if (!s || s.me < 0 || s === this.told || this.line !== 'in') return; this.told = s; this.online!.report(s.report); }
 
   private stop() { this.online?.drop(); this.online = null; this.line = 'off'; this.trying = false; }
   private end(why: End, say: string) { this.stop(); this.on.over(why, say); }
@@ -90,6 +103,7 @@ export class Party {
     // (one that has been let go of may still have something to say)
     const mine = () => this.online === o;
     const o: Online = this.enter(this.code, this.me, {
+      up: () => { if (mine()) this.reached = Math.min(this.reached, this.now()); },
       room: v => { if (!mine()) return; const back = this.line !== 'in'; this.view = v; this.line = 'in'; this.trying = false; const s = this.mine?.seat ?? -1; if (s >= 0) this.remember({ seat: s }); this.on.room(v, back); },
       match: s => {
         if (!mine() || !this.view) return;
@@ -99,12 +113,12 @@ export class Party {
       over: (why, say) => {
         if (!mine() || why === 'left') return;
         if (why !== 'lost' && why !== 'silent') { this.end(why, say || WHY[why]); return; }
-        if (this.line === 'in') this.lose(); else { this.trying = false; this.next = this.now() + AGAIN; }
+        if (this.line === 'in') this.lose(); else { this.trying = false; this.next = this.now() + (this.left > 0 || this.line === 'going' ? AGAIN : LATER); }
       },
     });
     this.online = o;
   }
-  private lose() { this.line = 'lost'; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
+  private lose() { this.line = 'lost'; this.reached = Infinity; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
 
   /** Whatever is due. To be called a few times a second. */
   step() {
@@ -114,9 +128,12 @@ export class Party {
     if (this.line === 'off') return;
     if (this.line === 'in') {
       if (t - Math.max(this.online!.heard, this.woke) > (this.view?.playing ? QUIET_MATCH : QUIET)) { this.online!.drop(); this.lose(); }
+      else if (this.online!.session?.w.ms.phase === 'ended') this.report();
       return;
     }
-    if (t - this.since > (this.line === 'going' ? FIRST : KEPT)) { const k = this.line === 'going' ? 'unreached' : 'late'; this.end(k, SAY[k]); return; }
+    // (a server that has been away keeps everybody's place from when it is back)
+    const met = this.reached < Infinity;
+    if (this.line === 'going' ? t - this.since > FIRST : met ? t - this.since > KEPT && t - this.reached > KEPT / 2 : t - this.since > AWAY) { const k = this.line === 'going' || !met ? 'unreached' : 'late'; this.end(k, SAY[k]); return; }
     if (this.trying ? t - this.tried > TRY : t >= this.next) this.try();
   }
 }

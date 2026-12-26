@@ -3,18 +3,20 @@
 //   npm run dev && node tools/bundle.mjs tools/party-server.ts out/party-server.cjs && node tools/party-match.cjs [shot prefix]
 // One opens a room from the title, one types its code, one follows its link on a phone, and five more are scripts: eight
 // people. They pick, get ready and play three matches in a row, with a rematch, a line that drops, somebody who arrives
-// in the middle and looks on, and a host who goes home. (The matches are cut short: tools/room-match.cjs and room-live.ts
+// in the middle and looks on, a server that falls over and is back half a minute later, and a host who goes home. (The matches are cut short: tools/room-match.cjs and room-live.ts
 // look at what is in them.)
+const { mkdtempSync, rmSync } = require('node:fs'), { tmpdir } = require('node:os'), { join } = require('node:path');
 const { serve, knockout } = require('../out/party-server.cjs'), lib = require('./ending-lib.cjs'), WebSocket = require('ws');
 const [shots] = process.argv.slice(2), wait = ms => new Promise(r => setTimeout(r, ms));
-let bad = 0; const errors = [], t0 = Date.now();
+let bad = 0, away = false; /* the server has been put out of reach, and the browser says so */ const errors = [], t0 = Date.now();
 const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS' : 'FAIL'} ${label}${detail !== '' ? ' · ' + detail : ''}  (${((Date.now() - t0) / 1000).toFixed(0)} s)`); return c; };
 const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means anything', errors.slice(0, 3)); process.exit(1); } };
 (async () => {
-  const server = await serve({ port: 0, files: 'out' }), b = await lib.launch(), url = `http://127.0.0.1:${server.port}/dev.html`;
+  const saves = mkdtempSync(join(tmpdir(), 'aisle-riot-')); process.on('exit', () => rmSync(saves, { recursive: true, force: true }));
+  let server = await serve({ port: 0, files: 'out', saves }); const b = await lib.launch(), url = `http://127.0.0.1:${server.port}/dev.html`;
   const page = async (o = {}, hash = '') => {
     const c = await b.newContext({ viewport: { width: o.w ?? 960, height: o.h ?? 540 }, hasTouch: !!o.touch, isMobile: !!o.touch }), p = await c.newPage();
-    p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 300))); p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    p.on('pageerror', e => errors.push(String(e.stack || e).slice(0, 300))); p.on('console', m => { if (m.type() === 'error' && !(away && /ERR_CONNECTION_REFUSED/.test(m.text()))) errors.push(m.text().slice(0, 200)); });
     if (o.pad) await p.addInitScript(() => { const pad = window.__pad = { id: 'Scripted Pad', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) }; navigator.getGamepads = () => [pad, null, null, null]; });
     // (nothing is drawn: this is about what happens, and software drawing would be most of the evening)
     await p.addInitScript(() => { localStorage.setItem('aisle-riot.settings', JSON.stringify({ version: 5, quality: 'low', music: 0, master: 0 })); let g; Object.defineProperty(window, '__game', { configurable: true, get: () => g, set: v => { g = v; const R = v.view.renderer, draw = R.render, pr = v.view.captureProbe; window.__draw = false; R.render = function (...a) { if (window.__draw) return draw.apply(R, a); }; v.view.captureProbe = function (...a) { if (window.__draw) return pr.apply(v.view, a); }; } }); });
@@ -32,7 +34,7 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   const [one, two] = await Promise.all([page(), page({ pad: true })]);
   need((await Promise.all([one, two].map(p => till(p, "document.querySelector('.btn-online')", 20)))).every(Boolean), 'the title offers to play online, where there are rooms');
   await one.keyboard.press('Escape'); await at(one, "document.querySelector('.btn-online').click()"); await one.keyboard.press('Enter');
-  need(await till(one, "__game.state === 'lineup'", 20), 'one opens a room with the keyboard'); const code = await at(one, '__game.party.code'), room = server.rooms.get(code).room;
+  need(await till(one, "__game.state === 'lineup'", 20), 'one opens a room with the keyboard'); const code = await at(one, '__game.party.code'); let room = server.rooms.get(code).room;
   ok(await at(one, 'location.hash') === '#' + code && await words(one, '.rm-code') === code && await at(one, "!!document.querySelector('.rm-qr path')"), 'its code is on the screen, in the address and in the square', code);
   // the second: a wrong code first, typed; then the right one, letter by letter with the controller
   await at(two, "document.querySelector('.btn-online').click()"); const wrong = code === 'XXXXX' ? 'WWWWW' : 'XXXXX'; await two.keyboard.type(wrong.toLowerCase());
@@ -44,7 +46,7 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   need(await till(two, "__game.state === 'lineup'", 20), 'two gets in by the code, spelled out with a controller');
   // the third: a link, on a phone held upright
   const three = await page({ w: 390, h: 844, touch: true }, '#' + code); need(await till(three, "__game.state === 'lineup'", 30), 'three follows the link on a phone, and is in the line');
-  const more = []; for (const s of [5, 6, 7, 11, 14]) more.push(await script(code, s)); ok(await till(one, '__game.party.view.people.length === 8', 10), 'five more: eight people');
+  let more = []; for (const s of [5, 6, 7, 11, 14]) more.push(await script(code, s)); ok(await till(one, '__game.party.view.people.length === 8', 10), 'five more: eight people');
   ok(new Set(room.people.map(p => p.seat)).size === 8, 'nobody is standing on anybody', room.people.map(p => p.seat).join(' '));
 
   // ---------- picking, and being ready ----------
@@ -71,13 +73,22 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   first.ms.duration = first.time + 1.5; need(await receipts(), 'the buzzer, the ending, and a receipt for everybody');
   if (shots) await shot(one, 'receipt');
   await press(two, 0); await tap(three, '.res-foot .btn'); ok(await till(one, "/2 of 7 ready/.test(document.querySelector('.res-room').textContent)", 10), 'two of them would like another', await words(one, '.res-room'));
-  await at(one, "document.querySelector('.res-foot .btn').click()"); need(await all(`__game.state === 'play' && __game.w.tick < 3000`, 30) && room.game.w !== first, 'the second: a rematch'); const second = room.game.w; ok(second.opts.seed === first.opts.seed, 'on the same floor');
+  await at(one, "document.querySelector('.res-foot .btn').click()"); need(await all(`__game.state === 'play' && __game.w.tick < 3000`, 30) && room.game.w !== first, 'the second: a rematch'); let second = room.game.w; ok(second.opts.seed === first.opts.seed, 'on the same floor');
 
   // somebody new walks in on it; and the second player's line goes, and comes back by itself
   await all("__game.w.ms.phase === 'play'", 40); const four = await page({}, '#' + code); ok(await till(four, "__game.state === 'watch' && __game.ui.screen === 'room'", 30), 'a ninth follows the link in the middle of it, and looks on', await words(four, '.rm-watch-s')); if (shots) await shot(four, 'watch');
   const who = await words(four, '.rm-watch-n'); await four.keyboard.press('ArrowRight'); await wait(400); ok(await words(four, '.rm-watch-n') !== who, 'at whoever they like', `${who}, ${await words(four, '.rm-watch-n')}`);
   await at(two, "(__game.w.__same = 1, __game.party.online.socket.close())"); ok(await till(two, "!document.querySelector('.net-down').classList.contains('off') || __game.party.line === 'in' && !__game.w.__same", 5), 'two loses the line, and is told');
   ok(await till(two, "__game.party.line === 'in' && !__game.w.__same && __game.state === 'play' && document.querySelector('.net-down').classList.contains('off')", 15) && await at(two, '__game.me') === seats[1], 'and is back in it as the same contestant, without having done anything', `${await at(two, '__game.me')}`);
+  // the server falls over, with everybody in it, and is not back before anybody's place would have been given away
+  await wait(5500); const { port } = server, lost = second.tick; away = true; server.crash(); pages.push(four); ok(await all("!document.querySelector('.net-down').classList.contains('off')", 8), 'the server falls over, and everybody is told that the line has gone', await words(one, '.net-down-c'));
+  ok(await till(one, "/Still trying/.test(document.querySelector('.net-down-s').textContent)", 30), 'twenty seconds later they are told why it may be, and that it is still being tried', await words(one, '.net-down-s')); if (shots) await shot(one, 'away');
+  await one.keyboard.press('Escape'); ok(await till(one, "__game.ui.screen === 'pause' && document.querySelector('.net-down').classList.contains('off')", 5), 'the menu can be got at, for whoever would rather leave', await words(one, '.net-tip')); if (shots) await shot(one, 'away-menu'); await at(one, '__game.host.resume()');
+  server = await serve({ port, files: 'out', saves }); setTimeout(() => { away = false; }, 5000); ok(await all("__game.party.line === 'in' && __game.party.waiting > 0", 12), 'the server is back, and so is everybody with a page, who hear that the show waits for the rest', await words(one, '.net-tip'));
+  const still = await at(one, '__game.w.tick'), stands = server.rooms.get(code).room.game.w.tick; if (shots) await one.screenshot({ path: `${shots}-held.png` }); // (nothing is drawn but the words: a frame takes longer than the wait)
+  more = await Promise.all([5, 6, 7, 11, 14].map(s => script(code, s))); room = server.rooms.get(code).room; const again = room.game.w;
+  ok(again !== second && stands === still && lost >= still && lost - still < 330 && await all("__game.party.waiting === 0", 5) && await till(one, `__game.w.tick > ${still} + 30`, 5), 'they are, and it goes on from where it was', `${((lost - still) / 60).toFixed(1)} s before it stopped`);
+  ok((await Promise.all(pages.slice(0, 3).map(p => at(p, '__game.me')))).join() === seats.join() && await at(four, "__game.state") === 'watch' && again.shoppers.every(s => !s.gone && !(s.away > 0)), 'as who they were, with nobody missing'); second = again; pages.pop();
   second.ms.duration = second.time + 1.5; need(await receipts(), 'the second one ends for everybody'); ok(await receipt(four, "__game.state === 'lineup' && __game.party.seat >= 0"), 'whoever was looking on is in the line for the next', `as ${await at(four, '__game.party.seat')}`);
 
   // a different show, from the line-up
@@ -86,6 +97,13 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   need(await all("__game.state === 'play' && __game.w.mode === 'lss'", 30), 'the third: Last Shopper Standing, with nine, straight from the receipt for those who were still reading it'); const last = room.game.w; await all("__game.w.ms.phase === 'play'", 40);
   for (const s of last.shoppers) if (s.id !== seats[1]) { knockout(last, s, -1, 'test'); s.outAt = last.tick + 1; await wait(120); } // (between two steps: it counts in the next)
   need(await till(two, "__game.w.ms.phase === 'ended'", 10), 'and it ends too'); need(await receipts(), 'with a receipt for everybody'); ok(last.ms.winners.join() === String(seats[1]), 'for the last one standing', `${last.ms.winners.join()}`); ok(await words(two, '.res-title') === 'LAST SHOPPER STANDING', 'three matches in a row, and the winner has it in writing', await words(two, '.res-title'));
+
+  // ---------- two builds that do not go together ----------
+  // (the same build, on a page that says it is another one: then it is the room that is behind, or it is the page)
+  { const five = await page(); await five.evaluate(() => { const send = WebSocket.prototype.send; WebSocket.prototype.send = function (m) { return send.call(this, typeof m === 'string' ? m.replace(/"v":"[^"]*"/, '"v":"another"') : m); }; });
+    await at(five, `__game.host.room.enter('${code}')`); ok(await till(five, "/VERSION BEHIND/.test(document.querySelector('.rm-gone-t')?.textContent)", 10) && await at(five, "!/RELOAD/.test(document.querySelector('.room').textContent)"), 'a room that is older than the page: there is no use in reloading, and it does not say so', await words(five, '.rm-gone-t'));
+    await five.route('**/rooms', r => (r.request().method() === 'GET' ? r.fulfill({ json: { rooms: true, v: 'another' } }) : r.continue())); await at(five, `__game.host.room.enter('${code}')`); ok(await till(five, "/RELOAD THE PAGE/.test(document.querySelector('.room').textContent)", 10), 'a page that is older than the room: it offers to reload', await words(five, '.rm-gone-t')); if (shots) await shot(five, 'old');
+    await five.unroute('**/rooms'); await at(five, "[...document.querySelectorAll('.room .btn')].find(e => /RELOAD/.test(e.textContent)).click()"); await five.waitForFunction(() => window.__game && !document.getElementById('boot'), null, { timeout: 60000 }); ok(await till(five, "__game.party.line === 'in' && __game.state === 'lineup'", 30), 'and is in the room when it has'); await at(five, '__game.host.room.leave()'); await five.close(); }
 
   // ---------- going home ----------
   await at(one, "document.querySelectorAll('.res-foot .btn')[2].click()"); ok(await till(one, "__game.state === 'title' && __game.party.line === 'off'", 10) && await at(one, 'location.hash') === '', 'the host goes home, to the title');

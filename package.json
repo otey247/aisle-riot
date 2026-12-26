@@ -16,6 +16,8 @@
     "mirror": "esbuild tools/mirror-check.ts --bundle --platform=node --outfile=out/mirror-check.cjs --log-level=error && node out/mirror-check.cjs",
     "ahead": "esbuild tools/ahead-check.ts --bundle --platform=node --outfile=out/ahead-check.cjs --log-level=error && node out/ahead-check.cjs",
     "duels": "esbuild tools/duel-check.ts --bundle --platform=node --outfile=out/duel-check.cjs --log-level=error && node out/duel-check.cjs",
+    "keep": "esbuild tools/keep-check.ts --bundle --platform=node --outfile=out/keep-check.cjs --log-level=error && node out/keep-check.cjs",
+    "stats": "node tools/stats.mjs",
     "room": "esbuild tools/room-check.ts --bundle --platform=node --outfile=out/room-check.cjs --log-level=error && node out/room-check.cjs",
     "room-node": "npm run -s build && node tools/bundle.mjs src/server/node.ts out/rooms.cjs && node tools/bundle.mjs tools/room-live.ts out/room-live.cjs && node out/room-live.cjs node",
     "party": "npm run -s dev && node tools/bundle.mjs tools/party-server.ts out/party-server.cjs && node tools/party-match.cjs",

@@ -9,8 +9,13 @@
   "build": { "command": "node tools/bundle.mjs src/server/cloudflare.ts out/worker.mjs --worker", "watch_dir": ["src/sim", "src/net", "src/server"] },
   // files are served without running anything, and cost nothing. Only what is asked of /rooms comes to the program
   "assets": { "directory": "dist", "run_worker_first": ["/rooms", "/rooms/*"] },
-  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "RoomObject" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM", "class_name": "RoomObject" }, { "name": "DOOR", "class_name": "DoorObject" }],
+    // a room with people in it goes on with the program it was opened with for this long after a new one has been put up,
+    // seconds. What is still going on then is cut off, and taken up again by the new one if that plays the same match
+    "code_update_strategy": { "mode": "deferred", "max_delay": 1800 }
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomObject"] }, { "tag": "v2", "new_sqlite_classes": ["DoorObject"] }],
   "observability": { "enabled": true },
   "send_metrics": false
 }

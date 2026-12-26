@@ -21,7 +21,7 @@ export class Player {
   /** matches begun, how the last one ended on this screen, and why the connection did */
   matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
   /** nobody is looking at the page: it draws nothing, and only the connection is alive */
-  hidden = false; idle = false;
+  hidden = false; idle = false; /** is told of every step that is shown */ watch?: () => void;
   readonly me: Me; private lag = 0; private readonly hands = new Hands(); private readonly cmd = emptyCmd();
   constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }; }
 
@@ -48,7 +48,7 @@ export class Player {
     s.follow(out ? s.w.shoppers.find(o => o.state !== 'out')?.id ?? 0 : s.me);
     const c = out || this.idle ? null : this.hands.think(s.w, me.id);
     if (c) { Object.assign(this.cmd, c); for (const a of c.actions) s.choose(a); }
-    s.advance(d, c ? this.cmd : null, {}, 5);
+    s.advance(d, c ? this.cmd : null, { after: this.watch }, 5);
   }
 }
 

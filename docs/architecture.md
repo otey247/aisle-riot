@@ -104,7 +104,11 @@ A room is some people, the line-up they make and the match they are playing. `sr
 | `src/net/talk.ts` | What a player and a room say to each other in words, room codes, and how a match came out |
 | `src/net/version.ts` | The build number both ends have to share |
 | `src/server/room.ts` | Seats, host, start, the clock of a match, coming back, looking on, and what one connection may send |
-| `src/server/keeper.ts` | One room on real sockets and a real timer |
+| `src/server/keeper.ts` | One room on real sockets and a real timer, and when it is written down |
+| `src/sim/keep.ts` | A match put away in the middle, and taken out again exactly as it was |
+| `src/server/shelf.ts` | Rooms in a folder, for the server for Node |
+| `src/server/limits.ts` | How many rooms one address may open, and how many wrong codes it may try |
+| `src/server/tally.ts` | How a match went, in one line, with nothing about who played it |
 | `src/server/node.ts` | A server for Node: opens rooms, finds them by code, and serves the game's files |
 | `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it |
 | `src/client/net/online.ts` | The page's end of one connection: joins, says what its player wants, and hands over a `RemoteSession` for each match |
@@ -119,13 +123,17 @@ Three rules hold a room together:
 - **Matches are numbered.** The last few commands for one match may come in after the next has started; they carry its number, and are ignored.
 - **The room believes nothing it is told.** Anything that is not one of the things a player can say ends the connection, and so does sending far more than a player would.
 
+**A room outlasts its server.** It is written down half a second after anything in it changes, and every five seconds of a match: to a file on Node, to the Durable Object's own storage on Cloudflare. A server that starts again opens a room when somebody comes looking for it. To the room, everybody has then lost their connection, as they have. The match stands still until whoever was playing it is back, or for six seconds, and then goes on from where it was last written down. Only the same build can go on with a match; another one keeps the room and the people. A page that gets no answer at all goes on trying for two and a half minutes, because it may be the server that is down.
+
+What is kept of a match is everything in the `World` but what can be worked out again from its options (the map, the ways through it). It is copied by structured clone (Cloudflare) or `v8.serialize` (Node), which keep things that are shared shared, so nothing has to be listed field by field: a new field is kept without anybody remembering to.
+
 If something nobody thought of goes wrong in a room, that room closes and tells the people in it. The others on the same server carry on.
 
 The title asks the address it came from whether there are rooms (`GET /rooms`), and offers to play online only if there are. A page can be opened at a room directly (`https://the.address/#K7FQX`). `src/client/main.ts` has two states for it besides playing: `lineup`, the wait for the next match, and `watch`, looking on at one. Both draw a scene through the same renderer as everything else; the line-up, like the ending, is played by copies on a floor of its own (`src/client/stage.ts`).
 
 `npm run rooms` builds the game and serves it with rooms on this machine.
 
-`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets. `node tools/room-match.cjs` puts two real pages in one room and compares what they show, and `npm run party` takes several through a whole evening: every way in, three matches, a rematch, a lost line, looking on and going home.
+`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, on a server that falls over halfway, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets, and kill the real server. `npm run keep` checks that a match that has been put away goes on as if it had not been. `node tools/room-match.cjs` puts two real pages in one room and compares what they show, and `npm run party` takes several through a whole evening: every way in, three matches, a rematch, a lost line, a server that is gone for half a minute, looking on and going home.
 
 ## Data and integration paths
 
@@ -168,7 +176,7 @@ The host and the store PA are synthetic voices designed for the game. Their clip
 
 ## Identity and trust boundaries
 
-There are no identities or privileged operations. The page loads code only from itself and data only from its own origin. Saved settings and progress are plain JSON in `localStorage` under `aisle-riot.settings` and `aisle-riot.profile`; a corrupt or older entry is replaced by defaults.
+There are no accounts or privileged operations. The page loads code only from itself and data only from its own origin. Saved settings and progress are plain JSON in `localStorage` under `aisle-riot.settings` and `aisle-riot.profile`; a corrupt or older entry is replaced by defaults.
 
 ## Operational concerns
 
