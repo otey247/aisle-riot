@@ -40,7 +40,7 @@ const MOVES = ['dodge', 'vault', 'land', 'jab', 'swing', 'chargeStart', 'tackle'
 /** what somebody else does to them, by what happened */
 const BLOWS = new Set(['hurt', 'knockdown', 'ram', 'shoveHit', 'batHit', 'dartHit', 'ballHit', 'slip', 'tackleHit', 'slam', 'broadside', 'braceBlock', 'ko', 'respawn', 'jabHit', 'stagger', 'noodleHit', 'strike']);
 /** what comes of one part of a match, on its way to be added up */
-interface Told { trip: number; who: Who; cart: [number, number]; foot: [number, number]; early: number; late: number; never: number; twice: number; frames: number; jolts: number; nudges: number; flickers: number; leaps: number; cost: number; launches: number }
+interface Told { trip: number; who: Who; cart: [number, number]; foot: [number, number]; early: number; late: number; never: number; twice: number; frames: number; jolts: number; nudges: number; flickers: number; leaps: number; cost: number; launches: number; noted: number; wrong: number }
 
 /** Somebody who goes for whoever is nearest and presses everything. */
 function brawler(r: () => number) {
@@ -188,7 +188,8 @@ function play(mode: Mode, seed: number, trip: number, who: Who, secs: number) {
     + `\n       the picture: put right by over ${JOLT * 100} cm in a sixtieth of a second ${jolts.length} times in ${slides.length}, 99% of them under ${(at(slides, 0.99) * 100).toFixed(1)} cm (${(at(knocks, 0.99) * 100).toFixed(0)} cm when hit)${jolts.length ? ': ' + jolts.slice(0, 4).join('; ') : ''}`
     + `\n       their own moves: ${told} seen at once, ${late.length} when the match said so${tally(late)}, ${never.length} that never were${tally(never)}, ${twice.length} seen twice, ${flickers.length} changes of mind${flickers.length ? ': ' + flickers.slice(0, 4).join('; ') : ''}, ${leaps.length} leaps${leaps.length ? ': ' + leaps.slice(0, 6).join('; ') : ''}${twice.length ? ': ' + twice.slice(0, 4).join(', ') : ''}`
     + `\n       ${(mean(ask) * 1000).toFixed(0)} millionths of a second for a command, ${(mean(hear) * 1000).toFixed(0)} for a step heard of (one in a hundred over ${(at(hear, 0.99) * 1000).toFixed(0)})`);
-  const sum: Told = { trip, who, cart: [near(out.cart), out.cart.length], foot: [near(out.foot), out.foot.length], early: told, late: late.length, never: never.length, twice: twice.length, frames: slides.length, jolts: jolts.length, nudges: slides.filter(d => d > NUDGE).length, flickers: flickers.length, leaps: leaps.length, cost: mean(hear), launches: w.shoppers[me].stat.jumps };
+  const sum: Told = { trip, who, cart: [near(out.cart), out.cart.length], foot: [near(out.foot), out.foot.length], early: told, late: late.length, never: never.length, twice: twice.length, frames: slides.length, jolts: jolts.length, nudges: slides.filter(d => d > NUDGE).length, flickers: flickers.length, leaps: leaps.length, cost: mean(hear), launches: w.shoppers[me].stat.jumps,
+    noted: session!.report.jumps, wrong: [...out.cart, ...out.foot, ...out.touch].filter(d => d > 0.1).length };
   console.log('SUM ' + JSON.stringify(sum));
 }
 
@@ -219,6 +220,7 @@ else {
     ok(twice <= early * 0.01, `${twice} seen twice (at most one in a hundred)`);
     ok(all(sums, t => t.flickers) <= 2, `${all(sums, t => t.flickers)} times on the cart and off it again in a moment, or the other way about (at most 2)`);
     ok(all(sums, t => t.leaps) === 0, `${all(sums, t => t.leaps)} times drawn over ${LEAP * 100} cm further on than they can have gone, hit or not (none)`);
+    const noted = all(sums, t => t.noted), wrong = all(sums, t => t.wrong); ok(noted > 50 && noted < wrong, `the page itself noted ${noted} times that they were not where it had shown them, for ${wrong} commands that came out over 10 cm away (some, and fewer)`);
     ok(all(sums, t => t.launches) >= 12, `${all(sums, t => t.launches)} jumps taken`);
     ok(cost < COST, `${cost.toFixed(2)} ms for each step heard of (at most ${COST})`);
     process.exit(bad ? 1 : 0);

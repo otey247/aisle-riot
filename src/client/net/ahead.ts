@@ -169,7 +169,7 @@ export class Ahead {
     if (!this.on) body.ahead = false;
     else if (were ? helpless(s) && !this.down : !helpless(this.s)) body.ahead = !were;
     this.down = helpless(s);
-    if (were && body.ahead && !helpless(s) && s.impactImm <= 0 && Math.hypot(s.kx, s.ky) < 0.5) { const at = from[0].at, to = body.at(beat, 0), d = Math.hypot(at.x - to.x, at.y - to.y); if (d > APART_AT) { this.jumps++; this.far = Math.max(this.far, d); } }
+    if (were && body.ahead && !helpless(s) && Math.hypot(s.kx, s.ky) < 0.5) { const at = from[0].at, to = body.at(beat, 0), d = Math.hypot(at.x - to.x, at.y - to.y); if (d > APART_AT) { this.jumps++; this.far = Math.max(this.far, d); } }
     for (const { b, at } of from) { if (b !== body) b.ahead = body.ahead; b.moved(at, b.at(beat, 0), body.ahead && !were ? SET_OFF : EASE, body.ahead ? RUSH : HIT); }
     this.drive(beat, 0);
     if (body.ahead) this.show(); else this.done.length = 0;
