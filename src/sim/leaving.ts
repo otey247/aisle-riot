@@ -3,17 +3,21 @@
 // leave the standings: the cart is anybody's, their boxes are on the floor and what they built is taken down.
 // Last Shopper Standing gives them the same 20 seconds, and then they are out, exactly as if somebody had put them out.
 //
+// Between strangers (MatchOpts.cover) nobody's going is anybody else's loss: a bot carries on with their contestant, with
+// all that they had, and somebody who comes late can have a contestant that a bot is playing.
+//
 // Connections come and go between steps, but a match only changes during one: each of these is noted, and happens in the
 // order it was noted at the start of the next step.
 import { T, TICK } from './defs';
 import type { World } from './world';
 import type { Shopper } from './state';
 import { letGo } from './commands';
+import { dropTell, initBot } from './bots';
 import { cancelAct } from './interact';
 import { clearMoves, exitRide, knockout, releaseHandle } from './shopper';
 import { forget, putDownGold, spillGlow } from './segments';
 
-export type Parting = 'drop' | 'back' | 'quit';
+export type Parting = 'drop' | 'back' | 'quit' | 'take';
 
 const person = (w: World, id: number) => { const s = w.shoppers[id]; return !!s && !s.bot && w.mode !== 'practice'; };
 const note = (w: World, id: number, how: Parting) => { if (person(w, id)) w.partings.push({ id, how }); };
@@ -24,12 +28,19 @@ export const dropOut = (w: World, id: number) => note(w, id, 'drop');
 export const comeBack = (w: World, id: number) => note(w, id, 'back');
 /** They chose to go: no clock. */
 export const quit = (w: World, id: number) => note(w, id, 'quit');
+/** Somebody has come in late, and has this contestant from the bot that is playing it, as it stands. False when there is no
+ *  such contestant to be had. */
+export function takeOver(w: World, id: number): boolean {
+  const s = w.shoppers[id]; if (!s?.bot || !w.opts.cover || s.state === 'out' || w.ms.phase === 'ended') return false;
+  w.partings.push({ id, how: 'take' }); return true;
+}
 
 /** Once a step, before anybody moves: who has gone, who is back, and the clock on everybody who is missing. */
 export function stepLeaving(w: World, live: boolean) {
   for (const { id, how } of w.partings) {
     const s = w.shoppers[id];
     if (s.state === 'out' || w.ms.phase === 'ended') continue;
+    if (how === 'take') { s.bot = false; s.brain = null; dropTell(s); letGo(s); s.cmd.target = null; s.protect = Math.max(s.protect, T.respawnProtect); continue; } // (they have to find their feet)
     if (how === 'back') { if (s.away > 0) { s.away = 0; w.emit('back', { b: id, x: s.x, y: s.y }); } }
     else {
       if (s.away <= 0) standDown(w, s);
@@ -41,7 +52,9 @@ export function stepLeaving(w: World, live: boolean) {
   for (const s of w.shoppers) {
     if (s.away <= 0) continue;
     if (s.state === 'out') s.away = 0; // put out while they were missing
-    else if ((s.away -= TICK) <= 0) remove(w, s);
+    else if ((s.away -= TICK) > 0) continue;
+    else if (w.opts.cover) { s.away = 0; s.bot = true; initBot(w, s); } // (nobody need know)
+    else remove(w, s);
   }
 }
 

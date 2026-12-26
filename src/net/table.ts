@@ -48,6 +48,9 @@ const ROUGH = fine(64, 1);
 const COUNT = fine(1, 1, 0);
 /** a step of the match on a clock */
 export const STEP = 20;
+/** Where everything is that a player may not know the place of (veil.ts): out past the car park, metres. Anything west of
+ *  the second is that far out */
+export const NOWHERE = -200, OUTSIDE = -100;
 /** how Infinity is held */
 export const NEVER = 2 ** 28;
 
@@ -179,7 +182,7 @@ const towards = (was: number, to: number) => { const d = wrap((to - was) / 8192)
 export const SHOPPER: Fields<Shopper> = new Fields<Shopper>('Shopper', false)
   .one('state', STATE).who('cartId').who('rideId')
   // (the room they are in is worked out before they move: from where they were)
-  .num('dept', COUNT, { guess: (v, _, __, ___) => deptAt(v[S_X] / 4096, v[S_Y] / 4096) })
+  .num('dept', COUNT, { guess: (v, was) => (v[S_X] < OUTSIDE * 4096 ? was : deptAt(v[S_X] / 4096, v[S_Y] / 4096)) })
   .flag('gone').num('place', COUNT).num('outAt', COUNT).num('comp', POINTS, { trend: 240 })
   .flag('brace').flag('aiming').flag('hands').flag('gold').num('glow', COUNT).flag('cmd.attack' as 'brace')
   .one('atkKind', ATK).num('atkT', CLOCK, { guess: down }).num('atkCd', CLOCK, { guess: down }).num('fireCd', CLOCK, { guess: down })

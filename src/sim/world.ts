@@ -27,6 +27,8 @@ export interface MatchOpts {
   skill: number; // 0..1 bot skill
   names?: string[];
   skipIntro?: boolean;
+  /** whoever goes leaves a bot in their place, and whoever comes late can have a bot's (leaving.ts) */
+  cover?: boolean;
 }
 
 export class World {
@@ -151,7 +153,8 @@ export class World {
     }
     return out;
   }
-  private container(loc: Loc, ref: number): number[] | null {
+  /** what is in a place, in the order it was put there */
+  container(loc: Loc, ref: number): number[] | null {
     switch (loc) {
       case Loc.Bay: return this.map.bays[ref].items;
       case Loc.Tote: return this.shoppers[ref].tote;
@@ -444,13 +447,13 @@ export class World {
   }
 
   // ---------- pieces ----------
-  addPiece(kind: Piece['kind'], owner: number, x: number, y: number, rot: number, show = false): Piece {
+  addPiece(kind: Piece['kind'], owner: number, x: number, y: number, rot: number, show = false, id = this.pieces.length): Piece {
     const def = show ? { ...PIECES[kind], ...SHOW_RAMP } : PIECES[kind];
     const odd = rot % 2 === 1;
     const hw = (odd ? def.d : def.w) / 2, hd = (odd ? def.w : def.d) / 2;
     const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0]; // opening direction for rot 0..3 (rot 0 opens toward -y)
     const p: Piece = {
-      id: this.pieces.length, kind, owner, x, y, rot, x0: x - hw, y0: y - hd, x1: x + hw, y1: y + hd, top: def.top,
+      id, kind, owner, x, y, rot, x0: x - hw, y0: y - hd, x1: x + hw, y1: y + hd, top: def.top,
       hp: def.hp, max: def.hp, items: [], alive: true, born: this.time, dept: deptAt(x, y), ox: DX[rot], oy: DY[rot], slope: -1,
     };
     if (show) p.show = true;
@@ -460,7 +463,7 @@ export class World {
       p.slope = this.dynSlopes.length;
       this.dynSlopes.push({ x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, dir, h0: 0, h1: def.top, cart: true, piece: p.id });
     }
-    this.pieces.push(p);
+    this.pieces[id] = p;
     this.nav.setPiece(p, true);
     return p;
   }

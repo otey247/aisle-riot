@@ -389,7 +389,9 @@ export function show(sh: Sheet, w: World) {
     const v = sh.pieces[i].v, had = w.pieces[i] as World['pieces'][number] | undefined;
     if (had && had.alive === (v[P_ALIVE] !== 0)) continue;
     const o: Thing = {}; give(PIECE, v, o);
-    const p = had ?? w.addPiece(o.kind, o.owner, o.x, o.y, o.rot, o.show);
+    // (one that is up now and was not: they have only just seen it, and it had no place until now)
+    const p = had && !o.alive ? had : w.addPiece(o.kind, o.owner, o.x, o.y, o.rot, o.show, i);
+    if (had) p.items = had.items;
     p.born = o.born; if (!o.alive) w.takeDown(p);
   }
   for (const { id, bay } of sh.put) { const x = sh.boxes[id], o: Thing = {}; if (!w.map.bays[bay]) throw new BadMessage('no such shelf'); give(BOX, x.kind, o); give(HOP, x.hop!.v, w.spawnItemInBay(o.kind, bay)); }
@@ -421,7 +423,8 @@ export class OwnSheet {
   /** which of the parts are new in this step */
   news: number[] = [];
 }
-export interface OwnSource { me: number; who: number; used: number; w: World }
+/** `events`: those of this step that they are told of, in the order they are told */
+export interface OwnSource { me: number; who: number; used: number; w: World; events: readonly SimEvent[] }
 const mine = new Float64Array(OWN.cols.length);
 /** Move one player's sheet on a step. Comes after step(), and reads what it left. */
 export function ownStep(b: Bits, own: OwnSheet, sh: Sheet, src: OwnSource | null) {
@@ -438,7 +441,7 @@ export function ownStep(b: Bits, own: OwnSheet, sh: Sheet, src: OwnSource | null
     }
   }
   own.heard = [];
-  const said = src ? src.w.events.map((e, at) => ({ at, s: e.you?.[src.me] })).filter((h): h is { at: number; s: string } => h.s !== undefined) : [];
+  const said = src ? src.events.map((e, at) => ({ at, s: e.you?.[src.me] })).filter((h): h is { at: number; s: string } => h.s !== undefined) : [];
   for (let i = 0; b.bit(O_HEARD, i < said.length); i++) own.heard.push({ at: num(b, O_AT, said[i]?.at ?? 0), s: text(b, O_LINE, said[i]?.s ?? '') });
 }
 /** `all`: the parts as well, though they are no news (somebody has been writing over them) */
