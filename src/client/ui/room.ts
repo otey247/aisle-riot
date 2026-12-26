@@ -309,16 +309,9 @@ export class RoomUi extends Focus {
   }
 
   /** Every frame, whatever is on the screen. view: where the picture has everybody (the line-up). */
-  /** a word about who they have picked, or why nobody is standing there */
-  private about() {
-    if (this.at < 0) return;
-    const card = castCard(this.at), k = this.host.coming(this.at);
-    this.plate.bio.set(k < 0 ? `${card.age}. ${card.bio}` : k < 100 ? `On their way to the store: ${k}%.` : 'At the door. One moment.');
-  }
   frame(dt: number, view: ViewApi, device: 'kbm' | 'pad', touch: boolean) {
     if (device !== this.device || touch !== this.touch) { this.device = device; this.touch = touch; this.root.querySelectorAll('.rm-open .key').forEach(e => { e.textContent = touch ? 'TAP' : device === 'pad' ? 'A' : 'ENTER'; }); if (this.page === 'lineup') this.paint(); }
     if (this.page === 'lineup') {
-      this.about();
       const now = performance.now();
       if (this.sendT && now >= this.sendT) this.flush();
       if (this.want >= 0 && now - this.wantT > 1500 && !this.sendT) { this.want = -1; this.news(); } // (somebody else got there first)
@@ -331,8 +324,15 @@ export class RoomUi extends Focus {
       });
       // no room for every name: everybody's sign, and one's own name
       if (tight !== this.tight) { this.tight = tight; this.tagsEl.classList.toggle('is-tight', tight); }
+      this.about();
     }
     this.trouble(dt);
+  }
+  /** a word about who they have picked, or why nobody is standing there */
+  private about() {
+    if (this.at < 0) return;
+    const card = castCard(this.at), k = this.host.coming(this.at);
+    this.plate.bio.set(k < 0 ? `${card.age}. ${card.bio}` : k < 100 ? `On their way to the store: ${k}%.` : 'At the door. One moment.');
   }
   private trouble(dt: number) {
     const { room } = this, t = room.trouble, screen = this.parent.dataset.screen, lost = t === 'lost';
