@@ -5,7 +5,7 @@
 // Nothing is drawn here, and nothing ticks by itself: whoever has a clock calls `step`.
 import { T } from '../../sim/defs';
 import { SLOW, WHY, readCode, type Look, type RoomView, type Settings, type Why } from '../../net/talk';
-import { enterRoom, newToken, type Listening, type Me, type Online } from './online';
+import { enterRoom, roomsAt, newToken, type Listening, type Me, type Online } from './online';
 import type { RemoteSession } from './remote';
 
 /** How long it goes on trying when nobody answers at all, milliseconds. The place is then kept for as long as the server is
@@ -35,7 +35,11 @@ export type Line = 'off' | 'going' | 'in' | 'lost';
 /** how long the place is kept (the room's own GRACE), and how long a first try may take, milliseconds */
 const KEPT = T.disconnectGrace * 1000, FIRST = 9000;
 /** a try that has not come to anything by now will not, and how long to wait before the next */
-const TRY = 4000, AGAIN = 700, LATER = 2000;
+const TRY = 4000, AGAIN = 700, LATER = 1000;
+/** Tries that come to nothing before it only asks whether there is anybody there. A browser holds back a page whose
+ *  WebSockets keep failing, after a dozen of them for as long as five seconds at a time: by then a server that is back may
+ *  have waited long enough. It does not do that to an ordinary question */
+const MISSES = 2;
 /** A line this quiet is taken to be down: in a match something comes thirty times a second, between them every four seconds */
 const QUIET_MATCH = 3500, QUIET = 10000;
 /** and one this quiet in a match is said to be patchy */
@@ -48,12 +52,13 @@ export class Party {
   /** how things stood in the room when last heard */
   view: RoomView | null = null;
   online: Online | null = null;
-  private me!: Me; private since = 0; private tried = 0; private next = 0; private trying = false; private slow = false;
+  private me!: Me; private since = 0; private tried = 0; private next = 0; private trying = false; private misses = 0; private slow = false;
   /** when somebody first answered after the line went, whatever came of it: never, so far */
   private reached = Infinity; private told: RemoteSession | null = null;
   private last = 0; private woke = 0; private run = -1; private seed = -1; private who = -1;
 
-  constructor(private readonly on: Company, private readonly now = () => performance.now(), private readonly enter: (code: string, me: Me, on: Listening) => Online = enterRoom) {}
+  constructor(private readonly on: Company, private readonly now = () => performance.now(), private readonly enter: (code: string, me: Me, on: Listening) => Online = enterRoom,
+    private readonly anybody: (say: (yes: boolean) => void) => void = say => void roomsAt().then(v => say(v !== null))) {}
 
   /** the contestant this player is in the next match, or -1: looking on */
   get seat() { return this.mine?.seat ?? -1; }
@@ -98,8 +103,13 @@ export class Party {
   private end(why: End, say: string) { this.stop(); this.on.over(why, say); }
 
   private try() {
-    this.trying = true; this.tried = this.now();
+    this.trying = true; const t = this.tried = this.now();
     this.online?.drop();
+    if (this.line !== 'lost' || this.misses < MISSES) { this.dial(); return; }
+    this.anybody(yes => { if (!this.trying || this.tried !== t || this.line !== 'lost') return; if (yes) this.dial(); else this.miss(); });
+  }
+  private miss() { this.misses++; this.trying = false; this.next = this.now() + (this.left > 0 || this.line === 'going' ? AGAIN : LATER); }
+  private dial() {
     // (one that has been let go of may still have something to say)
     const mine = () => this.online === o;
     const o: Online = this.enter(this.code, this.me, {
@@ -113,12 +123,12 @@ export class Party {
       over: (why, say) => {
         if (!mine() || why === 'left') return;
         if (why !== 'lost' && why !== 'silent') { this.end(why, say || WHY[why]); return; }
-        if (this.line === 'in') this.lose(); else { this.trying = false; this.next = this.now() + (this.left > 0 || this.line === 'going' ? AGAIN : LATER); }
+        if (this.line === 'in') this.lose(); else this.miss();
       },
     });
     this.online = o;
   }
-  private lose() { this.line = 'lost'; this.reached = Infinity; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
+  private lose() { this.line = 'lost'; this.reached = Infinity; this.misses = 0; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
 
   /** Whatever is due. To be called a few times a second. */
   step() {
@@ -134,7 +144,7 @@ export class Party {
     // (a server that has been away keeps everybody's place from when it is back)
     const met = this.reached < Infinity;
     if (this.line === 'going' ? t - this.since > FIRST : met ? t - this.since > KEPT && t - this.reached > KEPT / 2 : t - this.since > AWAY) { const k = this.line === 'going' || !met ? 'unreached' : 'late'; this.end(k, SAY[k]); return; }
-    if (this.trying ? t - this.tried > TRY : t >= this.next) this.try();
+    if (this.trying && t - this.tried > TRY) { this.misses++; this.try(); } else if (!this.trying && t >= this.next) this.try();
   }
 }
 

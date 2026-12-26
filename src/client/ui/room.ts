@@ -341,7 +341,7 @@ export class RoomUi extends Focus {
     this.tipFor = say ? Math.min(2, this.tipFor + dt) : reading ? 0 : Math.max(0, this.tipFor - dt);
     if (say) this.tipWas = say;
     const on = !dim && (say ? this.tipFor > 0.25 || lost || t === 'held' : this.tipFor > 1.2);
-    this.tip.classList.toggle('off', !on); if (on) { this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
+    this.tip.classList.toggle('off', !on); this.parent.classList.toggle('net-on', on); if (on) { this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
   }
   private w = 1; private h = 1;
   /** what is left of the picture beside or over the words */

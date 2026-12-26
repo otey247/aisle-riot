@@ -38,6 +38,8 @@ function digest(w: World) {
 interface Told { seat: number; result: string; last: string; tick: number; digest: string; matches: number; over: string; trip: number; /** milliseconds between updates, and how many times it was that long */ gaps: [number, number][]; bytes: number; waits: number; /** the step the match was at when they were back after the server had fallen over, and whether everything was where they had seen it at that step the first time (null: they had not got that far) */ again: [number, boolean | null] | null }
 const boxes = (w: World) => { let h = 0; for (const i of w.items) h = Math.imul(h ^ (i.loc * 4001 + i.ref), 0x01000193); for (const c of w.carts) for (const i of c.items) h = Math.imul(h ^ (c.id * 4001 + i), 0x01000193); for (const s of w.shoppers) h = Math.imul(h ^ s.score, 0x01000193); return h; };
 async function crowd() {
+  // (whoever started this has gone: nobody is left knocking at a door that somebody else is about to test)
+  process.stdin.resume().on('end', () => process.exit(1));
   const [at, code, from, many, mode, speed, secs, falls] = [argv[1], argv[2], +argv[3], +argv[4], argv[5] as 'lss', +argv[6], +argv[7], +argv[8]], r = dice(from * 31 + 7);
   const heard = new Map<Player, { at: number; gaps: number[]; trips: number[]; bytes: number }>();
   const players = Array.from({ length: many }, (_, i) => new Player(from + i, dice(from + i + 1))), lines = new Map<Player, WebSocket>();
@@ -50,7 +52,7 @@ async function crowd() {
   };
   warm(); // (making the first match in a program takes a while, and at four times life the room is soon out of patience)
   // the first of them all is there before the rest, and so is host
-  for (const p of players) { come(p); if (p.me.seat === 0) { while (!p.view) await wait(5); p.online.set({ mode, minutes: 5, difficulty: 1 }); console.log('in'); } }
+  for (const p of players) { come(p); if (p.me.seat === 0) { while (!p.view) { if (p.over) { console.log(`FAIL ${mode}: the first of them was not let in: ${p.over}`); process.exit(1); } await wait(5); } p.online.set({ mode, minutes: 5, difficulty: 1 }); console.log('in'); } }
   const host = players.find(p => p.me.seat === 0), cut = players[1 + ((r() * (many - 1)) | 0)]; let cutAt = 30 + r() * 60, started = false, before = performance.now(), end = 0;
   let gone: Player | null = null, said = false; const tries = new Set<Player>(), reported = new Set<unknown>(), w0 = () => (from === 0 && players[0].session?.w.time) || 0;
   for (;;) {
@@ -85,10 +87,10 @@ async function crowd() {
 async function match(at: string, mode: string, speed: number, secs: number, falls = Infinity, now = () => {}) {
   const open = await fetch(`${at}/rooms`, { method: 'POST' }), { code } = (await open.json()) as { code: string }, t0 = performance.now(), told: Told[] = [], EACH = 8;
   const group = (from: number, up = () => {}) => new Promise<void>(done => {
-    const p = spawn(process.execPath, [process.argv[1], 'crowd', at, code, String(from), String(EACH), mode, String(speed), String(secs), String(falls)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const p = spawn(process.execPath, [process.argv[1], 'crowd', at, code, String(from), String(EACH), mode, String(speed), String(secs), String(falls)], { stdio: ['pipe', 'pipe', 'inherit'] });
     createInterface(p.stdout).on('line', l => { if (l === 'in') up(); else if (l === 'now') now(); else if (l[0] === '{') told.push(JSON.parse(l)); else console.log(l); }); p.on('close', () => done());
   });
-  const all: Promise<void>[] = []; await new Promise<void>(up => { all.push(group(0, up)); }); for (let i = EACH; i < SEATS; i += EACH) all.push(group(i));
+  const all: Promise<void>[] = []; await new Promise<void>(up => { const first = group(0, up); all.push(first); void first.then(up); }); for (let i = EACH; i < SEATS; i += EACH) all.push(group(i));
   await Promise.all(all); const took = (performance.now() - t0) / 1000, [one] = told, whole = secs === Infinity;
   ok(told.length === SEATS, `${mode}: all of them have something to say`, told.length); if (!one) return;
   ok(told.every(t => !t.over), `${mode}: nobody lost the room`, told.filter(t => t.over).map(t => `${t.seat}: ${t.over}`));
