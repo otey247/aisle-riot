@@ -297,6 +297,12 @@ export class AssetLoader {
   url(path: string): string { return this.base + norm(path).split('/').map(encodeURIComponent).join('/'); }
   /** bytes in a group (0 before init or without assets) */
   groupBytes(group: AssetGroup): number { return this.gstat[group].bytes; }
+  /** how much of the files under a folder that belong to a group is here: bytes, of how many */
+  arrived(prefix: string, group: AssetGroup): { got: number; of: number } {
+    let got = 0, of = 0;
+    for (const f of this.index.values()) if (f.group === group && f.path.startsWith(prefix)) { of += f.bytes; got += this.fileLoaded.get(f.path) ?? 0; }
+    return { got, of };
+  }
 
   // ---------- groups ----------
   /** Fetch every file of a group (bytes only). Resolves when all have arrived or failed; emits 'ready:<group>'. */

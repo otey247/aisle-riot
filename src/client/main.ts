@@ -78,6 +78,12 @@ function boot(): Booted {
   let endT = 0;
   let introCut = false;
   let attractT = 0, attractId = 0;
+  // The contestants' models are 24 MB. Until theirs is here somebody has a simple body in its place, and that is not to be
+  // seen: the title has an empty store till then, nobody is in the line-up before they can be, and a match of one's own
+  // stays at its opening shot. For as long as more of them keeps coming: not when nothing has for CAST_STALL seconds, and
+  // no match for longer than CAST_MATCH in all
+  const CAST_STALL = 20, CAST_MATCH = 75;
+  let castIdle = 0, castOpen = 0, castOver = false, castGot = -1, castLast = 0, castSaid = 0, castPct = -1, empty = false;
   // 'auto' starts where gfx/quality.ts autoStartQuality puts it (software rasterizer: low, touch: medium, else high);
   // the watchdog below can only step down from there
   let quality = view.quality;
@@ -172,6 +178,7 @@ function boot(): Booted {
 
   const host: UiHost = {
     settings, profile, room,
+    coming: id => (view.actors?.absent(id) ? castPct : -1),
     applySettings() {
       saveSettings(settings);
       audio.apply(settings);
@@ -230,7 +237,7 @@ function boot(): Booted {
     view.interp.reset(w);
     view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 1.1; view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.speed = 0.06; view.orbit.fov = 54; view.orbit.collide = true;
     view.setMode('orbit');
-    attractT = 0; attractId = 3; { const t = w.shoppers[3]; view.orbit.x = t.x; view.orbit.y = t.y; }
+    attractT = 0; attractId = 3; empty = false; { const t = w.shoppers[3]; view.orbit.x = t.x; view.orbit.y = t.y; }
   }
   /** off the floor, for a screen of some kind */
   function offAir(to: State) {
@@ -558,8 +565,18 @@ function boot(): Booted {
     // the picture is held while a tier's programs compile (View.holdFor: behind the splash, and after a change of
     // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
     const held = view.busy;
+    const opening = state === 'play' && w.ms.phase === 'intro' && !introCut, coming = view.arriving > 0;
+    const bytes = coming ? assets.arrived('characters/', 'title') : null, waited = Math.min(1, (now - castLast) / 1000); castLast = now;
+    if (!bytes) { castIdle = 0; castOver = false; castGot = -1; }
+    else { const got = bytes.got - view.arriving; if (got !== castGot) { castGot = got; castIdle = 0; } else castIdle += waited; }
+    if (!opening) castOpen = 0; else { if (!castOpen) castOver = false; if (!paused) castOpen += waited || 1e-3; }
+    if (castIdle > CAST_STALL || castOpen > CAST_MATCH) castOver = true;
+    view.offstage = coming && !castOver && (opening || state === 'title' || state === 'lineup' || state === 'watch');
+    const early = view.offstage && opening && session.alone; castPct = bytes ? Math.floor(100 * bytes.got / Math.max(1, bytes.of)) : -1;
+    if (!early) castSaid = 0;
+    else if ((castSaid -= dt) <= 0) { castSaid = 1; ui.toast(castPct < 100 ? `The contestants are on their way: ${castPct}%` : 'The contestants are getting ready'); }
     // (a match with other people in it waits for nobody's picture, and no knockout beat slows it down)
-    const waits = held && session.alone, pace = session.alone ? view.timeScale : 1;
+    const waits = (held || early) && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)
 
     if (state === 'lineup') {
@@ -575,16 +592,20 @@ function boot(): Booted {
       if (w.ms.phase === 'ended') { state = 'ending'; endT = 0; ui.room.hide(); finale.begin(w, -1, tape, false); }
     } else if (state === 'title') {
       // attract: a live bot match under a broadcast camera
-      session.advance(held ? 0 : dt, null, looking, 3);
+      session.advance(held || view.offstage ? 0 : dt, null, looking, 3);
       view.interp.blend(w, session.part);
       attractT += dt;
       let cutTo = false;
+      if (view.offstage) { if (!empty) { empty = true; view.orbit.collide = false; view.orbit.fov = 52; view.orbit.a = -0.3; } attractT = 0; }
+      else if (empty) { empty = false; cutTo = true; view.orbit.collide = true; view.orbit.fov = 54; }
       if (attractT > 9) { attractT = 0; attractId = (attractId + 5) % w.shoppers.length; cutTo = true; }
       const t = view.interp.shoppers[attractId];
       // a broadcast cut between contestants, then a tight follow
       const k = cutTo || Math.hypot(t.x - view.orbit.x, t.y - view.orbit.y) > 9 ? 1 : 1 - Math.exp(-dt * 5);
       view.orbit.x += (t.x - view.orbit.x) * k; view.orbit.y += (t.y - view.orbit.y) * k;
       view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.z = 1.1;
+      // (nobody there yet: the Demo Court, from up in the lights)
+      if (empty) { view.orbit.x = view.orbit.y = 42; view.orbit.r = 27; view.orbit.h = 8.3; view.orbit.z = 2.4; }
       if (w.ms.phase === 'ended' && w.ms.t > 6) attract();
     } else {
       if (state === 'play') {
@@ -669,7 +690,7 @@ function boot(): Booted {
       const lp = view.interp.shoppers[eye];
       if (finale.world) audio.setListener(finale.ear.x, finale.ear.y, finale.ear.yaw); else audio.setListener(lp.x, lp.y, view.camYaw);
       audio.frame(w, me, dt, stopped() || state !== 'play');
-      if ((state === 'play' || state === 'watch') && !stopped() && !held) commentary.frame(w, me, dt);
+      if ((state === 'play' || state === 'watch') && !stopped() && !held && !early) commentary.frame(w, me, dt);
     } else ui.frame(frameInfo);
 
     // automatic quality: step down when frames run long (not while the picture is held: nothing is drawn then, and

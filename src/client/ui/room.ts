@@ -277,7 +277,7 @@ export class RoomUi extends Focus {
       : me.ready ? `You are in. The host starts the show.${looking}` : `Pick who you are, then say when.${looking}`);
     const i = this.at; this.plate.no.classList.toggle('off', i < 0); this.plate.kick.set(room.host ? 'YOU ARE \u00b7 HOST' : 'YOU ARE');
     if (i < 0) { this.plate.name.set('LOOKING ON'); this.plate.bio.set('In nobody\u2019s shoes, for now.'); }
-    else { const card = castCard(i); this.number(this.plate.no, i); this.plate.name.set(CONTESTANTS[i].name.toUpperCase()); this.plate.bio.set(`${card.age}. ${card.bio}`); }
+    else { this.number(this.plate.no, i); this.plate.name.set(CONTESTANTS[i].name.toUpperCase()); this.about(); }
     const by = new Map<number, Person>(); for (const p of v.people) if (p !== me && p.seat >= 0) by.set(p.seat, p);
     this.tags.forEach((t, k) => {
       const p = k === i ? me : by.get(k), mine = p === me;
@@ -348,8 +348,15 @@ export class RoomUi extends Focus {
       });
       // no room for every name: everybody's sign, and one's own name
       if (tight !== this.tight) { this.tight = tight; this.tagsEl.classList.toggle('is-tight', tight); }
+      this.about();
     }
     this.trouble(dt);
+  }
+  /** a word about who they have picked, or why nobody is standing there */
+  private about() {
+    if (this.at < 0) return;
+    const card = castCard(this.at), k = this.host.coming(this.at);
+    this.plate.bio.set(k < 0 ? `${card.age}. ${card.bio}` : k < 100 ? `On their way to the store: ${k}%.` : 'At the door. One moment.');
   }
   private trouble(dt: number) {
     const { room } = this, t = room.trouble, screen = this.parent.dataset.screen, lost = t === 'lost';

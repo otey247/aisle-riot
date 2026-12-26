@@ -110,6 +110,8 @@ class KidLibrary {
   lowTex = false;
   /** the shared clip files failed to load (assets/ missing or unreachable): every kid stays procedural from then on */
   private clipsFailed = false;
+  /** packs that could not be had when they were last asked for: worth another try, and not worth waiting for */
+  readonly missing = new Set<string>();
 
   /** Folder names that have a pack in the manifest. */
   available(): string[] {
@@ -150,7 +152,7 @@ class KidLibrary {
     if (!p) {
       p = this.build(name).catch(e => { if (DEV) console.warn(`[kids] ${name}: pack failed`, e); return null; });
       this.packs.set(name, p);
-      void p.then(v => { if (!v) this.packs.delete(name); }); // a later match may try again
+      void p.then(v => { if (v) this.missing.delete(name); else { this.missing.add(name); this.packs.delete(name); } }); // a later match may try again
     }
     return p;
   }

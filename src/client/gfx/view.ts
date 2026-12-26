@@ -247,6 +247,9 @@ export class View implements ViewApi {
   fx: FxGfx | null = null;
   show: ShowGfx | null = null;
   stands: StandsGfx | null = null;
+  /** nobody is drawn as the stand-in for a model that is on its way (ActorsGfx.offstage), and how many of those there are */
+  offstage = false;
+  get arriving() { return this.actors?.arriving ?? 0; }
   /** Hit-stop: while true the shoppers, props and effects hold their pose; the camera, shake and studio keep running. */
   hold = false;
   private heldT = 0; // animation time lost to hit-stops and slow motion, so poses resume where they froze
@@ -1199,7 +1202,7 @@ export class View implements ViewApi {
         const chase = this.mode === 'chase', rigs = this.actors.rigs; this.actors.chase = chase;
         this.actors.tags.update(w, this.interp, this.camera, chase ? watch : me, chase, chase ? this.lockId : -1, this.assistId, id => this.threatened(id), id => (w.shoppers[id].state === 'ko' ? 1.25 : rigs[id]?.tagY ?? 2.2), paused ? 0 : dt);
       }
-      this.actors?.update(w, this.interp, at, adt, cam, me, watch);
+      if (this.actors) { this.actors.offstage = this.offstage; this.actors.update(w, this.interp, at, adt, cam, me, watch); }
       this.items?.update(w, this.interp, this.actors!, at, cam);
       if (this.fx) { this.fx.calm = this.settings.reduceMotion; this.fx.screen.w = this.width; this.fx.screen.h = this.height; this.fx.screen.rects = this.hudRects; if (hits.length) this.fx.impacts(hits, w, this.interp, me, cam, this.mode === 'chase' ? watch : -1); this.fx.update(w, this.interp, at, adt, cam, me, paused ? 0 : dt); }
       this.stands?.update(at, adt);
