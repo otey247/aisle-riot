@@ -8,6 +8,14 @@
 
 **Resolution:** serve the folder over HTTP. Run `npm run serve` and open http://localhost:8787/, or upload `dist/` to a static host with `assets/` next to `index.html`.
 
+## The store is empty on the title screen, or a match waits at its opening shot
+
+**Symptoms:** nobody is on the floor behind the menu, or a match shows "The contestants are on their way" and does not start.
+
+**Check:** the connection. The contestants' models are a 24 MB download on the first visit.
+
+**Resolution:** wait. A match starts by itself when the models arrive, or after 30 seconds with simpler characters, which are replaced when the models are ready.
+
 ## The picture is low detail or the frame rate is poor
 
 **Symptoms:** the game starts on the low tier, or drops a tier during play.

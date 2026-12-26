@@ -152,6 +152,8 @@ class Rig {
   casters: THREE.Mesh[] = []; shadowOn = true;
   // the skinned body, once its pack has loaded (null: procedural)
   kid: SkinnedKid | null = null; kidMeshes: THREE.Mesh[] = []; far = false;
+  /** there is a model for them, and it has not turned out to be missing */
+  modelled = false;
   hurtK = ''; // what hit them last (picks the flinch)
   /** a part in the staged ending (finale.ts): the clip they play, how long for, and the face that goes with it */
   act = ''; actT = 0; mood = ''; hand = false;
@@ -293,6 +295,8 @@ function refreshRoot(o: THREE.Object3D) {
 }
 // skinned kids outlive a match: the next one (or the title's attract loop) takes them back already built
 const kidPool = new Map<string, SkinnedKid>();
+/** how much of a frame may go on getting models ready while nobody is on the floor, ms */
+const WARM_MS = 10;
 
 const CART_CAP = 96;
 
@@ -559,9 +563,17 @@ export class ActorsGfx {
     for (const r of this.rigs) {
       const name = kidLib.nameFor(r.id);
       if (!name) continue;
-      void kidLib.load(name).then(pack => { if (pack && !this.disposed && !r.kid) this.attach(r, pack); });
+      r.modelled = !kidLib.missing.has(name);
+      // (one that has been on the floor before is at hand: they are never seen as anything else)
+      const had = kidPool.get(name + '#' + r.id); if (had) { this.attach(r, had.pack); continue; }
+      void kidLib.load(name).then(pack => { if (!pack) r.modelled = false; else if (!this.disposed && !r.kid) this.attach(r, pack); });
     }
   }
+  /** Whoever's model is still on its way is not there yet, rather than there as the procedural body that keeps their
+   *  place. For where nobody can be hurt by not seeing them: the title, the line-up, the opening shot (main.ts). */
+  offstage = false;
+  /** how many of them have a model that is on its way */
+  get arriving() { let n = 0; if (!kidLib.failed) for (const r of this.rigs) if (r.modelled && !r.kid?.live && !r.kid?.compiled) n++; return n; }
   private attach(r: Rig, pack: KidPack) {
     const key = pack.name + '#' + r.id;
     const k = r.kid = kidPool.get(key) ?? new SkinnedKid(pack, r.id);
@@ -583,6 +595,7 @@ export class ActorsGfx {
   private linked = new Set<SkinnedKid>(); // programs built: the warm-up draws are next
   private warmStage = new Map<string, number>(); // per pack: how many of its meshes have had their warm-up draw
   private warmedThisFrame = false;
+  private warmTill = 0; // and until then more than one: nobody is moving in the picture (offstage)
   private dressing: Rig | null = null; // whose turn it is
   private warmRT: THREE.WebGLRenderTarget | null = null;
   private warm(k: SkinnedKid) {
@@ -603,7 +616,7 @@ export class ActorsGfx {
   private warmDraw(r: Rig) {
     const k = r.kid!, g = this.gl, i = this.warmStage.get(k.pack.name) ?? 0;
     if (i >= k.meshCount) { this.linked.delete(k); k.compiled = true; return; }
-    if (!g || this.warmedThisFrame) return; // one mesh a frame, whichever kid of the pack asks first
+    if (!g || (this.warmedThisFrame && performance.now() > this.warmTill)) return; // one mesh a frame, whichever kid of the pack asks first
     for (let o: THREE.Object3D | null = r.root; o; o = o.parent) if (!o.visible) return; // once its rig is on show
     this.warmedThisFrame = true; this.warmStage.set(k.pack.name, i + 1);
     const R = g.renderer, cam = g.camera, L = 31, mask = cam.layers.mask, lights: THREE.Object3D[] = [];
@@ -1118,7 +1131,7 @@ export class ActorsGfx {
   update(w: World, rs: Interp, now: number, step: number, cam: THREE.Camera, me: number, watch: number) {
     const time = now, dt = step;
     let bi = 0;
-    this.warmedThisFrame = false;
+    this.warmedThisFrame = false; this.warmTill = this.offstage ? performance.now() + WARM_MS : 0;
     if (this.gunkPrimer && this.gunkPrimed > 3) { this.gunkPrimer.removeFromParent(); this.gunkPrimer = null; }
     // the packs turned out to be missing (no clip files): back to the cartoon cast's own size
     if (this.mixed && kidLib.failed) { this.mixed = false; for (const r of this.rigs) r.setScale(1); }
@@ -1177,8 +1190,8 @@ export class ActorsGfx {
     for (const s of w.shoppers) {
       // (each of them at their own pace: somebody held on a blow stands still in a match that does not, held.ts)
       const r = this.rigs[s.id], p = rs.shoppers[s.id], dt = step * (rs.pace[s.id] ?? 1), time = now - (rs.lag[s.id] ?? 0);
-      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (!this.linked.has(r.kid)) this.warm(r.kid); else if (r === this.dressing) this.warmDraw(r); }
-      const sk = r.kid?.live ? r.kid : null;
+      if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (!this.linked.has(r.kid)) this.warm(r.kid); else if (r === this.dressing) do this.warmDraw(r); while (this.linked.has(r.kid) && performance.now() < this.warmTill); }
+      const sk = r.kid?.live ? r.kid : null, absent = this.offstage && !sk && r.modelled && !kidLib.failed;
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat
       let scale = 1;
@@ -1288,17 +1301,17 @@ export class ActorsGfx {
       // a kid between the lens and the one it follows would fill the frame: out of the picture until they move
       const inLens = this.chase && s.id !== watch && camD < 1.5 && Math.hypot(camD, cam.position.y - p.z - 1.0) < (r.inLens ? 1.35 : 1.15);
       r.inLens = inLens;
-      const bodyOn = !inLens && (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
+      const bodyOn = !inLens && !absent && (camD < 48 || s.id === watch) && (!prot || this.settings.reduceMotion || Math.sin(time * 26) > -0.3);
       if (sk) sk.holder.visible = bodyOn; else r.body.visible = bodyOn; // (a live kid's body is the shell round its holder)
       const ringM = r.ring.material as THREE.MeshBasicMaterial;
-      r.ring.visible = s.state !== 'ride' && !this.staged && !(s.state === 'cart' && w.carts[s.cartId].fly > 0); // (it lies on the floor, not on the air)
+      r.ring.visible = s.state !== 'ride' && !this.staged && !absent && !(s.state === 'cart' && w.carts[s.cartId].fly > 0); // (it lies on the floor, not on the air)
       r.ring.scale.setScalar((s.id === me ? 1.12 : 1) * (prot ? 1.25 + 0.1 * Math.sin(time * 10) : 1));
       ringM.opacity = s.state === 'ko' ? 0.25 : s.id === me ? 0.95 : 0.7;
       if (r.tag) {
         const d = cam.position.distanceTo(r.root.position);
         // sized by the distance to the tag itself, so a face full of somebody is not a face full of their name
         const near = Math.hypot(cam.position.x - r.root.position.x, cam.position.y - r.root.position.y - r.tagY, cam.position.z - r.root.position.z);
-        const al = this.staged ? 0 : this.tags.alpha[s.id], show = al > 0.02 && d < 30 && near > 0.8 && s.state !== 'out' && !inLens;
+        const al = this.staged ? 0 : this.tags.alpha[s.id], show = al > 0.02 && d < 30 && near > 0.8 && s.state !== 'out' && !inLens && !absent;
         const k = tagScale(near), hurtShow = show && s.comp < T.composure - 0.5 && s.state !== 'ko' && d < 18;
         const y = (s.state === 'ko' ? 1.25 : r.tagY) + this.tags.lift[s.id] + (hurtShow ? 0.06 * k : 0);
         r.tag.visible = show; r.bar!.visible = r.barFill!.visible = hurtShow;
@@ -1314,7 +1327,7 @@ export class ActorsGfx {
           fm.color.setRGB(1, f > 0.35 ? 1 : 0.18, f > 0.35 ? 1 : 0.15);
         }
       }
-      { const gz = w.groundAt(s.x, s.y, s.z, false); blobAt(p.x, p.y, gz, s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw, p.z - gz); }
+      { const gz = w.groundAt(s.x, s.y, s.z, false); if (!absent) blobAt(p.x, p.y, gz, s.state === 'ko' ? 1.6 : 1.0, 1.0, p.yaw, p.z - gz); }
       refreshRoot(r.root);
       if (sk) sk.updateBounds();
     }
