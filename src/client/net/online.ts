@@ -2,7 +2,7 @@
 // words, and when a match starts there is a session to play it with. Nothing is drawn here, and nothing is tried twice: a
 // visit to a room, which outlasts a connection or two, is party.ts.
 import { VERSION } from '../../net/version';
-import { WHY, readCode, type Ask, type Look, type Report, type RoomView, type Rooms, type Say, type Settings, type Why } from '../../net/talk';
+import { WHY, readCode, type Ask, type Look, type Report, type RoomView, type Rooms, type Say, type Settings, type Why, type Wish } from '../../net/talk';
 import { WELCOME } from '../../net/frame';
 import { RemoteSession } from './remote';
 
@@ -23,6 +23,8 @@ export interface Listening {
   /** A match has started, or there is one on, or it is the same one again after the line was down: play this, in place of
    *  any there was before. */
   match(s: RemoteSession): void;
+  /** Nobody has touched the controls here for a while, and a bot takes over in this many seconds. 0: never mind */
+  idle?(secs: number): void;
   /** the connection is over, and why, as far as anybody knows */
   over?(why: Why | 'lost' | 'left', say: string): void;
 }
@@ -70,6 +72,7 @@ export class Online {
     // (answered here and now, and not by the frame: a page that nobody is looking at draws none)
     if (m.t === 'ping') { this.trip = m.trip; this.ask({ t: 'pong', n: m.n }); }
     else if (m.t === 'bye') this.over(m.why, m.say ?? WHY[m.why] ?? LOST);
+    else if (m.t === 'idle') this.on.idle?.(m.secs);
     else if (m.t === 'room') { this.view = m; this.on.room?.(m); }
   }
 
@@ -95,6 +98,10 @@ export async function roomsAt(at = ''): Promise<string | null> {
  *  no more to give, or has given this address enough of them for now. */
 export async function openRoom(at = ''): Promise<{ code: string } | 'none' | 'enough'> {
   try { const r = await fetch(`${at}/rooms`, { method: 'POST' }); return r.status === 429 ? 'enough' : r.ok ? ((await r.json()) as { code: string }) : 'none'; } catch { return 'none'; }
+}
+/** Find a match between strangers: the code of the room it is in, or why there is none. */
+export async function findMatch(w: Wish, at = ''): Promise<{ code: string } | 'none' | 'enough'> {
+  try { const r = await fetch(`${at}/play`, { method: 'POST', body: JSON.stringify(w) }); return r.status === 429 ? 'enough' : r.ok ? ((await r.json()) as { code: string }) : 'none'; } catch { return 'none'; }
 }
 /** Go into a room. The code may be typed any old way; one that cannot be a code is refused by the server like any other. */
 export function enterRoom(code: string, me: Me, on: Listening, at = ''): Online {

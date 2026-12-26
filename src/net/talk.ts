@@ -11,6 +11,8 @@ export const SEATS = 16, ONLOOKERS = 8;
 
 export interface Settings { mode: 'toyrun' | 'lss'; /** the Toy Run's clock */ minutes: number; /** the bots: 0 easy, 1 fair, 2 hard */ difficulty: number }
 export const MODES: readonly Settings['mode'][] = ['toyrun', 'lss'], MINUTES: readonly number[] = [5, 10], DIFFICULTIES: readonly number[] = [0, 1, 2];
+/** What anybody who comes along plays: the shows as they are meant to be, with bots that give a stranger a game */
+export const SHOWS: Record<Settings['mode'], Settings> = { toyrun: { mode: 'toyrun', minutes: 10, difficulty: 1 }, lss: { mode: 'lss', minutes: 10, difficulty: 1 } };
 /** What somebody has on. Only what it is called: whoever draws them knows the wardrobe, and what to do with a stranger's. */
 export interface Look { outfit: string; decal: string }
 
@@ -53,7 +55,19 @@ export interface Person extends Look {
   /** the contestant they are in the match that is on, or -1 */ playing: number;
 }
 /** How things stand in a room. Everybody is told whenever anything in it changes. */
-export interface RoomView { code: string; /** which of the people this is told to */ you: number; host: number; settings: Settings; /** a match is on */ playing: boolean; /** The server has been restarted, and the match goes on when this many more are back (0: it is going on) */ waiting: number; people: Person[]; last: Outcome | null }
+export interface RoomView {
+  /** it is between whoever comes along (POST /play), and nobody's: it has no host, and starts by itself */ anybody: boolean;
+  /** when it does: milliseconds from when this is said. 0: it is not about to */ starts: number;
+  code: string; /** which of the people this is told to */ you: number; host: number; settings: Settings; /** a match is on */ playing: boolean; /** The server has been restarted, and the match goes on when this many more are back (0: it is going on) */ waiting: number; people: Person[]; last: Outcome | null }
+
+/** What somebody would like who asks `POST /play` for a match between strangers: which show (null: whichever is on), and the
+ *  codes of the rooms they have just been turned away from. The answer is the code of a room to go to. */
+export interface Wish { mode: Settings['mode'] | null; avoid: string[] }
+export function wish(text: string): Wish | null {
+  let m: any; try { m = JSON.parse(text); } catch { return null; }
+  if (typeof m !== 'object' || !m || !(m.mode === null || MODES.includes(m.mode)) || !Array.isArray(m.avoid) || m.avoid.length > 8 || !m.avoid.every((c: unknown) => typeof c === 'string' && readCode(c) === c)) return null;
+  return { mode: m.mode, avoid: m.avoid };
+}
 
 /** What a server with rooms answers to `GET /rooms`. (A page that was put somewhere without them gets something else.) */
 export interface Rooms { rooms: true; v: string }
@@ -66,6 +80,7 @@ export const WHY = {
   elsewhere: 'You have come into this room somewhere else.',
   closed: 'The room has closed.',
   silent: 'The connection went quiet.',
+  idle: 'You had not touched the controls for a while, so a bot is playing for you.',
   rubbish: 'The room could not make sense of this page. Reload it and come back in.',
   broken: 'Something went wrong in the room, and it had to close. Open a new one.',
   restart: 'The server is restarting. Open a new room in a minute.',
@@ -76,7 +91,9 @@ export type Why = keyof typeof WHY;
 /** What a room says to a player. */
 export type Say = { t: 'room' } & RoomView | { t: 'bye'; why: Why; say: string }
   /** trip: how long this player's messages take to get there and back, milliseconds, as far as the room knows (0: not yet) */
-  | { t: 'ping'; n: number; trip: number };
+  | { t: 'ping'; n: number; trip: number }
+  /** They have not touched the controls for a while, and have this many seconds left to before a bot does. 0: they have */
+  | { t: 'idle'; secs: number };
 /** a round trip longer than this is one the player is told about, milliseconds */
 export const SLOW = 250;
 

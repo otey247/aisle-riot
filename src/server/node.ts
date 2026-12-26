@@ -13,11 +13,12 @@ import { stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
-import { WHY, newCode, readCode, type Rooms } from '../net/talk';
+import { WHY, newCode, readCode, wish, type Rooms, type Settings } from '../net/talk';
 import { VERSION } from '../net/version';
 import { warm } from './game';
 import { Keeper, barred, turnAway, type Socket } from './keeper';
-import { Allowance, OPENING, WRONG, addressOf } from './limits';
+import { Allowance, FINDING, OPENING, WRONG, addressOf } from './limits';
+import { Lobby } from './lobby';
 import { EMPTY, LONGEST, Room, type KeptRoom } from './room';
 import { Shelf } from './shelf';
 import type { Note } from './tally';
@@ -36,12 +37,12 @@ export interface Options { port?: number; /** the most rooms at once */ most?: n
 /** Start serving. For the checks it hands back its rooms, and a way to stop. */
 export async function serve({ port = 8080, most = 40, files = null, saves = null, proxy = false, noted, speed = 1 }: Options = {}) {
   const rooms = new Map<string, Keeper>(), root = files && resolve(files), shelf = saves ? new Shelf(resolve(saves)) : null; let closing = false;
-  const opened = new Allowance(OPENING), wrong = new Allowance(WRONG);
+  const opened = new Allowance(OPENING), wrong = new Allowance(WRONG), found = new Allowance(FINDING), lobby = new Lobby();
   /** who is asking, as far as limits go */
   const from = (req: http.IncomingMessage) => addressOf((proxy && String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim()) || req.socket.remoteAddress || '');
 
-  const keep = (code: string, kept: KeptRoom | null = null) => {
-    const k = new Keeper(new Room(code, Keeper.now(speed), Math.random, kept, noted), { closed: () => { rooms.delete(code); shelf?.drop(code); if (closing && !rooms.size) stop(); }, save: shelf ? r => (closing && stopped ? shelf.last(r) : shelf.put(r)) : undefined }, speed);
+  const keep = (code: string, kept: KeptRoom | null = null, show: Settings['mode'] | null = null) => {
+    const k = new Keeper(new Room(code, Keeper.now(speed), Math.random, kept, noted, show), { vacant: v => lobby.tell(code, v, Date.now()), closed: () => { rooms.delete(code); shelf?.drop(code); if (closing && !rooms.size) stop(); }, save: shelf ? r => (closing && stopped ? shelf.last(r) : shelf.put(r)) : undefined }, speed);
     rooms.set(code, k); return k;
   };
   // rooms that were open when the server last stopped. One is opened again when somebody comes looking for it, and gone when
@@ -54,10 +55,25 @@ export async function serve({ port = 8080, most = 40, files = null, saves = null
     const kept = shelf!.read(code); return kept ? keep(code, kept) : undefined;
   };
 
-  const open = (): string | null => {
+  const open = (show: Settings['mode'] | null = null): string | null => {
     if (closing || rooms.size + asleep.size >= most) return null;
     let code; do code = newCode(Math.random); while (rooms.has(code) || asleep.has(code));
-    keep(code); return code;
+    keep(code, null, show); return code;
+  };
+  /** Somebody only wants to play: the code of a room for them. Null: there is none and there is no room for one. False: they
+   *  have asked for too much */
+  const find = (body: string, who: string): string | null | false | undefined => {
+    const w = wish(body), now = Date.now(); if (!w) return undefined;
+    if (!found.may(who, now)) return false;
+    found.use(who, now);
+    const code = lobby.find(w, now); if (code) return code;
+    if (!opened.may(who, now)) return false;
+    const mode = w.mode ?? 'toyrun', fresh = open(mode); if (fresh) { opened.use(who, now); lobby.opened(fresh, mode, now); }
+    return fresh;
+  };
+  const answer = (res: http.ServerResponse, code: string | null | false | undefined) => {
+    if (code) res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({ code }));
+    else if (code === undefined) res.writeHead(400).end(); else res.writeHead(code === false ? 429 : 503, { 'retry-after': '60' }).end();
   };
 
   const file = async (pathname: string, res: http.ServerResponse) => {
@@ -78,8 +94,11 @@ export async function serve({ port = 8080, most = 40, files = null, saves = null
       if (req.method !== 'POST') { res.writeHead(405, { allow: 'GET, POST' }).end(); return; }
       const who = from(req), code = opened.may(who, Date.now()) && open();
       if (code) opened.use(who, Date.now());
-      if (code === false) res.writeHead(429, { 'retry-after': '60' }).end();
-      else if (code) res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify({ code })); else res.writeHead(503, { 'retry-after': '60' }).end();
+      answer(res, code);
+    } else if (pathname === '/play') {
+      if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }).end(); return; }
+      let body = ''; req.setEncoding('utf8');
+      req.on('data', d => { body += d; if (body.length > LONGEST) { body = ''; req.destroy(); } }).on('end', () => answer(res, find(body, from(req)))).on('error', () => {});
     } else if (pathname.startsWith('/rooms/')) res.writeHead(426, { upgrade: 'websocket' }).end();
     else if (root && (req.method === 'GET' || req.method === 'HEAD')) void file(pathname, res);
     else res.writeHead(404).end();
@@ -96,8 +115,8 @@ export async function serve({ port = 8080, most = 40, files = null, saves = null
       ws.on('error', () => {});
       // (something that cannot be a code is no guess, and is not counted as one)
       if (!code) turnAway(s, 'none');
-      else if (!wrong.may(who, Date.now())) barred(s, keeper);
-      else if (keeper) keeper.open(s);
+      else if (!wrong.may(who, Date.now())) barred(s, keeper, who);
+      else if (keeper) keeper.open(s, who);
       else { wrong.use(who, Date.now()); turnAway(s, 'none'); }
     });
   });

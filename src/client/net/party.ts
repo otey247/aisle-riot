@@ -2,21 +2,25 @@
 // a visit outlasts it. When the line goes the place in the room is kept for twenty seconds, and this tries to get back to
 // it by itself, for as long as that: nobody should have to know what happened, only how long they have.
 //
+// A visit starts with a code, or with a wish to play with whoever is there (`play`), and then the server says where.
+//
 // Nothing is drawn here, and nothing ticks by itself: whoever has a clock calls `step`.
 import { T } from '../../sim/defs';
-import { SLOW, WHY, readCode, type Look, type RoomView, type Settings, type Why } from '../../net/talk';
-import { enterRoom, roomsAt, newToken, type Listening, type Me, type Online } from './online';
+import { SLOW, WHY, readCode, type Look, type RoomView, type Settings, type Why, type Wish } from '../../net/talk';
+import { enterRoom, findMatch, roomsAt, newToken, type Listening, type Me, type Online } from './online';
 import type { RemoteSession } from './remote';
 
 /** How long it goes on trying when nobody answers at all, milliseconds. The place is then kept for as long as the server is
  *  away: it may be that which has fallen over, and it takes everything up again where it was when it is back. */
 const AWAY = 150_000;
 /** What has become of the visit when it is over: what the room said, that it could not be found, or that it was us. */
-export type End = Why | 'late' | 'unreached' | 'left';
-const SAY: Record<'late' | 'unreached' | 'left', string> = {
+export type End = Why | 'late' | 'unreached' | 'left' | 'busy' | 'enough';
+const SAY: Record<'late' | 'unreached' | 'left' | 'busy' | 'enough', string> = {
   late: 'You were gone for more than twenty seconds, and the show went on without you.',
   unreached: 'The room could not be reached. Look at your connection, and try again.',
   left: '',
+  busy: 'Every store the server has is open. Try again in a minute.',
+  enough: 'You have been in and out a good deal just now. Try again in a minute.',
 };
 
 export interface Company {
@@ -44,6 +48,8 @@ const MISSES = 2;
 const QUIET_MATCH = 3500, QUIET = 10000;
 /** and one this quiet in a match is said to be patchy */
 const PATCHY = 700;
+/** rooms it lets itself be sent to before it gives up: one may have filled up on the way there */
+const SENT = 4;
 /** `step` has not been called for this long: the page was asleep, and it is too early to say what it has missed */
 const SLEPT = 2000;
 
@@ -55,10 +61,18 @@ export class Party {
   private me!: Me; private since = 0; private tried = 0; private next = 0; private trying = false; private misses = 0; private slow = false;
   /** when somebody first answered after the line went, whatever came of it: never, so far */
   private reached = Infinity; private told: RemoteSession | null = null;
+  /** what is played, if it was not a room we were after but a match, the rooms that had none left, and who we are in one */
+  private wish: Wish | null = null; private as: (code: string) => Me = () => this.me; private asked = 0;
+  /** when a bot takes over, because nobody is at the controls here (0: somebody is) */
+  private asleep = 0;
   private last = 0; private woke = 0; private run = -1; private seed = -1; private who = -1;
 
   constructor(private readonly on: Company, private readonly now = () => performance.now(), private readonly enter: (code: string, me: Me, on: Listening) => Online = enterRoom,
-    private readonly anybody: (say: (yes: boolean) => void) => void = say => void roomsAt().then(v => say(v !== null))) {}
+    private readonly there: (say: (yes: boolean) => void) => void = say => void roomsAt().then(v => say(v !== null)),
+    private readonly find: (w: Wish) => Promise<{ code: string } | 'none' | 'enough'> = findMatch) {}
+
+  /** it is a match between strangers, or on the way to be one */
+  get anybody() { return this.view ? this.view.anybody : !!this.wish; }
 
   /** the contestant this player is in the next match, or -1: looking on */
   get seat() { return this.mine?.seat ?? -1; }
@@ -66,6 +80,11 @@ export class Party {
   get host() { return !!this.view && this.view.host === this.view.you; }
   /** seconds left to get back in, while the line is down */
   get left() { return this.line === 'lost' ? Math.max(0, (KEPT - (this.now() - this.since)) / 1000) : 0; }
+  /** seconds until a bot takes over from somebody who is not there, if one is about to */
+  get dozing() { return this.line === 'in' && this.asleep ? Math.max(0, (this.asleep - this.now()) / 1000) : 0; }
+  /** milliseconds until the line-up goes in by itself, or 0: it does not */
+  get starts() { return this.line === 'in' && this.view?.starts ? Math.max(1, this.view.starts - (this.now() - this.viewed)) : 0; }
+  private viewed = 0;
   /** What is to be said about the line, when anything is: lost, patchy (nothing has come in for a moment, in a match), slow.
    *  Or held, which has nothing to do with this line: the server has been away, and the match waits for the others. */
   get trouble(): 'lost' | 'held' | 'patchy' | 'slow' | null {
@@ -80,9 +99,23 @@ export class Party {
   /** how many others the match is waiting for, after the server has been away */
   get waiting() { return this.line === 'in' && this.view?.playing ? this.view.waiting : 0; }
 
+  /** Go wherever there is a match for whoever comes along. `as`: who we are in the room with that code */
+  play(mode: Wish['mode'], as: (code: string) => Me) {
+    this.stop();
+    this.code = ''; this.wish = { mode, avoid: [] }; this.as = as; this.line = 'going'; this.since = this.now(); this.view = null; this.run = -1; this.trying = true;
+    this.seek();
+  }
+  private seek() {
+    const n = ++this.asked, w = this.wish!; this.code = ''; this.tried = this.now();
+    void this.find(w).then(r => {
+      if (n !== this.asked || this.line !== 'going' || w !== this.wish) return;
+      if (typeof r === 'string') { const k = r === 'none' ? 'busy' : r; this.end(k, SAY[k]); return; }
+      this.code = r.code; this.me = this.as(r.code); this.try();
+    });
+  }
   /** Go into a room. The code may be typed any old way. */
   go(code: string, me: Me) {
-    this.stop();
+    this.stop(); this.wish = null;
     this.code = readCode(code) ?? code; this.me = me; this.line = 'going'; this.since = this.now(); this.view = null; this.run = -1;
     this.try();
   }
@@ -99,14 +132,14 @@ export class Party {
   /** once to a match: when it is over on this page, or left */
   private report() { const s = this.online?.session; if (!s || s.me < 0 || s === this.told || this.line !== 'in') return; this.told = s; this.online!.report(s.report); }
 
-  private stop() { this.online?.drop(); this.online = null; this.line = 'off'; this.trying = false; }
+  private stop() { this.asked++; this.asleep = 0; this.online?.drop(); this.online = null; this.line = 'off'; this.trying = false; }
   private end(why: End, say: string) { this.stop(); this.on.over(why, say); }
 
   private try() {
     this.trying = true; const t = this.tried = this.now();
     this.online?.drop();
     if (this.line !== 'lost' || this.misses < MISSES) { this.dial(); return; }
-    this.anybody(yes => { if (!this.trying || this.tried !== t || this.line !== 'lost') return; if (yes) this.dial(); else this.miss(); });
+    this.there(yes => { if (!this.trying || this.tried !== t || this.line !== 'lost') return; if (yes) this.dial(); else this.miss(); });
   }
   private miss() { this.misses++; this.trying = false; this.next = this.now() + (this.left > 0 || this.line === 'going' ? AGAIN : LATER); }
   private dial() {
@@ -114,21 +147,24 @@ export class Party {
     const mine = () => this.online === o;
     const o: Online = this.enter(this.code, this.me, {
       up: () => { if (mine()) this.reached = Math.min(this.reached, this.now()); },
-      room: v => { if (!mine()) return; const back = this.line !== 'in'; this.view = v; this.line = 'in'; this.trying = false; const s = this.mine?.seat ?? -1; if (s >= 0) this.remember({ seat: s }); this.on.room(v, back); },
+      room: v => { if (!mine()) return; const back = this.line !== 'in'; this.view = v; this.viewed = this.now(); this.line = 'in'; this.trying = false; const s = this.mine?.seat ?? -1; if (s >= 0) this.remember({ seat: s }); this.on.room(v, back); },
       match: s => {
         if (!mine() || !this.view) return;
         const same = s.mirror.run === this.run && s.w.opts.seed === this.seed && s.me === this.who;
         this.run = s.mirror.run; this.seed = s.w.opts.seed; this.who = s.me; this.on.match(s, this.view, same);
       },
+      idle: secs => { if (mine()) this.asleep = secs ? this.now() + secs * 1000 : 0; },
       over: (why, say) => {
         if (!mine() || why === 'left') return;
+        // (it filled up, or closed, while we were on our way to it)
+        if (this.wish && this.line === 'going' && (why === 'full' || why === 'none') && this.wish.avoid.length < SENT) { this.wish.avoid.push(this.code); this.online = null; this.since = Math.max(this.since, this.now() - FIRST / 2); this.seek(); return; }
         if (why !== 'lost' && why !== 'silent') { this.end(why, say || WHY[why]); return; }
         if (this.line === 'in') this.lose(); else this.miss();
       },
     });
     this.online = o;
   }
-  private lose() { this.line = 'lost'; this.reached = Infinity; this.misses = 0; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
+  private lose() { this.line = 'lost'; this.asleep = 0; this.reached = Infinity; this.misses = 0; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
 
   /** Whatever is due. To be called a few times a second. */
   step() {
@@ -144,6 +180,7 @@ export class Party {
     // (a server that has been away keeps everybody's place from when it is back)
     const met = this.reached < Infinity;
     if (this.line === 'going' ? t - this.since > FIRST : met ? t - this.since > KEPT && t - this.reached > KEPT / 2 : t - this.since > AWAY) { const k = this.line === 'going' || !met ? 'unreached' : 'late'; this.end(k, SAY[k]); return; }
+    if (!this.code) return; // (it has not been said where to yet)
     if (this.trying && t - this.tried > TRY) { this.misses++; this.try(); } else if (!this.trying && t >= this.next) this.try();
   }
 }

@@ -94,6 +94,9 @@ const MOST = 60;
  *  that was on its way is then a step out (src/client/net/ahead.ts) */
 const SPARE = 240, PATIENT = 960;
 
+/** Somebody is at the controls. (Looking about is not enough: a mouse is moved by a cat, and a stick drifts) */
+const asks = (c: Cmd) => Math.hypot(c.mx, c.my) > 0.2 || Math.abs(c.throttle) > 0.2 || Math.abs(c.steer) > 0.2 || c.actions.length > 0 || HELD.some(k => c[k]);
+
 /** What is pressed rather than held on to. Somebody whose commands stopped with one of these down has had what they
  *  pressed it for: it is not pressed for them again when the commands come back. */
 const PRESSES = ['attack', 'dodge', 'release', 'dismantle', 'taunt'] as const;
@@ -111,10 +114,17 @@ export class Inbox implements Distant {
   got = 0; used = 0;
   /** what was on their screen when they asked for what the match is doing for them now */
   seen = 0; watch = -1;
+  /** How far back their screen may be said to have been when something of theirs comes in, steps. Whoever is a stranger is
+   *  not believed beyond what their connection accounts for (Room) */
+  most = Infinity;
+  /** by how many steps their commands have said more than that, altogether */
+  doubted = 0;
+  /** Steps in a row that they have asked for nothing at all */
+  idle = 0;
   constructor(private readonly run = 0) {}
 
-  /** A message has come in. Throws BadMessage when it is not one of ours. */
-  hear(m: Uint8Array) {
+  /** A message has come in, during step `at` of the match. Throws BadMessage when it is not one of ours. */
+  hear(m: Uint8Array, at = 0) {
     if ((m[0] & 3) !== INPUT) throw new BadMessage('not commands');
     if (m[0] >> 4 !== this.run) return; // (the last few for the match before this one)
     const { first, list, seen, watch } = message(this.pen.open(m.subarray(1)), this.last, 0, [], NOTHING);
@@ -123,7 +133,8 @@ export class Inbox implements Distant {
       const n = first + i;
       if (n <= this.got || !(n < this.got + 2 ** 20)) return; // (a repeat, or nonsense)
       this.got = n;
-      this.waiting.push({ n, c, seen: seen - (list.length - 1 - i) }); if (this.waiting.length > MOST) this.waiting.shift();
+      const said = seen - (list.length - 1 - i), least = at - this.most; if (said < least) this.doubted += least - said;
+      this.waiting.push({ n, c, seen: Math.max(said, least) }); if (this.waiting.length > MOST) this.waiting.shift();
     });
   }
 
@@ -131,7 +142,8 @@ export class Inbox implements Distant {
   get coming(): readonly Sent[] { return this.waiting; }
 
   /** The command for the next step, to be given to the match. Null when there has never been one. */
-  next(): Cmd | null {
+  next(): Cmd | null { const c = this.take(); this.idle = c && asks(c) ? 0 : this.idle + 1; return c; }
+  private take(): Cmd | null {
     const q = this.waiting, had = q.shift();
     this.since++;
     if (!had) {

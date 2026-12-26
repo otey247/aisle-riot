@@ -32,7 +32,7 @@ All of these are from the current build at the high quality tier, with the game'
 - **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.
 - **Runs anywhere WebGL 2 does:** one self-contained page with four quality tiers chosen automatically from the GPU, full rebinding, controller aim assist and rumble, and accessibility options such as caption size, reduced motion and colour assist.
 
-**Playing with friends** is new and has not had its first evening with real people yet. Up to sixteen can share a private room, with bots in the empty places. It needs a server: `npm run rooms` runs one on your own machine or network, and [Deployment](docs/deployment.md#rooms) has the way to a web address. Served without one, the game is for one player and fifteen bots, and does not mention it. What comes next is in the [multiplayer plan](docs/multiplayer-plan.md).
+**Playing online** is new and has not had its first evening with real people yet. Up to sixteen can share a private room, or press *Play now* and be in a show with whoever else is out there, 26 seconds later, with bots in the empty places. It needs a server: `npm run rooms` runs one on your own machine or network, and [Deployment](docs/deployment.md#rooms) has the way to a web address. Served without one, the game is for one player and fifteen bots, and does not mention it. What comes next is in the [multiplayer plan](docs/multiplayer-plan.md).
 
 ![The line-up before a match with friends: sixteen contestants stand in two rows at the store doors under a sign that reads Tonight's Contestants. Those who are ready have a hand up and a tick by their name. On the left, the room's code in very large letters, a square code to scan, the show and the clock to be played, and a yellow button that says Start the show.](docs/readme/assets/line-up.webp)
 
@@ -104,6 +104,8 @@ npm run duels
 npm run room
 npm run room-node
 npm run room-cloudflare
+# Matches between strangers: nobody is told where somebody is whom they could not see
+npm run veil
 
 # A match put away every few seconds, and taken out again, is the same match
 npm run keep
@@ -121,7 +123,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the match loop, what a page does when its connection to a room goes, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run ahead` checks that a player's own moves, shown before the server has answered, come out where the server puts them, and `npm run duels` that a slow connection does not lose fights. `npm run room` fills a room with scripted players and checks that every screen ends with the same result, and `npm run party` takes real pages through opening a room, joining it, three matches, a lost connection and going home (it needs Chromium, and GitHub does not run it). GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the match loop, what a page does when its connection to a room goes, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run ahead` checks that a player's own moves, shown before the server has answered, come out where the server puts them, and `npm run duels` that a slow connection does not lose fights. `npm run room` fills a room with scripted players and checks that every screen ends with the same result, `npm run veil` that strangers are not told where somebody is whom they could not see, and `npm run party` and `npm run public` take real pages through an evening with friends and one with strangers (they need Chromium, and GitHub does not run them). GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 
@@ -129,7 +131,7 @@ npm run build
 
 The game reads no environment variables and needs no secrets. Players change everything in the in-game Settings screen (graphics quality, audio levels, captions, controls, accessibility), and the game saves settings and progress in the browser's `localStorage`. Some scripts in `tools/` read optional environment variables for testing.
 
-**Authentication and authorization:** none. There are no accounts. Whoever has the code of a private room can come into it; a code is one of about four million picked at random, and nothing yet stops a script from trying many, so treat a room as unlisted rather than locked.
+**Authentication and authorization:** none. There are no accounts. Whoever has the code of a private room can come into it; a code is one of about four million picked at random, and an address that gets a dozen wrong has to wait, but treat a room as unlisted rather than locked. Anybody can come into a match between strangers.
 
 **Sensitive data and secrets:** played alone, the game sends nothing over the network but a question to the address it came from: whether there are rooms there. In a room it sends the player's button presses, which contestant they picked, a random token that is theirs only in that room, and at the end of a match how smoothly it ran; there are no names, chat or email addresses. Whoever runs the server sees the players' internet addresses, as with any website. Saved settings and progress stay in the player's browser.
 

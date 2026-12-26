@@ -45,9 +45,11 @@ jobs:
         # can be asked for has a recording
         # duels: the same fighter 20 ms and 150 ms away from the server, against themselves: neither should be the better off
         # room: seats, hosts, coming and going, and sixteen scripted players from 50 to 200 ms away · room-node,
-        # room-cloudflare: the same players over real sockets, on both kinds of server, killed halfway
+        # room-cloudflare: the same players over real sockets, on both kinds of server, killed halfway, and strangers who only
+        # want to play
+        # veil: between strangers, nobody is told where somebody is whom they could not see, and everybody is told of those they could
         # keep: a match put away every few seconds is the same match
-        check: [soak, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep]
+        check: [soak, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep, veil]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

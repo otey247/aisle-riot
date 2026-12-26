@@ -229,6 +229,11 @@ export class Results {
         else { const st = this.host.settings; this.host.startMatch({ mode: 'toyrun', minutes: st.minutes, difficulty: st.difficulty }); }
       });
       mk('', 'PRACTICE AGAIN', () => this.host.restart());
+    } else if (this.host.room.line !== 'off' && this.host.room.anybody) {
+      // between strangers the next one starts by itself, for whoever is still here
+      this.again = mk('btn-primary', 'NEXT SHOW', () => this.rematch()); this.room = div('res-room', side); foot.before(this.room);
+      mk('', 'LEAVE', () => this.host.room.leave());
+      this.news();
     } else if (this.host.room.line !== 'off') {
       // everybody who was in it: the same again, somebody or something else, or home
       this.again = mk('btn-primary', '', () => this.rematch()); this.room = div('res-room', side); foot.before(this.room);
@@ -243,9 +248,16 @@ export class Results {
   // ---------- in a room ----------
   private again: HTMLElement | null = null; private room: HTMLElement | null = null; private asked = false;
   /** For the host the same floor again, now; for everybody else a hand up for it. */
-  private rematch() { const r = this.host.room; if (r.line === 'off') { this.host.restart(); return; } const me = r.view?.people.find(p => p.id === r.view!.you); if (!me) return; if (r.host) { this.asked = true; r.start(true); } else r.ready(!me.ready); this.news(); }
+  private rematch() { const r = this.host.room; if (r.anybody) { if (r.line === 'off') r.play(r.wanted); else { r.ready(true); r.lineup(); } return; } if (r.line === 'off') { this.host.restart(); return; } const me = r.view?.people.find(p => p.id === r.view!.you); if (!me) return; if (r.host) { this.asked = true; r.start(true); } else r.ready(!me.ready); this.news(); }
   /** something changed in the room */
   news() {
+    if (this.open && this.again && this.host.room.anybody) { // (called every frame: `clock`)
+      const { line, starts } = this.host.room, off = line === 'off', secs = Math.ceil(starts / 1000);
+      const put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.textContent = t; };
+      put(this.again.firstElementChild as HTMLElement, off ? 'PLAY AGAIN' : 'NEXT SHOW'); put(this.btns[1].firstElementChild as HTMLElement, off ? 'MAIN MENU' : 'LEAVE');
+      put(this.room!, off ? 'The line to the store has gone. The receipt is yours to keep.' : secs ? `A new floor in ${secs}, with whoever is still in the line.` : 'A new floor as soon as this one has been swept.');
+      return;
+    }
     if (this.open && this.again && this.host.room.line === 'off') { // the room has gone, and the receipt has not
       const [again, line, home] = this.btns; if (!home) return;
       again.classList.remove('is-done'); again.firstElementChild!.textContent = 'NEXT EPISODE'; home.firstElementChild!.textContent = 'MAIN MENU'; line.remove(); this.btns.splice(1, 1); this.room?.remove(); this.setFocus(0);
@@ -257,6 +269,8 @@ export class Results {
     this.room.textContent = r.host ? (this.asked && v.playing ? 'Same floor again, as soon as this one has been swept.' : !others.length ? 'Same floor again, whenever you like.' : `Same floor again. ${up} of ${others.length} ready.`)
       : me.ready ? 'The host starts it. Same floor, same faces.' : 'Same floor again. The host starts it when you are ready.';
   }
+  /** (every frame) */
+  clock() { if (this.open && this.again && this.host.room.anybody) this.news(); }
   private setFocus(i: number) { this.focus = i; this.btns.forEach((b, k) => b.classList.toggle('is-focus', k === i)); }
   nav(k: NavKey) {
     if (!this.open) return;

@@ -1,9 +1,10 @@
-// Everything on the screen to do with playing with other people that is not the match itself: opening a room or getting
-// into one (`door`), the line-up before a show (`lineup`), looking on while one is on (`watch`), what became of a visit
+// Everything on the screen to do with playing with other people that is not the match itself: finding a match, opening a
+// room or getting into one (`door`), the line-up before a show (`lineup`), looking on while one is on (`watch`), what became of a visit
 // that is over (`gone`), and over any of them, and over a match, what is wrong with the connection when something is.
 //
 // The line-up is mostly the picture behind this (client/lineup.ts): who is here and who is ready is told by the sixteen
-// of them. What is written here is the code, what is being played, and one button.
+// of them. What is written here is the code, what is being played, and one button. A line-up of strangers has no code and
+// no host: there it is the seconds until it goes in.
 import { CODE, LETTERS, SEATS, readCode, type Person, type Settings as Show } from '../../net/talk';
 import { CONTESTANTS } from '../../sim/defs';
 import type { NavKey, UiHost, ViewApi } from '../api';
@@ -48,8 +49,10 @@ export class RoomUi extends Focus {
   private was = new Map<number, Person>(); private copied = 0;
   // looking on
   private who: Txt | null = null; private left: Txt | null = null;
+  // between strangers: the seconds until the doors open, and the show that is asked for
+  private clock: Txt | null = null; private secs = 0; private wish: Show['mode'] | null = null;
   // the line
-  private tip: HTMLElement; private tipT: Txt; private tipI: HTMLElement; private down: HTMLElement; private downN: Txt; private downS: Txt; private tipWas = ''; private tipFor = 0;
+  private tip: HTMLElement; private tipT: Txt; private tipI: HTMLElement; private down: HTMLElement; private downI: HTMLElement; private downT: Txt; private downN: Txt; private downS: Txt; private tipWas = ''; private tipFor = 0;
   device: 'kbm' | 'pad' = 'kbm'; touch = false;
 
   constructor(private parent: HTMLElement, private host: UiHost) {
@@ -66,7 +69,7 @@ export class RoomUi extends Focus {
     // over whatever is on the screen
     this.tip = div('net-tip off', parent); const said = div('net-t', this.tip); this.tipI = ico('signal', '', said); this.tipT = new Txt(span('', said));
     this.down = div('net-down off', parent);
-    const d = div('net-down-c', this.down); ico('signal', 'net-down-i', d); div('net-down-t', d, 'CONNECTION LOST'); this.downN = new Txt(div('net-down-n', d)); this.downS = new Txt(div('net-down-s', d));
+    const d = div('net-down-c', this.down); this.downI = ico('signal', 'net-down-i', d); this.downT = new Txt(div('net-down-t', d)); this.downN = new Txt(div('net-down-n', d)); this.downS = new Txt(div('net-down-s', d));
   }
 
   protected scope() { return this.page === 'watch' ? this.over : this.root; }
@@ -86,8 +89,8 @@ export class RoomUi extends Focus {
     else this.buildWatch();
   }
   /** What became of the last visit. again: it is worth another try */
-  gone(title: string, say: string, again: boolean) {
-    const code = this.room.code;
+  gone(title: string, say: string, again: boolean, anybody = false) {
+    const code = anybody ? '' : this.room.code;
     if (this.page === 'door' || (this.page === 'going' && this.typed)) { if (this.page !== 'door') this.open('door'); this.say?.set(say); this.sound('deny'); return; }
     this.page = 'gone'; this.root.classList.remove('off'); this.root.dataset.page = 'gone';
     this.col.classList.remove('off'); for (const e of [this.over, this.pick, this.tagsEl]) e.classList.add('off');
@@ -95,9 +98,10 @@ export class RoomUi extends Focus {
     div('brand-kick', c, code ? `ROOM ${code}` : 'PLAY ONLINE');
     div('rm-gone-t', c, title); div('brand-sub', c, say);
     const list = div('plist', c);
-    if (again && code) this.button(list, 'btn btn-primary btn-big', 'TRY AGAIN', () => this.room.enter(code));
+    if (anybody && again) this.button(list, 'btn btn-primary btn-big', 'PLAY AGAIN', () => this.room.play(this.room.wanted));
+    else if (again && code) this.button(list, 'btn btn-primary btn-big', 'TRY AGAIN', () => this.room.enter(code));
     else if (/reload/i.test(say)) this.button(list, 'btn btn-primary btn-big', 'RELOAD THE PAGE', () => this.room.reload());
-    this.button(list, 'btn btn-big', 'ANOTHER ROOM', () => { this.typed = ''; this.open('door'); });
+    this.button(list, 'btn btn-big', anybody ? 'PICK A SHOW' : 'ANOTHER ROOM', () => { this.typed = ''; this.open('door'); });
     this.button(list, 'btn btn-big', 'MAIN MENU', () => this.host.quitToMenu());
     this.focusFirst();
   }
@@ -106,11 +110,14 @@ export class RoomUi extends Focus {
   private buildDoor() {
     const c = this.body; c.textContent = '';
     const b = div('brand', c); div('brand-kick', b, 'PLAY ONLINE');
-    const wm = div('wordmark rm-wm', b); span('', wm, 'BRING'); span('wm-2', wm, 'FRIENDS');
-    div('brand-sub', b, 'Sixteen places in the line, and everybody plays on their own screen. Bots fill whatever is left.');
-    const open = this.reg(div('start rm-open', c), { act: () => { this.typed = ''; this.room.open(); } });
-    span('start-l', open, 'OPEN A ROOM'); span('key', open, this.device === 'pad' ? 'A' : 'ENTER');
-    div('lab rm-or', c, 'OR ENTER A CODE');
+    const wm = div('wordmark rm-wm', b); span('', wm, 'JOIN THE'); span('wm-2', wm, 'CROWD');
+    div('brand-sub', b, 'Sixteen places in the line. Whoever is out there takes some, and bots take the rest.');
+    const play = this.reg(div('start rm-play', c), { act: () => { this.typed = ''; this.sound('start'); this.room.play(this.wish); } });
+    span('start-l', play, 'PLAY NOW'); span('key', play, this.touch ? 'TAP' : this.device === 'pad' ? 'A' : 'ENTER');
+    this.seg(c, [[null, 'ANY SHOW'], ['toyrun', MODE.toyrun], ['lss', MODE.lss]] as [Show['mode'] | null, string][], () => this.wish, m => { this.wish = m; }, 'rm-wish');
+    div('lab rm-or', c, 'ONLY WITH FRIENDS');
+    this.button(c, 'btn btn-big rm-open', 'OPEN A ROOM', () => { this.typed = ''; this.room.open(); });
+    div('rm-orc', c, 'Or type the code of theirs.');
     const s = div('rm-slots', c); this.slots = []; for (let i = 0; i < CODE; i++) this.slots.push(div('rm-slot', s));
     this.say = new Txt(div('rm-say', c));
     const g = this.letters = div('rm-letters', c);
@@ -118,7 +125,7 @@ export class RoomUi extends Focus {
     const foot = div('rm-doorfoot', c);
     this.button(foot, 'btn', 'DELETE', () => this.rub());
     this.button(foot, 'btn', 'BACK', () => this.host.quitToMenu());
-    this.paintSlots(); this.focusFirst('.rm-open');
+    this.paintSlots(); this.focusFirst('.rm-play');
   }
   private paintSlots() { this.slots.forEach((e, i) => { e.textContent = this.typed[i] ?? ''; e.classList.toggle('next', i === this.typed.length); }); }
   private put(l: string) {
@@ -143,7 +150,11 @@ export class RoomUi extends Focus {
     return true;
   }
   private buildGoing() {
-    const c = this.body, code = this.room.code; c.textContent = '';
+    const c = this.body, { code, anybody } = this.room; c.textContent = '';
+    if (anybody) {
+      div('brand-kick', c, 'PLAY ONLINE'); div('rm-gone-t', c, 'FINDING YOU A SHOW'); div('rm-going', c, 'Looking for a line with people in it.');
+      this.button(div('plist', c), 'btn btn-big', 'NEVER MIND', () => this.room.leave()); this.focusFirst(); return;
+    }
     div('brand-kick', c, code ? 'GOING INTO ROOM' : 'PLAY ONLINE');
     span('', div('rm-code', c), code || '\u2026'); div('rm-going', c, code ? 'Finding your place in the line.' : 'Opening the doors.');
     this.button(div('plist', c), 'btn btn-big', 'NEVER MIND', () => this.room.leave());
@@ -152,17 +163,10 @@ export class RoomUi extends Focus {
 
   // ---------- the line-up ----------
   private buildLineup() {
-    const c = this.body, { code, link } = this.room; c.textContent = '';
-    this.headL = new Txt(div('brand-kick', c)); span('', div('rm-code', c), code);
-    const way = div('rm-way', c), q = qrPath(link);
-    if (q) { const box = div('rm-qr', way); box.innerHTML = `<svg viewBox="-3 -3 ${q.n + 6} ${q.n + 6}" shape-rendering="crispEdges" aria-label="Square code for this room"><path d="${q.d}"/></svg>`; }
-    const r = div('rm-way-r', way); div('rm-way-t', r, HOME.test(link) ? 'This address only works on this computer. To let others in, open the game at its network address.' : 'Scan it, send the link, or read the code out.');
-    div('rm-link', r, link.replace(/^https?:\/\//, ''));
-    const share = this.touch && typeof navigator.share === 'function', copy = this.button(r, 'btn rm-copy', share ? 'SEND THE LINK' : 'COPY LINK', () => {
-      if (share) { void navigator.share({ title: 'Aisle Riot', text: `Room ${code}`, url: link }).catch(() => { /* they thought better of it */ }); return; }
-      const l = copy.firstElementChild!, n = ++this.copied, back = () => { if (n === this.copied) l.textContent = 'COPY LINK'; };
-      void copyText(link).then(ok => { l.textContent = ok ? 'COPIED' : 'COPY IT BY HAND'; window.setTimeout(back, 1800); });
-    });
+    const c = this.body, { code, link, anybody } = this.room; c.textContent = '';
+    this.headL = new Txt(div('brand-kick', c)); this.clock = null;
+    if (anybody) { const n = div('rm-count', c); this.secs = 0; this.clock = new Txt(div('rm-count-n', n)); div('rm-count-t', n, 'SECONDS TO THE DOORS'); }
+    else { span('', div('rm-code', c), code); this.buildWay(c, code, link); }
     this.showEl = div('rm-show', c); this.showSig = '';
     this.noteL = new Txt(div('rm-note', c));
     this.mainEl = this.reg(div('start rm-main', c), { act: () => this.main() }); this.mainL = new Txt(span('start-l', this.mainEl)); span('key', this.mainEl);
@@ -175,6 +179,18 @@ export class RoomUi extends Focus {
     this.plate = { no, kick: new Txt(div('rm-who-k', t)), name: new Txt(div('rm-who-n', t)), bio: new Txt(div('rm-who-b', t)) };
     arrow(1);
   }
+  /** how others get in */
+  private buildWay(c: HTMLElement, code: string, link: string) {
+    const way = div('rm-way', c), q = qrPath(link);
+    if (q) { const box = div('rm-qr', way); box.innerHTML = `<svg viewBox="-3 -3 ${q.n + 6} ${q.n + 6}" shape-rendering="crispEdges" aria-label="Square code for this room"><path d="${q.d}"/></svg>`; }
+    const r = div('rm-way-r', way); div('rm-way-t', r, HOME.test(link) ? 'This address only works on this computer. To let others in, open the game at its network address.' : 'Scan it, send the link, or read the code out.');
+    div('rm-link', r, link.replace(/^https?:\/\//, ''));
+    const share = this.touch && typeof navigator.share === 'function', copy = this.button(r, 'btn rm-copy', share ? 'SEND THE LINK' : 'COPY LINK', () => {
+      if (share) { void navigator.share({ title: 'Aisle Riot', text: `Room ${code}`, url: link }).catch(() => { /* they thought better of it */ }); return; }
+      const l = copy.firstElementChild!, n = ++this.copied, back = () => { if (n === this.copied) l.textContent = 'COPY LINK'; };
+      void copyText(link).then(ok => { l.textContent = ok ? 'COPIED' : 'COPY IT BY HAND'; window.setTimeout(back, 1800); });
+    });
+  }
   private buildNav() {
     const n = this.navEl; n.textContent = ''; n.classList.toggle('is-leaving', this.leaving);
     if (!this.leaving) {
@@ -182,7 +198,7 @@ export class RoomUi extends Focus {
       this.button(n, 'btn rm-leave', 'LEAVE', () => { this.leaving = true; this.buildNav(); this.focusFirst('.rm-stay'); });
     } else {
       div('rm-ask', n, 'GIVE UP YOUR PLACE IN THE LINE?');
-      this.button(n, 'btn rm-stay', 'STAY', () => this.stay()); this.button(n, 'btn btn-danger', 'LEAVE THE ROOM', () => this.room.leave());
+      this.button(n, 'btn rm-stay', 'STAY', () => this.stay()); this.button(n, 'btn btn-danger', this.room.anybody ? 'LEAVE THE LINE' : 'LEAVE THE ROOM', () => this.room.leave());
     }
   }
   private stay() { this.leaving = false; this.buildNav(); this.focusFirst('.rm-who'); this.look(); }
@@ -235,7 +251,7 @@ export class RoomUi extends Focus {
     const had = [...e.querySelectorAll('.nav')].indexOf(this.focus!); this.showSig = sig; e.textContent = '';
     if (!host) {
       div('lab', e, 'TONIGHT\u2019S SHOW'); div('rm-show-t', e, s.mode === 'lss' ? 'LAST SHOPPER STANDING' : 'TOY RUN');
-      div('rm-show-s', e, `${s.mode === 'toyrun' ? count(s.minutes, 'minute', 'minutes') + ' on the clock' : 'No clock'}, ${DIFF[s.difficulty].toLowerCase()} bots. The host picks.`);
+      div('rm-show-s', e, `${s.mode === 'toyrun' ? count(s.minutes, 'minute', 'minutes') + ' on the clock' : 'No clock'}, ${DIFF[s.difficulty].toLowerCase()} bots.${this.room.anybody ? '' : ' The host picks.'}`);
       return;
     }
     const row = (label: string) => { const r = div('opt', e); div('opt-l', r, label); return r; }, tell = () => { this.room.set({ ...s }); this.buildShow(); };
@@ -257,6 +273,7 @@ export class RoomUi extends Focus {
     this.noteL.set(wait ? 'The last show is still coming down. One moment.'
       : room.host ? (!others.length ? 'Nobody else is here yet. Send them the code, or start against fifteen bots.' : ready === others.length ? `${others.length === 1 ? 'The other player is' : `All ${others.length} of the others are`} ready.${looking}` : `${ready} of ${others.length} ready. You can start without the rest.${looking}`)
       : idle ? (people.length < SEATS ? 'There is a place free. Pick who you are to be in the show.' : 'All sixteen places are taken. You will see the show, and can have the first place that comes free.')
+      : room.anybody ? (me.ready ? (others.length ? `You are in. The doors open sooner once everybody is ready: ${ready} of ${others.length} of the others ${ready === 1 ? 'is' : 'are'}.` : 'You are in. Bots have the other fifteen places.') : 'Pick who you are. The doors open by themselves, and bots have whatever places are left.')
       : me.ready ? `You are in. The host starts the show.${looking}` : `Pick who you are, then say when.${looking}`);
     const i = this.at; this.plate.no.classList.toggle('off', i < 0); this.plate.kick.set(room.host ? 'YOU ARE \u00b7 HOST' : 'YOU ARE');
     if (i < 0) { this.plate.name.set('LOOKING ON'); this.plate.bio.set('In nobody\u2019s shoes, for now.'); }
@@ -269,6 +286,13 @@ export class RoomUi extends Focus {
       t.me.set(mine); t.away.set(!p.here); setIco(t.mark, !p.here ? 'signal' : p.id === v.host ? 'crown' : p.ready ? 'check' : 'person');
       t.name.set(mine ? 'YOU' : CONTESTANTS[k].name.toUpperCase());
     });
+  }
+
+  /** The seconds until the doors open, between strangers. */
+  private tick() {
+    const secs = Math.ceil(this.room.starts / 1000); if (!this.clock || secs === this.secs) return;
+    if (secs && secs <= 3 && this.secs) this.sound('tick');
+    this.secs = secs; this.clock.set(secs || '\u2013');
   }
 
   // ---------- looking on ----------
@@ -310,9 +334,9 @@ export class RoomUi extends Focus {
 
   /** Every frame, whatever is on the screen. view: where the picture has everybody (the line-up). */
   frame(dt: number, view: ViewApi, device: 'kbm' | 'pad', touch: boolean) {
-    if (device !== this.device || touch !== this.touch) { this.device = device; this.touch = touch; this.root.querySelectorAll('.rm-open .key').forEach(e => { e.textContent = touch ? 'TAP' : device === 'pad' ? 'A' : 'ENTER'; }); if (this.page === 'lineup') this.paint(); }
+    if (device !== this.device || touch !== this.touch) { this.device = device; this.touch = touch; this.root.querySelectorAll('.rm-play .key').forEach(e => { e.textContent = touch ? 'TAP' : device === 'pad' ? 'A' : 'ENTER'; }); if (this.page === 'lineup') this.paint(); }
     if (this.page === 'lineup') {
-      const now = performance.now();
+      this.tick(); const now = performance.now();
       if (this.sendT && now >= this.sendT) this.flush();
       if (this.want >= 0 && now - this.wantT > 1500 && !this.sendT) { this.want = -1; this.news(); } // (somebody else got there first)
       const px = parseFloat(this.root.style.fontSize) || 16; let tight = false; this.ends.fill(-1e9);
@@ -332,12 +356,16 @@ export class RoomUi extends Focus {
     // the ending and the receipt are this page's own, and go on without the room: there it is said, and not shouted
     // (nor over the menu, or a line-up that has been out of reach for longer than anybody's place is kept: there is a way out on both)
     const secs = Math.ceil(room.left), dim = lost && screen !== 'results' && screen !== 'pause' && !(screen === 'room' && !secs) && !this.parent.classList.contains('is-ending');
-    this.down.classList.toggle('off', !dim);
+    // (between strangers somebody who is not there is not waited for)
+    const doze = dim ? 0 : Math.ceil(room.dozing);
+    this.down.classList.toggle('off', !dim && !doze);
+    if (dim || doze) { setIco(this.downI, dim ? 'signal' : 'person'); this.downT.set(dim ? 'CONNECTION LOST' : 'STILL THERE?'); }
+    if (doze) { this.downN.set(doze); this.downS.set(`${screen === 'pause' ? 'Close this menu and get moving' : 'Move, or press anything'}, and the cart stays yours. Otherwise a bot takes it from here.`); }
     if (dim) { this.downN.set(secs || ''); this.downS.set(!secs ? 'Nobody is answering. Still trying: if it is the server that is down, the show will be waiting for you. The menu is there if you would rather leave.' : screen === 'room' ? 'Getting you back in. Your place in the line is being kept.' : 'Getting you back in. Your contestant is standing where you left them.'); }
     // a word about a line that is only slow has to be true for a moment before it is said, and for a while after
     // (and not to somebody reading a menu or their receipt, who has no use for it)
     const reading = screen === 'pause' || screen === 'results' || this.parent.classList.contains('is-ending');
-    const say = dim || !t || (reading && !lost) ? '' : lost ? (secs ? `CONNECTION LOST \u00b7 ${secs}` : 'CONNECTION LOST \u00b7 STILL TRYING') : t === 'held' ? `THE SERVER WAS AWAY \u00b7 WAITING FOR ${room.waiting} MORE` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
+    const say = dim || doze || !t || (reading && !lost) ? '' : lost ? (secs ? `CONNECTION LOST \u00b7 ${secs}` : 'CONNECTION LOST \u00b7 STILL TRYING') : t === 'held' ? `THE SERVER WAS AWAY \u00b7 WAITING FOR ${room.waiting} MORE` : t === 'patchy' ? 'WAITING FOR THE ROOM' : 'SLOW CONNECTION';
     this.tipFor = say ? Math.min(2, this.tipFor + dt) : reading ? 0 : Math.max(0, this.tipFor - dt);
     if (say) this.tipWas = say;
     const on = !dim && (say ? this.tipFor > 0.25 || lost || t === 'held' : this.tipFor > 1.2);

@@ -1311,7 +1311,7 @@ function telegraph(w: World, s: Shopper, b: Brain, o: Shopper, k: TellKind, wind
   w.emit('tell', { a: s.id, b: o.id, k, n: Math.round((s.tellT + wind) * 1000) });
   return false;
 }
-const dropTell = (s: Shopper) => { s.tellK = ''; s.tellOn = -1; s.tellT = 0; };
+export const dropTell = (s: Shopper) => { s.tellK = ''; s.tellOn = -1; s.tellT = 0; };
 
 function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   const cmd = s.cmd;

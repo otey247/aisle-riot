@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: agreed, December 2026. Steps 1 to 8 are built: friends can open a room, get into it by a code, a link or a square to scan, and play matches together, and a match outlasts the server it is on. That has been checked with scripted players and with several copies of the real game on one machine. People have not played it against each other yet, on real phones and real connections, and only they can say whether the fights feel fair. The game shows *Play online* where it is served together with rooms, which needs [a server](deployment.md#rooms).
+Status: agreed, December 2026. Steps 1 to 9 are built, but for step 0: friends can open a room, get into it by a code, a link or a square to scan, and play matches together; whoever has nobody to play with presses *Play now* and is in a match with strangers and bots; and a match outlasts the server it is on. That has been checked with scripted players and with several copies of the real game on one machine. People have not played it against each other yet, on real phones and real connections, and only they can say whether the fights feel fair. The game shows *Play online* where it is served together with rooms, which needs [a server](deployment.md#rooms).
 
 ## The plan in short
 
@@ -149,7 +149,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | Somebody drops out of Toy Run | They let go of the cart and can be hit for 20 seconds. If they return in time they are the same contestant with the same boxes. After that they leave the standings, the cart becomes neutral, their boxes drop and their builds go. |
 | Somebody drops out of Last Shopper Standing | The document does not say. They get the same 20 seconds, then they are out. |
 | The host leaves | The player who has been there longest becomes host. |
-| Somebody joins a match in progress | They watch, and take a seat in the next one. |
+| Somebody joins a match in progress | They watch, and take a seat in the next one. Between strangers they take over from a bot at once: see "Matches between strangers". |
 | Somebody is not ready | The host may start all the same. Whoever has a seat plays it. Whoever is not connected just then has 20 seconds from the horn. |
 | The same person comes in twice | The new page has their place, and the old one is told so. |
 | Everybody drops out | The match runs on without them for 20 seconds and is then over. The room stays open for ten minutes. |
@@ -159,6 +159,28 @@ The design document's section "Multiplayer rules that must survive a messy match
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save, with every box where it was then. It waits up to six seconds for everybody who was in it, and says how many are missing. Whoever is not back by then has the usual 20 seconds. |
 | The server stays away | The pages go on trying for two and a half minutes. A room that nobody comes back to is forgotten ten minutes after it was last saved. |
 | The server comes back with another version of the match | The room and its people are there, and the match is over: only the same build can go on with it. A page that is older than the server is asked to reload, and comes back to the same room. |
+
+## Matches between strangers
+
+*Play now* asks the server for a match (`POST /play`), and gets the code of a room. Nobody is shown the code, because it is nobody's room: there is no host, and nothing about it to set.
+
+| Situation | What happens |
+| --- | --- |
+| Somebody presses *Play now* | They are sent to the fullest line-up there is of the show they want, or of either; if there is none, to a Toy Run that is on; and if there is none of those, a room is opened. |
+| Nobody else is there | The line-up goes in after 15 seconds, or two and a half when everybody in it is ready. With the opening and the count that is 26 seconds from *Play now* to the horn. |
+| Somebody comes with a moment to go | Everybody has at least six seconds more, but the line never stands there for more than 30. |
+| There are places left | Bots have them, at the regular setting. Toy Run is ten minutes. |
+| Somebody comes to a Toy Run that is on | They take over from a bot in the middle of the standings, with its boxes and its cart, and cannot be hit for a moment. Not in the last three minutes, and not in Last Shopper Standing. |
+| Somebody leaves, or has been gone for 20 seconds | A bot goes on in their place, with what they had. Nobody else loses a rival or a grudge by it. |
+| Somebody has let go of the controls | After 25 seconds they are asked whether they are still there. After 45 a bot has their place, and they are told so. |
+| The match is over | There is the ending, and a receipt with a clock on it. The next show starts by itself on another floor, 50 seconds after the last, or as soon as everybody is ready. |
+| The last person leaves | The match is over, and the room closes after 30 seconds. |
+
+**Who plays with whom** goes by region: North America, South America, Europe with Africa and the Middle East, Asia, and Oceania. Each has a lobby of its own, and a room runs near whoever it was opened for. A server for Node is one region. Rooms tell their lobby how many places they have; a place that somebody has been sent to is kept for them for eight seconds, so that ten people who press at once are not all sent to the last one.
+
+**Nobody is told where somebody is whom they could not see.** An altered page could draw whatever it has been sent, so the server does not send it. For each player it works out who could be on their screen (`src/net/sight.ts`): anybody within 16 m, and anybody with a clear line past the walls and shelves from about where their camera can be, with some to spare for a corner somebody is about to come round. Of the others it says which department they are in, and their score. The same goes for their carts, what they build and what they drop. When the match is over everybody is told everything, for the ending. In a private room nothing is hidden: friends can look on.
+
+In whole matches between bots 27% to 44% of rivals were hidden at any moment, and one look in 157,000 found somebody who should have been on the screen a moment earlier, more than 30 m away. It costs the server about 2 ms a step with sixteen players, four times what it did, and each player gets 0.7 to 1.3 KB a second. (`npm run veil`)
 
 ## Fighting across a delay
 
@@ -176,18 +198,19 @@ What it costs: one blow in twenty lands on somebody who, by the server's clock, 
 
 - **Bots show players what is coming before they swing. People do not.** If playtests feel unreadable, the first change to try is a slightly longer wind-up for heavy attacks online.
 
-Above a 250 ms round trip the game says the connection is slow, and public matches pick somewhere closer.
+Above a 250 ms round trip the game says the connection is slow. Between strangers the lobby is the one for their part of the world.
 
 ## Screens
 
 Everything works from a controller, as the rest of the game does.
 
-- **Play online** joins the title menu, with two choices: *Open a room* and *Enter a code*. A room also has a link that joins directly, and a square code to scan with a phone.
+- **Play online** joins the title menu, with *Play now* first, and which show; below it, for friends, *Open a room* and a grid to enter a code on. A room also has a link that joins directly, and a square code to scan with a phone.
 - **The line-up is the lobby.** The sixteen contestants stand at the store doors under the studio lights, in two rows so that they are big enough to tell apart on a phone. Move along the line to choose one, and the camera frames them. A player who is ready raises a hand; a place with no name over it is a bot, already warming up. The room code is the largest thing on the screen. Everybody wears their contestant's own colours, because that is how sixteen people are told apart; outfits are for playing alone, and your cart keeps its flag.
 - **The host's settings** are one row: mode, clock, how hard the bots are, start. (Playing without bots is not built: it needs matches with fewer than sixteen in them.) A room can start with one person or sixteen, ready or not.
 - **Codes** are five characters without look-alikes or vowels, entered on a grid with the stick or typed.
 - **During a match** the HUD gains one item, shown only when needed: a plain connection icon with a few words. Losing the connection dims the picture and counts down the seconds left to return.
-- **Whoever comes in during a match** looks on, at anybody they like, and is in the line for the next.
+- **Between strangers** the largest thing in the line-up is the seconds until the doors open. There is nothing to set and nothing to share.
+- **Whoever comes in during a match** between friends looks on, at anybody they like, and is in the line for the next.
 - **After the match** everyone sees the same ending, then *Rematch* on the same floor, *Change the line-up*, or *Leave*.
 
 The look follows the game's own: neutral surfaces, strong type, solid buttons, and state shown by the contestants themselves, by words and by icons. No tinted panels, coloured edges or status chips.
@@ -216,9 +239,10 @@ Releasing a new version would interrupt matches, so rooms are given up to 30 min
 - **Collected:** a random token in the browser so you can come back to your seat, and one line of statistics per match with no person attached: how long it was, how many played, how evenly the updates came, connections lost, and for each page its round trip, pictures a second and how often its guesses were wrong. No accounts, email addresses, chat or typed names. The host necessarily sees each player's internet address; the room server uses it to count rooms opened and wrong codes, and forgets it within minutes.
 - **Progress** stays in the player's browser as it does now. Outfits are cosmetic, so a player who edits their save gains nothing over anyone.
 - **What a cheater can do:** very little, because the browser only sends button presses. Speed, damage, reach and ownership are decided by the server, and commands beyond 60 a second are dropped.
-- **What they see is taken on trust.** The server has only the browser's word for which step was on its screen. An altered one could always claim the oldest that counts, and so hit people where they were 0.3 s ago, or have a guard accepted 0.2 s late: the advantage of a bad connection without the drawbacks. Public matches (step 9) should compare that claim with the measured round trip.
-- **What remains:** aim helpers, and reading rivals' positions from the data. The design document says exact positions stay hidden, so public matches will send distant, unseen rivals only as a department.
-- **Abuse:** an address can open six rooms, then one every 30 seconds, and try twelve codes that nobody has, then one every 15 seconds. After that a right code looks the same as a wrong one, except to somebody who has a place in that room already. At that rate it takes about two years to try every code. A room closes ten minutes after the last person leaves.
+- **What they see is taken on trust.** The server has only the browser's word for which step was on its screen. An altered one could always claim the oldest that counts, and so hit people where they were 0.3 s ago, or have a guard accepted 0.2 s late: the advantage of a bad connection without the drawbacks. Between strangers the claim is believed only as far as the measured round trip accounts for it, and how much that varies. On a 20 ms line that leaves an altered page 0.06 s to gain, and an honest one loses a hundredth of a second at the most, on average. A page that also answers late on purpose looks like one far away, and there is no telling them apart.
+- **What remains:** aim helpers, and a page that shows more than the game does of the rivals who are near. Where the others are it is not told.
+- **Abuse:** an address can open six rooms, then one every 30 seconds, and try twelve codes that nobody has, then one every 15 seconds. After that a right code looks the same as a wrong one, except to somebody who has a place in that room already. At that rate it takes about two years to try every code. It can ask for a match twenty times, then once every five seconds, and four people from one address can be in the same match between strangers, so that a gang cannot fill one. A room closes ten minutes after the last person leaves.
+- **Nobody can say anything to a stranger.** There are no names but the sixteen contestants', and no chat.
 
 Have the privacy wording and age rating looked at before public matches open. The game is for adults but its characters are children, and children will try to play it.
 
@@ -237,14 +261,14 @@ Each step is one pull request that leaves the offline game working and is merged
 | **6. Fair fights** (built, not yet playtested) | Rewound hits, late guards, effects that do not stop the match | Scripted duels come out even between a 20 ms and a 150 ms player, then people playtest it |
 | **7. Private rooms** (built, not yet played by people) | Title menu, line-up, codes, links, rematch, shared ending. **First version to play with friends.** | Eight people on a mix of controllers, keyboards and phones finish three matches in a row |
 | **8. Staying up** (built, tested on one machine) | Reconnecting, saved rooms, version checks, limits, match statistics | A player and a server are cut off mid-match, and both come back with the right boxes |
-| **9. Public matches** | Matchmaking by region, bots for empty places, idle players, hidden positions | From *Play* to the horn in 30 seconds with nobody else online |
+| **9. Public matches** (built, tested on one machine) | Matchmaking by region, bots for empty places, idle players, hidden positions | From *Play* to the horn in 30 seconds with nobody else online |
 | **10. Tuning from real matches** | Fight timing, how far back to draw rivals, and WebTransport if lost data proves a problem | Decided by what steps 8 and 9 record |
 
 Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the screens in step 7 beside 5 and 6. Two steps do not go faster by writing code faster: step 0 needs a Cloudflare account, and steps 6 and 7 need people.
 
 ## Testing
 
-- **On every pull request:** the existing checks and the mirror comparison (`npm run mirror`): whole matches in both modes over good, distant and bad lines, with every field held against the match after every step. `npm run ahead` holds a player's own contestant, as their browser had them, against where the match put them. `npm run duels` has the same scripted fighter at 20 ms and at 150 ms fight itself, with fists, bats and noodles, and fails if either end does better, or if hits and guards that counted on a screen do not count in the match. `npm run room` adds 16 scripted players in a room at 50, 100 and 200 ms, with dropped connections, and `npm run room-node` and `npm run room-cloudflare` have them play over real sockets on both kinds of server, which are killed in the middle of the matches and started again. `npm run keep` puts whole matches away and takes them out again every few seconds, and holds them against the same match left alone, to the last bit.
+- **On every pull request:** the existing checks and the mirror comparison (`npm run mirror`): whole matches in both modes over good, distant and bad lines, with every field held against the match after every step. `npm run veil` does it for matches between strangers: nobody is told where somebody is whom they could not see, and everybody is told of those they could. `npm run ahead` holds a player's own contestant, as their browser had them, against where the match put them. `npm run duels` has the same scripted fighter at 20 ms and at 150 ms fight itself, with fists, bats and noodles, and fails if either end does better, or if hits and guards that counted on a screen do not count in the match. `npm run room` adds 16 scripted players in a room at 50, 100 and 200 ms, with dropped connections, and `npm run room-node` and `npm run room-cloudflare` have them play over real sockets on both kinds of server, which are killed in the middle of the matches and started again; they also check that strangers who press play find each other. `npm run public` takes three real pages from *Play now* to a second show, with a latecomer, somebody who falls asleep and somebody who walks out. `npm run keep` puts whole matches away and takes them out again every few seconds, and holds them against the same match left alone, to the last bit.
 - **The design document's own test:** two thieves reach a handle as its owner returns, at the buzzer, with one of them delayed. Every screen must show the same tag, box count and result.
 - **Before each release:** 20 rooms of scripted players for an hour on the test site.
 - **In use:** gaps between updates, time the server could not keep up with, round trip, corrections over 10 cm, blows that came to nothing, dropped connections and restarts, recorded per match with nothing that identifies a player. `npm run stats` adds up a server's log.
@@ -263,6 +287,7 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 
 - Steps 1 to 3 need nothing.
 - Step 0 needs a Cloudflare account and a deploy token. The free plan is enough for the test; the $5 plan is needed before regular play. With the account signed in, `npm run deploy` puts the rooms on it, and `node out/room-live.cjs https://<its address>` plays both modes there with 16 scripted players and reports the gaps between updates. See [Deployment](deployment.md#rooms).
+- To open public matches: the privacy wording and the age rating looked at, and step 7 played by people first.
 - To finish step 7: a web address for the game, and eight people with controllers, keyboards and phones to play three matches in a row on it.
 
 ## Sources

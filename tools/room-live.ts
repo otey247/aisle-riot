@@ -6,7 +6,7 @@
 // A server started here is killed in the middle of the matches, without a word, and started again: they go on from where
 // they had last been written down, with every box where it was.
 // Matches on a server started here play four times as fast as life (--speed 1 to have them as they are). `--mode lss`
-// or `--mode toyrun` plays only one; `--secs 60` looks no further than that many seconds into it.
+// or `--mode toyrun` plays only one; `--play` tries matches between strangers instead, which find each other; `--secs 60` looks no further than that many seconds into it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -130,6 +130,28 @@ async function enough(at: string) {
   let rooms = 0, how = 201; while (rooms < 12 && (how = (await fetch(`${at}/rooms`, { method: 'POST' })).status) === 201) rooms++; ok(how === 429 && rooms >= 2 && rooms <= 6, 'nor are there rooms without end', [rooms, how]);
 }
 
+/** Strangers who only want to play: do they find each other, and whoever comes late a match that is on? */
+async function strangers(at: string, speed: number) {
+  const players: Player[] = []; let before = performance.now(), on = true;
+  const find = async (body: unknown) => { const a = await fetch(`${at}/play`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }); return a.status === 201 ? ((await a.json()) as { code: string }).code : String(a.status); };
+  const come = (code: string, seat: number) => { const p = new Player(seat, dice(seat + 90)); players.push(p); p.come(socket(at, code) as any, false); return p; };
+  const till = async (what: () => unknown, secs: number) => { for (const t = Date.now(); Date.now() - t < secs * 1000;) { if (what()) return true; await wait(20); } return false; };
+  void (async () => { while (on) { await wait(5); const now = performance.now(), dt = (now - before) / 1000 * speed; before = now; for (const p of players) p.tick(dt); } })(); warm();
+  const t0 = Date.now(), since = () => (Date.now() - t0) / 1000 * speed, codes: string[] = []; for (let i = 0; i < 4; i++) { codes.push(await find({ mode: null, avoid: [] })); come(codes[i], i * 3); }
+  ok(/^[A-Z0-9]{5}$/.test(codes[0]) && codes.every(c => c === codes[0]), 'strangers who press play are sent to the same room', codes);
+  ok(await till(() => players.every(p => p.view?.people.length === 4), 6) && players.every(p => p.view!.anybody && p.view!.starts > 0 && !p.online.host), 'and are there, with nobody to start it', players.map(p => p.over || p.view?.people.length));
+  // (all of them call from here: a fifth would be one too many from one address)
+  const other = await find({ mode: 'lss', avoid: [] }), five = come(codes[0], 13); ok(other !== codes[0] && other.length === 5, 'somebody who wants the other show is sent elsewhere', other);
+  ok(await till(() => five.over === 'full', 6), 'a room says when it will not have somebody', five.over); const next = await find({ mode: 'toyrun', avoid: [codes[0]] }); ok(next !== codes[0] && next !== other && next.length === 5, 'who is then sent to another', next);
+  const [a, b, c, d] = players; ok(await till(() => [a, b, c, d].every(p => p.session?.w.ms.phase === 'play'), 40 / speed + 5) && since() < 32, 'it starts by itself, half a minute after the first of them pressed play', since().toFixed(1)); const horn = since(); const { w } = a.session!, played = () => a.view!.people.filter(p => p.playing >= 0).map(p => p.playing).sort((x, y) => x - y).join(); ok(played() === '0,3,6,9' && w.shoppers.length === SEATS && w.shoppers.every(o => !o.gone), 'with bots in the other places', played());
+  d.online.leave(); const left = await till(() => played() === '0,3,6', 6), was = w.tick; await wait(1500); ok(left && !w.shoppers[9].gone && w.tick > was, 'a bot plays on for whoever leaves', played());
+  const late = await find({ mode: 'toyrun', avoid: [next, other] }); ok(late === codes[0], 'whoever comes late is sent to a match that is on', late); const e = come(late, 9); ok(await till(() => e.session && played() === '0,3,6,9', 6) && e.session!.me === 9, 'and has the place of a bot', e.over || e.session?.me);
+  ok(await till(() => e.w.tick > 0 && Math.abs(e.w.tick - w.tick) < 60 && e.w.shoppers[9].score === w.shoppers[9].score, 6), 'and sees the same match', [e.w.tick, w.tick]);
+  ok(await find('nonsense') === '400' && (await fetch(`${at}/play`)).status === 405, 'nothing else is a way of asking'); let n = 0, last = ''; while (n < 30 && (last = await find({ mode: 'toyrun', avoid: [next, other] })).length === 5) n++; ok(last === '429' && n >= 8, 'and nobody asks without end', [n, last]);
+  console.log(`${fails ? '    ' : 'ok  '} strangers: ${horn.toFixed(1)} s from play to the horn, a latecomer in the place of a bot, and ${n + 8} asked before it was too much`);
+  for (const p of players) p.online.leave(); await wait(200); on = false;
+}
+
 // ---------- servers ----------
 /** whatever a server of ours keeps, for as long as this takes */
 const keeps = mkdtempSync(join(tmpdir(), 'aisle-riot-')); process.on('exit', () => rmSync(keeps, { recursive: true, force: true }));
@@ -153,8 +175,8 @@ async function main() {
     const t = Date.now(); for (;;) { try { await fetch(`${at}/rooms`); break; } catch { if (Date.now() - t > 60000 || server.exitCode !== null) { console.log(`FAIL the server did not start\n${log}`); process.exit(1); } await wait(100); } }
   };
   if (here) { process.on('exit', kill); process.on('SIGINT', () => process.exit(1)); process.on('SIGTERM', () => process.exit(1)); await up(); }
-  await doors(at, here || argv.includes('--files'));
-  const modes = opt('mode', 'toyrun,lss').split(',');
+  const play = argv.includes('--play'); if (play) await strangers(at, speed); else await doors(at, here || argv.includes('--files'));
+  const modes = play ? [] : opt('mode', 'toyrun,lss').split(',');
   // without a word, when all of the matches are far enough on: what is left of it is what it had written down
   const falls = here && secs === Infinity ? 100 : Infinity; let so = 0; const fall = async () => {
     if (++so < modes.length) return;
@@ -164,9 +186,9 @@ async function main() {
     const dead = new Promise(done => server!.on('exit', done)); if (what === 'cloudflare') process.kill(-server!.pid!, 'SIGKILL'); else server!.kill('SIGKILL'); await dead; await up();
   };
   await Promise.all(modes.map(m => match(at, m, speed, secs, falls, () => void fall())));
-  if (here) await enough(at);
+  if (here && !play) await enough(at);
   if (server) { const over = new Promise<string>(done => server!.on('close', c => done('stopped'))); kill(); const how = await Promise.race([over, wait(8000).then(() => 'still running')]); ok(how === 'stopped', 'told to stop with nobody there, the server stops', how); if (how !== 'stopped') (server as ChildProcess).kill('SIGKILL'); }
-  if (here && secs === Infinity) {
+  if (here && !play && secs === Infinity) {
     writeFileSync(`out/rooms-${what}.log`, log); const notes: Note[] = log.split('\n').filter(l => l.includes('{"match":')).map(l => JSON.parse(l.slice(l.indexOf('{"match":'))).match);
     ok(notes.length === modes.length && notes.every(n => n.whole && n.people === SEATS && n.restarts === 1 && n.pages.length === SEATS && n.drops >= 1 && n.back >= 1), 'the server has a note about each match', JSON.stringify(notes).slice(0, 600));
   }

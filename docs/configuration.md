@@ -32,7 +32,7 @@ Saved as JSON in `localStorage` under `aisle-riot.profile`: experience points (w
 
 ## Rooms
 
-Kept by the page when somebody plays with friends, so that a page that is reloaded, or closed by mistake, gets its place back:
+Kept by the page when somebody plays online, so that a page that is reloaded, or closed by mistake, gets its place back:
 
 | Key | Where | What |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Read by `npm run rooms` (`src/server/node.ts`), all optional:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | 8080 | Where it listens |
-| `ROOMS` | 40 | The most rooms at once |
+| `ROOMS` | 40 | The most rooms at once, private ones and matches between strangers together |
 | `FILES` | `dist` | The folder with the game in it |
 | `SAVES` | `out/saved-rooms` | The folder where rooms are kept, so that they outlast the program. `off` keeps none. It holds the tokens that give people their places back: keep it private to the server |
 | `PROXY` | off | `1` takes callers' addresses, for the [limits](multiplayer-plan.md#privacy-safety-and-cheating), from the last entry of `X-Forwarded-For`. Only for a server that can be reached through your own proxy and no other way |

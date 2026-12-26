@@ -33,14 +33,14 @@ const need = (...a) => { if (!ok(...a)) { console.log('nothing after this means 
   // ---------- getting in ----------
   const [one, two] = await Promise.all([page(), page({ pad: true })]);
   need((await Promise.all([one, two].map(p => till(p, "document.querySelector('.btn-online')", 20)))).every(Boolean), 'the title offers to play online, where there are rooms');
-  await one.keyboard.press('Escape'); await at(one, "document.querySelector('.btn-online').click()"); await one.keyboard.press('Enter');
+  await one.keyboard.press('Escape'); await at(one, "document.querySelector('.btn-online').click()"); await one.keyboard.press('ArrowDown'); await one.keyboard.press('ArrowDown'); await one.keyboard.press('Enter');
   need(await till(one, "__game.state === 'lineup'", 20), 'one opens a room with the keyboard'); const code = await at(one, '__game.party.code'); let room = server.rooms.get(code).room;
   ok(await at(one, 'location.hash') === '#' + code && await words(one, '.rm-code') === code && await at(one, "!!document.querySelector('.rm-qr path')"), 'its code is on the screen, in the address and in the square', code);
   // the second: a wrong code first, typed; then the right one, letter by letter with the controller
   await at(two, "document.querySelector('.btn-online').click()"); const wrong = code === 'XXXXX' ? 'WWWWW' : 'XXXXX'; await two.keyboard.type(wrong.toLowerCase());
   ok(await till(two, "/no room/.test(document.querySelector('.rm-say').textContent)", 10) && await at(two, "__game.ui.room.page") === 'door', 'a code that is no room says so, and is still there to be put right', await words(two, '.rm-say'));
   for (let i = 0; i < 5; i++) await press(two, 1); ok(await at(two, "[...document.querySelectorAll('.rm-slot')].every(e => !e.textContent)"), 'B on the controller rubs it out');
-  const LET = await at(two, "[...document.querySelectorAll('.rm-letter')].map(e => e.textContent).join('')"); await press(two, 13); let cur = 0;
+  const LET = await at(two, "[...document.querySelectorAll('.rm-letter')].map(e => e.textContent).join('')"); for (let i = 0; i < 6 && !await at(two, "!!document.querySelector('.rm-letter.is-focus')"); i++) await press(two, 13); let cur = 0;
   ok(await at(two, "document.querySelector('.rm-letter.is-focus')?.textContent") !== undefined, 'down on the pad goes to the letters'); cur = LET.indexOf(await at(two, "document.querySelector('.rm-letter.is-focus').textContent"));
   for (const l of code) { const to = LET.indexOf(l); while (Math.floor(cur / 7) !== Math.floor(to / 7)) { const d = to > cur ? 1 : -1; await press(two, d > 0 ? 13 : 12); cur += d * 7; } while (cur !== to) { const d = to > cur ? 1 : -1; await press(two, d > 0 ? 15 : 14); cur += d; } await press(two, 0); }
   need(await till(two, "__game.state === 'lineup'", 20), 'two gets in by the code, spelled out with a controller');

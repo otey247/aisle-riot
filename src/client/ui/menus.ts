@@ -257,7 +257,7 @@ export class Menus extends Focus {
     const s = this.button(list, 'btn btn-big', 'SETTINGS', () => this.openSheet('settings', s));
     const h = this.button(list, 'btn btn-big', 'HOW TO PLAY', () => this.openSheet('how', h));
     if (!online) this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
-    if (!this.confirmQuit) this.button(list, 'btn btn-big', online ? `LEAVE ROOM ${room.code}` : 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
+    if (!this.confirmQuit) this.button(list, 'btn btn-big', online ? (room.anybody ? 'LEAVE THE SHOW' : `LEAVE ROOM ${room.code}`) : 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
     else {
       const q = div('confirm', list);
       div('confirm-t', q, online ? 'WALK OFF THE SET? A BOT GETS YOUR CART, AND YOU GET NOTHING.' : 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');

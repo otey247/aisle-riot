@@ -72,7 +72,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
       results.hide(); menus.hide(); hud.show(false); if (page !== 'door') caps.clear();
       people.open(page);
     },
-    showGone(title: string, say: string, again: boolean) { if (screen !== 'room') { ui.showTitle(); menus.hide(); setScreen('room'); } people.gone(title, say, again); },
+    showGone(title: string, say: string, again: boolean, anybody = false) { if (screen !== 'room') { ui.showTitle(); menus.hide(); setScreen('room'); } people.gone(title, say, again, anybody); },
     roomNews() { people.news(); results.news(); },
     showPlay(w: World, me: number) {
       setScreen('play'); people.hide();
@@ -115,7 +115,7 @@ export function createUi(root: HTMLElement, host: UiHost): Ui {
         hud.frame(f);
         wheel.frame(f);
       }
-      people.frame(f.dt, f.view, f.device, f.touch);
+      results.clock(); people.frame(f.dt, f.view, f.device, f.touch);
       turn.classList.toggle('off', !(tall && f.touch && screen === 'play'));
       caps.tick(f.dt);
     },
