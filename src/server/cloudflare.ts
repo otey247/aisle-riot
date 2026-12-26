@@ -2,10 +2,10 @@
 // here (wrangler.jsonc). There is nothing to pay for a room while nobody is in it: it leaves the memory, and what has been
 // written down is all there is of it until somebody comes back. The same goes for one whose machine is taken away in the
 // middle of a match.
-import { newCode, readCode, WHY, type Rooms } from '../net/talk';
+import { newCode, readCode, type Rooms } from '../net/talk';
 import { VERSION } from '../net/version';
 import { warm } from './game';
-import { Keeper, type Socket } from './keeper';
+import { Keeper, barred, turnAway, type Socket } from './keeper';
 import { OPENING, WRONG, addressOf, left, less, type Left } from './limits';
 import { EMPTY, Room, type KeptRoom } from './room';
 
@@ -40,15 +40,12 @@ export class RoomObject {
       warm();
       return new Response(null, { status: 201 });
     }
-    const { 0: theirs, 1: ours } = new WebSocketPair(), barred = req.headers.get(BARRED) !== null, from = req.headers.get(FROM);
+    const { 0: theirs, 1: ours } = new WebSocketPair(), from = req.headers.get(FROM);
     ours.binaryType = 'arraybuffer'; ours.accept();
-    if (this.kept) (this.keeper ??= this.open(this.kept.room)).open(ours, barred);
-    else {
-      // (whoever has tried too many hears the same whether there is such a room or not, and at the same moment)
-      const bye = (why: 'none' | 'tries') => { try { ours.send(JSON.stringify({ t: 'bye', why, say: WHY[why] })); ours.close(1000); } catch { /* they have gone */ } };
-      if (barred) { let said = false; ours.addEventListener('message', () => { if (!said) bye('tries'); said = true; }); }
-      else { if (from) await doorOf(this.env, from).fetch('https://door/wrong', { method: 'POST' }); bye('none'); }
-    }
+    const keeper = this.kept && (this.keeper ??= this.open(this.kept.room));
+    if (req.headers.get(BARRED) !== null) barred(ours, keeper);
+    else if (keeper) keeper.open(ours);
+    else { if (from) await doorOf(this.env, from).fetch('https://door/wrong', { method: 'POST' }); turnAway(ours, 'none'); }
     return new Response(null, { status: 101, webSocket: theirs } as ResponseInit);
   }
 

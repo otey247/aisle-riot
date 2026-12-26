@@ -1,7 +1,8 @@
 // Keeps a room going: opens its door to WebSockets, calls it when it has asked to be called, and has it written down often
 // enough that little is lost when the server falls over. The same for every kind of server (node.ts, cloudflare.ts), which
 // only have to find the right room, hand over the socket, and know where to write.
-import { Room, type Caller, type KeptRoom } from './room';
+import { WHY, type Why } from '../net/talk';
+import { LONGEST, type Caller, type KeptRoom, type Room } from './room';
 
 /** As much of a WebSocket as a server's end needs, whoever made it. Its messages have to come as ArrayBuffers. */
 export interface Socket {
@@ -22,6 +23,20 @@ export interface Keeping {
   save?(k: KeptRoom): void;
 }
 
+/** Not let in, and told why. (A page cannot see why it was refused, so it is let in to be told) */
+export function turnAway(s: Socket, why: Why) { try { s.send(JSON.stringify({ t: 'bye', why, say: WHY[why] })); s.close(1000); } catch { /* they have gone */ } }
+/** Somebody calls from where too many wrong codes have come from (limits.ts). Only whoever has a place in the room already
+ *  is let into it. Everybody else hears the same, at the same moment, whatever they say or do not say, and whether or not
+ *  there is such a room: or they could go on trying codes, and see which of them is answered differently. */
+export function barred(s: Socket, room: Keeper | undefined) {
+  let over = false; const late = setTimeout(() => { if (!over) { over = true; turnAway(s, 'tries'); } }, 5000);
+  s.addEventListener('message', e => {
+    if (over) return; over = true; clearTimeout(late);
+    if (room && typeof e.data === 'string' && e.data.length <= LONGEST && room.room.knows(e.data)) room.open(s, e.data); else turnAway(s, 'tries');
+  });
+  for (const how of ['close', 'error'] as const) s.addEventListener(how, () => { over = true; clearTimeout(late); });
+}
+
 export class Keeper {
   private timer: ReturnType<typeof setTimeout> | undefined; private asleep = false; private over = false; private saved = -Infinity;
   /** `speed` is for checks: a match that plays this many times as fast as life. */
@@ -29,14 +44,15 @@ export class Keeper {
   static now(speed = 1) { return Date.now() * speed; }
   private now() { return Keeper.now(this.speed); }
 
-  /** `barred`: Room.enter */
-  open(s: Socket, barred = false) {
-    const c: Caller = this.room.enter({ send: m => s.send(m), close: () => { try { s.close(1000); } catch { /* it is closed */ } } }, this.now(), barred);
+  /** `first`: what has been heard from it already */
+  open(s: Socket, first?: string) {
+    const c: Caller = this.room.enter({ send: m => s.send(m), close: () => { try { s.close(1000); } catch { /* it is closed */ } } }, this.now());
     this.asleep = false;
     // (words may change what is due next: a match starts. Commands wait for the step they are for)
     s.addEventListener('message', e => { this.safely(() => this.room.hear(c, typeof e.data === 'string' ? e.data : new Uint8Array(e.data), this.now())); if (typeof e.data === 'string') this.call(); });
     const gone = () => { this.safely(() => this.room.gone(c, this.now())); this.call(); };
     s.addEventListener('close', gone); s.addEventListener('error', gone);
+    if (first !== undefined) this.safely(() => this.room.hear(c, first, this.now()));
     this.call();
   }
 

@@ -16,7 +16,7 @@ import { WebSocketServer } from 'ws';
 import { WHY, newCode, readCode, type Rooms } from '../net/talk';
 import { VERSION } from '../net/version';
 import { warm } from './game';
-import { Keeper, type Socket } from './keeper';
+import { Keeper, barred, turnAway, type Socket } from './keeper';
 import { Allowance, OPENING, WRONG, addressOf } from './limits';
 import { EMPTY, LONGEST, Room, type KeptRoom } from './room';
 import { Shelf } from './shelf';
@@ -92,14 +92,13 @@ export async function serve({ port = 8080, most = 40, files = null, saves = null
     if (said === undefined) { socket.on('error', () => {}); socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
     sockets.handleUpgrade(req, socket, head, ws => {
       ws.binaryType = 'arraybuffer';
-      const code = readCode(said), who = from(req), barred = !wrong.may(who, Date.now()), keeper = code ? rooms.get(code) ?? wake(code) : undefined;
-      if (keeper) { keeper.open(ws as unknown as Socket, barred); return; }
-      // (a page cannot see why it was refused, so it is let in to be told. Whoever has tried too many hears the same whether
-      // there is such a room or not, and at the same moment: when they have said who they are)
-      const bye = (why: 'none' | 'tries') => { ws.send(JSON.stringify({ t: 'bye', why, say: WHY[why] })); ws.close(1000); };
-      ws.on('error', () => {}); if (barred && code) { ws.once('message', () => bye('tries')); setTimeout(() => ws.terminate(), 5000).unref(); return; }
-      if (code) wrong.use(who, Date.now());
-      bye('none');
+      const code = readCode(said), who = from(req), s = ws as unknown as Socket, keeper = code ? rooms.get(code) ?? wake(code) : undefined;
+      ws.on('error', () => {});
+      // (something that cannot be a code is no guess, and is not counted as one)
+      if (!code) turnAway(s, 'none');
+      else if (!wrong.may(who, Date.now())) barred(s, keeper);
+      else if (keeper) keeper.open(s);
+      else { wrong.use(who, Date.now()); turnAway(s, 'none'); }
     });
   });
 

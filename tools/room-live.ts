@@ -123,7 +123,9 @@ async function enough(at: string) {
   const { code } = (await (await fetch(`${at}/rooms`, { method: 'POST' })).json()) as { code: string };
   const says = async (c: string, token = 'somebody-who-has-been-guessing') => { const s = socket(at, c); let said = ''; s.on('open', () => s.send(JSON.stringify({ t: 'join', v: VERSION, token, seat: 3, outfit: '', decal: '' }))); s.on('message', (m, binary) => { if (!binary) said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(1500)]); s.terminate(); return /"why":"(\w+)"/.exec(said)?.[1] ?? 'in'; };
   ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'a room lets in whoever has its code'); let n = 0, last = ''; while (n < 20 && (last = await says(`BBBB${'BCDFGHJKMNPQRTVWXYZ'[n]}`)) === 'none') n++;
+  const silent = async (c: string) => { const s = socket(at, c), t = Date.now(); let said = ''; s.on('message', m => { said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(9000)]); s.terminate(); return [/"why":"(\w+)"/.exec(said)?.[1], Math.round((Date.now() - t) / 1000)].join(); };
   ok(last === 'tries' && n >= 8 && n <= 13, 'a dozen codes that are nobody\u2019s, and that is all', [n, last]); ok(await says(code) === 'tries', 'and then the right one is no different from the others'); ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'but for somebody who was in there already');
+  { const [a, b] = await Promise.all([silent(code), silent('BBBBB')]); ok(a === b && a.startsWith('tries'), 'not even to somebody who says nothing', [a, b]); }
   let rooms = 0, how = 201; while (rooms < 12 && (how = (await fetch(`${at}/rooms`, { method: 'POST' })).status) === 201) rooms++; ok(how === 429 && rooms >= 2 && rooms <= 6, 'nor are there rooms without end', [rooms, how]);
 }
 

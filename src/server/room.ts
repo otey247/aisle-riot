@@ -59,7 +59,7 @@ export class Caller {
   who: Guest | null = null;
   /** when anything was last heard from it, and how much more it may say */
   heard: number; private spare = SPARE; private at: number;
-  open = true; barred = false;
+  open = true;
   constructor(readonly door: Door, now: number) { this.heard = this.at = now; }
   /** Something has come in. False when it is more than anybody would send. */
   within(now: number, cost: number) { this.spare = Math.min(SPARE, this.spare + (now - this.at) * PER_SECOND / 1000) - cost; this.heard = this.at = now; return this.spare >= 0; }
@@ -137,10 +137,11 @@ export class Room {
   get closes() { return this.quiet + EMPTY; }
 
   // ---------- connections ----------
-  /** A connection has been opened. Whose it is comes next, in words. `barred`: too many wrong codes have come from where it
-   *  comes from (limits.ts), and only somebody who has a place here already is let in. */
-  enter(door: Door, now: number, barred = false): Caller {
-    const c = new Caller(door, now); c.barred = barred; this.callers.add(c);
+  /** These are the first words of somebody who has a place here. */
+  knows(words: string) { const a = ask(words); return a?.t === 'join' && this.people.some(p => p.token === a.token); }
+  /** A connection has been opened. Whose it is comes next, in words. */
+  enter(door: Door, now: number): Caller {
+    const c = new Caller(door, now); this.callers.add(c);
     if (this.callers.size > CALLERS) this.end(c, 'full', now);
     return c;
   }
@@ -201,7 +202,6 @@ export class Room {
       p.outfit = a.outfit; p.decal = a.decal;
       if (this.game && p.playing >= 0) { comeBack(this.game.w, p.playing); if (!old && !this.held) this.tally.back++; }
     } else {
-      if (c.barred) { this.end(c, 'tries', now); return; }
       if (this.people.length >= SEATS + ONLOOKERS) { this.end(c, 'full', now); return; }
       if (this.closing) { this.end(c, 'restart', now); return; }
       p = c.who = new Guest(++this.ids, a.token, -1, a.outfit, a.decal, c); p.seat = this.free(a.seat); this.people.push(p);

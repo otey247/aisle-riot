@@ -12,9 +12,10 @@ import { Line, type Weather } from '../src/net/wire';
 import { SEATS, ONLOOKERS, newCode, outcome, readCode, type Why } from '../src/net/talk';
 import { deserialize, serialize } from 'node:v8';
 import { EMPTY, LONGEST, Room, type Caller, type KeptRoom } from '../src/server/room';
+import { Keeper, barred } from '../src/server/keeper';
 import { Allowance, OPENING, WRONG, addressOf } from '../src/server/limits';
 import type { Note } from '../src/server/tally';
-import { Keeper } from '../src/server/keeper';
+import { VERSION } from '../src/net/version';
 import type { Socket } from '../src/client/net/online';
 import { quit } from '../src/sim/leaving';
 import { differences } from './net-compare';
@@ -30,7 +31,7 @@ class Cable implements Socket {
   readonly up: Line<M>; readonly down: Line<M>; caller: Caller; dead = false; private shut = false; private left = false;
   constructor(private readonly on: Stage, how: Weather, rnd: () => number) {
     this.up = new Line<M>(how, rnd); this.down = new Line<M>(how, rnd);
-    this.caller = on.room.enter({ send: m => { if (!this.dead) this.down.send(m, on.now); }, close: () => { this.shut = true; } }, on.now * 1000, on.barred);
+    this.caller = on.room.enter({ send: m => { if (!this.dead) this.down.send(m, on.now); }, close: () => { this.shut = true; } }, on.now * 1000);
     on.cables.add(this);
   }
   send(m: M) { if (!this.dead && !this.left) this.up.send(typeof m === 'string' ? m : m.slice(), this.on.now); }
@@ -50,7 +51,7 @@ class Cable implements Socket {
 
 /** A room and the people in it, on a clock of our own. */
 class Stage {
-  now = 1000; room: Room; notes: Note[] = []; /** connections come from somewhere that has tried too many codes */ barred = false; readonly cables = new Set<Cable>(); readonly players: Player[] = []; busy = 0; ran = 0; private due: number | null = 0;
+  now = 1000; room: Room; notes: Note[] = []; readonly cables = new Set<Cable>(); readonly players: Player[] = []; busy = 0; ran = 0; private due: number | null = 0;
   constructor(seed: number, readonly how: Weather = { delay: 0.03, jitter: 0.01, loss: 0 }) { this.rnd = dice(seed); this.room = new Room('TESTS'.replace(/./g, 'B'), this.now * 1000, this.rnd, null, n => this.notes.push(n)); }
   /** The room as it is written down now. */
   kept() { return serialize(this.room.keep()); }
@@ -207,9 +208,13 @@ function limits() {
   let tries = 0; for (let t = at; t < at + 3600e3; t += 1000) if (a.may('z', t)) { a.use('z', t); tries++; } ok(tries < 300 && 21 ** 5 / tries / 24 > 500, 'at that rate it takes years to have tried them all', `${tries} an hour`);
   a.use('x', at + 1e9); ok(a.size === 1, 'whoever has not been heard of for a while is forgotten', a.size); ok(OPENING.most >= 4, 'an evening may take a few rooms');
   ok(addressOf('::ffff:10.0.0.7') === '10.0.0.7' && addressOf('10.0.0.7') === '10.0.0.7' && addressOf('2001:0db8:0:1::5') === addressOf('2001:db8:0:1:ffff:1:2:3') && addressOf('2001:db8:0:2::5') !== addressOf('2001:db8:0:1::5') && addressOf('::1') === '0:0:0:0::/64' && addressOf('fe80::1%eth0') === 'fe80:0:0:0::/64', 'one address, however it is written', addressOf('2001:0db8:0:1::5'));
-  // somebody at the same address has been guessing
-  const s = new Stage(33), p = s.come(4), q = s.come(5); p.online.start(); s.run(14); s.barred = true; s.line(p).cut(); s.run(1); p.come(s.cable()); s.run(0.4);
-  ok(!p.over && s.w.shoppers[4].away === 0, 'whoever has a place gets back to it whatever goes on at their address'); const x = s.come(6); ok(x.over === 'tries' && s.room.people.length === 2, 'and nobody new comes in from there', x.over); s.barred = false; ok(!s.come(6).over && !q.over, 'until they may');
+  // somebody has been guessing. A room that is there and one that is not are not to be told apart, whatever they try
+  const k = new Keeper(new Room('BBBBB', Keeper.now(), dice(1))), sock = () => { const on: Record<string, ((e: any) => void)[]> = {}, said: string[] = [], z = { said, on: (t: string, e: any = {}) => { for (const f of [...(on[t] ?? [])]) f(e); }, send(m: any) { said.push(typeof m === 'string' ? m : 'news'); }, close() { said.push('closed'); }, addEventListener(t: string, f: any) { (on[t] ??= []).push(f); } }; return z; };
+  const join = (token: string, v = VERSION) => JSON.stringify({ t: 'join', v, token, seat: 3, outfit: '', decal: '' }), friend = sock(); k.open(friend); friend.on('message', { data: join('a-friend-who-was-here-first') });
+  const heard = [join('somebody-who-is-guessing'), join('somebody-who-is-guessing', 'yesterday'), 'what', '', 'x'.repeat(5000), new ArrayBuffer(8), JSON.stringify({ t: 'pong', n: 1 })].map(data => [k, undefined].map(room => { const z = sock(); barred(z as any, room); z.on('message', { data }); z.on('message', { data }); return z.said.join(); }));
+  ok(heard.every(([a, b]) => a === b && /^{"t":"bye","why":"tries"[^{]*},closed$/.test(a)) && k.room.people.length === 1, 'whoever has tried too many hears the same from a room and from none, whatever they say', heard);
+  const again = sock(); barred(again as any, k); again.on('message', { data: join('a-friend-who-was-here-first') }); ok(again.said.some(m => m.includes('"t":"room"')) && !again.said.includes('closed') && friend.said.at(-1) === 'closed', 'and whoever has a place in it gets back to it', again.said); k.drop();
+  const s = new Stage(33), p = s.come(4);
   for (let i = 0; i < 80; i++) s.cable(); s.run(0.2); ok([...s.cables].length < 60 && !p.over, 'nobody fills the doorway', [...s.cables].length); s.run(12); ok(s.come(8).seat === 8, 'and it is clear again soon');
 }
 /** What is written down about a match, for whoever looks after the server. */
