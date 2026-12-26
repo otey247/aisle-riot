@@ -1014,10 +1014,12 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .turn .ic { font-size: 1.9em; }
 
 /* the connection. Nothing is said about it while it is well */
-.net-tip { position: absolute; left: 50%; top: 5.6em; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 0.55em; background: var(--ink); color: #fff; border-radius: 0.2em; padding: 0.55em 0.95em 0.48em 0.75em; font: 700 max(1.1em, 12px)/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; white-space: nowrap; }
-/* (under the card of whatever the show is up to, and what else there is to say goes under it) */
-.hud.show-on:not(.off) ~ .net-tip { top: 11.9em; }
-.net-on .hud:not(.panel-up) .alerts { top: 9.8em; } .net-on .hud.show-on:not(.panel-up) .alerts { top: 17.6em; }
+.net-tip { position: absolute; left: 50%; top: 6.3em; transform: translateX(-50%); z-index: 6; }
+.net-t { display: flex; align-items: center; gap: 0.55em; background: var(--ink); color: #fff; border-radius: 0.2em; padding: 0.55em 0.95em 0.48em 0.75em; font: 700 max(1.1em, 12px)/1 'Barlow Condensed', sans-serif; letter-spacing: 0.14em; white-space: nowrap; }
+/* (as the HUD is measured, and under the card of whatever the show is up to; what else there is to say goes under it, and the
+   words in it do not get as small as the rest on a phone) */
+.hud.show-on:not(.off) ~ .net-tip { top: 13.2em; }
+.net-on .hud:not(.panel-up) .alerts { top: calc(6.7em + 2.2 * max(1.1em, 12px)); } .net-on .hud.show-on:not(.panel-up) .alerts { top: calc(13.6em + 2.2 * max(1.1em, 12px)); }
 .net-tip .ic { font-size: 1.15em; margin-top: -0.06em; }
 .net-down { position: absolute; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(11, 12, 15, 0.82); }
 .net-down-c { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 2em; }

@@ -64,7 +64,7 @@ export class RoomUi extends Focus {
       this.tags.push({ root: t, name: new Txt(span('', t)), vis: new Vis(t), me: new Flag(t, 'is-me'), away: new Flag(t, 'is-away'), mark, on: false, x: NaN, y: NaN });
     }
     // over whatever is on the screen
-    this.tip = div('net-tip off', parent); this.tipI = ico('signal', '', this.tip); this.tipT = new Txt(span('', this.tip));
+    this.tip = div('net-tip off', parent); const said = div('net-t', this.tip); this.tipI = ico('signal', '', said); this.tipT = new Txt(span('', said));
     this.down = div('net-down off', parent);
     const d = div('net-down-c', this.down); ico('signal', 'net-down-i', d); div('net-down-t', d, 'CONNECTION LOST'); this.downN = new Txt(div('net-down-n', d)); this.downS = new Txt(div('net-down-s', d));
   }
@@ -341,7 +341,7 @@ export class RoomUi extends Focus {
     this.tipFor = say ? Math.min(2, this.tipFor + dt) : reading ? 0 : Math.max(0, this.tipFor - dt);
     if (say) this.tipWas = say;
     const on = !dim && (say ? this.tipFor > 0.25 || lost || t === 'held' : this.tipFor > 1.2);
-    this.tip.classList.toggle('off', !on); this.parent.classList.toggle('net-on', on); if (on) { this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
+    this.tip.classList.toggle('off', !on); this.parent.classList.toggle('net-on', on); if (on) { this.tip.style.fontSize = this.host.settings.hudScale + 'em'; this.tipT.set(this.tipWas); setIco(this.tipI, 'signal'); }
   }
   private w = 1; private h = 1;
   /** what is left of the picture beside or over the words */
