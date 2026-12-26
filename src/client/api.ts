@@ -70,6 +70,8 @@ export interface UiHost {
   settings: Settings;
   profile: Profile;
   readonly room: RoomHost;
+  /** this contestant's model is still on its way, and how much of the models is here, percent; or -1 */
+  coming(id: number): number;
   applySettings(): void; // persist settings and push them to renderer / audio / input
   saveProfile(): void;
   startMatch(req: MatchRequest): void; // called from a click or key handler (pointer lock + audio unlock happen inside)

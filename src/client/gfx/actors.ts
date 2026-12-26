@@ -572,6 +572,8 @@ export class ActorsGfx {
   /** Whoever's model is still on its way is not there yet, rather than there as the procedural body that keeps their
    *  place. For where nobody can be hurt by not seeing them: the title, the line-up, the opening shot (main.ts). */
   offstage = false;
+  /** this one is not to be seen for that reason */
+  absent(id: number) { const r = this.rigs[id]; return this.offstage && !!r?.modelled && !r.kid?.live && !kidLib.failed; }
   /** how many of them have a model that is on its way */
   get arriving() { let n = 0; if (!kidLib.failed) for (const r of this.rigs) if (r.modelled && !r.kid?.live && !r.kid?.compiled) n++; return n; }
   private attach(r: Rig, pack: KidPack) {
@@ -1191,7 +1193,7 @@ export class ActorsGfx {
       // (each of them at their own pace: somebody held on a blow stands still in a match that does not, held.ts)
       const r = this.rigs[s.id], p = rs.shoppers[s.id], dt = step * (rs.pace[s.id] ?? 1), time = now - (rs.lag[s.id] ?? 0);
       if (r.kid && !r.kid.live) { if (r.kid.compiled) this.goLive(r); else if (!this.linked.has(r.kid)) this.warm(r.kid); else if (r === this.dressing) do this.warmDraw(r); while (this.linked.has(r.kid) && performance.now() < this.warmTill); }
-      const sk = r.kid?.live ? r.kid : null, absent = this.offstage && !sk && r.modelled && !kidLib.failed;
+      const sk = r.kid?.live ? r.kid : null, absent = this.absent(s.id);
       if (s.state !== r.lastState) { if (s.state === 'ko' || s.state === 'out') r.vis = 1; r.lastState = s.state; }
       // eliminated shoppers leave the floor after a beat
       let scale = 1;

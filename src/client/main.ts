@@ -79,7 +79,7 @@ function boot(): Booted {
   // stays at its opening shot. For as long as more of them keeps coming: not when nothing has for CAST_STALL seconds, and
   // no match for longer than CAST_MATCH in all
   const CAST_STALL = 20, CAST_MATCH = 75;
-  let castIdle = 0, castOpen = 0, castOver = false, castGot = -1, castLast = 0, castSaid = 0, empty = false;
+  let castIdle = 0, castOpen = 0, castOver = false, castGot = -1, castLast = 0, castSaid = 0, castPct = -1, empty = false;
   // 'auto' starts where gfx/quality.ts autoStartQuality puts it (software rasterizer: low, touch: medium, else high);
   // the watchdog below can only step down from there
   let quality = view.quality;
@@ -169,6 +169,7 @@ function boot(): Booted {
 
   const host: UiHost = {
     settings, profile, room,
+    coming: id => (view.actors?.absent(id) ? castPct : -1),
     applySettings() {
       saveSettings(settings);
       audio.apply(settings);
@@ -562,9 +563,9 @@ function boot(): Booted {
     if (!opening) castOpen = 0; else { if (!castOpen) castOver = false; if (!paused) castOpen += waited || 1e-3; }
     if (castIdle > CAST_STALL || castOpen > CAST_MATCH) castOver = true;
     view.offstage = coming && !castOver && (opening || state === 'title' || state === 'lineup' || state === 'watch');
-    const early = view.offstage && opening && session.alone;
+    const early = view.offstage && opening && session.alone; castPct = bytes ? Math.floor(100 * bytes.got / Math.max(1, bytes.of)) : -1;
     if (!early) castSaid = 0;
-    else if ((castSaid -= dt) <= 0) { castSaid = 1; const k = Math.floor(100 * bytes!.got / Math.max(1, bytes!.of)); ui.toast(k < 100 ? `The contestants are on their way: ${k}%` : 'The contestants are getting ready'); }
+    else if ((castSaid -= dt) <= 0) { castSaid = 1; ui.toast(castPct < 100 ? `The contestants are on their way: ${castPct}%` : 'The contestants are getting ready'); }
     // (a match with other people in it waits for nobody's picture, and no knockout beat slows it down)
     const waits = (held || early) && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)

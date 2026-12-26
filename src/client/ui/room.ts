@@ -260,7 +260,7 @@ export class RoomUi extends Focus {
       : me.ready ? `You are in. The host starts the show.${looking}` : `Pick who you are, then say when.${looking}`);
     const i = this.at; this.plate.no.classList.toggle('off', i < 0); this.plate.kick.set(room.host ? 'YOU ARE \u00b7 HOST' : 'YOU ARE');
     if (i < 0) { this.plate.name.set('LOOKING ON'); this.plate.bio.set('In nobody\u2019s shoes, for now.'); }
-    else { const card = castCard(i); this.number(this.plate.no, i); this.plate.name.set(CONTESTANTS[i].name.toUpperCase()); this.plate.bio.set(`${card.age}. ${card.bio}`); }
+    else { this.number(this.plate.no, i); this.plate.name.set(CONTESTANTS[i].name.toUpperCase()); this.about(); }
     const by = new Map<number, Person>(); for (const p of v.people) if (p !== me && p.seat >= 0) by.set(p.seat, p);
     this.tags.forEach((t, k) => {
       const p = k === i ? me : by.get(k), mine = p === me;
@@ -309,9 +309,16 @@ export class RoomUi extends Focus {
   }
 
   /** Every frame, whatever is on the screen. view: where the picture has everybody (the line-up). */
+  /** a word about who they have picked, or why nobody is standing there */
+  private about() {
+    if (this.at < 0) return;
+    const card = castCard(this.at), k = this.host.coming(this.at);
+    this.plate.bio.set(k < 0 ? `${card.age}. ${card.bio}` : k < 100 ? `On their way to the store: ${k}%.` : 'At the door. One moment.');
+  }
   frame(dt: number, view: ViewApi, device: 'kbm' | 'pad', touch: boolean) {
     if (device !== this.device || touch !== this.touch) { this.device = device; this.touch = touch; this.root.querySelectorAll('.rm-open .key').forEach(e => { e.textContent = touch ? 'TAP' : device === 'pad' ? 'A' : 'ENTER'; }); if (this.page === 'lineup') this.paint(); }
     if (this.page === 'lineup') {
+      this.about();
       const now = performance.now();
       if (this.sendT && now >= this.sendT) this.flush();
       if (this.want >= 0 && now - this.wantT > 1500 && !this.sendT) { this.want = -1; this.news(); } // (somebody else got there first)
