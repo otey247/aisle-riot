@@ -8,7 +8,7 @@
 // Matches on a server started here play four times as fast as life (--speed 1 to have them as they are). `--mode lss`
 // or `--mode toyrun` plays only one; `--secs 60` looks no further than that many seconds into it.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -35,7 +35,7 @@ function digest(w: World) {
 }
 
 // ---------- some of the players, in a program of their own ----------
-interface Told { seat: number; result: string; last: string; tick: number; digest: string; matches: number; over: string; trip: number; /** milliseconds between updates, and how many times it was that long */ gaps: [number, number][]; bytes: number; waits: number; /** the step the match was at when they were back after the server had fallen over, and whether everything was where they had seen it at that step the first time (null: they had not got that far) */ again: [number, boolean | null] | null }
+interface Told { seat: number; result: string; last: string; tick: number; digest: string; matches: number; over: string; trip: number; /** milliseconds between updates, and how many times it was that long */ gaps: [number, number][]; bytes: number; waits: number; /** the step the match was at when they were back after the server had fallen over, and whether everything was where they had seen it at that step the first time (null: they had not got that far), and where it is */ again: [number, boolean | null, number] | null }
 const boxes = (w: World) => { let h = 0; for (const i of w.items) h = Math.imul(h ^ (i.loc * 4001 + i.ref), 0x01000193); for (const c of w.carts) for (const i of c.items) h = Math.imul(h ^ (c.id * 4001 + i), 0x01000193); for (const s of w.shoppers) h = Math.imul(h ^ s.score, 0x01000193); return h; };
 async function crowd() {
   // (whoever started this has gone: nobody is left knocking at a door that somebody else is about to test)
@@ -44,7 +44,7 @@ async function crowd() {
   const heard = new Map<Player, { at: number; gaps: number[]; trips: number[]; bytes: number }>();
   const players = Array.from({ length: many }, (_, i) => new Player(from + i, dice(from + i + 1))), lines = new Map<Player, WebSocket>();
   // what everybody saw, step by step, for as long as the server may have to go back
-  const saw = new Map<Player, Map<number, number>>(), again = new Map<Player, [number, boolean | null]>(), back = new Set<Player>();
+  const saw = new Map<Player, Map<number, number>>(), again = new Map<Player, [number, boolean | null, number]>(), back = new Set<Player>();
   const come = (p: Player) => {
     const s = socket(at, code), h = heard.get(p) ?? { at: 0, gaps: [], trips: [], bytes: 0 }; heard.set(p, h); h.at = 0; lines.set(p, s); p.come(s as any, false);
     s.on('open', () => { const ask = setInterval(() => { const t = performance.now(); s.once('pong', () => h.trips.push(performance.now() - t)); s.ping(); }, 1000); s.on('close', () => clearInterval(ask)); });
@@ -61,7 +61,7 @@ async function crowd() {
     for (const p of players) {
       if (falls < Infinity && p.session && !again.has(p)) {
         const { w } = p.session, seen = saw.get(p) ?? new Map<number, number>(); saw.set(p, seen);
-        if (back.has(p)) { if (w.tick > 3600) { const x = seen.get(w.tick); again.set(p, [w.tick, x === undefined ? null : x === boxes(w)]); } }
+        if (back.has(p)) { if (w.tick > 3600) { const x = seen.get(w.tick), is = boxes(w); again.set(p, [w.tick, x === undefined ? null : x === is, is]); } }
         else p.watch = w.time > falls - 12 ? () => { const x = p.session!.w; seen.set(x.tick, boxes(x)); } : undefined;
       }
       p.tick(dt); if (p.session?.w.ms.phase === 'ended' && !reported.has(p.session)) { reported.add(p.session); p.online.report(p.session.report); }
@@ -97,7 +97,8 @@ async function match(at: string, mode: string, speed: number, secs: number, fall
   if (falls < Infinity) {
     const [a] = told.filter(t => t.again).map(t => t.again![0]), seen = told.filter(t => t.again && t.again[1] !== null).length;
     ok(told.every(t => t.again && t.again[0] === a), `${mode}: the server fell over, and everybody was back at the same moment of the match`, told.map(t => t.again?.[0]));
-    ok(seen >= SEATS / 2 && told.every(t => t.again?.[1] !== false), `${mode}: with every box where it had been`, told.map(t => t.again?.[1]));
+    // (whoever has seen it before speaks for the others, if they all see the same now)
+    ok(seen > 0 && told.every(t => t.again && t.again[1] !== false && t.again[2] === told[0].again![2]), `${mode}: with every box where it had been`, told.map(t => t.again));
     console.log(`       it fell over, and went on from ${(a / 60).toFixed(0)} s, as ${seen} of them had seen it the first time`);
   } else if (whole) ok(told.filter(t => t.matches === 2).length === SEATS / EACH && told.every(t => t.matches <= 2), `${mode}: those who lost their connection were back in the match, and nobody else had to be`, told.map(t => t.matches));
   if (whole) {
@@ -137,6 +138,12 @@ function start(kind: string, port: number, speed: number): ChildProcess {
   return kind === 'node' ? spawn(process.execPath, ['out/rooms.cjs', '--serve'], { env, stdio: ['ignore', 'pipe', 'pipe'] })
     : spawn('node_modules/.bin/wrangler', ['dev', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', String(port + 1000), '--var', `SPEED:${speed}`, '--persist-to', join(keeps, 'wrangler'), '--show-interactive-dev-session=false'], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 }
+/** how long ago anything about a room was written down, milliseconds */
+const quiet = () => {
+  let last = 0;
+  for (const f of readdirSync(keeps, { recursive: true, encoding: 'utf8' })) if (/^rooms|wrangler.v3.do./.test(f)) { try { const s = statSync(join(keeps, f)); if (s.isFile()) last = Math.max(last, s.mtimeMs); } catch { /* it has been put in the place of another */ } }
+  return Date.now() - last;
+};
 async function main() {
   const [what] = argv, here = what === 'node' || what === 'cloudflare', speed = here ? +opt('speed', '4') : 1, port = +opt('port', what === 'node' ? '8841' : '8842'), secs = +opt('secs', 'Infinity');
   const at = here ? `http://127.0.0.1:${port}` : what.replace(/\/$/, ''); let server: ChildProcess | null = null, log = '';
@@ -149,7 +156,13 @@ async function main() {
   await doors(at, here || argv.includes('--files'));
   const modes = opt('mode', 'toyrun,lss').split(',');
   // without a word, when all of the matches are far enough on: what is left of it is what it had written down
-  const falls = here && secs === Infinity ? 100 : Infinity; let so = 0; const fall = async () => { if (++so < modes.length) return; const dead = new Promise(done => server!.on('exit', done)); if (what === 'cloudflare') process.kill(-server!.pid!, 'SIGKILL'); else server!.kill('SIGKILL'); await dead; await up(); };
+  const falls = here && secs === Infinity ? 100 : Infinity; let so = 0; const fall = async () => {
+    if (++so < modes.length) return;
+    // (not in the very moment that a match has been written down: nobody would have seen it like that yet)
+    for (const t = Date.now(); quiet() < 300 && Date.now() - t < 5000;) await wait(10);
+    const q = quiet(); console.log(`the server is made to fall over, ${Math.round(q)} ms after it last wrote something down`); ok(q < 6000, 'what is being played is written down all the time', q);
+    const dead = new Promise(done => server!.on('exit', done)); if (what === 'cloudflare') process.kill(-server!.pid!, 'SIGKILL'); else server!.kill('SIGKILL'); await dead; await up();
+  };
   await Promise.all(modes.map(m => match(at, m, speed, secs, falls, () => void fall())));
   if (here) await enough(at);
   if (server) { const over = new Promise<string>(done => server!.on('close', c => done('stopped'))); kill(); const how = await Promise.race([over, wait(8000).then(() => 'still running')]); ok(how === 'stopped', 'told to stop with nobody there, the server stops', how); if (how !== 'stopped') (server as ChildProcess).kill('SIGKILL'); }
