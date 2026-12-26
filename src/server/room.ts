@@ -214,7 +214,7 @@ export class Room {
       this.beat = now + PING;
       for (const c of [...this.callers]) if (now - c.heard > SILENCE) this.end(c, 'silent', now);
       this.sent.set(++this.pings, now); this.sent.delete(this.pings - 6);
-      for (const c of this.callers) if (c.who) this.say(c, { t: 'ping', n: this.pings });
+      for (const c of this.callers) if (c.who) this.say(c, { t: 'ping', n: this.pings, trip: Math.round(c.who.trip) });
     }
     // whoever has been gone too long is forgotten. Somebody who is still in the match has until their contestant has not
     for (const p of [...this.people]) if (!p.here && now - p.gone >= GRACE && !(this.game && p.playing >= 0 && this.game.w.shoppers[p.playing].away > 0)) this.leave(p, now);

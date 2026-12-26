@@ -136,6 +136,17 @@ When the buzzer goes, nobody is told who won. The show plays it out on the set f
 
 Then comes the receipt, with the set still lit behind it. Press A, Enter or tap to skip ahead one step at a time. Practice Aisle goes straight to its receipt.
 
+## Playing with friends
+
+Where the game is served together with [rooms](deployment.md#rooms), the title has *Play online*.
+
+- **Open a room**, and send the others its link, let them scan the square, or read the five characters out. **Enter a code** with the keyboard, by pasting, by touch, or on the grid with the stick.
+- **The line-up:** left and right (or the bumpers, or Q and E) choose who you are. The main button (Enter, or Menu on a controller) says that you are ready; for the host it starts the show. The host can start without the rest, and picks the show, the clock and the bots.
+- **Places with nobody in them are bots.** Come in while a show is on and you look on until the next one.
+- **The menu does not stop the show.** Your contestant stands where you left them.
+- **If your connection goes,** the game gets you back in by itself, for up to twenty seconds. Your contestant can be hit in the meantime.
+- **Afterwards:** a rematch on the same floor, another line-up, or home. When the host leaves, whoever has been there longest is host.
+
 ## Settings worth knowing
 
 Controller aim assist, rumble strength, a 1994 tube-television picture, caption size, reduced motion and colour assist are all in Settings. See [Configuration](configuration.md) for the full list.

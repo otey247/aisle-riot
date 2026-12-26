@@ -22,6 +22,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 http.createServer(async (req, res) => {
   try {
     const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (url === '/rooms') { res.writeHead(204).end(); return; } // (the page asks whether there are rooms here: npm run rooms has them)
     let p = resolve(root, '.' + url);
     if (p !== root && !p.startsWith(root + sep)) { res.writeHead(403).end(); return; }
     if ((await stat(p)).isDirectory()) p = resolve(p, 'index.html');

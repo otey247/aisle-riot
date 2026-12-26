@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: agreed, December 2026. Steps 1 to 6 are built. There is a server with rooms, scripted players finish matches on it, a player's own contestant answers the controls at once, and scripted fighters near the server and far from it do equally well. People have not played it against each other yet, and only they can say whether the fights feel fair. The game people play is still offline only: the screens for joining a room are step 7.
+Status: agreed, December 2026. Steps 1 to 7 are built: friends can open a room, get into it by a code, a link or a square to scan, and play matches together. That has been checked with scripted players and with several copies of the real game on one machine. People have not played it against each other yet, on real phones and real connections, and only they can say whether the fights feel fair. The game shows *Play online* where it is served together with rooms, which needs [a server](deployment.md#rooms).
 
 ## The plan in short
 
@@ -154,6 +154,7 @@ The design document's section "Multiplayer rules that must survive a messy match
 | The same person comes in twice | The new page has their place, and the old one is told so. |
 | Everybody drops out | The match runs on without them for 20 seconds and is then over. The room stays open for ten minutes. |
 | A page is put away for a while | The connection stays up and the match goes on. When the page is looked at again it goes straight to what is happening now. |
+| A page can only draw a few frames a second | It misses some of the match out rather than showing all of it late: never more than about two seconds behind. |
 | Commands stop for a moment | The server repeats the last movement for up to 0.1 s, then the contestant stops. Presses are never repeated. When the commands come in a heap afterwards they are gone through two at a time, and any more than a second old are dropped. A command or two to spare is only caught up with after some seconds, because each step the server makes up or leaves out is one the player's own screen did not expect. |
 | The server restarts mid-match | The room saves itself every five seconds, players reconnect by themselves, and the match resumes from the last save. |
 
@@ -180,10 +181,11 @@ Above a 250 ms round trip the game says the connection is slow, and public match
 Everything works from a controller, as the rest of the game does.
 
 - **Play online** joins the title menu, with two choices: *Open a room* and *Enter a code*. A room also has a link that joins directly, and a square code to scan with a phone.
-- **The line-up is the lobby.** The sixteen contestants stand at the store doors under the studio lights. Move along the line to choose one, and the camera frames them. A player who is ready raises a hand; an empty place is a bot, already warming up. The room code is the largest thing on the screen.
-- **The host's settings** are one row: mode, clock, bots on or off and how hard they are, start. (The room does all of this but bots off, which needs matches with fewer than sixteen in them.) A room can start with two people.
+- **The line-up is the lobby.** The sixteen contestants stand at the store doors under the studio lights, in two rows so that they are big enough to tell apart on a phone. Move along the line to choose one, and the camera frames them. A player who is ready raises a hand; a place with no name over it is a bot, already warming up. The room code is the largest thing on the screen. Everybody wears their contestant's own colours, because that is how sixteen people are told apart; outfits are for playing alone, and your cart keeps its flag.
+- **The host's settings** are one row: mode, clock, how hard the bots are, start. (Playing without bots is not built: it needs matches with fewer than sixteen in them.) A room can start with one person or sixteen, ready or not.
 - **Codes** are five characters without look-alikes or vowels, entered on a grid with the stick or typed.
 - **During a match** the HUD gains one item, shown only when needed: a plain connection icon with a few words. Losing the connection dims the picture and counts down the seconds left to return.
+- **Whoever comes in during a match** looks on, at anybody they like, and is in the line for the next.
 - **After the match** everyone sees the same ending, then *Rematch* on the same floor, *Change the line-up*, or *Leave*.
 
 The look follows the game's own: neutral surfaces, strong type, solid buttons, and state shown by the contestants themselves, by words and by icons. No tinted panels, coloured edges or status chips.
@@ -231,7 +233,7 @@ Each step is one pull request that leaves the offline game working and is merged
 | **4. The room** (built) | Join, seats, start, play, finish, on Cloudflare and Node | 16 scripted players finish both modes, with the same result on every screen |
 | **5. Prediction** (built) | Your own movement, driving and swings, immediate | At 100 ms, when nobody is hitting you: within 1 cm 95% of the time on a cart and 88% on foot. No visible jumps in recorded clips. |
 | **6. Fair fights** (built, not yet playtested) | Rewound hits, late guards, effects that do not stop the match | Scripted duels come out even between a 20 ms and a 150 ms player, then people playtest it |
-| **7. Private rooms** | Title menu, line-up, codes, links, rematch, shared ending. **First version to play with friends.** | Eight people on a mix of controllers, keyboards and phones finish three matches in a row |
+| **7. Private rooms** (built, not yet played by people) | Title menu, line-up, codes, links, rematch, shared ending. **First version to play with friends.** | Eight people on a mix of controllers, keyboards and phones finish three matches in a row |
 | **8. Staying up** | Reconnecting, saved rooms, version checks, limits, match statistics | A player and a server are cut off mid-match, and both come back with the right boxes |
 | **9. Public matches** | Matchmaking by region, bots for empty places, idle players, hidden positions | From *Play* to the horn in 30 seconds with nobody else online |
 | **10. Tuning from real matches** | Fight timing, how far back to draw rivals, and WebTransport if lost data proves a problem | Decided by what steps 8 and 9 record |
@@ -253,13 +255,13 @@ Steps 1, 2 and 3 go in order. Steps 0 and 4 can run beside 2 and 3, and the scre
 | Cloudflare cannot keep a steady 60 steps a second | Step 0 finds out first; the room also runs on Node |
 | One lost packet holds up everything behind it, a limit of WebSockets | Updates are small and movement is predicted; WebTransport is step 10 if the numbers call for it |
 | Offline and online drift into two games | One simulation, one client and one `Session` interface; offline checks run on every pull request |
-| Slow phones cannot predict and draw | Prediction costs about half a millisecond a step on the test machine, and under 4 ms with its processor slowed to a quarter. No real phone has been tried yet: do that with the first private rooms, in step 7 |
+| Slow phones cannot predict and draw | Prediction costs about half a millisecond a step on the test machine, and under 4 ms with its processor slowed to a quarter. No real phone has been tried yet: do that with the first private rooms |
 
 ## What is needed to begin
 
 - Steps 1 to 3 need nothing.
 - Step 0 needs a Cloudflare account and a deploy token. The free plan is enough for the test; the $5 plan is needed before regular play. With the account signed in, `npm run deploy` puts the rooms on it, and `node out/room-live.cjs https://<its address>` plays both modes there with 16 scripted players and reports the gaps between updates. See [Deployment](deployment.md#rooms).
-- Step 7 needs a web address for the game and a group of people to play it.
+- To finish step 7: a web address for the game, and eight people with controllers, keyboards and phones to play three matches in a row on it.
 
 ## Sources
 

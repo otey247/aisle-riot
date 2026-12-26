@@ -30,9 +30,9 @@ There is no automated release pipeline. Versions are not tagged.
 
 ## Rooms
 
-The game does not connect to a server yet, so nobody needs this to play it. It is here for trying out the multiplayer that is [being built](multiplayer-plan.md).
+To play with friends, the game has to be served by something that also has rooms; then *Play online* is on the title. Everywhere else the game is for one player, and nothing is missing from it. This is new: the [plan](multiplayer-plan.md) says what has been tried and what has not.
 
-**On your own machine or server:** `npm run rooms` builds the game and serves it with rooms on http://localhost:8080 ([settings](configuration.md#the-server-for-rooms)). Told to stop (Ctrl+C, or `SIGTERM`), it opens no more rooms and leaves when the last match is over, or after half an hour. Put a proxy with a certificate in front of it: a page served over HTTPS can only use secure WebSockets.
+**On your own machine or server:** `npm run rooms` builds the game and serves it with rooms on http://localhost:8080 ([settings](configuration.md#the-server-for-rooms)). Others on the same network can play at your machine's address on it, such as http://192.168.1.20:8080: open the game there yourself too, so that the link and the square code in the line-up work for them. Browsers may keep controllers from a page that is neither HTTPS nor localhost (Firefox does), so for an evening with controllers use a web address with a certificate. Told to stop (Ctrl+C, or `SIGTERM`), it opens no more rooms and leaves when the last match is over, or after half an hour. Put a proxy with a certificate in front of it: a page served over HTTPS can only use secure WebSockets.
 
 **On Cloudflare:** `npm run rooms:cloudflare` runs it in Cloudflare's own runtime on your machine and needs no account. `npm run deploy` puts it on an account: sign in first with `npx wrangler login`, or set `CLOUDFLARE_API_TOKEN`. `wrangler.jsonc` says what is deployed: the files in `dist/`, and one Durable Object for each room.
 

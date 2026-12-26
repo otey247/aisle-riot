@@ -43,7 +43,7 @@ export class Results {
   toLineup: ((mode: Mode) => void) | null = null;
   constructor(parent: HTMLElement, private host: UiHost) { this.root = div('results off', parent); }
 
-  hide() { this.open = false; this.root.classList.add('off'); for (const t of this.timers) clearTimeout(t); this.timers.length = 0; this.root.textContent = ''; }
+  hide() { this.open = false; this.again = this.room = null; this.asked = false; this.root.classList.add('off'); for (const t of this.timers) clearTimeout(t); this.timers.length = 0; this.root.textContent = ''; }
 
   show(w: World, meId: number, rw: Rewards) {
     this.hide();
@@ -218,7 +218,7 @@ export class Results {
       b.addEventListener('pointerenter', () => { if (this.focus !== i) { this.setFocus(i); this.host.sound('hover'); } });
       b.addEventListener('click', () => { this.host.sound('click'); act(); });
       (b as any)._act = act;
-      this.btns.push(b);
+      this.btns.push(b); return b;
     };
     if (practice) {
       // on to a real episode: the practice aisle was the warm-up for this. Like every episode it opens with
@@ -229,10 +229,33 @@ export class Results {
         else { const st = this.host.settings; this.host.startMatch({ mode: 'toyrun', minutes: st.minutes, difficulty: st.difficulty }); }
       });
       mk('', 'PRACTICE AGAIN', () => this.host.restart());
+    } else if (this.host.room.line !== 'off') {
+      // everybody who was in it: the same again, somebody or something else, or home
+      this.again = mk('btn-primary', '', () => this.rematch()); this.room = div('res-room', side); foot.before(this.room);
+      mk('', 'CHANGE THE LINE-UP', () => this.host.room.lineup()); mk('', 'LEAVE', () => this.host.room.leave());
+      this.news();
     } else mk('btn-primary', 'NEXT EPISODE', () => this.host.restart());
-    mk('', 'MAIN MENU', () => this.host.quitToMenu());
+    if (this.host.room.line === 'off') mk('', 'MAIN MENU', () => this.host.quitToMenu());
     this.focus = -1; this.setFocus(0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });
+    if (this.root.closest('.tall')) body.scrollTop = 0; // (held upright it is one long page, read from the top)
+  }
+  // ---------- in a room ----------
+  private again: HTMLElement | null = null; private room: HTMLElement | null = null; private asked = false;
+  /** For the host the same floor again, now; for everybody else a hand up for it. */
+  private rematch() { const r = this.host.room; if (r.line === 'off') { this.host.restart(); return; } const me = r.view?.people.find(p => p.id === r.view!.you); if (!me) return; if (r.host) { this.asked = true; r.start(true); } else r.ready(!me.ready); this.news(); }
+  /** something changed in the room */
+  news() {
+    if (this.open && this.again && this.host.room.line === 'off') { // the room has gone, and the receipt has not
+      const [again, line, home] = this.btns; if (!home) return;
+      again.classList.remove('is-done'); again.firstElementChild!.textContent = 'NEXT EPISODE'; home.firstElementChild!.textContent = 'MAIN MENU'; line.remove(); this.btns.splice(1, 1); this.room?.remove(); this.setFocus(0);
+      return;
+    }
+    const r = this.host.room, v = r.view, me = v?.people.find(p => p.id === v.you); if (!this.open || !this.again || !this.room || !v || !me) return;
+    const others = v.people.filter(p => p.seat >= 0 && p !== me), up = others.filter(p => p.ready).length;
+    this.again.firstElementChild!.textContent = r.host ? 'REMATCH' : me.ready ? 'READY FOR A REMATCH' : 'REMATCH'; this.again.classList.toggle('is-done', !r.host && me.ready);
+    this.room.textContent = r.host ? (this.asked && v.playing ? 'Same floor again, as soon as this one has been swept.' : !others.length ? 'Same floor again, whenever you like.' : `Same floor again. ${up} of ${others.length} ready.`)
+      : me.ready ? 'The host starts it. Same floor, same faces.' : 'Same floor again. The host starts it when you are ready.';
   }
   private setFocus(i: number) { this.focus = i; this.btns.forEach((b, k) => b.classList.toggle('is-focus', k === i)); }
   nav(k: NavKey) {

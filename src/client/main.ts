@@ -19,14 +19,18 @@ import { createAudio } from './audio';
 import { assets } from './assets';
 import { createUi } from './ui/index';
 import { skipAhead, SKIP_FRAME } from './ui/skip';
-import type { FrameInfo, MatchRequest, UiHost, Ui, AudioCtl } from './api';
+import type { FrameInfo, MatchRequest, RoomHost, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
 import { Recorder } from './replay';
 import { Finale } from './finale';
+import { Lineup } from './lineup';
+import { openRoom, roomsAt } from './net/online';
+import { Party, beat, codeInLink, forget, keepKid, lastKid, linkTo, tokenFor, type End } from './net/party';
 
 declare const DEV: boolean;
 
-type State = 'title' | 'play' | 'ending' | 'results';
+/** lineup: waiting with other people for a match to start. watch: looking on at one that they are in */
+type State = 'title' | 'lineup' | 'watch' | 'play' | 'ending' | 'results';
 
 /** The game, started: prepared resolves once the view can draw the title (View.prepare); progress is how far that has got, 0..1. */
 interface Booted { prepared: Promise<void>; progress(): number }
@@ -39,7 +43,10 @@ function boot(): Booted {
 
   const settings: Settings = loadSettings();
   const profile: Profile = loadProfile();
-  const applyOutfit = () => { const u = UNLOCKS.find(o => o.id === profile.outfit); if (u && u.hue !== undefined) CONTESTANTS[0].hue = u.hue; };
+  // (with other people everybody wears their contestant's own colours: it is how sixteen of them are told apart, and
+  // contestant 01 may well be somebody else)
+  const OWN_HUE = CONTESTANTS[0].hue; let company = false;
+  const applyOutfit = () => { const u = company ? undefined : UNLOCKS.find(o => o.id === profile.outfit); CONTESTANTS[0].hue = u?.hue ?? OWN_HUE; };
   applyOutfit();
 
   let view: View;
@@ -80,8 +87,70 @@ function boot(): Booted {
   const wish = emptyCmd(); // what the controls are asking for this frame
   const mv = { x: 0, y: 0 }, lk = { x: 0, y: 0 };
 
+  // ---------- other people ----------
+  let offered = false, opening = 0; // there are rooms where this page came from; the last time one was asked for
+  let mine = false, again = false, coming = 0; // the room was opened by us just now; a rematch as soon as there can be one; the match that is on its way in
+  function enter(code: string) {
+    company = true; applyOutfit();
+    party.go(code, { token: tokenFor(code), seat: lastKid(), outfit: profile.outfit, decal: profile.decal });
+    // (the door says so itself, and has the code still in it if there turns out to be no such room)
+    if (ui.room.page !== 'door') ui.showRoom('going');
+  }
+  const room: RoomHost = {
+    get offered() { return offered; }, get line() { return party.line; }, get code() { return party.code; }, get view() { return party.view; }, get host() { return party.host; }, get seat() { return party.seat; },
+    get trouble() { return party.trouble; }, get left() { return party.left; }, get link() { return linkTo(party.code); },
+    open() {
+      audio.unlock(); const n = ++opening; party.code = ''; ui.showRoom('going');
+      void openRoom().then(code => { if (n !== opening) return; if (code) { mine = true; enter(code); } else ui.showGone('NO ROOM TO BE HAD', 'The server could not open a room just now. Try again in a minute.', false); });
+    },
+    enter(code) { audio.unlock(); opening++; mine = false; enter(code); },
+    sit(seat) { party.sit(seat); }, ready(on) { party.ready(on); }, set(s) { party.set(s); },
+    // (the server is a few seconds behind the ending: what is still in the air comes down first)
+    start(same) { audio.unlock(); if (party.view?.playing) again = same; else party.start(same); },
+    lineup() { toLineup(); },
+    leave() { opening++; if (party.line === 'off') toTitle(); else party.leave(); },
+  };
+  const GONE: Record<End, string> = {
+    old: 'THERE IS A NEW VERSION', none: 'NO SUCH ROOM', full: 'THE LINE IS FULL', elsewhere: 'YOU ARE IN ANOTHER WINDOW', closed: 'THE ROOM HAS CLOSED', silent: 'THE LINE WENT QUIET', rubbish: 'SOMETHING GOT GARBLED',
+    broken: 'THE ROOM BROKE', restart: 'THE SERVER IS RESTARTING', late: 'THE SHOW WENT ON', unreached: 'NOBODY PICKED UP', left: '',
+  };
+  const party = new Party({
+    room(v, back) {
+      keepKid(party.seat);
+      if (back) {
+        try { history.replaceState(null, '', '#' + v.code); } catch { /* an address that cannot be written on */ }
+        if (mine) { mine = false; party.set({ mode: 'toyrun', minutes: settings.minutes === 5 ? 5 : 10, difficulty: settings.difficulty }); }
+        // nothing on: to the line. (With a match on, it comes next: `match`.) Somebody at an ending, or reading their receipt, is left to it
+        const missed = (state === 'play' || state === 'watch') && w.ms.phase !== 'ended';
+        if (!v.playing && (state === 'title' || missed)) { toLineup(); if (missed) ui.toast('The show ended while you were away'); }
+      }
+      if (again && !v.playing) { again = false; if (party.host) party.start(true); }
+      ui.roomNews();
+    },
+    match(s, v, same) {
+      // (the line went and came back over the ending: that is this page's own by now, and is not played twice)
+      if (same && (state === 'ending' || state === 'results')) return;
+      again = false; const n = ++coming, over = s.w.ms.phase === 'ended', late = same || s.w.ms.phase !== 'intro';
+      // (and somebody who walks in on the sweeping up has a place in the line, and nothing to see)
+      if (over && s.me < 0) { if (state !== 'lineup') toLineup(); return; }
+      const go = () => { if (n !== coming) return; if (s.me >= 0) startMatch({ ...v.settings, difficulty: v.settings.difficulty as 0 | 1 | 2, seat: s.me }, s, late); else startWatch(s); };
+      if (late) { go(); if (s.me >= 0 && !over) ui.toast('Back in the show'); } else ui.finale.pass(go);
+    },
+    over(why, say) {
+      coming++; again = mine = company = false; applyOutfit();
+      try { history.replaceState(null, '', location.pathname + location.search); } catch { /* as above */ }
+      if (why === 'left') { forget(); toTitle(); return; }
+      if (state === 'ending' || state === 'results') { ui.toast(say); ui.roomNews(); return; } // (the ending is this page's own, and so is the receipt)
+      const waiting = why === 'late' && state === 'lineup'; // (there was no show to go on without them)
+      if (state !== 'title') toTitle();
+      ui.showGone(waiting ? 'YOUR PLACE HAS GONE' : GONE[why], waiting ? 'You were gone for more than twenty seconds. The room may well still be there.' : say, why !== 'none' && why !== 'old' && why !== 'closed' && why !== 'broken' && why !== 'restart');
+    },
+  });
+  // (not by the frame: a page that nobody is looking at draws none, and has a place to keep all the same)
+  let beaten = 0; setInterval(() => { party.step(); const t = performance.now(); if (party.line === 'in' && t - beaten > 1900) { beaten = t; beat(party.code); } }, 250);
+
   const host: UiHost = {
-    settings, profile,
+    settings, profile, room,
     applySettings() {
       saveSettings(settings);
       audio.apply(settings);
@@ -93,7 +162,7 @@ function boot(): Booted {
     startMatch(req) { audio.unlock(); startMatch(req); },
     resume() { resume(); },
     restart() { audio.unlock(); startMatch(lastReq); },
-    quitToMenu() { toTitle(); },
+    quitToMenu() { room.leave(); },
     sound(id) { audio.ui(id); },
     warn(answer, pan) { audio.warn(answer, pan); input.rumble(answer === 'dodge' ? 0.25 : 0, 0.35, answer === 'dodge' ? 90 : 45); },
     captureKey: () => input.captureKey(),
@@ -125,6 +194,10 @@ function boot(): Booted {
     finish: () => finish(),
     hush: () => ui.captionsClear(),
   });
+  const lineup = new Lineup(view, () => settings.reduceMotion);
+  ui.room.onLook = (at, wide) => lineup.look(at, wide);
+  ui.room.onRoom = (left, foot) => lineup.room(left, foot);
+  ui.room.onFollow = dir => { if (state === 'watch') nextAlive(dir); };
 
   // ---------- flow ----------
   function join(s: Session) { session = s; w = s.w; me = s.me; view.live = !s.alone; }
@@ -138,15 +211,38 @@ function boot(): Booted {
     view.setMode('orbit');
     attractT = 0; attractId = 3; { const t = w.shoppers[3]; view.orbit.x = t.x; view.orbit.y = t.y; }
   }
-  function toTitle() {
-    state = 'title'; paused = false; finale.stop(); kept.length = 0;
+  /** off the floor, for a screen of some kind */
+  function offAir(to: State) {
+    state = to; paused = false; finale.stop(); lineup.close(); kept.length = 0; ffT = -1;
+    if (wheelOpen) { ui.wheelClose(); wheelOpen = false; }
     input.gameplay = false; input.exitLock(); input.clear();
-    audio.stopAll(); audio.music('menu');
+    audio.stopAll();
+  }
+  function toTitle() {
+    offAir('title'); audio.music('menu');
     attract();
     ui.showTitle();
   }
-  function startMatch(req: MatchRequest, match = localMatch(req)) {
-    lastReq = req; finale.stop(); kept.length = 0;
+  /** The line at the doors, before the next match in a room. (The store behind it is one that nobody is playing in.) */
+  function toLineup() {
+    offAir('lineup'); audio.music('menu');
+    join(demoMatch()); watch = 0;
+    view.setWorld(w, -1, profile);
+    lineup.open(w, Math.max(0, party.seat));
+    ui.showRoom('lineup'); lineup.show(ui.room.stands());
+  }
+  /** Looking on at a match that other people are in, the way it is seen behind the title. */
+  function startWatch(s: Session) {
+    offAir('watch'); audio.music('match');
+    join(s); watch = Math.max(0, party.view?.people.find(p => p.playing >= 0)?.playing ?? 0); attractT = 0; skipAhead.reset(false);
+    view.setWorld(w, -1, profile); commentary.reset(w, -1); tape.reset(-1);
+    const t = w.shoppers[watch]; view.orbit.x = t.x; view.orbit.y = t.y; view.orbit.z = 1.1; view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.speed = 0.06; view.orbit.fov = 54; view.orbit.collide = true;
+    view.setMode('orbit');
+    ui.showRoom('watch');
+  }
+  /** late: it is on already, and there is no time for introductions */
+  function startMatch(req: MatchRequest, match = localMatch(req), late = false) {
+    lastReq = req; finale.stop(); lineup.close(); kept.length = 0;
     join(match);
     watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
@@ -158,6 +254,7 @@ function boot(): Booted {
     view.orbit.x = 42; view.orbit.y = 42; view.orbit.z = 2.4; view.orbit.r = 27; view.orbit.h = 8.3; view.orbit.speed = 0.2; view.orbit.fov = 52; view.orbit.collide = false;
     view.orbit.a = Math.atan2(s.y - 42, s.x - 42) + 2.1;
     view.setMode('orbit');
+    if (late) { introCut = true; view.setMode('chase', 0); }
     state = 'play';
     input.gameplay = true; input.clear(); input.requestLock();
     audio.stopAll(); audio.music('match');
@@ -175,6 +272,7 @@ function boot(): Booted {
     ui.hidePause();
   }
   function finish() {
+    if (me < 0) { toLineup(); return; } // (somebody who only looked on has nothing to pay for)
     state = 'results';
     input.gameplay = false; input.exitLock(); input.clear();
     finale.hold(); // (the winner is called before the receipt says so, however it was got to)
@@ -207,8 +305,10 @@ function boot(): Booted {
   input.onStart = () => {
     if (state === 'play' && paused && ui.screen === 'pause') { resume(); skipPause = true; }
     else if (finale.live) finale.skip();
-    else if (state !== 'play' || paused) ui.nav('accept');
+    else if (state !== 'play' || paused) ui.main();
   };
+  input.onType = key => ui.type(key);
+  window.addEventListener('paste', e => { const t = e.clipboardData?.getData('text'); if (t && ui.room.paste(t)) e.preventDefault(); });
   window.addEventListener('resize', () => { view.resize(); redraw = true; });
   document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
   // first gesture anywhere unlocks audio for the title music
@@ -411,6 +511,8 @@ function boot(): Booted {
       return hitFreeze > 0;
     },
   };
+  /** a match that other people are in, and we are not */
+  const watching: Watcher = { before: pre, told() { tape.tick(w); }, after() { for (const ev of w.events) dispatch(ev); } };
   /** run ahead to the buzzer: 25 ms of it a frame at most, and only the step that ends the match is voiced and shown */
   let aheadAt = 0;
   const ahead: Watcher = {
@@ -439,7 +541,18 @@ function boot(): Booted {
     const waits = held && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)
 
-    if (state === 'title') {
+    if (state === 'lineup') {
+      lineup.show(ui.room.stands());
+      if (!held) lineup.update(dt);
+    } else if (state === 'watch') {
+      session.advance(dt, null, watching, 3);
+      view.interp.blend(w, session.part, session.led);
+      if (w.shoppers[watch].state === 'out' || w.shoppers[watch].gone) nextAlive(1);
+      const t = view.interp.shoppers[watch], k = Math.hypot(t.x - view.orbit.x, t.y - view.orbit.y) > 9 ? 1 : 1 - Math.exp(-dt * 5);
+      view.orbit.x += (t.x - view.orbit.x) * k; view.orbit.y += (t.y - view.orbit.y) * k;
+      ui.room.watching(w, watch);
+      if (w.ms.phase === 'ended') { state = 'ending'; endT = 0; ui.room.hide(); finale.begin(w, -1, tape, false); }
+    } else if (state === 'title') {
       // attract: a live bot match under a broadcast camera
       session.advance(held ? 0 : dt, null, looking, 3);
       view.interp.blend(w, session.part);
@@ -520,19 +633,20 @@ function boot(): Booted {
     }
 
     // presentation
-    const cinematic = state === 'title' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && (finale.active ? !!finale.world : endT > 1.2);
+    const scene = finale.world ?? lineup.world;
+    const cinematic = state === 'title' || state === 'lineup' || state === 'watch' || (state === 'play' && w.ms.phase === 'intro' && !introCut) || state === 'ending' && (finale.active ? !!finale.world : endT > 1.2);
     // (a frame not drawn leaves the last one on the canvas: the fast-forward's held picture)
     session.follow(watch);
-    if (draw) view.render(finale.world ?? w, watch < 0 ? 0 : watch, me, dt, stopped());
+    if (draw) view.render(scene ?? w, watch < 0 ? 0 : watch, me, dt, stopped());
     frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = Math.max(0, watch); frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;
     fpsAvg += (1 / dt - fpsAvg) * 0.05; frameInfo.fps = fpsAvg;
-    if (state !== 'title') {
+    if (state !== 'title' && state !== 'lineup') {
       ui.frame(frameInfo);
       const lp = view.interp.shoppers[Math.max(0, watch)];
       if (finale.world) audio.setListener(finale.ear.x, finale.ear.y, finale.ear.yaw); else audio.setListener(lp.x, lp.y, view.camYaw);
       audio.frame(w, me, dt, stopped() || state !== 'play');
-      if (state === 'play' && !stopped() && !held) commentary.frame(w, me, dt);
+      if ((state === 'play' || state === 'watch') && !stopped() && !held) commentary.frame(w, me, dt);
     } else ui.frame(frameInfo);
 
     // automatic quality: step down when frames run long (not while the picture is held: nothing is drawn then, and
@@ -572,6 +686,9 @@ function boot(): Booted {
 
   frameInfo.w = null as unknown as World;
   toTitle();
+  // somebody who followed a link to a room goes straight to it, and nobody is offered what is not to be had
+  void roomsAt().then(v => { offered = v !== null; if (!offered) return; const code = codeInLink(); if (code && party.line === 'off') enter(code); else ui.offerRooms(); });
+  window.addEventListener('hashchange', () => { const code = codeInLink(); if (code && offered && (party.line === 'off' || code !== party.code) && state !== 'play') { if (party.line !== 'off') party.leave(); enter(code); } });
   // an embedded frame can deny controllers outright: say so once, up front, instead of leaving a dead pad unexplained
   if (input.padStatus() === 'blocked') padBlocked();
   requestAnimationFrame(frame);
@@ -579,7 +696,7 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, tape, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, finale, lineup, party, tape, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites,
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),

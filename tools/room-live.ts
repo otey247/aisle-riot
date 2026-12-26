@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import WebSocket from 'ws';
 import { SEATS } from '../src/net/talk';
+import { VERSION } from '../src/net/version';
 import type { World } from '../src/sim/world';
 import { warm } from '../src/server/game';
 import { Player, dice } from './room-player';
@@ -85,7 +86,7 @@ async function match(at: string, mode: string, speed: number, secs: number) {
 // ---------- the doors ----------
 async function doors(at: string, files: boolean) {
   const get = async (p: string, how: RequestInit = {}) => (await fetch(at + p, how)).status;
-  ok(await get('/rooms') === 405, 'asking for the rooms is not opening one'); ok(await get('/rooms/BBBBB') === 426, 'a room is for sockets');
+  { const r = await fetch(`${at}/rooms`), a = await r.json() as { rooms: boolean; v: string }; ok(r.status === 200 && a.rooms === true && a.v === VERSION, 'a page can ask whether there are rooms, and of which build', a.v); } ok(await get('/rooms/BBBBB') === 426, 'a room is for sockets');
   if (files) { const r = await fetch(at + '/'); ok(r.status === 200 && (await r.text()).includes('<title>Aisle Riot'), 'the game is there', r.status); ok(await get('/no-such-thing.png') === 404 && await get('/..%2f..%2fpackage.json') !== 200, 'and only the game'); }
   for (const code of ['BBBBB', 'hello', '%E0%A4%A']) { const s = socket(at, code); let said = ''; s.on('message', m => { said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(5000)]); ok(said.includes('"none"'), `there is no room called ${code}, and it says so`, said || 'nothing was said'); s.terminate(); }
 }

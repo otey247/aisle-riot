@@ -1,0 +1,153 @@
+// A visit to a room, from the title screen to going home. A connection (online.ts) is one line that is up until it is not;
+// a visit outlasts it. When the line goes the place in the room is kept for twenty seconds, and this tries to get back to
+// it by itself, for as long as that: nobody should have to know what happened, only how long they have.
+//
+// Nothing is drawn here, and nothing ticks by itself: whoever has a clock calls `step`.
+import { T } from '../../sim/defs';
+import { SLOW, WHY, readCode, type Look, type RoomView, type Settings, type Why } from '../../net/talk';
+import { enterRoom, newToken, type Listening, type Me, type Online } from './online';
+import type { RemoteSession } from './remote';
+
+/** What has become of the visit when it is over: what the room said, that it could not be found, or that it was us. */
+export type End = Why | 'late' | 'unreached' | 'left';
+const SAY: Record<'late' | 'unreached' | 'left', string> = {
+  late: 'You were gone for more than twenty seconds, and the show went on without you.',
+  unreached: 'The room could not be reached. Look at your connection, and try again.',
+  left: '',
+};
+
+export interface Company {
+  /** How things stand in the room, every time something in it changes. back: the line has just come up, and there may have
+   *  been a match, or no longer be one, since anything was last heard. (If there is one, `match` is next.) */
+  room(v: RoomView, back: boolean): void;
+  /** Play this, in place of any match there was before. `same`: it is the one that was on when the line went. */
+  match(s: RemoteSession, v: RoomView, same: boolean): void;
+  /** the visit is over, and why, in words for the player */
+  over(why: End, say: string): void;
+}
+
+/** off: not in a room. going: on the way into one. in: there. lost: the line is down, and the place is kept */
+export type Line = 'off' | 'going' | 'in' | 'lost';
+
+/** how long the place is kept (the room's own GRACE), and how long a first try may take, milliseconds */
+const KEPT = T.disconnectGrace * 1000, FIRST = 9000;
+/** a try that has not come to anything by now will not, and how long to wait before the next */
+const TRY = 4000, AGAIN = 700;
+/** A line this quiet is taken to be down: in a match something comes thirty times a second, between them every four seconds */
+const QUIET_MATCH = 3500, QUIET = 10000;
+/** and one this quiet in a match is said to be patchy */
+const PATCHY = 700;
+/** `step` has not been called for this long: the page was asleep, and it is too early to say what it has missed */
+const SLEPT = 2000;
+
+export class Party {
+  line: Line = 'off'; code = '';
+  /** how things stood in the room when last heard */
+  view: RoomView | null = null;
+  online: Online | null = null;
+  private me!: Me; private since = 0; private tried = 0; private next = 0; private trying = false; private slow = false;
+  private last = 0; private woke = 0; private run = -1; private seed = -1; private who = -1;
+
+  constructor(private readonly on: Company, private readonly now = () => performance.now(), private readonly enter: (code: string, me: Me, on: Listening) => Online = enterRoom) {}
+
+  /** the contestant this player is in the next match, or -1: looking on */
+  get seat() { return this.mine?.seat ?? -1; }
+  get mine() { return this.view?.people.find(p => p.id === this.view!.you) ?? null; }
+  get host() { return !!this.view && this.view.host === this.view.you; }
+  /** seconds left to get back in, while the line is down */
+  get left() { return this.line === 'lost' ? Math.max(0, (KEPT - (this.now() - this.since)) / 1000) : 0; }
+  /** What is to be said about the line, when anything is: lost, patchy (nothing has come in for a moment, in a match), slow. */
+  get trouble(): 'lost' | 'patchy' | 'slow' | null {
+    if (this.line === 'lost') return 'lost';
+    if (this.line !== 'in' || !this.online) return null;
+    if (this.view?.playing && this.now() - Math.max(this.online.heard, this.woke) > PATCHY) return 'patchy';
+    this.slow = this.online.trip > (this.slow ? SLOW * 0.8 : SLOW);
+    return this.slow ? 'slow' : null;
+  }
+
+  /** Go into a room. The code may be typed any old way. */
+  go(code: string, me: Me) {
+    this.stop();
+    this.code = readCode(code) ?? code; this.me = me; this.line = 'going'; this.since = this.now(); this.view = null; this.run = -1;
+    this.try();
+  }
+  /** Go home. The place is given up. */
+  leave() { if (this.line === 'off') return; const o = this.online; this.line = 'off'; this.online = null; this.view = null; o?.leave(); this.on.over('left', SAY.left); }
+  /** (what the room is told next time, if the line should go) */
+  remember(l: Partial<Me>) { if (this.me) this.me = { ...this.me, ...l }; }
+  sit(seat: number) { this.remember({ seat }); this.online?.sit(seat); }
+  wear(l: Look) { this.remember(l); this.online?.wear(l); }
+  ready(on: boolean) { this.online?.ready(on); }
+  set(s: Settings) { this.online?.set(s); }
+  start(again: boolean) { this.online?.start(again); }
+
+  private stop() { this.online?.drop(); this.online = null; this.line = 'off'; this.trying = false; }
+  private end(why: End, say: string) { this.stop(); this.on.over(why, say); }
+
+  private try() {
+    this.trying = true; this.tried = this.now();
+    this.online?.drop();
+    // (one that has been let go of may still have something to say)
+    const mine = () => this.online === o;
+    const o: Online = this.enter(this.code, this.me, {
+      room: v => { if (!mine()) return; const back = this.line !== 'in'; this.view = v; this.line = 'in'; this.trying = false; const s = this.mine?.seat ?? -1; if (s >= 0) this.remember({ seat: s }); this.on.room(v, back); },
+      match: s => {
+        if (!mine() || !this.view) return;
+        const same = s.mirror.run === this.run && s.w.opts.seed === this.seed && s.me === this.who;
+        this.run = s.mirror.run; this.seed = s.w.opts.seed; this.who = s.me; this.on.match(s, this.view, same);
+      },
+      over: (why, say) => {
+        if (!mine() || why === 'left') return;
+        if (why !== 'lost' && why !== 'silent') { this.end(why, say || WHY[why]); return; }
+        if (this.line === 'in') this.lose(); else { this.trying = false; this.next = this.now() + AGAIN; }
+      },
+    });
+    this.online = o;
+  }
+  private lose() { this.line = 'lost'; this.since = this.now(); this.trying = false; this.next = this.since + 150; if (this.view) this.on.room(this.view, false); }
+
+  /** Whatever is due. To be called a few times a second. */
+  step() {
+    const t = this.now();
+    if (t - this.last > SLEPT) this.woke = t;
+    this.last = t;
+    if (this.line === 'off') return;
+    if (this.line === 'in') {
+      if (t - Math.max(this.online!.heard, this.woke) > (this.view?.playing ? QUIET_MATCH : QUIET)) { this.online!.drop(); this.lose(); }
+      return;
+    }
+    if (t - this.since > (this.line === 'going' ? FIRST : KEPT)) { const k = this.line === 'going' ? 'unreached' : 'late'; this.end(k, SAY[k]); return; }
+    if (this.trying ? t - this.tried > TRY : t >= this.next) this.try();
+  }
+}
+
+// ---------- who we are ----------
+// The room knows a player by something only their browser knows, and gives them their place back for it. Each window is
+// somebody of its own, so that two of them can play each other on one computer; a window that has gone (closed by mistake,
+// or by a phone that wanted the memory) leaves what it knew to the next one that comes into the same room.
+interface Known { code: string; token: string; at: number }
+const HERE = 'aisle-riot.seat', LEFT = 'aisle-riot.seats', KID = 'aisle-riot.kid';
+const read = (s: () => Storage, k: string): any => { try { return JSON.parse(s().getItem(k) ?? 'null'); } catch { return null; } };
+const write = (s: () => Storage, k: string, v: unknown) => { try { if (v === null) s().removeItem(k); else s().setItem(k, JSON.stringify(v)); } catch { /* then it is only for as long as the page is open */ } };
+const tab = () => sessionStorage, all = () => localStorage;
+/** a window that has not been heard of for this long has gone, and is forgotten after this long, milliseconds */
+const GONE = 5000, FORGET = 10 * 60 * 1000;
+
+/** What to tell the room we are: whoever we were in it before, if we were. */
+export function tokenFor(code: string): string {
+  const here = read(tab, HERE) as Known | null; if (here?.code === code && here.token) return here.token;
+  const old = read(all, LEFT) as Known | null, ago = Date.now() - (old?.at ?? 0);
+  const token = old?.code === code && old.token && ago > GONE && ago < FORGET ? old.token : newToken();
+  write(tab, HERE, { code, token, at: 0 }); return token;
+}
+/** Still here: to be said every couple of seconds. */
+export function beat(code: string) { const here = read(tab, HERE) as Known | null; if (here?.code === code) write(all, LEFT, { ...here, at: Date.now() }); }
+export function forget() { write(tab, HERE, null); write(all, LEFT, null); }
+/** the contestant somebody was last time */
+export const lastKid = (): number => { const k = read(all, KID); return Number.isInteger(k) && k >= 0 && k < 16 ? k : 0; };
+export const keepKid = (seat: number) => { if (seat >= 0) write(all, KID, seat); };
+
+/** the code in the address of this page, if there is one: https://somewhere/#K7FQX */
+export const codeInLink = (hash = location.hash) => readCode(hash.replace(/^#/, ''));
+/** the address that leads into a room */
+export const linkTo = (code: string) => `${location.href.replace(/#.*$/, '').replace(/index\.html$/, '')}#${code}`;

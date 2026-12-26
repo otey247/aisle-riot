@@ -135,13 +135,24 @@ function extra(g: Ctx, kind: string) {
       g.fillStyle = '#000'; g.fillRect(0.27, 0.27, 0.38, 0.045);
       g.fillStyle = '#fff'; C(0.84, 0.86, 0.085); C(0.66, 0.92, 0.06); C(0.93, 0.68, 0.055);
       break;
+    case 'turn':
+      // a phone on its side, and the way round to it
+      g.lineWidth = 0.07; g.beginPath(); g.roundRect(0.08, 0.5, 0.84, 0.4, 0.06); g.stroke(); C(0.8, 0.7, 0.04);
+      g.beginPath(); g.arc(0.5, 0.44, 0.33, -2.75, -0.75); g.stroke();
+      g.beginPath(); g.moveTo(0.86, 0.36); g.lineTo(0.62, 0.3); g.lineTo(0.84, 0.09); g.closePath(); g.fill();
+      break;
+    case 'signal':
+      // four bars, the last two hollow: a line that is not what it should be
+      g.fillRect(0.08, 0.66, 0.15, 0.24); g.fillRect(0.31, 0.48, 0.15, 0.42);
+      g.lineWidth = 0.05; g.lineJoin = 'miter'; g.strokeRect(0.565, 0.305, 0.1, 0.57); g.strokeRect(0.795, 0.125, 0.1, 0.75);
+      break;
     case 'speaker':
       g.beginPath(); g.moveTo(0.08, 0.38); g.lineTo(0.28, 0.38); g.lineTo(0.52, 0.16); g.lineTo(0.52, 0.84); g.lineTo(0.28, 0.62); g.lineTo(0.08, 0.62); g.closePath(); g.fill();
       g.lineWidth = 0.07; g.beginPath(); g.arc(0.56, 0.5, 0.16, -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(0.56, 0.5, 0.3, -0.9, 0.9); g.stroke();
       break;
   }
 }
-const EXTRA = ['lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'jump', 'fist', 'sidestep', 'bang'];
+const EXTRA = ['turn', 'signal', 'lock', 'arrow', 'chev', 'shield', 'bolt', 'eye', 'check', 'cross', 'dash', 'clock', 'ko', 'pad', 'keys', 'heart', 'door', 'crown', 'jersey', 'flag', 'speaker', 'person', 'noodle', 'gunk', 'marbles', 'prize', 'bounty', 'bulb', 'cord', 'jump', 'fist', 'sidestep', 'bang'];
 
 function render(name: string, size: number): string {
   const c = document.createElement('canvas');

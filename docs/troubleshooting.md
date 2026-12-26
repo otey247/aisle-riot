@@ -22,6 +22,8 @@
 
 **Check:** whether the game is running inside an embedded viewer or frame. Some block the browser Gamepad API.
 
+**Check too:** the address. Some browsers give controllers only to pages on HTTPS or localhost, so not to a game on http://192.168.1.20:8080.
+
 **Resolution:** open the game in its own browser tab. Press a button on the controller after the page has focus: browsers report a gamepad only after its first input.
 
 ## There is no sound

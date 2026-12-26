@@ -48,6 +48,9 @@ export class FinaleUi {
     }, calm ? 140 : 330);
   }
 
+  /** The same between two scenes that have nothing to do with an ending. */
+  pass(cut: () => void) { this.open(); this.wipe(() => { cut(); const n = this.wipeN; window.setTimeout(() => { if (n === this.wipeN) this.close(); }, 460); }); }
+
   plate(p: Plate | null) {
     const e = this.plateEl;
     if (!p) { e.classList.add('off'); return; }
