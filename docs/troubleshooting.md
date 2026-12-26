@@ -35,6 +35,13 @@
 - **A newer version:** the page is older than the server. *Reload* gets the new one, and takes you back to the same room.
 - **That room is a version behind:** it was opened before the server was updated. Open a new one.
 
+## *Play now* does not find a match
+
+- **The stores are full:** the server has as many rooms as it may have (`ROOMS`, on Node). Try again in a minute.
+- **Catch your breath:** a lot of matches have been asked for from your internet connection, which you may share with others. Wait a few seconds.
+- **A bot has your cart:** you had not touched the controls for 45 seconds. *Play again* puts you back into the same show if there is room.
+- **Only bots:** nobody else is playing in your part of the world just now. Whoever comes takes over from one of them.
+
 ## There is no sound
 
 **Symptoms:** silence on the title screen.

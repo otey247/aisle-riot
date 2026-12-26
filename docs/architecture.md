@@ -107,10 +107,11 @@ A room is some people, the line-up they make and the match they are playing. `sr
 | `src/server/keeper.ts` | One room on real sockets and a real timer, and when it is written down |
 | `src/sim/keep.ts` | A match put away in the middle, and taken out again exactly as it was |
 | `src/server/shelf.ts` | Rooms in a folder, for the server for Node |
-| `src/server/limits.ts` | How many rooms one address may open, and how many wrong codes it may try |
+| `src/server/lobby.ts` | Which room somebody is sent to who only wants to play, and which part of the world they are in |
+| `src/server/limits.ts` | How many rooms one address may open, how many wrong codes it may try, and how often it may ask for a match |
 | `src/server/tally.ts` | How a match went, in one line, with nothing about who played it |
 | `src/server/node.ts` | A server for Node: opens rooms, finds them by code, and serves the game's files |
-| `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it |
+| `src/server/cloudflare.ts` | The same on Cloudflare: one Durable Object to a room, which leaves the memory when nobody is in it, and one to each region's lobby |
 | `src/client/net/online.ts` | The page's end of one connection: joins, says what its player wants, and hands over a `RemoteSession` for each match |
 | `src/client/net/party.ts` | A visit to a room, which outlasts a connection: tries again for as long as the place is kept, and knows a match it was already in |
 | `src/client/lineup.ts`, `src/client/gfx/doors.ts` | The line-up behind the words: who stands where, what they are doing, and the cameras |
@@ -123,6 +124,10 @@ Three rules hold a room together:
 - **Matches are numbered.** The last few commands for one match may come in after the next has started; they carry its number, and are ignored.
 - **The room believes nothing it is told.** Anything that is not one of the things a player can say ends the connection, and so does sending far more than a player would.
 
+**A match between strangers** is played in the same `Room`, made with a show and no host (`anybody`). It starts by itself, and `MatchOpts.cover` tells the simulation that bots stand in: `quit` turns a contestant into a bot where they stand, and `takeOver` gives one to somebody who has just come. Rooms tell their `Lobby` how many places they have whenever that changes and every so often, and one that has not been heard from is forgotten. `POST /play` asks the lobby for a code. It may have gone stale by the time the page gets there, so a page that is turned away asks again, and says which rooms it has tried.
+
+What each player of such a match is told goes through a `Veil` (`src/net/veil.ts`), which stands between the sheet of the whole match and the message for one player. `Sight` (`src/net/sight.ts`) says who could be on whose screen. Somebody who could not be is parked at a place far outside the store (`NOWHERE` in `src/net/table.ts`), with only their department and their score to go by; the renderer, the hosts, the replay and the tags leave out whoever is there. **A new event has to be let through by name** (`NEWS` in `src/net/veil.ts`) if everybody is to hear of it; any other is told only to those who could see whoever is in it. `npm run veil` plays whole matches and fails if anybody is told of somebody they could not see, or not told of somebody they could.
+
 **A room outlasts its server.** It is written down half a second after anything in it changes, and every five seconds of a match: to a file on Node, to the Durable Object's own storage on Cloudflare. A server that starts again opens a room when somebody comes looking for it. To the room, everybody has then lost their connection, as they have. The match stands still until whoever was playing it is back, or for six seconds, and then goes on from where it was last written down. Only the same build can go on with a match; another one keeps the room and the people. A page that gets no answer at all goes on trying for two and a half minutes, because it may be the server that is down. After two failures it asks with an ordinary request whether anybody is there before it opens a WebSocket again: Chrome holds back a page whose WebSockets keep failing, by up to five seconds each, and the show does not wait that long.
 
 What is kept of a match is everything in the `World` but what can be worked out again from its options (the map, the ways through it). It is copied by structured clone (Cloudflare) or `v8.serialize` (Node), which keep things that are shared shared, so nothing has to be listed field by field: a new field is kept without anybody remembering to.
@@ -133,7 +138,7 @@ The title asks the address it came from whether there are rooms (`GET /rooms`), 
 
 `npm run rooms` builds the game and serves it with rooms on this machine.
 
-`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, on a server that falls over halfway, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets, and kill the real server. `npm run keep` checks that a match that has been put away goes on as if it had not been. `node tools/room-match.cjs` puts two real pages in one room and compares what they show, and `npm run party` takes several through a whole evening: every way in, three matches, a rematch, a lost line, a server that is gone for half a minute, looking on and going home.
+`npm run room` checks the rules, then plays whole matches with sixteen scripted players at 50, 100 and 200 ms, some of whom lose their connection, on a server that falls over halfway, and compares every screen with the server at the end. `npm run room-node` and `npm run room-cloudflare` do the same over real sockets, and kill the real server. `npm run keep` checks that a match that has been put away goes on as if it had not been. `node tools/room-match.cjs` puts two real pages in one room and compares what they show, and `npm run party` takes several through a whole evening: every way in, three matches, a rematch, a lost line, a server that is gone for half a minute, looking on and going home. `npm run public` does it for strangers: from *Play now* to the start of a second show.
 
 ## Data and integration paths
 

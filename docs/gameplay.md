@@ -136,11 +136,20 @@ When the buzzer goes, nobody is told who won. The show plays it out on the set f
 
 Then comes the receipt, with the set still lit behind it. Press A, Enter or tap to skip ahead one step at a time. Practice Aisle goes straight to its receipt.
 
-## Playing with friends
+## Playing online
 
 Where the game is served together with [rooms](deployment.md#rooms), the title has *Play online*.
 
-- **Open a room**, and send the others its link, let them scan the square, or read the five characters out. **Enter a code** with the keyboard, by pasting, by touch, or on the grid with the stick.
+### With anybody
+
+- **Play now** puts you in a line-up with whoever else is out there. Pick either show, or whichever is on. It goes in by itself after 15 seconds, sooner if everybody is ready, and bots have the places that are left.
+- **If a Toy Run is on already** you take over from a bot in the middle of the standings, with its boxes and its cart. Nobody can hit you for the first moment.
+- **Let go of the controls** for 25 seconds and you are asked whether you are still there. After 45 a bot plays on for you. The same happens when you leave.
+- **Afterwards** the next show starts by itself, on another floor. *Next show* takes you to the line-up; *Leave* goes home.
+
+### With friends
+
+- **Open a room**, and send the others its link, let them scan the square, or read the five characters out. **Type the code** of theirs with the keyboard, by pasting, by touch, or on the grid with the stick.
 - **The line-up:** left and right (or the bumpers, or Q and E) choose who you are. The main button (Enter, or Menu on a controller) says that you are ready; for the host it starts the show. The host can start without the rest, and picks the show, the clock and the bots.
 - **Places with nobody in them are bots.** Come in while a show is on and you look on until the next one.
 - **The menu does not stop the show.** Your contestant stands where you left them.

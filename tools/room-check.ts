@@ -365,6 +365,8 @@ function match(mode: Mode, seed: number, trip: number, open = false) {
   s.run(2);
   const says = JSON.stringify(outcome(w)), last = s.room.last!, wrong: string[] = [];
   for (const p of s.players) {
+    // (half a minute is too long, and there is no coming late to this one, not even to one's own place)
+    if (open && mode === 'lss' && p === plans[0].p && p.over === 'full') continue;
     if (p.result !== says) wrong.push(`player ${p.me.seat} has another result: ${p.result || 'none'}, not ${says}`);
     if (p.w.tick !== w.tick) { wrong.push(`player ${p.me.seat} stopped at step ${p.w.tick} of ${w.tick}${p.over && `, told ${p.over}`}`); continue; }
     const d = differences(w, p.w, p.session!.me, p.session!.mirror.own.who, { events: false }).filter(x => !open || !/^(slopes|pieces|drops|items\[\d+\](\.| has not))/.test(x)); if (d.length) wrong.push(`player ${p.me.seat}: ${d.slice(0, 4).join(' · ')}`);
