@@ -12,6 +12,7 @@
     "rooms:cloudflare": "npm run -s build && wrangler dev --port 8080",
     "deploy": "npm run -s build && wrangler deploy",
     "selftest": "esbuild tools/selftest-session.ts --bundle --platform=node --outfile=out/selftest-session.cjs --log-level=error && node out/selftest-session.cjs && esbuild tools/selftest-party.ts --bundle --platform=node --outfile=out/selftest-party.cjs --log-level=error && node out/selftest-party.cjs && esbuild tools/selftest-patch.ts --bundle --platform=node --outfile=out/selftest-patch.cjs --log-level=error && node out/selftest-patch.cjs && esbuild tools/selftest-scraps.ts --bundle --platform=node --outfile=out/selftest-scraps.cjs --log-level=error && node out/selftest-scraps.cjs && esbuild tools/selftest-tells.ts --bundle --platform=node --outfile=out/selftest-tells.cjs --log-level=error && node out/selftest-tells.cjs && esbuild tools/selftest-far.ts --bundle --platform=node --outfile=out/selftest-far.cjs --log-level=error && node out/selftest-far.cjs && node tools/selftest-assets.cjs",
+    "cast": "npm run -s dev && node tools/cast-check.cjs",
     "players": "esbuild tools/selftest-players.ts --bundle --platform=node --outfile=out/selftest-players.cjs --log-level=error && node out/selftest-players.cjs",
     "mirror": "esbuild tools/mirror-check.ts --bundle --platform=node --outfile=out/mirror-check.cjs --log-level=error && node out/mirror-check.cjs",
     "ahead": "esbuild tools/ahead-check.ts --bundle --platform=node --outfile=out/ahead-check.cjs --log-level=error && node out/ahead-check.cjs",
@@ -22,7 +23,6 @@
     "room-node": "npm run -s build && node tools/bundle.mjs src/server/node.ts out/rooms.cjs && node tools/bundle.mjs tools/room-live.ts out/room-live.cjs && node out/room-live.cjs node",
     "party": "npm run -s dev && node tools/bundle.mjs tools/party-server.ts out/party-server.cjs && node tools/party-match.cjs",
     "room-cloudflare": "npm run -s build && node tools/bundle.mjs src/server/node.ts out/rooms.cjs && node tools/bundle.mjs tools/room-live.ts out/room-live.cjs && node out/room-live.cjs cloudflare",
-    "cast": "npm run -s dev && node tools/cast-check.cjs",
     "voices": "esbuild tools/voice-coverage.ts --bundle --platform=node --outfile=out/voice-coverage.cjs --log-level=error && node out/voice-coverage.cjs --seeds 1",
     "ramps": "esbuild tools/ramp-check.ts --bundle --platform=node --outfile=out/ramp-check.cjs --log-level=error && node out/ramp-check.cjs rules && node out/ramp-check.cjs fuzz 1/3 && esbuild tools/jump-check.ts --bundle --platform=node --outfile=out/jump-check.cjs --log-level=error && node out/jump-check.cjs",
     "soak": "esbuild tools/soak.ts --bundle --platform=node --outfile=out/soak.cjs --log-level=error && node out/soak.cjs batch toyrun 1 4 0.6"
