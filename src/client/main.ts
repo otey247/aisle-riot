@@ -76,9 +76,10 @@ function boot(): Booted {
   let attractT = 0, attractId = 0;
   // The contestants' models are 24 MB. Until theirs is here somebody has a simple body in its place, and that is not to be
   // seen: the title has an empty store till then, nobody is in the line-up before they can be, and a match of one's own
-  // stays at its opening shot. Not for ever, on a bad line: so many seconds, and since when
-  const CAST_MATCH = 30, CAST_ELSE = 60;
-  let castAt = 0, castSaid = 0, empty = false;
+  // stays at its opening shot. For as long as more of them keeps coming: not when nothing has for CAST_STALL seconds, and
+  // no match for longer than CAST_MATCH in all
+  const CAST_STALL = 20, CAST_MATCH = 75;
+  let castIdle = 0, castOpen = 0, castOver = false, castGot = -1, castLast = 0, castSaid = 0, empty = false;
   // 'auto' starts where gfx/quality.ts autoStartQuality puts it (software rasterizer: low, touch: medium, else high);
   // the watchdog below can only step down from there
   let quality = view.quality;
@@ -555,11 +556,15 @@ function boot(): Booted {
     // quality): the match waits with it, so nobody loses the time they could not see. Input and sound carry on.
     const held = view.busy;
     const opening = state === 'play' && w.ms.phase === 'intro' && !introCut, coming = view.arriving > 0;
-    if (!coming) castAt = 0; else if (!castAt) castAt = now;
-    const castT = coming ? (now - castAt) / 1000 : 0;
-    view.offstage = coming && (opening ? castT < CAST_MATCH : (state === 'title' || state === 'lineup' || state === 'watch') && castT < CAST_ELSE);
+    const bytes = coming ? assets.arrived('characters/', 'title') : null, waited = Math.min(1, (now - castLast) / 1000); castLast = now;
+    if (!bytes) { castIdle = 0; castOver = false; castGot = -1; }
+    else { const got = bytes.got - view.arriving; if (got !== castGot) { castGot = got; castIdle = 0; } else castIdle += waited; }
+    if (!opening) castOpen = 0; else { if (!castOpen) castOver = false; if (!paused) castOpen += waited || 1e-3; }
+    if (castIdle > CAST_STALL || castOpen > CAST_MATCH) castOver = true;
+    view.offstage = coming && !castOver && (opening || state === 'title' || state === 'lineup' || state === 'watch');
     const early = view.offstage && opening && session.alone;
-    if (!early) castSaid = 0; else if ((castSaid -= dt) <= 0) { castSaid = 3; ui.toast('The contestants are on their way'); }
+    if (!early) castSaid = 0;
+    else if ((castSaid -= dt) <= 0) { castSaid = 1; const k = Math.floor(100 * bytes!.got / Math.max(1, bytes!.of)); ui.toast(k < 100 ? `The contestants are on their way: ${k}%` : 'The contestants are getting ready'); }
     // (a match with other people in it waits for nobody's picture, and no knockout beat slows it down)
     const waits = (held || early) && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)

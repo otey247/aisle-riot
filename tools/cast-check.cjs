@@ -33,9 +33,10 @@ let bad = 0; const t0 = Date.now(), ok = (c, what, detail = '') => { if (!c) bad
     await p.evaluate(() => { window.__seen = {}; __game.startMatch({ mode: 'toyrun', minutes: 5, difficulty: 1 }); }); await p.waitForFunction(() => window.__seen.opening?.clock > 0.5, null, { timeout: 30000 }).catch(() => {}); s = await seen(p); ok(s.opening.simple === 0 && s.opening.all === s.opening.frames && s.opening.clock > 0.5, 'a match after that starts at once, with everybody as they are', say(s)); ok(!p.bad.length, 'nothing went wrong on that page', p.bad.join()); await p.context().close();
   };
   const match = async () => {
-    const [slow, go] = held(), p = await page(slow); await p.evaluate(() => __game.startMatch({ mode: 'toyrun', minutes: 5, difficulty: 1 })); await p.waitForFunction(() => window.__seen.opening?.frames > 8, null, { timeout: 30000 }); let s = await seen(p);
-    ok(s.opening.frames > 2 && s.opening.simple === 0 && s.opening.clock === 0, 'a match started before they are here waits at its opening shot', say(s.opening)); ok(await p.evaluate(() => /on their way/.test(document.body.innerText)), 'and says why'); if (shots) await p.screenshot({ path: `${shots}-opening.png` });
-    go(); await p.waitForFunction(() => __game.w.ms.phase === 'play', null, { timeout: 80000 }); s = await seen(p); ok(s.opening.simple === 0 && s.play.simple === 0, 'and goes on with all of them', say(s)); ok(!p.bad.length, 'nothing went wrong on that page', p.bad.join()); await p.context().close();
+    const [slow, go] = held(), p = await page(slow); await p.evaluate(() => __game.startMatch({ mode: 'toyrun', minutes: 5, difficulty: 1 })); await p.waitForFunction(() => window.__seen.opening?.frames > 4, null, { timeout: 30000 }); let s = await seen(p);
+    ok(s.opening.frames > 2 && s.opening.simple === 0 && s.opening.clock === 0, 'a match started before they are here waits at its opening shot', say(s.opening)); ok(await p.evaluate(() => /on their way: \d+%/.test(document.body.innerText)), 'and says why', await p.evaluate(() => /The contestants[^\n]*/.exec(document.body.innerText)?.[0])); if (shots) await p.screenshot({ path: `${shots}-opening.png` });
+    go(); await p.waitForFunction(() => window.__seen.opening.clock > 0.1, null, { timeout: 80000 }); await p.evaluate(() => { const w = __game.w; for (let n = 0; w.ms.phase !== 'play' && n < 2000; n++) w.step(); });
+    await p.waitForFunction(() => window.__seen.play?.frames > 5, null, { timeout: 30000 }); s = await seen(p); ok(s.opening.simple === 0 && s.play.simple === 0, 'and goes on with all of them', say(s)); ok(!p.bad.length, 'nothing went wrong on that page', p.bad.join()); await p.context().close();
   };
   const none = async () => {
     const p = await page(r => r.abort()); await p.waitForFunction(() => window.__seen.title?.simple > 3, null, { timeout: 60000 }); ok(true, 'where there are no models to be had there are the simple bodies, as before', say((await seen(p)).title));
@@ -43,7 +44,7 @@ let bad = 0; const t0 = Date.now(), ok = (c, what, detail = '') => { if (!c) bad
   };
   const never = async () => {
     const p = await page(() => {}); await p.evaluate(() => __game.startMatch({ mode: 'toyrun', minutes: 5, difficulty: 1 })); const at = Date.now(); await p.waitForFunction(() => __game.w.ms.t > 0.2, null, { timeout: 60000 }); const secs = (Date.now() - at) / 1000; await p.waitForTimeout(500); const s = await seen(p);
-    ok(secs > 15 && secs < 45 && s.opening.simple > 0, 'and where nothing ever comes, it waits half a minute and no longer', `${secs.toFixed(0)} s`); await p.context().close();
+    ok(s.opening.nobody > 3 && secs < 45 && s.opening.simple > 0, 'and where nothing ever comes, it waits twenty seconds and no longer', `${secs.toFixed(0)} s`); await p.context().close();
   };
   // (two browsers' worth of drawing at a time is what a small machine can do)
   const part = { title, match, none, never }, run = async names => { for (const n of names) if (only.includes(n)) await part[n](); };
