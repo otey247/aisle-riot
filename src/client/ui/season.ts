@@ -5,6 +5,7 @@ import type { NavKey, UiHost } from '../api';
 import { say as grievance, nameOf } from '../rivals';
 import { EPISODES, HEAD, LAST, POINTS, canRerun, newSeason, next, over, table, type Season } from '../season';
 import { ordinal } from '../settings';
+import { PAPER, cameLast, hatOn, yours } from '../looks';
 import { Focus } from './focus';
 import { div, mmss, span } from './dom';
 import { chipCss } from './hud';
@@ -76,10 +77,13 @@ export class SeasonUi extends Focus {
     div('sn-t', l, e.name.toUpperCase());
     div('sn-say', l, `${SHOW[e.mode]}${e.mode === 'toyrun' ? `, ${s.minutes} minutes` : ''}. ${e.say}`.trim());
     const m = h.memory, over = m.all[m.rival]?.over;
+    // (who comes in a paper crown, and why)
+    const lost = m.paper > 0, crowned = cameLast(s) && hatOn(this.host.profile, m, s) === PAPER;
+    if (lost || crowned) div('sn-rv-s sn-hat', l, `${lost ? `${yours(m.paper).replace(/^t/, 'T')}, and ${nameOf(m.paper)} comes in a paper crown. ` : ''}${crowned ? (lost ? 'So do you, for coming last.' : 'You come in the paper crown tonight, for coming last.') : ''}`);
     if (m.rival > 0) {
       const v = div('sn-rv', l); div('lab', v, 'YOUR RIVAL');
       const n = div('sn-rv-n', v); const c = span('chip', n); c.style.background = chipCss(m.rival); span('', n, nameOf(m.rival).toUpperCase());
-      div('sn-rv-s', v, `${over ? grievance(over) + ' ' : ''}Finish above them in an episode where you put them on the floor, and it is settled.`);
+      div('sn-rv-s', v, `${over ? grievance(over) + ' ' : ''}Finish above them in an episode where you put them on the floor, and ${m.settled.includes(m.rival) ? 'it is settled again' : yours(m.rival)}.`);
     }
     this.main(l, taping ? 'BACK TO THE TAPING' : 'ROLL TAPE', () => h.roll(), taping ? `LEFT AT ${mmss(taping.time)}` : '');
     const row = div('sn-row', l);

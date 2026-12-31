@@ -18,6 +18,7 @@ import type { Interp } from './interp';
 import type { Quality } from './quality';
 import { kidLib, type KidPack } from './kids/pack';
 import { SkinnedKid, type KidFrame } from './kids/kid';
+import { DRESS } from '../looks';
 import { FALL, REELS, HEAVY, reeled, touchTier } from './impact';
 
 const INK = 0x22252b;
@@ -1266,6 +1267,7 @@ export class ActorsGfx {
         // skirt chains and spring bones where they can be seen moving
         f.dyn = camD < (low ? 10 : 18) && _fr.intersectsSphere(_sp.set(_p.set(p.x, p.z + 0.8, p.y), 1.3));
         r.body.scale.set(1, 1, 1); // the feel layer's squash multiplies this after the pose
+        sk.wear(DRESS[s.id].hat); // (looks.ts; nothing happens while it is what they have on)
         if (s.id === 0) sk.setHue(CONTESTANTS[0].hue); // the locker's jersey colour (no-op while it is the pack's own)
         f.shadow = camD < 20 || s.id === watch;
         _sp.center.set(p.x, p.z + 0.8, p.y);

@@ -98,7 +98,7 @@ The game keeps an account with each contestant: carts taken, knockouts, falls an
 - Your rival starts the next episode with a grudge that does not cool down. Two more start with one that does.
 - The show says so: the camera finds them before the horn, and the card says why. "You took their cart in episode 2."
 - In play, the GRUDGE tag there is now marks them. The host already has recorded lines about grudges and payback, and those are used as they are.
-- **Settling it:** finish above your rival in an episode in which you also put them on the floor. You take their hat, and the next-largest account takes over. They turn up to the next episode in a paper crown. Until the hats are there (step 7) it earns a stamp, and whoever has the stamp gets the hat.
+- **Settling it:** finish above your rival in an episode in which you also put them on the floor. You take their hat, and the next-largest account takes over. They turn up to the next episode in a paper crown. It earns a stamp as well, and whoever had settled it with somebody before there were hats has theirs.
 - Quick play has the same rival, but only the season gives away hats.
 - Nothing about it is sent anywhere, and it is not used online.
 
@@ -216,7 +216,7 @@ Steps 1 to 4 go in order. Steps 5 and 6 can run beside 2 and 3, and steps 7 and 
 
 ## Testing
 
-- **On every pull request:** the checks there are, and four new ones. `npm run temper` plays the matches of step 1 and counts moves, wins and places. `npm run season` plays seasons through with strong, middling and weak scripted players, puts episodes away and takes them out again, and reads saves of the first version. `npm run floors` tests all 576 floors and plays in some. `npm run wear` takes the pictures of step 7.
+- **On every pull request:** the checks there are, and four new ones. `npm run temper` plays the matches of step 1 and counts moves, wins and places. `npm run season` plays seasons through with strong, middling and weak scripted players, puts episodes away and takes them out again, and reads saves of the first version. `npm run floors` tests all 576 floors and plays in some. `npm run looks` and `npm run hats` are for step 7: the rules, and every hat on every head.
 - **A match without a floor, rules or grudges** must be the same as before, event for event, in every step after the first (`tools/parity.mjs`).
 - **By people:** the first three episodes after step 3, and a whole season after step 6. The questions are who their rival was, what that rival does, and whether they wanted to play on.
 

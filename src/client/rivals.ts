@@ -41,9 +41,10 @@ export interface Memory {
   version: 1;
   all: Record<number, { size: number; over: Grievance }>;
   rival: number; // -1: nobody yet
-  settled: number[]; // whoever it has been settled with, the last of them at the end
+  settled: number[]; // whoever it has been settled with, the last of them at the end: their hats are the player's
+  paper: number; // whoever that was in the last episode, and comes to the next one in a paper crown; -1: nobody
 }
-export const freshMemory = (): Memory => ({ version: 1, all: {}, rival: -1, settled: [] });
+export const freshMemory = (): Memory => ({ version: 1, all: {}, rival: -1, settled: [], paper: -1 });
 
 const FADE = 0.6; // of what is on an account, this much is still there a show later
 const ENOUGH = 3; // less than one cart or one knockout is nothing to be anybody's rival about
@@ -79,6 +80,7 @@ export function remember(m: Memory, l: Ledger, when: string, above: (id: number)
     m.all[+k] = { size: (a?.size ?? 0) + size, over: a && a.size > size * 2 ? a.over : top };
   }
   if (settled) { delete m.all[was]; m.settled = [...m.settled.filter(i => i !== was), was]; m.rival = -1; }
+  if (counts) m.paper = settled ? was : -1;
   if (m.rival < 0) m.rival = largest(m, settled ? [was] : []);
   return { rival: was, settled, next: m.rival, over: m.all[m.rival]?.over ?? null };
 }

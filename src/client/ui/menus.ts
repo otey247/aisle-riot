@@ -14,12 +14,17 @@ import { temper } from '../../sim/temper';
 import { CAST } from '../cast';
 import { next } from '../season';
 import { SPONSORS } from '../sponsors';
+import { BARE, HATS, OWN, PAPER, hatOn, ownsHat, yours } from '../looks';
+import { thing } from './things';
 import { Focus } from './focus';
 import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
 
 type SheetId = 'locker' | 'settings' | 'how' | 'lineup' | 'credits';
 type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access' | 'credits';
 const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY'], ['credits', 'CREDITS']];
+
+type Shelf = 'wear' | 'record';
+const LOCKER: [Shelf, string][] = [['wear', 'WEAR'], ['record', 'RECORD']];
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
@@ -36,6 +41,7 @@ export class Menus extends Focus {
   root: HTMLElement;
   private col: HTMLElement; private colBody: HTMLElement;
   private sheet: HTMLElement; private sheetTitle: HTMLElement; private sheetBody: HTMLElement; private sheetTabs: HTMLElement;
+  private shelf: Shelf = 'wear';
   private sheetOpen: SheetId | null = null; private opener: HTMLElement | null = null;
   private tab: Tab = 'controls'; private bindDevice: 'kbm' | 'pad' = 'kbm';
   private mode: Mode | 'season' = 'season';
@@ -83,6 +89,9 @@ export class Menus extends Focus {
         const tabs: Tab[] = TABS.map(t => t[0]);
         const i = (tabs.indexOf(this.tab) + (k === 'tabNext' ? 1 : tabs.length - 1)) % tabs.length;
         this.tab = tabs[i]; this.host.sound('click'); this.renderSheet(); this.focusFirst('.row .nav, .bind');
+      } else if (this.sheetOpen === 'locker') {
+        const i = LOCKER.findIndex(t => t[0] === this.shelf); this.shelf = LOCKER[(i + (k === 'tabNext' ? 1 : LOCKER.length - 1)) % LOCKER.length][0];
+        this.host.sound('click'); this.renderSheet(); this.focusFirst('.tile.on');
       }
       return;
     }
@@ -282,6 +291,7 @@ export class Menus extends Focus {
 
   hide() {
     this.stopAds();
+    if (this.sheetOpen === 'locker') this.host.stand.close();
     this.kind = null; this.sheetOpen = null;
     this.root.classList.add('off'); this.sheet.classList.add('off');
     this.setFocus(null);
@@ -292,9 +302,10 @@ export class Menus extends Focus {
     this.sheetOpen = id; this.opener = opener;
     this.sheet.classList.remove('off'); this.root.classList.add('has-sheet');
     this.renderSheet();
-    this.focusFirst(id === 'settings' ? '.tab.on' : id === 'lineup' ? '.btn-roll' : undefined);
+    this.focusFirst(id === 'settings' ? '.tab.on' : id === 'lineup' ? '.btn-roll' : id === 'locker' ? '.tile.on' : undefined);
   }
   private closeSheet(refocus: boolean) {
+    if (this.sheetOpen === 'locker') this.host.stand.close();
     if (this.kind === 'over' && this.sheetOpen && refocus) { this.hide(); this.onOver(); return; }
     this.sheetOpen = null;
     this.sheet.classList.add('off'); this.root.classList.remove('has-sheet');
@@ -479,7 +490,73 @@ export class Menus extends Focus {
   }
 
   // ---------- locker ----------
+  // On the left the player's own contestant, turning, in whatever is being looked at (gfx/turntable.ts); on the right
+  // everything there is to put on, what is not theirs yet with the name of who has it, or the level it comes with.
+  private stage: { root: HTMLElement; canvas: HTMLCanvasElement; kick: HTMLElement; name: HTMLElement; note: HTMLElement } | null = null;
+  private theStage() {
+    if (this.stage) return this.stage;
+    const root = el('div', 'lk-stage', null), canvas = el('canvas', 'lk-pic', root) as HTMLCanvasElement, say = div('lk-say', root);
+    let at = -1; canvas.addEventListener('pointerdown', e => { at = e.clientX; try { canvas.setPointerCapture(e.pointerId); } catch { /* fine */ } });
+    canvas.addEventListener('pointermove', e => { if (at >= 0) { this.host.stand.turn((e.clientX - at) * 0.011); at = e.clientX; } });
+    for (const n of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(n, () => { at = -1; });
+    return this.stage = { root, canvas, kick: div('lk-kick', say), name: div('lk-name', say), note: div('lk-note', say) };
+  }
+  /** what they have on just now, by what the locker says */
+  private hat() { return hatOn(this.host.profile, this.host.season.memory, this.host.season.now); }
+  private see(shot: 'head' | 'body', kick: string, name: string, note: string, try_: { hat?: number; hue?: number } = {}, pleased = false) {
+    const t = this.theStage(), hue = UNLOCKS.find(u => u.id === this.host.profile.outfit)?.hue ?? 48;
+    t.kick.textContent = kick; t.name.textContent = name.toUpperCase(); t.note.textContent = note;
+    this.host.stand.show({ hat: try_.hat ?? this.hat(), hue: try_.hue ?? hue }, shot, pleased);
+  }
   private renderLocker(b: HTMLElement) {
+    this.sheetTabs.classList.remove('off');
+    for (const [id, label] of LOCKER) {
+      const t = div('tab' + (id === this.shelf ? ' on' : ''), this.sheetTabs); span('', t, label);
+      this.reg(t, { act: () => { if (this.shelf !== id) { this.shelf = id; this.host.sound('click'); this.renderSheet(); this.focusFirst('.tab.on'); } } });
+    }
+    if (this.shelf === 'record') { this.host.stand.close(); this.renderRecord(b); return; }
+    const wrap = div('lk', b), stage = this.theStage(), list = div('lk-list', wrap); wrap.prepend(stage.root);
+    this.host.stand.open(stage.canvas);
+    this.renderHats(list); this.renderPicks(list);
+    const h = this.hat(); this.see('body', `LEVEL ${levelOf(this.host.profile.xp)}`, h === BARE ? 'No Hat' : HATS[h < 0 ? 0 : h].name, 'Turn it with a finger, the mouse or the right stick.');
+  }
+  private section(b: HTMLElement, title: string, note: string) { const h = div('sec-h', b); div('sec-t', h, title); div('sec-n', h, note); return div('grid', b); }
+
+  private renderHats(b: HTMLElement) {
+    const p = this.host.profile, m = this.host.season.memory, on = this.hat(), won = m.settled.filter(i => i > 0 && i < PAPER).length;
+    const g = this.section(b, 'HATS', won ? `${won} of 15 won. The rest are on somebody\'s head.` : 'Settle it with a rival in a season and theirs is yours.'); g.classList.add('hats');
+    const all = [0, BARE, PAPER, ...CONTESTANTS.map((_, i) => i).slice(1)], mine = all.filter(h => ownsHat(p, m, h) || h === on), theirs = all.filter(h => !mine.includes(h));
+    for (const h of [...mine, ...theirs]) {
+      const has = mine.includes(h), wears = on === h || (h === 0 && on < 0), name = h === BARE ? 'No Hat' : HATS[h].name, note = h === BARE ? 'Just the hair.' : HATS[h].note;
+      const state = has ? (wears ? 'WEARING' : '') : h === PAPER ? 'COME LAST ONCE' : `${CONTESTANTS[h].name.toUpperCase()} HAS IT`;
+      const t = div('tile pic' + (wears ? ' on' : '') + (has ? '' : ' locked'), g), art = div('tile-art', t);
+      if (h === BARE) ico('person', 'tile-ic', art); else thing(art, h);
+      div('tile-n', t, name.toUpperCase()); div('tile-s', t, state); t.dataset.id = 'hat' + h;
+      this.reg(t, {
+        deny: !has,
+        on: () => this.see('head', has ? (wears ? 'WEARING' : 'YOURS') : h === PAPER ? 'NOT YET' : `${CONTESTANTS[h].name.toUpperCase()}\'S`, name, has ? note : h === PAPER ? note : `Settle it with ${CONTESTANTS[h].name} and ${yours(h)}.`, { hat: h === 0 ? OWN : h }),
+        act: () => { if (wears) return; p.hat = h === 0 ? OWN : h; p.took = true; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile('hat' + h); this.see('head', 'WEARING', name, note, {}, true); },
+      });
+    }
+  }
+  private renderPicks(b: HTMLElement) {
+    const p = this.host.profile;
+    const row = (title: string, note: string, kind: 'outfit' | 'decal', on: string) => {
+      const g = this.section(b, title, note);
+      for (const u of UNLOCKS.filter(x => x.kind === kind)) {
+        const open = isUnlocked(p, u), wears = p[kind] === u.id, t = div('tile' + (wears ? ' on' : '') + (open ? '' : ' locked'), g), art = div('tile-art', t);
+        const i = ico(kind === 'outfit' ? 'jersey' : 'flag', 'tile-ic', art); if (kind === 'outfit' && open) i.style.color = `hsl(${u.hue ?? 48} 88% 52%)`;
+        div('tile-n', t, u.name.toUpperCase()); div('tile-s', t, open ? (wears ? on : '') : `LEVEL ${u.level}`); t.dataset.id = u.id;
+        this.reg(t, {
+          deny: !open, on: () => this.see('body', open ? (wears ? on : 'YOURS') : `LEVEL ${u.level}`, u.name, u.note, kind === 'outfit' ? { hue: u.hue } : {}),
+          act: () => { if (wears) return; p[kind] = u.id; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile(u.id); this.see('body', on, u.name, u.note, {}, kind === 'outfit'); },
+        });
+      }
+    };
+    row('JERSEY', 'On the floor and on the receipt.', 'outfit', 'WEARING');
+    row('CART FLAG', 'So that everybody knows whose cart it was.', 'decal', 'FLYING');
+  }
+  private renderRecord(b: HTMLElement) {
     const p = this.host.profile;
     const lvl = levelOf(p.xp);
     const top = div('lock-top', b);
@@ -492,32 +569,8 @@ export class Menus extends Focus {
     const stat = (l: string, v: string) => { const s = div('stat', stats); div('stat-v', s, v); div('lab', s, l); };
     stat('MATCHES', String(p.matches)); stat('WINS', String(p.wins));
     stat('BEST TOY RUN', p.bestToyRun ? String(p.bestToyRun) : '—'); stat('BEST FINISH', p.bestPlace ? ordinal(p.bestPlace).toUpperCase() : '—');
-
-    const sec = (title: string, note: string) => { const h = div('sec-h', b); div('sec-t', h, title); div('sec-n', h, note); return div('grid', b); };
-    const outfits = sec('OUTFIT', 'Jersey colour on the floor and on the receipt.');
-    for (const u of UNLOCKS.filter(x => x.kind === 'outfit')) {
-      const open = isUnlocked(p, u);
-      const t = div('tile' + (p.outfit === u.id ? ' on' : '') + (open ? '' : ' locked'), outfits);
-      const art = div('tile-art', t);
-      if (open) { const j = ico('jersey', 'tile-ic', art); j.style.color = `hsl(${u.hue ?? 48} 88% 52%)`; } else ico('lock', 'tile-ic', art);
-      div('tile-n', t, u.name.toUpperCase());
-      div('tile-s', t, open ? (p.outfit === u.id ? 'WEARING' : u.note) : `LEVEL ${u.level}`);
-      this.reg(t, { deny: !open, act: () => { if (p.outfit !== u.id) { p.outfit = u.id; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile(u.id); } } });
-      t.dataset.id = u.id;
-    }
-    const decals = sec('CART FLAG', 'The flag on your tagged cart.');
-    for (const u of UNLOCKS.filter(x => x.kind === 'decal')) {
-      const open = isUnlocked(p, u);
-      const t = div('tile' + (p.decal === u.id ? ' on' : '') + (open ? '' : ' locked'), decals);
-      const art = div('tile-art', t);
-      ico(open ? 'flag' : 'lock', 'tile-ic', art);
-      div('tile-n', t, u.name.toUpperCase());
-      div('tile-s', t, open ? (p.decal === u.id ? 'FLYING' : u.note) : `LEVEL ${u.level}`);
-      this.reg(t, { deny: !open, act: () => { if (p.decal !== u.id) { p.decal = u.id; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile(u.id); } } });
-      t.dataset.id = u.id;
-    }
     const got = p.stamps.length;
-    const stamps = sec('RECEIPT STAMPS', `${got} of ${STAMPS.length} collected. Earned in matches, inked on your receipt.`);
+    const stamps = this.section(b, 'RECEIPT STAMPS', `${got} of ${STAMPS.length} collected. Earned in matches, inked on your receipt.`);
     stamps.classList.add('stamps');
     for (const s of STAMPS) {
       const has = p.stamps.includes(s.id);

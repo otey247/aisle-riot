@@ -6,6 +6,7 @@ import { counted } from '../sim/modes';
 import type { QualitySetting } from './gfx/quality';
 import { freshMemory, type Memory, type Settling } from './rivals';
 import { EPISODES, type Season } from './season';
+import { hatId } from './looks';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
@@ -135,11 +136,14 @@ export interface Profile {
   stamps: string[];
   outfit: string; decal: string;
   practiceDone: boolean;
+  hat: number; // what they have picked for their head (looks.ts): -1 their own cap
+  paper: boolean; // has been given the paper crown
+  took: boolean; // and has taken off the last one
   seenHints: string[];
   seasons: number[]; // who won each season so far, by contestant
 }
 export function defaultProfile(): Profile {
-  return { version: 1, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [], seasons: [] };
+  return { version: 2, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [], seasons: [], hat: -1, paper: false, took: false };
 }
 export const XP_PER_LEVEL = 600;
 export const levelOf = (xp: number) => 1 + Math.floor(xp / XP_PER_LEVEL);
@@ -154,6 +158,7 @@ export interface Rewards {
   newUnlocks: string[]; // unlock ids
   place: number; total: number; won: boolean;
   rival?: Settling; // what it did to the accounts (rivals.ts)
+  last?: boolean; // last in an episode: the paper crown
 }
 
 // Apply a finished match to the profile and describe what changed.
@@ -241,7 +246,8 @@ export function loadSettings(): Settings {
 export function saveSettings(s: Settings) { write('aisle-riot.settings', JSON.stringify(s)); }
 export function loadProfile(): Profile {
   const d = defaultProfile();
-  try { const raw = read('aisle-riot.profile'); if (raw) { const p = JSON.parse(raw); if (p && p.version === d.version) return { ...d, ...p }; } } catch { /* defaults */ }
+  try { const raw = read('aisle-riot.profile'); if (raw) { const p = JSON.parse(raw); // (the first version had nothing to wear in it: all it had is still good)
+    if (p && (p.version === 1 || p.version === d.version)) return { ...d, ...p, version: d.version, hat: hatId(p.hat) }; } } catch { /* defaults */ }
   return d;
 }
 export function loadMemory(): Memory {
