@@ -3,7 +3,7 @@
 import { CONTESTANTS } from '../sim/defs';
 import type { Memory } from './rivals';
 import type { Season } from './season';
-import type { Profile } from './settings';
+import { UNLOCKS, isUnlocked, type Profile, type Unlock } from './settings';
 
 /** What is on a head: 0 to 15, the hat of that contestant; or one of these. */
 export const OWN = -1, PAPER = 16, BARE = 17;
@@ -46,14 +46,30 @@ export function hatOn(p: Profile, m: Memory, s: Season | null): number {
   return ownsHat(p, m, p.hat) && p.hat ? p.hat : OWN;
 }
 
-export interface Dress { hat: number }
+// What is bolted onto a cart and what hangs on a back (modelled in gfx/gear.ts, in this order) comes with a level or a
+// stamp, like the jerseys and the flags: they are in UNLOCKS (settings.ts), by these names.
+/** a bit each in what is on a cart */
+export const PARTS = ['streamers', 'duck', 'flaps', 'horn', 'lamps', 'bullbar', 'spoiler', 'sail'] as const;
+/** 1 to 6 on a back, and 0 is nothing */
+export const BACKS = ['balloon', 'wings', 'cone', 'key', 'jet', 'cape'] as const;
+export const ALL_PARTS = (1 << PARTS.length) - 1;
+export const unlockOf = (id: string): Unlock | undefined => UNLOCKS.find(u => u.id === id);
+/** what the player has on their cart, and on their back (what they have won: a save can say anything) */
+export const partsOn = (p: Profile): number => PARTS.reduce((n, x, i) => (p.parts.includes(x) && isUnlocked(p, unlockOf('part-' + x)!) ? n | (1 << i) : n), 0);
+export const backOn = (p: Profile): number => { const i = BACKS.indexOf(p.back as (typeof BACKS)[number]); return i >= 0 && isUnlocked(p, unlockOf('back-' + p.back)!) ? i + 1 : 0; };
+
+/** hat: as above. back, parts: what is on their back, and on whatever cart is theirs */
+export interface Dress { hat: number; back: number; parts: number }
 /** What each of the sixteen has on just now. */
-export const DRESS: Dress[] = CONTESTANTS.map(() => ({ hat: OWN }));
-/** Everybody gets dressed. company: with other people about, everybody is who they are. */
-export function dress(p: Profile, m: Memory, s: Season | null, company: boolean) {
-  for (const d of DRESS) d.hat = OWN;
-  if (company) return;
-  const mine = hatOn(p, m, s); DRESS[0].hat = mine;
+export const DRESS: Dress[] = CONTESTANTS.map(() => ({ hat: OWN, back: 0, parts: 0 }));
+/** What the player has on, all of it: what the others in a room are told (net/talk.ts). */
+export const wearing = (p: Profile, m: Memory, s: Season | null) => ({ outfit: p.outfit, decal: p.decal, hat: hatOn(p, m, s), back: backOn(p), parts: partsOn(p) });
+/** Everybody gets dressed. With other people about (company: who is which contestant, and in what), each of them is in what
+ *  they have picked, and everybody else is who they always are. */
+export function dress(p: Profile, m: Memory, s: Season | null, company: ({ seat: number } & Dress)[] | null) {
+  for (const d of DRESS) { d.hat = OWN; d.back = d.parts = 0; }
+  if (company) { for (const { seat, hat, back, parts } of company) if (DRESS[seat]) Object.assign(DRESS[seat], { hat, back, parts }); return; }
+  const mine = hatOn(p, m, s); Object.assign(DRESS[0], { hat: mine, back: backOn(p), parts: partsOn(p) });
   // whoever has lost theirs is in a paper crown for the next show, and for as long as the player is wearing it
   if (m.paper > 0) DRESS[m.paper].hat = PAPER;
   if (mine > 0 && mine < PAPER) DRESS[mine].hat = PAPER;

@@ -8,6 +8,8 @@ import { kidLib, kidName, type KidPack } from '../src/client/gfx/kids/pack';
 import { SkinnedKid } from '../src/client/gfx/kids/kid';
 import { partOf } from '../src/client/gfx/kids/look';
 import { BARE, OWN, PAPER, headOf, wear } from '../src/client/gfx/kids/wear';
+import { CAST, buildPack } from '../src/client/gfx/charkit';
+import { BACKS, Back, CART_PARTS, cartParts, trophy } from '../src/client/gfx/gear';
 
 (async () => {
   await document.fonts.load('40px Anton'); await assets.init();
@@ -49,13 +51,28 @@ import { BARE, OWN, PAPER, headOf, wear } from '../src/client/gfx/kids/wear';
   };
   /** what there is to be had, each by itself, on one sheet: the pictures in the locker (src/client/ui/things.ts) */
   W.things = async (cell: number, cols: number) => {
-    const c = document.createElement('canvas'), n = 17; c.width = cols * cell; c.height = Math.ceil(n / cols) * cell; const g = c.getContext('2d')!; r.setPixelRatio(1); r.setSize(cell * 2, cell * 2); r.setScissorTest(false); r.setViewport(0, 0, cell * 2, cell * 2);
+    const c = document.createElement('canvas'), n = 17 + CART_PARTS + BACKS + 2; c.width = cols * cell; c.height = Math.ceil(n / cols) * cell; const g = c.getContext('2d')!; r.setPixelRatio(1); r.setSize(cell * 2, cell * 2); r.setScissorTest(false); r.setViewport(0, 0, cell * 2, cell * 2);
     const bg = scene.background, tone = r.toneMapping; r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = 0.92; scene.background = null; r.setClearColor(0, 0); g.imageSmoothingQuality = 'high';
+    const red = new THREE.Color(0xd5202c), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    /** from where: round it, and how far up. (0 is the front of a cart, and of whoever carries it) */
+    const from3 = [[0.5, 0.27], ...[[2.5, 0.2], [0.75, 0.3], [2.75, 0.2], [-0.95, 0.3], [0.6, 0.3], [0.6, 0.3], [0.7, 0.35], [-1.3, 0.12]], ...[[2.4, 0.1], [2.75, 0.15], [2.2, 0.35], [2.3, 0.3], [2.5, 0.12], [2.6, 0.15]], [0.7, 0.25], [2.5, 0.45]];
     for (let i = 0; i < n; i++) {
-      const on = i === 0 ? 1 : 0, w = wear(packs[on], i, i < PAPER ? packs[i] : null), base = (kids[on] as any).lod0[0] as THREE.SkinnedMesh, m = new THREE.SkinnedMesh(w.hat[0]!, w.mat!), h = kids[on].holder; kids[on].wear(OWN); h.visible = true; h.rotation.set(0, 0, 0); scene.add(h); h.updateMatrixWorld(true); m.bind(base.skeleton, base.bindMatrix); m.bindMode = base.bindMode; m.frustumCulled = false; scene.remove(h); scene.add(m); m.geometry.computeBoundingBox();
-      const b = m.geometry.boundingBox!, mid = b.getCenter(new THREE.Vector3()), t = 0.5, d = 3; let R = 0; const p = m.geometry.getAttribute('position'), v = new THREE.Vector3();
-      const from = new THREE.Vector3(Math.sin(t) * d, 0.8, Math.cos(t) * d); cam.position.copy(mid).add(from); cam.lookAt(mid); cam.aspect = 1; cam.fov = 20; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
-      let x0 = 9, x1 = -9, y0 = 9, y1 = -9; for (let k = 0; k < p.count; k++) { v.fromBufferAttribute(p, k).project(cam); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
+      const m = new THREE.Group(), pts: THREE.Vector3[] = [], v = new THREE.Vector3(), k = i - 17, [round, high] = from3[k < 0 ? 0 : k + 1];
+      if (k < 0) {
+        const on = i === 0 ? 1 : 0, w = wear(packs[on], i, i < PAPER ? packs[i] : null), base = (kids[on] as any).lod0[0] as THREE.SkinnedMesh, hat = new THREE.SkinnedMesh(w.hat[0]!, w.mat!), h = kids[on].holder; kids[on].wear(OWN); h.visible = true; h.rotation.set(0, 0, 0); scene.add(h); h.updateMatrixWorld(true); hat.bind(base.skeleton, base.bindMatrix); hat.bindMode = base.bindMode; hat.frustumCulled = false; scene.remove(h); m.add(hat);
+        const p = hat.geometry.getAttribute('position'); for (let j = 0; j < p.count; j++) pts.push(new THREE.Vector3().fromBufferAttribute(p, j));
+      } else {
+        const back = k >= CART_PARTS && k < CART_PARTS + BACKS ? new Back(mat) : null; if (back) { back.wear(k - CART_PARTS + 1, red); m.add(back.root); for (let j = 0; j < 90; j++) back.update(1 / 60, 1.5, false, 0); } else {
+          const g = k < CART_PARTS ? cartParts(1 << k, red) : k === CART_PARTS + BACKS ? trophy() : buildPack(CAST[0], new THREE.Color(0xf5c400)), q = g.getAttribute('position'), near = [0.24, 0, 0.175, 0, 0.1][k] ?? 0; // (what comes in pairs: closer together than on a cart, or there is nothing to be seen but what is between them)
+          if (near) for (let j = 0; j < q.count; j++) q.setZ(j, q.getZ(j) - Math.sign(q.getZ(j)) * near); m.add(new THREE.Mesh(g, mat));
+        }
+        m.updateMatrixWorld(true); m.traverse(o => { const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.getAttribute('position'); for (let j = 0; j < p.count; j++) pts.push(new THREE.Vector3().fromBufferAttribute(p, j).applyMatrix4(o.matrixWorld)); });
+      }
+      scene.add(m); const mid = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3()), d = 3; let R = 0;
+      // (a hat looks along +Z, and a cart along +X)
+      const from = k < 0 ? new THREE.Vector3(Math.sin(round) * d, high * d, Math.cos(round) * d) : new THREE.Vector3(Math.cos(round) * d, high * d, Math.sin(round) * d); cam.position.copy(mid).add(from); cam.lookAt(mid); cam.aspect = 1; cam.fov = 20; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      if (k >= 0) { sun.position.copy(from).normalize().multiplyScalar(2.6).add(new THREE.Vector3(0.6, 1.6, 0.8)); } else sun.position.set(1.2, 2.5, 2);
+      let x0 = 9, x1 = -9, y0 = 9, y1 = -9; for (const q of pts) { v.copy(q).project(cam); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
       R = Math.max(x1 - x0, y1 - y0) / 1.86; const P = cam.projectionMatrix; P.elements[8] += (x0 + x1) / 2; P.elements[9] += (y0 + y1) / 2; P.premultiply(new THREE.Matrix4().makeScale(1 / R, 1 / R, 1)); cam.projectionMatrixInverse.copy(P).invert();
       r.render(scene, cam);
       // (what a material leaves in the fourth channel is a mark for the frame's own effects and not how much of it there is: the most there is of it is all of it)

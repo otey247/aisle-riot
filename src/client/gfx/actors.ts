@@ -9,8 +9,9 @@ import { T, CONTESTANTS, PIECES, SHOW_RAMP } from '../../sim/defs';
 import { uphill, type Flier } from '../../sim/ramps';
 import { clamp, wrapAngle } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Batch } from './batch';
+import { cartGeo, chromeMat, plasticMat } from './cart';
+import { Back, cartParts } from './gear';
 import { Mold, X, sph, cap, cyl, cone, tor, rbox, buildKid, buildPack, faceGeos, faceX, CAST, K, type Look, type Hat } from './charkit';
 import { TagPicker, tagScale } from './tags';
 import { nameTagTex, numberTex, contestantColor, contestantCss, DISPLAY_FONT } from './textures';
@@ -131,6 +132,7 @@ class Rig {
   armL = new THREE.Group(); foreL = new THREE.Group(); armR = new THREE.Group(); foreR = new THREE.Group();
   legL = new THREE.Group(); shinL = new THREE.Group(); legR = new THREE.Group(); shinR = new THREE.Group();
   tote = new THREE.Group(); toteAnchor = new THREE.Group();
+  back: Back | null = null; // what they have hung on their bag
   ring: THREE.Mesh; tag: THREE.Sprite | null = null; bar: THREE.Sprite | null = null; barFill: THREE.Sprite | null = null;
   bat: THREE.Mesh; blaster: THREE.Mesh; ball: THREE.Mesh;
   noodle = new THREE.Group(); noodleB = new THREE.Group(); noodleC = new THREE.Group();
@@ -373,7 +375,8 @@ export class ActorsGfx {
       const fm = new THREE.Mesh(this.flagGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }));
       tm.matrixAutoUpdate = fm.matrixAutoUpdate = false; tm.castShadow = fm.castShadow = true;
       fm.userData.decal = this.decal;
-      this.trims.push(tm); this.flags.push(fm); this.group.add(tm, fm);
+      const gm = new THREE.Mesh(NOTHING, this.sh.gadget); gm.matrixAutoUpdate = gm.visible = false; gm.castShadow = true;
+      this.trims.push(tm); this.flags.push(fm); this.gear.push(gm); this.gearIs.push(0); this.group.add(tm, fm, gm);
       this.cartMat.push(new THREE.Matrix4()); this.sway.push(0); this.cartTilt.push({ roll: 0, pitch: 0, bounce: 0, bv: 0 }); this.flights.push(newFlight()); this.cartOwner.push(-99);
     }
     this.cartChrome.count = this.cartPlastic.count = Math.min(n, CART_CAP);
@@ -381,6 +384,8 @@ export class ActorsGfx {
   private mixed = false; // the cast is scaled to stand with skinned kids
   private flights: Flight[] = []; private rideFlights: Flight[] = [];
   private cartMat: THREE.Matrix4[] = []; private sway: number[] = []; private cartTilt: { roll: number; pitch: number; bounce: number; bv: number }[] = [];
+  /** what is bolted on (gear.ts), by cart: whoever it belongs to brings it. The models are kept, for the next cart they take */
+  private gear: THREE.Mesh[] = []; private gearIs: number[] = []; private gearGeo = new Map<number, THREE.BufferGeometry>();
   private flags: THREE.Mesh[] = []; private trims: THREE.Mesh[] = []; private cartOwner: number[] = [];
   private rides: THREE.Group[] = [];
   private blob: THREE.InstancedMesh;
@@ -403,7 +408,7 @@ export class ActorsGfx {
   private gunkPrimer: THREE.Mesh | null = null; private gunkPrimed = 0;
 
   constructor(w: World, me: number, settings: Settings, profile: Profile) {
-    this.me = me; this.settings = settings;
+    this.me = me; this.settings = settings; kidLib.programs = o => this.build(o);
     for (const s of w.shoppers) {
       let look = CAST[s.id % CAST.length];
       if (s.id === me) look = { ...CAST[0], hat: OUTFIT_HAT[profile.outfit] ?? 'cap' };
@@ -415,81 +420,13 @@ export class ActorsGfx {
     if (this.rigs.some(r => kidLib.nameFor(r.id))) { this.mixed = true; for (const r of this.rigs) r.setScale(MIXED_SCALE); }
 
     // ----- carts: two instanced meshes (chrome wire, plastic) + per-cart owner trim and flag -----
-    const chrome = new Batch(), plastic = new Batch(), trim = new Batch(), flag = new Batch();
-    const m = new THREE.Matrix4();
-    const UPV = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), mid = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), tq = new THREE.Quaternion();
-    const tube = (b: Batch, ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, col: THREE.ColorRepresentation = 0xffffff, seg = 5) => {
-      dir.set(bx - ax, by - ay, bz - az); const len = dir.length(); if (len < 1e-5) return;
-      const g = new THREE.CylinderGeometry(r, r, len, seg, 1, true);
-      tq.setFromUnitVectors(UPV, dir.multiplyScalar(1 / len)); mid.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-      b.add(g, m.compose(mid, tq, one), col); g.dispose();
-    };
-    const part = (b: Batch, g: THREE.BufferGeometry, mm: THREE.Matrix4, col: THREE.ColorRepresentation) => { b.add(g, mm, col); g.dispose(); };
-    const X0 = -0.44, X1 = 0.5, Y0 = 0.42, Y1 = 0.94, ZR = 0.28, ZF = 0.225;
-    const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
-    // a point on the basket: u rear→front, v bottom→top, side -1/+1 (the basket tapers forwards and flares upwards)
-    const P = (u: number, v: number, side: number): [number, number, number] => [lerp(lerp(-0.42, -0.455, v), lerp(0.4, X1, v), u), lerp(Y0, Y1, v), side * lerp(ZR, ZF, u) * lerp(0.93, 1, v)];
-    const wire = (a: [number, number, number], b: [number, number, number], r = 0.0045, seg = 5) => tube(chrome, a[0], a[1], a[2], b[0], b[1], b[2], r, 0xffffff, seg);
-    const VS = [0, 0.2, 0.4, 0.6, 0.8];
-    for (const side of [-1, 1]) {
-      for (const v of VS) wire(P(0, v, side), P(1, v, side));
-      for (let i = 0; i <= 14; i++) wire(P(i / 14, 0, side), P(i / 14, 1, side));
-      wire(P(0, 1, side), P(1, 1, side), 0.013, 8);
-    }
-    for (const u of [0, 1]) {
-      for (const v of VS) wire(P(u, v, -1), P(u, v, 1));
-      for (let i = 1; i < 8; i++) { const a = P(u, 0, -1), a2 = P(u, 0, 1), b = P(u, 1, -1), b2 = P(u, 1, 1), k = i / 8; wire([a[0], a[1], lerp(a[2], a2[2], k)], [b[0], b[1], lerp(b[2], b2[2], k)]); }
-      wire(P(u, 1, -1), P(u, 1, 1), 0.013, 8);
-    }
-    for (let i = 1; i < 7; i++) { const k = i / 7, a = P(0, 0, -1), a2 = P(0, 0, 1), b = P(1, 0, -1), b2 = P(1, 0, 1); wire([a[0], a[1], lerp(a[2], a2[2], k)], [b[0], b[1], lerp(b[2], b2[2], k)]); }
-    for (let i = 0; i <= 12; i++) wire(P(i / 12, 0, -1), P(i / 12, 0, 1));
-    // frame: base rails, uprights sweeping back to the handle, tray under the basket
-    const fr = 0.016;
-    for (const side of [-1, 1]) {
-      tube(chrome, -0.46, 0.17, side * 0.27, 0.44, 0.17, side * 0.2, fr, 0xffffff, 8);
-      tube(chrome, -0.46, 0.17, side * 0.27, -0.475, 0.98, side * 0.27, fr, 0xffffff, 8);
-      tube(chrome, -0.475, 0.98, side * 0.27, -0.62, 1.016, side * 0.27, fr, 0xffffff, 8);
-      tube(chrome, 0.16, 0.17, side * 0.222, 0.2, Y0, side * 0.225, 0.012, 0xffffff, 6);
-      tube(chrome, -0.44, 0.17, side * 0.268, -0.4, Y0, side * 0.262, 0.012, 0xffffff, 6);
-      part(chrome, new THREE.SphereGeometry(fr * 1.05, 8, 6), m.makeTranslation(-0.475, 0.98, side * 0.27), 0xffffff);
-    }
-    tube(chrome, -0.46, 0.17, -0.27, -0.46, 0.17, 0.27, fr, 0xffffff, 8); tube(chrome, 0.44, 0.17, -0.2, 0.44, 0.17, 0.2, fr, 0xffffff, 8);
-    for (let i = 1; i < 6; i++) { const x = lerp(-0.46, 0.44, i / 6), z = lerp(0.27, 0.2, i / 6); tube(chrome, x, 0.19, -z, x, 0.19, z, 0.005); }
-    for (const k of [-0.5, 0, 0.5]) tube(chrome, -0.46, 0.19, 0.27 * k, 0.44, 0.19, 0.2 * k, 0.005);
-    // plastic: casters, bumpers, handle end caps
-    for (const [x, z] of [[-0.44, -0.27], [-0.44, 0.27], [0.42, -0.2], [0.42, 0.2]]) {
-      part(plastic, new THREE.CylinderGeometry(0.066, 0.066, 0.036, 16).rotateX(Math.PI / 2), m.makeTranslation(x - 0.03, 0.066, z), 0x24262b);
-      part(plastic, new THREE.TorusGeometry(0.058, 0.012, 6, 16), m.makeTranslation(x - 0.03, 0.066, z), 0x17181b);
-      part(plastic, new THREE.CylinderGeometry(0.03, 0.03, 0.044, 10).rotateX(Math.PI / 2), m.makeTranslation(x - 0.03, 0.066, z), 0xb9bec6);
-      for (const s2 of [-1, 1]) plastic.box(x - 0.045, 0.06, z + s2 * 0.022 - 0.004, x - 0.008, 0.15, z + s2 * 0.022 + 0.004, 0x8d939c, { bottom: true });
-      part(plastic, new THREE.CylinderGeometry(0.022, 0.026, 0.04, 10), m.makeTranslation(x, 0.152, z), 0x70757d);
-    }
-    for (const side of [-1, 1]) {
-      part(plastic, new THREE.SphereGeometry(0.036, 10, 8), m.makeTranslation(-0.62, 1.016, side * 0.285), 0x24262b);
-      part(plastic, new THREE.SphereGeometry(0.03, 10, 8).scale(1.2, 1, 1), m.makeTranslation(X1 + 0.004, Y1, side * ZF), 0x24262b);
-    }
-    plastic.box(0.455, 0.15, -0.21, 0.475, 0.19, 0.21, 0x24262b, { bottom: true });
-    // owner trim: chunky handle bar, child-seat flap, front name strip
-    part(trim, new THREE.CapsuleGeometry(0.031, 0.5, 5, 12).rotateX(Math.PI / 2), m.makeTranslation(-0.62, 1.016, 0), 0xffffff);
-    for (const z of [-0.14, 0.14]) part(trim, new THREE.TorusGeometry(0.033, 0.008, 5, 12).rotateY(Math.PI / 2), m.makeTranslation(-0.62, 1.016, z), 0xdddddd);
-    { const g = new RoundedBoxGeometry(0.022, 0.25, 0.42, 2, 0.01); part(trim, g, new THREE.Matrix4().makeTranslation(-0.447, 0.79, 0).multiply(new THREE.Matrix4().makeRotationZ(0.067)), 0xffffff); }
-    { const g = new RoundedBoxGeometry(0.03, 0.075, 2 * ZF + 0.03, 2, 0.012); part(trim, g, m.makeTranslation(X1 + 0.006, Y1 - 0.02, 0), 0xffffff); }
-    for (const side of [-1, 1]) part(trim, new THREE.SphereGeometry(0.03, 10, 8), m.makeTranslation(-0.455, Y1, side * ZR), 0xffffff);
-    // flag: pole + pennant
-    tube(flag, X0, Y1, ZR, X0, 2.03, ZR, 0.009, 0xdddddd, 6);
-    part(flag, new THREE.SphereGeometry(0.022, 8, 6), m.makeTranslation(X0, 2.04, ZR), 0xdddddd);
-    flag.uv.fill(0.02); // the pole samples the flag's plain corner
-    flag.plane([X0 - 0.42, 1.72, ZR], [X0, 1.72, ZR], [X0, 2.0, ZR], [X0 - 0.42, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
-    flag.plane([X0, 1.72, ZR], [X0 - 0.42, 1.72, ZR], [X0 - 0.42, 2.0, ZR], [X0, 2.0, ZR], 0xffffff, [0, 0, 1, 1]);
-
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.92, roughness: 0.24, envMapIntensity: 1.6 });
-    const plasticMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
-    this.cartChrome = new THREE.InstancedMesh(chrome.geometry(), chromeMat, CART_CAP);
-    this.cartPlastic = new THREE.InstancedMesh(plastic.geometry(), plasticMat, CART_CAP);
+    const cart = cartGeo(), chrome = chromeMat(), plastic = plasticMat();
+    this.cartChrome = new THREE.InstancedMesh(cart.chrome, chrome, CART_CAP);
+    this.cartPlastic = new THREE.InstancedMesh(cart.plastic, plastic, CART_CAP);
     for (const im of [this.cartChrome, this.cartPlastic]) { im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; this.group.add(im); }
-    this.trimGeo = trim.geometry(); this.flagGeo = flag.geometry();
+    this.trimGeo = cart.trim; this.flagGeo = cart.flag;
     this.decal = decalTex(profile.decal);
-    this.disposables.push(this.trimGeo, this.flagGeo, chromeMat, plasticMat, this.decal);
+    this.disposables.push(this.trimGeo, this.flagGeo, chrome, plastic, this.decal);
     this.fitCarts(w.carts.length);
 
     // ----- ride-on cars -----
@@ -584,11 +521,7 @@ export class ActorsGfx {
     k.holder.visible = false;
     r.root.add(k.holder);
     // the show's backpack basket in the contestant's colour, the race number on its back
-    const pg = buildPack(r.look, r.col);
-    const pm = new THREE.Mesh(pg, this.sh.char); pm.castShadow = true;
-    const nb = new Batch(), bx = K.toteX - 0.29, y0 = K.toteY + 0.05, y1 = K.toteY + 0.27, h = 0.11;
-    nb.plane([bx, y0, -h], [bx, y0, h], [bx, y1, h], [bx, y1, -h]);
-    const ng = nb.geometry(), nm = new THREE.Mesh(ng, r.numberM);
+    const [pm, nm] = bagOf(r.look, r.col, this.sh.char, r.numberM), pg = pm.geometry, ng = nm.geometry;
     // (a pack that brings the show's bag itself wears that, number and all: the moulded basket and its plate stay off)
     if (k.ownBag) pm.visible = nm.visible = false; else k.back.add(pm, nm);
     r.kidMeshes = [pm, nm]; r.mats.push(pg, ng);
@@ -601,6 +534,11 @@ export class ActorsGfx {
   private warmTill = 0; // and until then more than one: nobody is moving in the picture (offstage)
   private dressing: Rig | null = null; // whose turn it is
   private warmRT: THREE.WebGLRenderTarget | null = null;
+  /** Builds the programs for one more thing (a hat that somebody puts on), aside, against the scene as it is. */
+  private build(o: THREE.Object3D): Promise<unknown> {
+    const g = this.gl; if (!g) return Promise.resolve(); const prev = g.renderer.getRenderTarget();
+    try { g.renderer.setRenderTarget(g.target); return g.renderer.compileAsync(o, g.camera, g.scene); } finally { g.renderer.setRenderTarget(prev); }
+  }
   private warm(k: SkinnedKid) {
     const g = this.gl;
     if (!g || this.warming.has(k)) return; // tried again each frame until something has been drawn
@@ -1172,6 +1110,12 @@ export class ActorsGfx {
         if (c.owner === me) { fm.map = this.flags[c.id].userData.decal; fm.color.set(0xffffff); } else { fm.map = c.owner >= 0 ? this.numberFlag(c.owner) : null; fm.color.copy(col); }
         fm.needsUpdate = true;
       }
+      const on = c.owner >= 0 ? DRESS[c.owner].parts : 0, is = on ? (c.owner + 1) * 256 + on : 0, gm = this.gear[c.id];
+      if (is !== this.gearIs[c.id]) {
+        this.gearIs[c.id] = is; gm.visible = !!is;
+        if (is) { let g = this.gearGeo.get(is); if (!g) this.gearGeo.set(is, g = cartParts(on, contestantColor(c.owner))); gm.geometry = g; }
+      }
+      if (is) { gm.matrix.copy(cm); gm.matrixWorldNeedsUpdate = true; }
       { const gz = w.groundAt(c.x, c.y, c.z, true); blobAt(p.x, p.y, gz, 1.5, 1.05, p.yaw, p.z - gz); }
     }
     this.cartChrome.instanceMatrix.needsUpdate = true; this.cartPlastic.instanceMatrix.needsUpdate = true;
@@ -1268,6 +1212,11 @@ export class ActorsGfx {
         f.dyn = camD < (low ? 10 : 18) && _fr.intersectsSphere(_sp.set(_p.set(p.x, p.z + 0.8, p.y), 1.3));
         r.body.scale.set(1, 1, 1); // the feel layer's squash multiplies this after the pose
         sk.wear(DRESS[s.id].hat); // (looks.ts; nothing happens while it is what they have on)
+        if (DRESS[s.id].back || r.back?.on) {
+          const b = r.back ??= new Back(this.sh.char); if (b.root.parent !== sk.rear) sk.rear.add(b.root);
+          b.wear(DRESS[s.id].back, r.col); b.root.visible = camD < 34;
+          if (b.root.visible) b.update(dt, s.speed, s.state === 'cart' && s.cartId >= 0 ? w.carts[s.cartId].fly > 0 : p.z - w.groundAt(p.x, p.y, p.z, true) > 0.3, p.yaw, r.prone);
+        }
         if (s.id === 0) sk.setHue(CONTESTANTS[0].hue); // the locker's jersey colour (no-op while it is the pack's own)
         f.shadow = camD < 20 || s.id === watch;
         _sp.center.set(p.x, p.z + 0.8, p.y);
@@ -1351,6 +1300,8 @@ export class ActorsGfx {
     this.disposed = true;
     for (const r of this.rigs) if (r.kid) { r.kid.reset(); kidPool.set(r.kid.pack.name + '#' + r.id, r.kid); r.kid = null; }
     for (const r of this.rigs) { for (const m of r.mats) m.dispose(); for (const g of r.geos) g.dispose(); }
+    for (const r of this.rigs) r.back?.dispose();
+    for (const g of this.gearGeo.values()) g.dispose();
     for (const d of this.disposables) d.dispose();
     this.warmRT?.dispose();
     for (const m of [...this.trims, ...this.flags]) (m.material as THREE.Material).dispose();
@@ -1370,12 +1321,18 @@ function softBlob(): THREE.Texture {
   return new THREE.CanvasTexture(c);
 }
 
+const NOTHING = new THREE.BufferGeometry();
+/** The basket everybody carries on their back, and the number on it. */
+export function bagOf(look: Look, col: THREE.Color, mat: THREE.Material, number: THREE.Material): [THREE.Mesh, THREE.Mesh] {
+  const nb = new Batch(), x = K.toteX - 0.29, y0 = K.toteY + 0.05, y1 = K.toteY + 0.27, h = 0.11; nb.plane([x, y0, -h], [x, y0, h], [x, y1, h], [x, y1, -h]);
+  const bag = new THREE.Mesh(buildPack(look, col), mat); bag.castShadow = true; return [bag, new THREE.Mesh(nb.geometry(), number)];
+}
 // The player's cart flag carries their chosen decal.
-export function decalTex(id: string): THREE.Texture {
+export function decalTex(id: string, hue = CONTESTANTS[0].hue): THREE.Texture {
   const c = document.createElement('canvas'); c.width = 192; c.height = 128;
   const g = c.getContext('2d')!;
   const me = CONTESTANTS[0];
-  const base = `hsl(${me.hue},${me.sat}%,${me.lit}%)`;
+  const base = `hsl(${hue},${me.sat}%,${me.lit}%)`;
   g.fillStyle = base; g.fillRect(0, 0, 192, 128);
   g.fillStyle = '#111';
   if (id === 'decal-checker') { for (let y = 0; y < 4; y++) for (let x = 0; x < 6; x++) if ((x + y) % 2) g.fillRect(x * 32, y * 32, 32, 32); }

@@ -96,7 +96,7 @@ The match itself is numbers, packed tight. What is said about the room, before a
 
 | From the player | Contents |
 | --- | --- |
-| `join` | Build version, contestant wanted, outfit and decal, and a private token for coming back. The room's code is in the address. |
+| `join` | Build version, contestant wanted, what they have on (jersey, flag, hat, back and cart parts), and a private token for coming back. The room's code is in the address. |
 | `seat`, `look`, `ready` | Another contestant for the next match, or none, to look on; other clothes; ready or not |
 | `settings`, `start` | From the host: mode, clock and how hard the bots are; the horn, on a new floor or on the last one again |
 | `leave`, `pong` | Going for good; still here |

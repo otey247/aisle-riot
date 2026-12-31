@@ -30,6 +30,7 @@ import { kidLib, type KidPack, type ClipMeta } from './pack';
 import { addGunk, gunkUniforms, partOf, releaseTint, tintAtlas, type GunkUniforms } from './look';
 import { KidDyn } from './dyn';
 import { OWN, PAPER, wear, type Worn } from './wear';
+import { BAG } from '../charkit';
 import { PoseLayer, Spring, armMask, fingerMask, rotateWorld, twoBoneIK } from './pose';
 
 /** The procedural rig's bookkeeping that the skinned kid reads (timers and slapstick state). */
@@ -154,6 +155,8 @@ export class SkinnedKid {
   readonly handR = new THREE.Group();
   /** the procedural torso frame on the upper back: backpack, haul, spare balloons */
   readonly back = new THREE.Group();
+  /** the middle of the outside of that bag, whichever it is, in meters: what hangs on it (../gear.ts) */
+  readonly rear = new THREE.Group();
   /** the pack brings the show's bag itself (props.backpack): the game's basket is left off, the haul rides on it */
   ownBag = false;
   /** centre of the head (fx: dizzy stars, gunk drips) */
@@ -317,6 +320,8 @@ export class SkinnedKid {
       // (one material each: it carries this one's gunk, and is the same program as the clothes')
       const own = addGunk(copyPatches(src, src.clone()), this.gunkU), x = { mesh: m, clean: own, own, cloth: false }; m.material = own; this.mats.push(own); this.swaps.push(x); this.wornSwaps.push(x);
       m.visible = this.lod === (near ? 0 : 1); (near ? this.lod0 : this.lod1).push(m); this.casters.push(m); this.worn.push(m); base.parent!.add(m);
+      // (not drawn until its programs are there: a paper crown is made of something that nothing else in the store is)
+      if (kidLib.programs) { const on = m.layers.mask, show = () => { m.layers.mask |= on; }; m.layers.disableAll(); kidLib.programs(m).then(show, show); }
     };
     for (const m of [...this.lod0, ...this.lod1]) { const g = w.swap.get(m.geometry); if (g) { this.made.set(m, m.geometry); m.geometry = g; } }
     put(w.hat[0], w.mat, true); put(w.hat[1], w.mat, false); put(w.cap?.[0], w.capM, true); put(w.cap?.[1], w.capM, false);
@@ -371,16 +376,18 @@ export class SkinnedKid {
       // moulded basket: the frame moves so that the haul stacks on top of that bag, seated 3 cm into its domed top
       // and set back over its rear edge, clear of the neck, the hair and a hat (the bag's number stays in view).
       // (The haul's own origin in the frame is charkit's tote point, 0.19 behind and 0.11 above.)
+      let at: THREE.Vector3 | null = null; const q = new THREE.Quaternion();
       const bag = this.pack.rt.props?.backpack, bx = bag?.box, bp = bag?.bind?.position, bq = bag?.bind?.quaternion;
       if (bag?.inline && this.bones.has(bag.inline) && bx?.length === 6 && bp?.length === 3) {
         const top = new THREE.Vector3((bx[0] + bx[3]) / 2, bx[4] - 0.03, bx[2] + (bx[5] - bx[2]) * 0.25);
         if (bq?.length === 4) top.applyQuaternion(new THREE.Quaternion(bq[0], bq[1], bq[2], bq[3]));
         top.add(new THREE.Vector3(bp[0], bp[1], bp[2]));
         o.set(top.x, top.y - 0.11 * S, top.z + 0.19 * S);
-        this.ownBag = true;
+        this.ownBag = true; q.multiply(new THREE.Quaternion(bq?.[0] ?? 0, bq?.[1] ?? 0, bq?.[2] ?? 0, bq?.[3] ?? 1)); at = new THREE.Vector3(0, (bx[1] + bx[4]) / 2, bx[2]).applyQuaternion(q).add(new THREE.Vector3(bp[0], bp[1], bp[2]));
       }
       local(sp, new THREE.Matrix4().compose(o, new THREE.Quaternion().setFromRotationMatrix(R), new THREE.Vector3(S, S, S)), this.back);
       this.backScale.copy(this.back.scale);
+      local(sp, new THREE.Matrix4().compose(at ?? new THREE.Vector3(BAG.x, BAG.y, 0).applyMatrix4(new THREE.Matrix4().compose(o, new THREE.Quaternion().setFromRotationMatrix(R), new THREE.Vector3(S, S, S))), q.multiply(new THREE.Quaternion().setFromRotationMatrix(R)), new THREE.Vector3(1, 1, 1)), this.rear);
     }
     if (this.B.head) {
       this.headC.position.set(0, 0.09, 0.02); this.B.head.add(this.headC); this.headC.updateMatrixWorld(true);
@@ -1033,7 +1040,7 @@ export class SkinnedKid {
     // the basket, haul and spares come off while the kid lies on its back, and are back the moment it sits up
     const bv = this.wBack.to(this.onBack ? 0 : 1, 22, dt);
     this.back.scale.copy(this.backScale).multiplyScalar(Math.max(1e-3, bv));
-    this.back.visible = bv > 0.02;
+    this.back.visible = this.rear.visible = bv > 0.02;
     // hands and fingers never sink into the floor (slides, getting up, lying about)
     if (down || r.upT < 0.5) {
       const floor = root ? root.getWorldPosition(_v2).y : 0;
@@ -1231,8 +1238,8 @@ export class SkinnedKid {
     for (const s of this.slots.values()) { s.w = 0; s.tgt = 0; s.t = 0; s.playing = false; s.act.weight = 0; }
     for (const a of this.flinch.values()) a.weight = 0;
     this.flinchOn.clear();
-    this.handR.clear(); this.back.clear();
-    this.back.scale.copy(this.backScale); this.back.visible = true;
+    this.handR.clear(); this.back.clear(); this.rear.clear();
+    this.back.scale.copy(this.backScale); this.back.visible = this.rear.visible = true;
     this.holder.removeFromParent(); this.holder.visible = false;
     this.holder.position.set(0, 0, 0); this.holder.rotation.set(0, Math.PI / 2, 0); this.holder.scale.set(1, 1, 1);
     this.faceCur.fill(0); this.forceFace = null; this.gunkU.kidGunk.value = 0;

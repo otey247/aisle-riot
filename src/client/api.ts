@@ -90,11 +90,12 @@ export interface SeasonHost {
 }
 
 /** The turntable in the locker (gfx/turntable.ts): the picture goes onto this canvas for as long as it is open. */
+export interface Wearing { hat: number; /** the jersey's */ hue: number; back: number; parts: number; decal: string }
 export interface StandHost {
   open(on: HTMLCanvasElement): void;
   close(): void;
-  /** put this on them, and look there. pleased: it is theirs now */
-  show(what: { hat: number; hue: number }, shot: 'head' | 'body' | 'back', pleased?: boolean): void;
+  /** put this on them, or on their cart, and look there (tail: at the cart, from behind). pleased: it is theirs now */
+  show(what: Wearing, shot: 'head' | 'body' | 'back' | 'cart' | 'tail', pleased?: boolean): void;
   turn(by: number): void;
 }
 

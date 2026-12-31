@@ -98,7 +98,8 @@ export function defaultSettings(): Settings {
 }
 
 // ---------- progression ----------
-export interface Unlock { id: string; kind: 'outfit' | 'decal' | 'stamp'; name: string; level: number; hue?: number; note: string; }
+/** level: what it takes to have it; or, with a stamp, that stamp and no level at all */
+export interface Unlock { id: string; kind: 'outfit' | 'decal' | 'part' | 'back'; name: string; level: number; stamp?: string; hue?: number; note: string; }
 export const UNLOCKS: Unlock[] = [
   { id: 'outfit-floor', kind: 'outfit', name: 'Floor Yellow', level: 1, hue: 48, note: 'Standard-issue contestant jersey.' },
   { id: 'decal-plain', kind: 'decal', name: 'Stock Cart', level: 1, note: 'Bare wire, clean flag.' },
@@ -111,6 +112,22 @@ export const UNLOCKS: Unlock[] = [
   { id: 'decal-bolt', kind: 'decal', name: 'Express Lane', level: 8, note: 'Lightning bolt flag.' },
   { id: 'outfit-royal', kind: 'outfit', name: 'Loyalty Purple', level: 10, hue: 280, note: 'Top-tier member colours.' },
   { id: 'outfit-gold', kind: 'outfit', name: 'Golden Receipt', level: 12, hue: 42, note: 'For shoppers who have seen it all.' },
+  // for the cart (looks.ts, gfx/gear.ts)
+  { id: 'part-streamers', kind: 'part', name: 'Streamers', level: 9, note: 'Out of both ends of the handle. They make it no faster. They feel faster.' },
+  { id: 'part-duck', kind: 'part', name: 'Rubber Duck', level: 11, note: 'Rides at the front and has never once looked back.' },
+  { id: 'part-flaps', kind: 'part', name: 'Mud Flaps', level: 14, note: 'There is no mud in the store. There might be.' },
+  { id: 'part-horn', kind: 'part', name: 'Brass Horn', level: 17, note: 'Honks when you put your foot down.' },
+  { id: 'part-lamps', kind: 'part', name: 'Head Lamps', level: 20, note: 'So that they see you coming, for all the good it does them.' },
+  { id: 'part-bullbar', kind: 'part', name: 'Bull Bar', level: 25, note: 'For the bulls. Aisle four.' },
+  { id: 'part-spoiler', kind: 'part', name: 'Spoiler', level: 30, note: 'It is on the front. Nobody has had the heart to say anything.' },
+  { id: 'part-sail', kind: 'part', name: 'Sail', level: 36, note: 'A bed sheet, a broom, and somebody with a plan.' },
+  // for the back
+  { id: 'back-balloon', kind: 'back', name: 'Balloon', level: 0, stamp: 'graduate', note: 'You did very well in the practice aisle. Have a balloon.' },
+  { id: 'back-wings', kind: 'back', name: 'Cardboard Wings', level: 0, stamp: 'flyer', note: 'For frequent flyers. They flap.' },
+  { id: 'back-cone', kind: 'back', name: 'Traffic Cone', level: 15, note: 'Points at whoever comes up behind you.' },
+  { id: 'back-key', kind: 'back', name: 'Wind-Up Key', level: 22, note: 'Somebody has to wind you up.' },
+  { id: 'back-jet', kind: 'back', name: 'Jet Pack', level: 40, note: 'Two bottles, a lot of tape, and flames made of felt.' },
+  { id: 'back-cape', kind: 'back', name: 'Champion\'s Cape', level: 0, stamp: 'champion', note: 'For whoever wins a season. It has been washed.' },
 ];
 // Receipt stamps are match achievements: cosmetic, shown on the results receipt and the profile card.
 export const STAMPS: { id: string; name: string; note: string }[] = [
@@ -139,16 +156,22 @@ export interface Profile {
   hat: number; // what they have picked for their head (looks.ts): -1 their own cap
   paper: boolean; // has been given the paper crown
   took: boolean; // and has taken off the last one
+  parts: string[]; back: string; // what is on their cart, all of it at once, and on their back (looks.ts: PARTS, BACKS; '' nothing)
   seenHints: string[];
   seasons: number[]; // who won each season so far, by contestant
 }
 export function defaultProfile(): Profile {
-  return { version: 2, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [], seasons: [], hat: -1, paper: false, took: false };
+  return { version: 2, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [], seasons: [], hat: -1, paper: false, took: false, parts: [], back: '' };
 }
 export const XP_PER_LEVEL = 600;
-export const levelOf = (xp: number) => 1 + Math.floor(xp / XP_PER_LEVEL);
-export const levelProgress = (xp: number) => (xp % XP_PER_LEVEL) / XP_PER_LEVEL;
-export const isUnlocked = (p: Profile, u: Unlock) => levelOf(p.xp) >= u.level;
+/** Up to level 12 each of them is as dear as the last; from there on 50 dearer than the one before it, up to the last one. */
+export const TOP_LEVEL = 40;
+const REACHED: number[] = [0, 0]; // by level: what it takes to be there
+for (let l = 2; l <= TOP_LEVEL; l++) REACHED.push(REACHED[l - 1] + XP_PER_LEVEL + Math.max(0, l - 12) * 50);
+export function levelOf(xp: number) { let l = 1; while (l < TOP_LEVEL && xp >= REACHED[l + 1]) l++; return l; }
+/** how much of this level there is, and how much of it has been done. (The last one has no end) */
+export function levelProgress(xp: number) { const l = levelOf(xp), of = l < TOP_LEVEL ? REACHED[l + 1] - REACHED[l] : 0; return { done: xp - REACHED[l], of, k: of ? (xp - REACHED[l]) / of : 1 }; }
+export const isUnlocked = (p: Profile, u: Unlock) => (u.stamp ? p.stamps.includes(u.stamp) : levelOf(p.xp) >= u.level);
 
 export interface Rewards {
   xp: number;
@@ -206,7 +229,7 @@ export function awardMatch(p: Profile, w: World, meId: number): Rewards {
   if (practice) p.practiceDone = true;
   p.xp += xp;
   const levelAfter = levelOf(p.xp);
-  const newUnlocks = UNLOCKS.filter(u => u.level > levelBefore && u.level <= levelAfter).map(u => u.id);
+  const newUnlocks = UNLOCKS.filter(u => (u.stamp ? earned.includes(u.stamp) : u.level > levelBefore && u.level <= levelAfter)).map(u => u.id);
   return { xp, lines, levelBefore, levelAfter, newStamps: earned, newUnlocks, place, total: me.score, won };
 }
 export function ordinal(n: number) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
@@ -247,7 +270,7 @@ export function saveSettings(s: Settings) { write('aisle-riot.settings', JSON.st
 export function loadProfile(): Profile {
   const d = defaultProfile();
   try { const raw = read('aisle-riot.profile'); if (raw) { const p = JSON.parse(raw); // (the first version had nothing to wear in it: all it had is still good)
-    if (p && (p.version === 1 || p.version === d.version)) return { ...d, ...p, version: d.version, hat: hatId(p.hat) }; } } catch { /* defaults */ }
+    if (p && (p.version === 1 || p.version === d.version)) return { ...d, ...p, version: d.version, hat: hatId(p.hat), parts: UNLOCKS.filter(u => u.kind === 'part' && Array.isArray(p.parts) && p.parts.includes(u.id.slice(5))).map(u => u.id.slice(5)), back: UNLOCKS.some(u => u.id === 'back-' + p.back) ? p.back : '' }; } } catch { /* defaults */ }
   return d;
 }
 export function loadMemory(): Memory {

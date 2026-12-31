@@ -2,7 +2,7 @@
 // words, and when a match starts there is a session to play it with. Nothing is drawn here, and nothing is tried twice: a
 // visit to a room, which outlasts a connection or two, is party.ts.
 import { VERSION } from '../../net/version';
-import { WHY, readCode, type Ask, type Look, type Report, type RoomView, type Rooms, type Say, type Settings, type Why, type Wish } from '../../net/talk';
+import { WHY, lookOf, readCode, type Ask, type Look, type Report, type RoomView, type Rooms, type Say, type Settings, type Why, type Wish } from '../../net/talk';
 import { WELCOME } from '../../net/frame';
 import { RemoteSession } from './remote';
 
@@ -43,7 +43,7 @@ export class Online {
 
   constructor(private readonly socket: Socket, me: Me, private readonly on: Listening) {
     socket.binaryType = 'arraybuffer';
-    socket.onopen = () => { this.on.up?.(); this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, outfit: me.outfit, decal: me.decal }); };
+    socket.onopen = () => { this.on.up?.(); this.ask({ t: 'join', v: VERSION, token: me.token, seat: me.seat, ...lookOf(me) }); };
     socket.onmessage = e => { this.heard = performance.now(); typeof e.data === 'string' ? this.told(JSON.parse(e.data) as Say) : this.took(new Uint8Array(e.data)); };
     socket.onclose = () => this.over('lost', LOST);
   }

@@ -16,7 +16,7 @@ const ok = (c, label, detail = '') => { if (!c) bad++; console.log(`${c ? 'PASS'
     __draw = false; const g = __game; g.settings.quality = 'low'; g.host.applySettings();
     window.__go = async (code, seat, token) => {
       const net = await g.online(), r = window.__room = { ...window.__room, code: code ?? (await net.openRoom()).code, over: '' }; r.matches ??= 0; r.token = token ?? net.newToken();
-      r.o = net.enterRoom(r.code, { token: r.token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }, {
+      r.o = net.enterRoom(r.code, { token: r.token, seat, outfit: 'outfit-floor', decal: 'decal-plain', hat: -1, back: 0, parts: 0 }, {
         match: s => { r.matches++; r.s = s; const { mode, minutes, difficulty } = r.o.view.settings; g.startMatch({ mode, minutes, difficulty, seat: s.me }, s); },
         over: why => { r.over = why; },
       }); return r.code;

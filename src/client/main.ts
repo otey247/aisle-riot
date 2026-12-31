@@ -25,7 +25,7 @@ import type { FrameInfo, MatchRequest, RoomHost, SeasonHost, UiHost, Ui, AudioCt
 import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, loadSeason, saveSeason, loadTaping, saveTaping, awardMatch, UNLOCKS, type Rewards, Action, Settings, Profile } from './settings';
 import { Ledger, grudges, lastSeason, remember, say as grievance, type Memory } from './rivals';
 import { EPISODES, LAST, episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
-import { cameLast, dress } from './looks';
+import { DRESS, cameLast, dress, wearing } from './looks';
 import { pack, unpack } from './pack';
 import { putAway, type KeptMatch } from '../sim/keep';
 import { Recorder } from './replay';
@@ -58,7 +58,9 @@ function boot(): Booted {
   const OWN_HUE = CONTESTANTS[0].hue; let company = false;
   const applyOutfit = () => { const u = company ? undefined : UNLOCKS.find(o => o.id === profile.outfit); CONTESTANTS[0].hue = u?.hue ?? OWN_HUE; };
   /** everybody puts on what they come in. (Not while anybody is looking: at the start of a show, or in the locker) */
-  const getDressed = () => dress(profile, memory, season, company);
+  const getDressed = () => dress(profile, memory, season, company ? others() : null);
+  /** the people in the room, as whoever they are in the match that is on, or will be in the next one */
+  const others = () => { const v = party.view; return (v?.people ?? []).map(p => ({ ...p, seat: v!.playing ? p.playing : p.seat })); };
   applyOutfit(); getDressed();
 
   let view: View;
@@ -114,7 +116,7 @@ function boot(): Booted {
   let mine = false, again = false, known = 0, coming = 0; // the room was opened by us just now; a rematch as soon as there can be one; the match that is on its way in
   function enter(code: string) {
     company = true; applyOutfit();
-    party.go(code, { token: tokenFor(code), seat: lastKid(), outfit: profile.outfit, decal: profile.decal });
+    party.go(code, { token: tokenFor(code), seat: lastKid(), ...wearing(profile, memory, season) });
     // (the door says so itself, and has the code still in it if there turns out to be no such room)
     if (ui.room.page !== 'door') ui.showRoom('going');
   }
@@ -123,7 +125,7 @@ function boot(): Booted {
     get trouble() { return party.trouble; }, get left() { return party.left; }, get anybody() { return party.anybody; }, get starts() { return party.starts; }, get dozing() { return party.dozing; }, get waiting() { return party.waiting; }, get link() { return linkTo(party.code); },
     play(show) {
       audio.unlock(); opening++; mine = false; wanted = show; company = true; applyOutfit();
-      party.play(show, code => ({ token: tokenFor(code), seat: lastKid(), outfit: profile.outfit, decal: profile.decal })); ui.showRoom('going');
+      party.play(show, code => ({ token: tokenFor(code), seat: lastKid(), ...wearing(profile, memory, season) })); ui.showRoom('going');
     },
     open() {
       audio.unlock(); const n = ++opening; party.code = ''; ui.showRoom('going');
@@ -158,7 +160,7 @@ function boot(): Booted {
         // (gone for so long that the room had forgotten them: they are somebody new in it)
         else if (v.playing && state === 'play' && v.you !== known) ui.toast('The show went on without you. You are in the line for the next one');
       }
-      known = v.you;
+      known = v.you; if (state === 'lineup' || state === 'watch' || state === 'play') getDressed();
       if (again && !v.playing) { again = false; if (party.host) party.start(true); }
       ui.roomNews();
     },
@@ -346,7 +348,7 @@ function boot(): Booted {
     }
     saveProfile(profile);
   }
-  const earn = (stamp: string) => { if (!profile.stamps.includes(stamp)) { profile.stamps.push(stamp); earned?.newStamps.push(stamp); } };
+  const earn = (stamp: string) => { if (!profile.stamps.includes(stamp)) { profile.stamps.push(stamp); earned?.newStamps.push(stamp); earned?.newUnlocks.push(...UNLOCKS.filter(u => u.stamp === stamp).map(u => u.id)); } };
   function finish() {
     if (me < 0) { toLineup(); return; } // (somebody who only looked on has nothing to pay for)
     state = 'results';
@@ -844,7 +846,7 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, commentary, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, finale, lineup, party, tape, memory, DRESS, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, commentary, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites, EPISODES,
       // any match at all, played from the first of its people
       play: (o: MatchOpts, night?: Night) => startMatch({ mode: o.mode, minutes: 5, difficulty: 1 }, new LocalSession(o, o.humans[0] ?? 0), false, night),

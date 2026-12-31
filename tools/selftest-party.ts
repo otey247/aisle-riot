@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { Party, codeInLink, forget, tokenFor, beat, type End } from '../src/client/net/party';
 import type { Listening, Me, Online } from '../src/client/net/online';
-import type { RoomView, Why } from '../src/net/talk';
+import { PLAIN, type RoomView, type Why } from '../src/net/talk';
 import { qr, qrPath } from '../src/client/ui/qr';
 
 let bad = 0;
@@ -18,7 +18,7 @@ let now = 1000;
 interface Fake { on: Listening; me: Me; heard: number; trip: number; dropped: boolean; asked: string[] }
 function visit() {
   const lines: Fake[] = [], log: string[] = [], knocks = { n: 0, /** somebody answers when they are asked whether they are there */ there: true };
-  const view = (seat = 4, playing = false, you = 1): RoomView => ({ code: 'K7FQX', you, host: 1, settings: { mode: 'toyrun', minutes: 5, difficulty: 1 }, playing, waiting: 0, people: [{ id: 1, seat, here: true, ready: false, playing: playing ? seat : -1, outfit: '', decal: '' }], last: null } as unknown as RoomView);
+  const view = (seat = 4, playing = false, you = 1): RoomView => ({ code: 'K7FQX', you, host: 1, settings: { mode: 'toyrun', minutes: 5, difficulty: 1 }, playing, waiting: 0, people: [{ id: 1, seat, here: true, ready: false, playing: playing ? seat : -1, ...PLAIN }], last: null } as unknown as RoomView);
   const p = new Party({
     room: (v, back) => { log.push((back ? 'back ' : 'room ') + (v.playing ? 'on' : 'off')); }, match: (s, _v, same) => { log.push(`match ${(s as any).name}${same ? ' again' : ''}`); }, over: (why: End) => { log.push('over ' + why); },
   }, () => now, (_code, me, on) => { const f: Fake = { on, me, heard: now, trip: 40, dropped: false, asked: [] }; lines.push(f); return Object.assign(f, { drop() { f.dropped = true; }, leave() { f.asked.push('leave'); }, report(r: unknown) { f.asked.push('report ' + JSON.stringify(r)); }, sit(n: number) { f.asked.push('sit ' + n); } }) as unknown as Online; }, say => { knocks.n++; say(knocks.there); });
@@ -26,7 +26,7 @@ function visit() {
   const pass = (ms: number) => { for (let t = 0; t < ms; t += 250) { now += 250; const f = lines.at(-1)!; if (!cut) f.heard = now; p.step(); } };
   let cut = false; return { p, lines, log, knocks, view, match, pass, cut: (on: boolean) => { cut = on; }, last: () => lines.at(-1)! };
 }
-const me: Me = { token: 't', seat: 4, outfit: '', decal: '' };
+const me: Me = { token: 't', seat: 4, ...PLAIN };
 
 { // in, a match, and the line goes in the middle of it
   const v = visit(); v.p.go('k7 fqx', me); ok(v.p.line === 'going' && v.p.code === 'K7FQX' && v.lines.length === 1, 'on the way in, by a code typed any old way');

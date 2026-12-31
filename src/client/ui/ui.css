@@ -585,6 +585,8 @@ body.touch .ar-ui .combo { left: -17em; }
 .tile.locked .thing { opacity: 0.42; filter: saturate(0.5); }
 .tile.locked.is-focus .thing { opacity: 0.8; filter: none; }
 .tall .lk { grid-template-columns: 1fr; gap: 0.6em; } .tall .lk-stage { height: 26em; z-index: 1; }
+/* (what is chosen stops below them, not behind them) */
+.tall .lk-list .tile { scroll-margin-top: 27em; }
 
 .lock-top { display: flex; gap: 0.4em; }
 .lock-card { width: 21em; background: var(--ink3); padding: 1.1em 1.3em 1.2em; }
@@ -592,11 +594,13 @@ body.touch .ar-ui .combo { left: -17em; }
 .xpbar { height: 0.7em; background: var(--line); margin: 0.5em 0 0.6em; }
 .xpbar-f { height: 100%; background: var(--yel); }
 .lock-xp { font: 600 0.82em/1 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; color: var(--dim); }
+.lock-xp + .lock-xp { color: #fff; margin-top: 0.7em; }
+.tile.cup { cursor: default; }
 .lock-stats { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0.4em; }
 .stat { background: var(--ink3); padding: 0.9em 1.1em; display: flex; flex-direction: column; justify-content: center; }
 .stat-v { font: 400 2.5em/1 Anton, sans-serif; margin-bottom: 0.16em; }
-.sec-h { display: flex; align-items: baseline; gap: 1em; margin: 1.6em 0 0.6em; }
-.sec-t { font: 400 1.6em/1 Anton, sans-serif; letter-spacing: 0.02em; }
+.sec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3em 1em; margin: 1.6em 0 0.6em; }
+.sec-t { font: 400 1.6em/1 Anton, sans-serif; letter-spacing: 0.02em; white-space: nowrap; }
 .sec-n { font: 500 0.88em/1.2 'Inter Tight', sans-serif; color: var(--dim); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.6em, 1fr)); gap: 0.4em; }
 .tile { background: var(--ink3); padding: 0.8em 0.9em 0.85em; cursor: pointer; }

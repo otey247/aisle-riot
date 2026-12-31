@@ -19,7 +19,7 @@ import { REWIND } from '../sim/distance';
 import { putAway, type KeptMatch } from '../sim/keep';
 import { BadMessage } from '../net/bits';
 import { INPUT, RUNS } from '../net/frame';
-import { ONLOOKERS, SEATS, SHOWS, WHY, ask, outcome, type Ask, type Outcome, type Person, type RoomView, type Say, type Settings, type Why } from '../net/talk';
+import { ONLOOKERS, PLAIN, SEATS, SHOWS, WHY, ask, lookOf, outcome, type Ask, type Look, type Outcome, type Person, type RoomView, type Say, type Settings, type Why } from '../net/talk';
 import { VERSION } from '../net/version';
 import { Game, type Seat } from './game';
 import type { Vacancy } from './lobby';
@@ -76,7 +76,7 @@ const IN_HAND = 6, UNEVEN = 2;
 /** A room as it is written down. It shares what is in it with the room: write it down before anything else happens. */
 export interface KeptRoom {
   anybody: boolean; code: string; settings: Settings; floor: number; store: number; number: number; ids: number; last: Outcome | null;
-  people: { id: number; token: string; seat: number; outfit: string; decal: string; playing: number; here: boolean }[];
+  people: ({ id: number; token: string; seat: number; playing: number; here: boolean } & Look)[];
   /** the match that was on, and the build it was played by: no other can go on with it */
   match: { v: string; scored: boolean; tally: Tally; w: KeptMatch } | null;
 }
@@ -95,7 +95,7 @@ export class Caller {
 }
 
 /** Somebody in the room, whether or not their connection is up just now. */
-class Guest implements Person {
+class Guest {
   ready = false; playing = -1;
   /** how they follow the match that is on */
   place: Seat | null = null;
@@ -105,9 +105,9 @@ class Guest implements Person {
   trip = 0; /** and by how much that differs from one time to the next */ sway = 0;
   /** they have been asked whether they are still there */
   asked = false;
-  constructor(readonly id: number, readonly token: string, public seat: number, public outfit: string, public decal: string, public caller: Caller | null) {}
+  constructor(readonly id: number, readonly token: string, public seat: number, public look: Look, public caller: Caller | null) {}
   get here() { return !!this.caller; }
-  view(): Person { const { id, seat, outfit, decal, ready, here, playing } = this; return { id, seat, outfit, decal, ready, here, playing }; }
+  view(): Person { const { id, seat, look, ready, here, playing } = this; return { id, seat, ...look, ready, here, playing }; }
 }
 
 export class Room {
@@ -148,12 +148,12 @@ export class Room {
   keep(): KeptRoom {
     this.changed = false;
     const { anybody, code, settings, floor, store, number, ids, last, game, scored, tally } = this;
-    return { anybody, code, settings, floor, store, number, ids, last, people: this.people.map(p => ({ id: p.id, token: p.token, seat: p.seat, outfit: p.outfit, decal: p.decal, playing: p.playing, here: p.here || !!this.held?.who.includes(p) })), match: game && { v: VERSION, scored, tally, w: putAway(game.w) } };
+    return { anybody, code, settings, floor, store, number, ids, last, people: this.people.map(p => ({ id: p.id, token: p.token, seat: p.seat, ...p.look, playing: p.playing, here: p.here || !!this.held?.who.includes(p) })), match: game && { v: VERSION, scored, tally, w: putAway(game.w) } };
   }
   private wake(k: KeptRoom, now: number) {
     this.floor = k.floor; this.store = k.store ?? 0; this.number = k.number; this.ids = k.ids; this.last = k.last;
     const m = k.match?.v === VERSION ? k.match : null, was: Guest[] = [];
-    for (const o of k.people) { const p = new Guest(o.id, o.token, o.seat, o.outfit, o.decal, null); p.gone = now; p.playing = m ? o.playing : -1; this.people.push(p); if (o.here && p.playing >= 0) was.push(p); }
+    for (const o of k.people) { const p = new Guest(o.id, o.token, o.seat, lookOf({ ...PLAIN, ...o }), null); p.gone = now; p.playing = m ? o.playing : -1; this.people.push(p); if (o.here && p.playing >= 0) was.push(p); }
     if (!m || !this.people.length) return;
     this.game = Game.again(m.w, this.number); this.scored = m.scored; this.tally = Tally.again(m.tally);
     this.held = { who: was, until: now + HOLD }; this.began = now;
@@ -231,7 +231,7 @@ export class Room {
       case 'report': if (this.game && p.playing >= 0) this.tally.page(p.id, a, p.trip); return;
       case 'leave': c.open = false; this.callers.delete(c); this.leave(p, now); c.door.close(); return;
       case 'seat': if (a.seat < 0 ? !this.anybody : !this.people.some(o => o !== p && o.seat === a.seat)) { p.seat = a.seat; p.ready = false; } break;
-      case 'look': p.outfit = a.outfit; p.decal = a.decal; break;
+      case 'look': p.look = lookOf(a); break;
       case 'ready': p.ready = a.on && p.seat >= 0; break;
       case 'settings': if (p === this.host && !this.game) this.settings = { mode: a.mode, minutes: a.minutes, difficulty: a.difficulty, mixed: a.mixed }; break;
       case 'start': if (p === this.host && this.start(a.again, now)) return; break;
@@ -248,7 +248,7 @@ export class Room {
       // back again, or here twice: the new connection is the one that counts
       const old = p.caller; p.caller = c; c.who = p;
       if (old) { this.unfollow(p); this.end(old, 'elsewhere', now); }
-      p.outfit = a.outfit; p.decal = a.decal;
+      p.look = lookOf(a);
       if (this.game && p.playing >= 0) { comeBack(this.game.w, p.playing); if (!old && !this.held) this.tally.back++; }
     } else {
       if (this.people.length >= SEATS + ONLOOKERS) { this.end(c, 'full', now); return; }
@@ -256,7 +256,7 @@ export class Room {
       const late = this.anybody && this.game ? this.relief(a.seat) : -1;
       // (whoever is turned away from a room for anybody is sent to another)
       if (this.anybody && (this.game ? late < 0 : this.people.length >= SEATS || (c.from && this.people.filter(o => o.caller?.from === c.from).length >= RELATED))) { this.end(c, 'full', now); return; }
-      p = c.who = new Guest(++this.ids, a.token, -1, a.outfit, a.decal, c); p.seat = this.free(late >= 0 ? late : a.seat); this.people.push(p);
+      p = c.who = new Guest(++this.ids, a.token, -1, lookOf(a), c); p.seat = this.free(late >= 0 ? late : a.seat); this.people.push(p);
       if (late >= 0) { takeOver(this.game!.w, late); p.playing = late; this.tally.joined++; this.tally.people++; }
       else if (this.anybody && this.due) this.due = Math.min(Math.max(this.due, Math.min(this.latest, now + LATEST_IN)), Math.max(this.soonest, now + LINE_UP));
       this.count(now);
