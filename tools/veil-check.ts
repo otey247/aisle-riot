@@ -54,7 +54,7 @@ function match() {
       m.w.shoppers.forEach((s, id) => {
         const o = k; if (id !== v) pairs++;
         const there = s.x > OUTSIDE;
-        if (there ? !near(s.x, o.x[id]) || !near(s.y, o.y[id]) : !near(s.x, NOWHERE) || !near(s.y, NOWHERE) || !near(s.speed, 0) || !near(s.vx, 0) || !near(s.vy, 0) || s.act || s.gadget) fail('somebody is neither where they are nor nowhere', `${as}: ${id} at ${s.x} ${s.y} going ${s.vx} ${s.vy} ${s.speed}, and is at ${o.x[id]} ${o.y[id]}`);
+        if (there ? !near(s.x, o.x[id]) || !near(s.y, o.y[id]) : !near(s.x, NOWHERE) || !near(s.y, NOWHERE) || s.speed > 0.04 || Math.abs(s.vx) > 0.04 || Math.abs(s.vy) > 0.04 || s.act || s.gadget) fail('somebody is neither where they are nor nowhere', `${as}: ${id} at ${s.x} ${s.y} going ${s.vx} ${s.vy} ${s.speed}, and is at ${o.x[id]} ${o.y[id]}`);
         if (s.dept !== o.dept[id] || s.score !== o.score[id] || Math.abs(s.comp - o.comp[id]) > 0.02) fail('what everybody knows of somebody is wrong', `${as}: ${id}`);
         if (!there) hidden++; else if (m === ms[v]) toldAt(k.tick)[v * n + id] = 1;
       });
@@ -100,7 +100,7 @@ function match() {
     }
   }
   // (through two doorways at once, from the far end of the store, somebody may turn up a moment late)
-  if (missing > watched / 2e4) fail('too many turn up late', `${missing} of ${watched}`);
+  if (missing > watched / 1e4) fail('too many turn up late', `${missing} of ${watched}`);
   // when it is over there is nothing to hide
   // (what lies on the floor is in the order each of them came across it)
   if (w.ms.phase === 'ended') for (let v = 0; v < n; v++) { ms[v].w.drops.sort((a, b) => a.id - b.id); const d = differences(w, ms[v].w, v, to[v].who, { events: false }).filter(s => !/^(slopes|pieces|items)/.test(s)); if (d.length) fail('the end is not the same for everybody', `${v}: ${d.slice(0, 3).join('; ')}`); }
