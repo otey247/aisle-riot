@@ -20,6 +20,7 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
    npm run selftest
    npm run soak
    npm run temper
+   npm run rivals
    npm run ramps
    npm run players
    npm run mirror
