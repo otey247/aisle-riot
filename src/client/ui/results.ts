@@ -77,7 +77,7 @@ export class Results {
     const rv = rw.rival;
     if (rv && (rv.settled || rv.next >= 0)) {
       const e = div('res-rv', head), next = rv.next >= 0 && rv.over ? `${nameFor(rv.next)} ${rv.settled ? 'is next' : 'will remember this'}` : '';
-      if (rv.settled) { span('res-rv-t', e, `SETTLED WITH ${nameFor(rv.rival)}`); if (next) span('res-rv-s', e, `${next.charAt(0)}${next.slice(1)}. ${say(rv.over!)}`); }
+      if (rv.settled) { span('res-rv-t', e, `SETTLED WITH ${nameFor(rv.rival).toUpperCase()}`); if (next) span('res-rv-s', e, `${next.charAt(0)}${next.slice(1)}. ${say(rv.over!)}`); }
       else { span('res-rv-t', e, next.toUpperCase()); span('res-rv-s', e, say(rv.over!)); }
     }
 
