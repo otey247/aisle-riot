@@ -1,7 +1,7 @@
 // Aisle Riot — match shell. Owns the frame loop, the camera direction and every hand-off between the match (session.ts),
 // renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
-import type { World } from '../sim/world';
+import type { MatchOpts, World } from '../sim/world';
 import { heardBy } from '../sim/announce';
 import { letGo } from '../sim/commands';
 import { SKILL, initBot } from '../sim/bots';
@@ -837,6 +837,8 @@ function boot(): Booted {
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
     __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, commentary, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites, EPISODES,
+      // any match at all, played from the first of its people
+      play: (o: MatchOpts) => startMatch({ mode: o.mode, minutes: 5, difficulty: 1 }, new LocalSession(o, o.humans[0] ?? 0)),
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),
       // a room on a server that is running somewhere (src/client/net/online.ts)

@@ -13,7 +13,7 @@ const html = path.resolve(process.argv[2] || 'out/dev.html'), only = process.arg
   for (const id of only ?? [...all, 'lss']) {
     const r = await p.evaluate(async id => {
       const g = window.__game, e = g.EPISODES[id] ?? { mode: 'lss' }; g.input.requestLock = () => {};
-      g.localMatch({ mode: e.mode, seed: 11, duration: e.mode === 'toyrun' ? 300 : 600, shoppers: 16, humans: [0], skill: 0.6, skipIntro: true, rules: e.rules?.(4, 9) });
+      g.play({ mode: e.mode, seed: 11, duration: e.mode === 'toyrun' ? 300 : 600, shoppers: 16, humans: [0], skill: 0.6, skipIntro: true, rules: e.rules?.(4, 9) });
       const w = g.w, f = { w, me: 0, watch: 0, dt: 1 / 30, device: 'pad', touch: false, lock: -1, assist: -1, cinematic: false, paused: false, fps: 60 }, up = [0, 0, 0, 0, 0], kinds = {}; g.autopilot();
       const on = q => [...document.querySelectorAll(q)].filter(x => !x.classList.contains('off'));
       let worst = null;
