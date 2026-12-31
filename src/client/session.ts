@@ -95,8 +95,8 @@ export class LocalSession implements Session {
 }
 
 /** What a player asked for, as a match is made: one of them against bots. */
-export function matchOpts({ mode, minutes, difficulty, seat = 0 }: MatchRequest): MatchOpts {
-  return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62 };
+export function matchOpts({ mode, minutes, difficulty, seat = 0, grudges }: MatchRequest): MatchOpts {
+  return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62, grudges };
 }
 /** The match a player asked for, against bots. */
 export const localMatch = (req: MatchRequest, alone = true): Session => new LocalSession(matchOpts(req), req.seat ?? 0, alone);

@@ -18,6 +18,10 @@ import { botThink, initBot } from './bots';
 import type { Announcement } from './announce';
 import { stepLeaving, type Parting } from './leaving';
 
+/** `a` comes in with something against `b`. heat: how much, as in Shopper.heat. keep: it does not cool down, and once
+ *  they have got even they work themselves up again */
+export interface Grudge { a: number; b: number; heat: number; keep?: boolean }
+
 export interface MatchOpts {
   mode: Mode;
   seed: number;
@@ -29,6 +33,8 @@ export interface MatchOpts {
   skipIntro?: boolean;
   /** whoever goes leaves a bot in their place, and whoever comes late can have a bot's (leaving.ts) */
   cover?: boolean;
+  /** what was not settled last time (client/rivals.ts) */
+  grudges?: Grudge[];
 }
 
 export class World {
@@ -118,6 +124,7 @@ export class World {
       this.shoppers.push(s);
       if (s.bot) initBot(this, s);
     }
+    for (const g of opts.grudges ?? []) { const s = this.shoppers[g.a]; s.heat[g.b] = g.heat; if (s.rival < 0 || s.heat[s.rival] < g.heat) s.rival = g.b; }
     initStands(this);
     initMode(this);
     rampSites(this.map, this.nav); // (worked out on the first match only, while nothing is moving)

@@ -8,7 +8,7 @@ import { angleDiff, clamp, lerp } from './util';
 import { inReach, toteFree, cartFree, binFree, handlePos, handleWalled, placeCheck, gripCart, isLoose, footprint } from './interact';
 import { CART_HANDLE, CART_DRIVER, cartLoad } from './cart';
 import { releaseHandle } from './shopper';
-import { cordLive, CORD_X, CORD_Y } from './segments';
+import { cordLive, kept, CORD_X, CORD_Y } from './segments';
 import { rampSites, uphill, type RampSite } from './ramps';
 import { FOOT, JUMP_DIR, LIP, RUN, alongOf, course, sideOf } from './bigjump';
 import { temper, type Persona } from './temper';
@@ -1099,7 +1099,7 @@ function decide(w: World, s: Shopper, b: Brain) {
     if (alive(o) && o.protect <= 0 && attackersOn(w, o.id, s) < 2) {
       if (d < 18 && sees(w, s, o.x, o.y, 18)) { b.grudgeAt = time + 22; b.goal = G('fight', o.id); b.goal.step = 3; return; }
       // not in sight: the hot-headed know roughly where to look
-      if (b.aggr > 0.55 && s.heat[s.rival] > 4 && d < 45 && w.nav.nearestFree(o.x, o.y, s.state === 'cart', hp)) { b.grudgeAt = time + 8; b.goal = G('roam', -1, hp.x, hp.y); return; }
+      if ((b.aggr > 0.55 || kept(w, s) === o.id) && s.heat[s.rival] > 4 && d < 45 && w.nav.nearestFree(o.x, o.y, s.state === 'cart', hp)) { b.grudgeAt = time + 8; b.goal = G('roam', -1, hp.x, hp.y); return; }
     }
     b.grudgeAt = Math.max(b.grudgeAt, time + 2);
   }

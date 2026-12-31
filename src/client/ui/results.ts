@@ -11,6 +11,7 @@ import { chipCss } from './hud';
 import { counted } from '../../sim/modes';
 import { castCard } from '../cast';
 import { grandPrize, consolationPrize } from '../sponsors';
+import { nameOf as nameFor, say } from '../rivals';
 
 const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
@@ -70,6 +71,13 @@ export class Results {
     else if (shared) sub = `Level with ${names} on ${me.score}. Split the prize nicely.`;
     else if (winners.length) sub = lss ? `${names} outlasted the floor. You get our sincere thanks for playing.` : `${names} won with ${w.shoppers[winners[0]].score}. You banked ${me.score}, and our sincere thanks for playing.`;
     div('res-sub', head, sub);
+    // who took it personally
+    const rv = rw.rival;
+    if (rv && (rv.settled || rv.next >= 0)) {
+      const e = div('res-rv', head), next = rv.next >= 0 && rv.over ? `${nameFor(rv.next)} ${rv.settled ? 'is next' : 'will remember this'}` : '';
+      if (rv.settled) { span('res-rv-t', e, `SETTLED WITH ${nameFor(rv.rival)}`); if (next) span('res-rv-s', e, `${next.charAt(0)}${next.slice(1)}. ${say(rv.over!)}`); }
+      else { span('res-rv-t', e, next.toUpperCase()); span('res-rv-s', e, say(rv.over!)); }
+    }
 
     const body = div('res-body', wrap);
 

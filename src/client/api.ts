@@ -3,6 +3,7 @@
 import type { World } from '../sim/world';
 import type { SimEvent, WheelAction } from '../sim/state';
 import type { Mode } from '../sim/defs';
+import type { Grudge } from '../sim/world';
 import type { Settings, Profile, Action, Rewards } from './settings';
 import type { FinaleUi } from './ui/finale';
 import type { RoomUi } from './ui/room';
@@ -36,7 +37,7 @@ export interface FrameInfo {
 }
 
 /** seat: which of the sixteen the local player is (0 unless said otherwise; the menus always play as contestant 01) */
-export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; seat?: number; }
+export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; seat?: number; grudges?: Grudge[]; }
 
 export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' | 'stamp' | 'level' | 'deny';
 

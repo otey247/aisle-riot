@@ -439,8 +439,15 @@ export function remember(w: World, a: Shopper, by: number, n: number) {
   a.rival = by;
   w.emit('grudge', { a: a.id, b: by, n: Math.round(a.heat[by]) });
 }
+/** `s` came in with a grudge that lasts the whole show, against this one (-1: they did not) */
+export const kept = (w: World, s: Shopper): number => w.opts.grudges?.find(g => g.a === s.id && g.keep)?.b ?? -1;
 function coolGrudges(w: World) {
   if (w.tick % 60) return;
+  // (after getting even it takes them a quarter of a minute to be cross again: whoever they are after has that long to get away)
+  for (const g of w.opts.grudges ?? []) if (g.keep && w.shoppers[g.b].state !== 'out') {
+    const s = w.shoppers[g.a]; if (s.heat[g.b] < T.keptHeat) s.heat[g.b] = Math.min(T.keptHeat, s.heat[g.b] + 0.5);
+    if (s.rival < 0 && s.heat[g.b] >= T.grudgeAt) s.rival = g.b;
+  }
   for (const s of w.shoppers) {
     for (let i = 0; i < s.heat.length; i++) if (s.heat[i] > 0) s.heat[i] = Math.max(0, s.heat[i] - T.grudgeCool);
     if (s.rival >= 0 && (s.heat[s.rival] < T.grudgeAt * 0.4 || w.shoppers[s.rival].state === 'out')) { s.rival = -1; }
