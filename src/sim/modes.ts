@@ -26,6 +26,8 @@ export interface ModeState {
   // show segments
   seg: Segment | null;
   segAt: number; segN: number; segRoom: number; segLast: SegKind | ''; segFinal: boolean;
+  /** how many of the promised segments have been called (rules.ts) */
+  segDue: number;
   bag: SegKind[]; tokenId: number;
   /** the longest jump of the show so far, metres, and whose it is */
   airBest: number; airBy: number;
@@ -41,12 +43,12 @@ export function initMode(w: World) {
   const dur = w.mode === 'toyrun' ? w.opts.duration : 600;
   w.ms = {
     phase: w.opts.skipIntro ? 'countdown' : 'intro', t: 0, duration: dur,
-    restocks: w.mode === 'toyrun' ? [{ at: dur * 0.4, warned: false, done: false }, { at: dur * 0.7, warned: false, done: false }] : [],
+    restocks: w.mode === 'toyrun' ? (w.rules.restocks ?? [0.4, 0.7]).map(at => ({ at: dur * at, warned: false, done: false })) : [],
     closures: w.mode === 'lss' ? CLOSE_TIMES.map((at, i) => ({ at, depts: CLOSE_PAIRS[i], warned: false, done: false })) : [],
     leaderCalled: false, lastCount: 99, carpetOn: false, finalCalled: false, winners: [], drainTick: 0,
     tut: w.mode === 'practice' ? { step: 0, t: 0, base: 0, done: false, n: 0 } : null,
     restockIn: -1, nextClose: -1,
-    seg: null, segAt: w.mode === 'lss' ? T.segFirstLss : T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, bag: [], tokenId: 0, dumps: [], airBest: 0, airBy: -1,
+    seg: null, segAt: w.mode === 'lss' ? T.segFirstLss : T.segFirst, segN: 0, segRoom: -1, segLast: '', segFinal: false, segDue: 0, bag: [], tokenId: 0, dumps: [], airBest: 0, airBy: -1,
   };
 }
 

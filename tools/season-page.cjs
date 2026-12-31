@@ -48,7 +48,9 @@ async function season(halves) {
     await tap(p, A); await p.waitForFunction(() => window.__game.state === 'play', null, { timeout: 60000 }); await frames(p, 3);
     if (!halves && i === 1) { // the rival is found before the horn
       const foe = await G(p, () => window.__game.memory.rival);
-      await p.waitForFunction(() => !!document.querySelector('.fin-plate:not(.off)'), null, { timeout: 120000 }).then(async () => { await frames(p, 6); ok(foe > 0, 'the camera finds the rival before the horn', await G(p, () => document.querySelector('.fin-plate').innerText.replace(/\s+/g, ' '))); await shot(p, 'rival'); }, () => ok(false, 'the camera finds the rival before the horn', foe));
+      const plate = async (word, what, is) => { const on = await p.waitForFunction(w => { const e = document.querySelector('.fin-plate:not(.off)'); return !!e && e.innerText.toUpperCase().includes(w); }, word, { timeout: 120000 }).then(() => true, () => false); await frames(p, 6); ok(on && is, what, on ? await G(p, () => document.querySelector('.fin-plate').innerText.replace(/\s+/g, ' ')) : 'nothing'); };
+      await plate('EPISODE 2', 'a card says what the episode is', true); await shot(p, 'card');
+      await plate('YOUR RIVAL', 'the camera finds the rival before the horn', foe > 0); await shot(p, 'rival');
     }
     if (halves) {
       await play(p, 100 + i * 37); await G(p, () => { window.__game.stow(); }); await p.close();

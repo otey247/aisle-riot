@@ -60,9 +60,9 @@ export class Caster {
   again(l: Listener) { l.in = false; l.out.length = 0; l.own.who = -1; l.own.used = 0; l.pen.mem.forget(); if (!this.told) this.welcome(l); }
 
   private welcome(l: Listener) {
-    const { mode, seed, duration, shoppers } = this.w.opts, pen = new Writer(new Memory(PUBLIC_SIZE + PLAIN));
-    const hello: Welcome = { mode, seed, duration, shoppers, names: this.w.shoppers.map(s => s.name), me: l.me, tick: this.sheet.tick, now: this.sheet.now, run: this.run };
-    plain(pen, PUBLIC_SIZE, { ...hello });
+    const { mode, seed, duration, shoppers, rules } = this.w.opts, pen = new Writer(new Memory(PUBLIC_SIZE + PLAIN));
+    const hello: Welcome = { mode, seed, duration, shoppers, names: this.w.shoppers.map(s => s.name), me: l.me, tick: this.sheet.tick, now: this.sheet.now, run: this.run, ...(rules ? { rules } : {}) };
+    plain(pen, PUBLIC_SIZE, { ...hello } as unknown as Parameters<typeof plain>[2]);
     const s = new Sheet({ shoppers, rides: this.w.rides.length, stands: this.w.stands.length }, this.w.map.startStock);
     s.tick = this.sheet.tick; s.now = this.sheet.now;
     if (this.nowhere) {

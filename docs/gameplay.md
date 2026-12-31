@@ -29,6 +29,19 @@ Eight episodes with the same fifteen rivals. The first seven are for points, and
 
 It is all kept on your device. If the browser's storage is cleared, the season goes with it.
 
+**No two episodes play the same.** What is different is on the season screen, and once more on a card before the horn.
+
+| Episode | Show | What is different |
+| --- | --- | --- |
+| 1. Pilot | Toy Run | Nothing. It is where you make an enemy. |
+| 2. Clearance Night | Toy Run | Twenty boxes have a red tag, and each of those counts as two, in your hands, a cart or a bin. |
+| 3. Lights Out Special | Last Shopper Standing | Every show segment is Lights Out, and the rest of the store is not much brighter. |
+| 4. Stunt Night | Toy Run | Four big ramps stand in the doorways of the Demo Court. Each pays you once, and the Big Jump comes twice. |
+| 5. Holiday Rush | Toy Run | Four restocks instead of two, all in the Demo Court. |
+| 6. Grudge Match | Last Shopper Standing | There is a price on your rival. When that is settled, there is one on you. |
+| 7. Under Construction | Toy Run | Everybody starts with something to build: a tent to keep boxes in, or a track kit to fly off. |
+| 8. The Finale | Toy Run | All five show segments, the Golden Box last. The table decides who starts ahead. |
+
 ## Show segments
 
 About once a minute the host calls a segment and the store heads for one place. A card under the compass says what to do, how long is left and who is winning; a yellow marker shows the way.

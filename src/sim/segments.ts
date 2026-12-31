@@ -40,8 +40,10 @@ export function award(w: World, s: Shopper, n: number, why: string) {
 }
 
 // ---------- calling a segment ----------
+/** so many restocks that waiting for them would leave room for nothing else */
+const restless = (w: World) => (w.rules.restocks?.length ?? 0) > 2;
 function clearRoom(w: World, d: number, until: number): boolean {
-  if (w.closed[d]) return false;
+  if (w.closed[d] || (d === DEPT.court && restless(w))) return false; // (on a night of restocks the court has enough on)
   for (const c of w.ms.closures) if (!c.done && c.at < until && c.depts.includes(d)) return false;
   return true;
 }
@@ -64,9 +66,9 @@ const LEN: Record<SegKind, number> = { golden: T.goldTime, bounty: T.bountyTime,
 const LONGEST = Math.max(...Object.values(LEN));
 
 // quiet: the store PA has just named the target, so the call itself waits for the start
-function call(w: World, kind: SegKind, quiet = false): boolean {
-  const ms = w.ms;
-  const front = kind === 'bounty' ? frontRunner(w) : null;
+function call(w: World, kind: SegKind, quiet = false, on = -1): boolean {
+  const ms = w.ms, mark = on >= 0 && up(w.shoppers[on]) && !w.shoppers[on].gone ? w.shoppers[on] : null;
+  const front = kind === 'bounty' ? mark ?? frontRunner(w) : null;
   if (kind === 'bounty' && !front) return false; // (a small room, and everybody in it is flat out)
   const until = w.time + T.segWarn + LEN[kind] + T.goldOver + 4;
   const last = ms.segRoom;
@@ -84,7 +86,7 @@ function call(w: World, kind: SegKind, quiet = false): boolean {
   w.emit('segWarn', { k: kind, a: seg.holder, n: dept, x: seg.x, y: seg.y });
   if (quiet) return true;
   const room = DEPT_NAME[dept], lss = w.mode === 'lss';
-  const r = w.rng.int(3);
+  const r = w.rng.int(mark ? 2 : 3); // (the third way of calling a bounty says that they are in front)
   if (kind === 'golden') w.pa([
     `Golden box, coming down in ${room}. Whoever is holding it at the bell keeps it. Hug it like rent money.`,
     `Eyes up in ${room}. One golden box, one winner, thirty seconds of poor decisions.`,
@@ -120,6 +122,8 @@ function token(w: World, x: number, y: number, z: number): Token {
 
 function begin(w: World, seg: Segment) {
   seg.phase = 'live'; seg.t = 0; seg.len = LEN[seg.kind];
+  // the last segment of the night has to be over by the buzzer
+  if (w.ms.segFinal && w.rules.last) seg.len = Math.min(seg.len, w.ms.duration - w.time - T.goldOver - 2);
   if (seg.kind === 'bounty') { const o = w.shoppers[seg.holder]; if (!up(o)) { const f = frontRunner(w); if (f) seg.holder = f.id; } }
   // the one-minute call named the leader; the price on their head is news of its own, once that call is done
   if (seg.kind === 'bounty' && seg.quiet) { const o = w.shoppers[seg.holder]; w.pa(about([o], to => (to ? 'Three prize boxes on your head. Everybody heard that.' : `Three prize boxes on ${o.name}'s head. Go and get them.`)), 'show'); }
@@ -399,15 +403,29 @@ export function forget(w: World, s: Shopper) {
 }
 
 // ---------- the running order ----------
-function schedule(w: World) {
+/** With one life each: nothing is closing, the carpet is not out, and there is somebody left to play it. */
+function quietTime(w: World): boolean {
   const ms = w.ms, time = w.time;
+  if (time > 498) return false; // the carpet needs no help
+  for (const c of ms.closures) if (!c.done && c.at - 30 - time < T.segWarn + LONGEST && c.at - time > -1) return false;
+  return !ms.closures.some(c => c.done && time - c.at < 5) && w.aliveCount() > 3;
+}
+function schedule(w: World) {
+  const ms = w.ms, time = w.time, left = ms.duration - time, { rundown, bag, last = 'bounty' } = w.rules;
+  // what has been promised comes when it was promised, or as soon after that as there is room for it
+  const next = rundown?.[ms.segDue], until = next ? next.at * ms.duration - time : Infinity;
+  if (next && until <= 0) {
+    if (w.mode === 'toyrun' ? left < T.segWarn + LEN[next.kind] + 4 : !quietTime(w)) { if (w.mode === 'toyrun') ms.segDue++; return; }
+    ms.segDue++; if (call(w, next.kind, false, next.on)) ms.segLast = next.kind;
+    return;
+  }
   if (time < ms.segAt) return;
-  const left = ms.duration - time;
   if (w.mode === 'toyrun') {
     // the last segment of a Toy Run is always the bounty, called with the one-minute warning
     if (left <= 60) {
       if (ms.segFinal || left < T.segWarn + 20) return;
       ms.segFinal = true;
+      if (last !== 'bounty') { call(w, last); return; }
       const f = frontRunner(w);
       if (!f) return;
       call(w, 'bounty', w.shoppers.filter(s => s.score === f.score && !s.gone).length === 1); // the one-minute call already named them
@@ -415,16 +433,14 @@ function schedule(w: World) {
       return;
     }
     const room = T.segWarn + LONGEST + 4;
-    if (left < 60 + room) return;
+    if (left < 60 + room || until < room) return;
     // a restock is its own reason to be in the Demo Court: stay clear of it
-    for (const r of ms.restocks) if (r.done ? time - r.at < 9 : r.at - time < room) return;
+    if (!restless(w)) for (const r of ms.restocks) if (r.done ? time - r.at < 9 : r.at - time < room) return;
   } else {
-    if (time > 498) return; // the carpet needs no help
-    for (const c of ms.closures) if (!c.done && c.at - 30 - time < T.segWarn + LONGEST && c.at - time > -1) return;
-    if (ms.closures.some(c => c.done && time - c.at < 5)) return;
-    if (w.aliveCount() <= 3) return;
+    if (!quietTime(w) || until < T.segWarn + LONGEST + 4) return;
   }
-  if (!ms.bag.length) { ms.bag = w.rng.shuffle(['golden', 'bounty', 'lights', 'cord', 'jump'] as SegKind[]); if (ms.bag[ms.bag.length - 1] === ms.segLast) ms.bag.reverse(); }
+  if (bag && !bag.length) return;
+  if (!ms.bag.length) { ms.bag = w.rng.shuffle(bag?.slice() ?? ['golden', 'bounty', 'lights', 'cord', 'jump'] as SegKind[]); if (ms.bag[ms.bag.length - 1] === ms.segLast) ms.bag.reverse(); }
   const kind = ms.bag.pop()!;
   if (call(w, kind)) ms.segLast = kind;
 }

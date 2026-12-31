@@ -5,22 +5,30 @@
 import { CONTESTANTS, type Mode } from '../sim/defs';
 import type { MatchOpts, World } from '../sim/world';
 import { standings } from '../sim/modes';
+import type { Rules } from '../sim/rules';
 import { grudges, type Memory } from './rivals';
 
 export interface Episode {
   id: string; name: string; mode: Exclude<Mode, 'practice'>;
-  /** what is different about it, in a sentence or two (and nothing, when nothing is) */
+  /** what is different about it, in a sentence or two */
   say: string;
+  /** and in a few words, on the card before the horn */
+  card: string;
+  /** and the same for the match. `rival` is whoever has it in for the player, `top` whoever leads the table (-1: nobody yet) */
+  rules?: (rival: number, top: number) => Rules;
 }
 export const EPISODES: Record<string, Episode> = {
-  pilot: { id: 'pilot', name: 'Pilot', mode: 'toyrun', say: 'An ordinary Toy Run, and fifteen strangers. It is where you make an enemy.' },
-  clearance: { id: 'clearance', name: 'Clearance Night', mode: 'toyrun', say: '' },
-  dark: { id: 'dark', name: 'Lights Out Special', mode: 'lss', say: '' },
-  stunts: { id: 'stunts', name: 'Stunt Night', mode: 'toyrun', say: '' },
-  rush: { id: 'rush', name: 'Holiday Rush', mode: 'toyrun', say: '' },
-  grudge: { id: 'grudge', name: 'Grudge Match', mode: 'lss', say: '' },
-  works: { id: 'works', name: 'Under Construction', mode: 'toyrun', say: '' },
-  finale: { id: 'finale', name: 'The Finale', mode: 'toyrun', say: 'Whoever wins this one wins the season. The table decides who starts ahead.' },
+  pilot: { id: 'pilot', name: 'Pilot', mode: 'toyrun', card: 'Fifteen strangers. Make an enemy.', say: 'An ordinary Toy Run, and fifteen strangers. It is where you make an enemy.' },
+  clearance: { id: 'clearance', name: 'Clearance Night', mode: 'toyrun', card: 'A red tag counts as two.', say: 'Twenty boxes have a red tag. Each of those counts as two.', rules: () => ({ red: 20 }) },
+  dark: { id: 'dark', name: 'Lights Out Special', mode: 'lss', card: 'Every segment is Lights Out.', say: 'Every show segment is Lights Out, and the rest of the store is not much brighter.', rules: () => ({ bag: ['lights'], house: 0.4 }) },
+  stunts: { id: 'stunts', name: 'Stunt Night', mode: 'toyrun', card: 'Four big ramps. Each pays you once.', say: 'The crew left four big ramps up in the doorways of the Demo Court. Each pays the first time you clear it, and the Big Jump comes twice.',
+    rules: () => ({ ramps: true, rundown: [{ at: 0.1, kind: 'jump' }, { at: 0.55, kind: 'jump' }], bag: ['golden', 'bounty', 'lights', 'cord'], restocks: [0.4, 0.78] }) },
+  rush: { id: 'rush', name: 'Holiday Rush', mode: 'toyrun', card: 'Four restocks, all in the Demo Court.', say: 'Four restocks instead of two, all of them in the Demo Court. Be there.', rules: () => ({ restocks: [0.2, 0.4, 0.6, 0.78], bag: ['golden', 'bounty', 'lights'] }) },
+  grudge: { id: 'grudge', name: 'Grudge Match', mode: 'lss', card: 'A price on your rival. Then one on you.', say: 'There is a price on your rival. When that is settled, there is one on you.',
+    rules: (rival, top) => ({ rundown: [{ at: 0.05, kind: 'bounty', on: rival >= 0 ? rival : top }, { at: 0.15, kind: 'bounty', on: 0 }] }) },
+  works: { id: 'works', name: 'Under Construction', mode: 'toyrun', card: 'Everybody starts with a kit. Build.', say: 'Everybody walks in with a kit. Build something before somebody builds round you.', rules: () => ({ kit: true }) },
+  finale: { id: 'finale', name: 'The Finale', mode: 'toyrun', card: 'All five segments. Golden Box last.', say: 'Whoever wins this one wins the season. All five segments, the Golden Box last, and the table decides who starts ahead.',
+    rules: (_, top) => ({ rundown: [{ at: 0.05, kind: 'lights' }, { at: 0.24, kind: 'cord' }, { at: 0.42, kind: 'jump' }, { at: 0.61, kind: 'bounty', on: top }], bag: [], last: 'golden', restocks: [] }) },
 };
 const FIRST = ['pilot', 'clearance', 'dark', 'stunts', 'rush', 'grudge', 'works', 'finale'];
 export const LAST = FIRST.length - 1; // the finale's place
@@ -70,10 +78,10 @@ export function headStart(s: Season): number[] {
 const mix = (a: number, b: number) => { let h = Math.imul(a ^ (b * 0x9e3779b1), 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); return (h ^ (h >>> 16)) >>> 1; };
 /** The match that the next episode is. The same season gives the same one, however often it is asked. */
 export function episodeOpts(s: Season, m: Memory, skill: number): MatchOpts {
-  const e = next(s)!, last = s.past.length === LAST;
+  const e = next(s)!, last = s.past.length === LAST, rules = e.rules?.(m.rival, s.past.length ? table(s)[0].id : -1);
   return {
     mode: e.mode, seed: mix(s.seed, s.past.length + s.takes * 100), duration: e.mode === 'toyrun' ? s.minutes * 60 : 600, shoppers: 16, humans: [0], skill,
-    grudges: grudges(m, 0), ...(last ? { start: headStart(s) } : {}),
+    grudges: grudges(m, 0), ...(last ? { start: headStart(s) } : {}), ...(rules ? { rules } : {}),
   };
 }
 

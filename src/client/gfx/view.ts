@@ -1210,9 +1210,10 @@ export class View implements ViewApi {
         this.show.beam = this.post ? 1 : 0.4;
         this.show.update(this.interp, at, adt, me, this.settings.reduceMotion, this.camera);
         const dk = this.show.dark;
-        if (this.post) { this.post.scenePass.dark = dk; this.dim(0); }
+        const low = (1 - (w.rules.house ?? 1)) / 0.9; // (tonight's house lights, everywhere: sim/rules.ts)
+        if (this.post) { this.post.scenePass.dark = dk; this.dim(low); }
         // no post chain on the low tier: turn the house lights down while the camera is in the room instead
-        else { const b = dk.box, p = cam.position; this.dim(p.x > b.x && p.x < b.z && p.z > b.y && p.z < b.w ? dk.k : 0); }
+        else { const b = dk.box, p = cam.position; this.dim(Math.max(low, p.x > b.x && p.x < b.z && p.z > b.y && p.z < b.w ? dk.k : 0)); }
       }
     }
     this.liftActors(); // a cart that joined this frame

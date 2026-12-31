@@ -368,6 +368,7 @@ function bestBay(w: World, s: Shopper, b: Brain, smallOnly: boolean, maxDist = 9
     if (!assume && viaCart && !bay.cartOk && def.bulk > toteFree(w, s)) continue;
     const take = Math.min(n, Math.floor(free / def.bulk));
     let sc = (take / Math.pow(def.bulk, 0.8)) / (d + 7);
+    if (w.red.size && bay.items.some(id => w.red.has(id))) sc *= 1 + 1 / take + b.skill;
     // sharp shoppers know one small box scores the same as a dollhouse
     if (def.bulk === 1) sc *= 1 + b.skill;
     // spread out: busy departments and contested shelves are worth less
@@ -442,17 +443,19 @@ function rampSpot(w: World, x: number, y: number, maxD: number): RampSite | null
   }
   return null;
 }
+/** how far back from the middle of a ramp to start: the crew's is a good deal higher */
+const runUp = (p: Piece) => (p.show ? 10 : 5.4);
 /** a ramp not yet on this shopper's card, with its run-up within a short drive */
 function rampToJump(w: World, s: Shopper, maxD: number): Piece | null {
   if (s.flown.length >= T.flyerStamps) return null;
   const c = w.carts[s.cartId];
   let best: Piece | null = null, bd = maxD;
   for (const p of w.pieces) {
-    if (!p.alive || p.kind !== 'ramp' || p.show || s.flown.includes(p.id) || w.closed[p.dept] || w.warn[p.dept] >= 0) continue;
-    const u = uphill(p), rx = p.x - u.x * 5.4, ry = p.y - u.y * 5.4, d = Math.hypot(rx - c.x, ry - c.y);
+    if (!p.alive || p.kind !== 'ramp' || (p.show && !w.rules.ramps) || s.flown.includes(p.id) || w.closed[p.dept] || w.warn[p.dept] >= 0) continue;
+    const u = uphill(p), run = runUp(p), rx = p.x - u.x * run, ry = p.y - u.y * run, d = Math.hypot(rx - c.x, ry - c.y);
     if (d < bd && !w.nav.blocked(rx, ry, true)) { bd = d; best = p; }
   }
-  if (best) { const u = uphill(best); if (!w.nav.findPath(c.x, c.y, best.x - u.x * 5.4, best.y - u.y * 5.4, true, w.closed, spotPath)) return null; }
+  if (best) { const u = uphill(best), run = runUp(best); if (!w.nav.findPath(c.x, c.y, best.x - u.x * run, best.y - u.y * run, true, w.closed, spotPath)) return null; }
   return best;
 }
 
@@ -1207,12 +1210,12 @@ function decide(w: World, s: Shopper, b: Brain) {
     if (cFree <= 0 || left < 12) { b.goal = G('guard'); return; }
   }
   // builders fetch a tent kit early and set up a bin once the cart has something worth stashing
-  if ((b.persona === 'builder' || (b.skill > 0.55 && b.greed > 0.62)) && b.skill > 0.3 && left > 90) {
+  if ((b.persona === 'builder' || w.rules.kit || (b.skill > 0.55 && b.greed > 0.62)) && b.skill > 0.3 && left > 90) {
     const mineBin = w.binOf(s.id);
     if (!mineBin && b.binTried < 3) {
       const tent = [...s.tote, ...c.items].find(id => w.items[id].kind === 'tent');
       if (tent !== undefined && c.items.length >= 5 && Math.hypot(c.x - s.x, c.y - s.y) < 6 && !inDoorway(w, s.x, s.y, 3)) { b.binTried++; b.goal = G('bin', tent); return; }
-      if (tent === undefined && b.gearTried < 6 && (cFree >= 2 || tFree >= 2)) {
+      if (tent === undefined && b.gearTried < (w.rules.kit ? 1 : 6) && (cFree >= 2 || tFree >= 2)) {
         const kb = kitBay(w, s, k => k.kind === 'tent', 48);
         if (kb) { b.gearTried++; b.goal = G('gear', kb.id, 1); return; }
       }
@@ -1224,7 +1227,7 @@ function decide(w: World, s: Shopper, b: Brain) {
     }
   }
   // the ones who like to fly: a track kit, a stretch of open floor, and a run at it
-  if (b.rampy && b.skill > 0.25 && left > 60 && time > 25 && b.rampTried < 4 && s.flown.length < T.flyerStamps && w.pieceCount(s.id) < T.maxPieces - 1 && !(w.pieces.some(p => p.alive && p.kind === 'ramp' && p.owner === s.id && !s.flown.includes(p.id)))) {
+  if ((b.rampy || (w.rules.kit && !b.rampTried)) && b.skill > 0.25 && left > 60 && time > 25 && b.rampTried < 4 && s.flown.length < T.flyerStamps && w.pieceCount(s.id) < T.maxPieces - 1 && !(w.pieces.some(p => p.alive && p.kind === 'ramp' && p.owner === s.id && !s.flown.includes(p.id)))) {
     const near = Math.hypot(c.x - s.x, c.y - s.y) < 6;
     const kit = [...s.tote, ...(near ? c.items : [])].find(id => w.items[id].kind === 'track');
     if (kit !== undefined && near) {
@@ -1244,7 +1247,7 @@ function decide(w: World, s: Shopper, b: Brain) {
     if (cFree < 1) b.upgrading = true;
     if (b.upgrading && cFree < 2 && tFree < 4 + 0 && time > b.cartBan) {
       const reach = s.state === 'cart' || Math.hypot(c.x - s.x, c.y - s.y) < 2.1;
-      const keep = (id: number) => { const k = w.items[id].kind; return (k === 'tent' && !w.binOf(s.id) && b.binTried < 3) || (!!ITEMS[k].gadget && b.wantGear && !s.gadget) || ITEMS[k].bulk < 2; };
+      const keep = (id: number) => { const k = w.items[id].kind; return (k === 'tent' && !w.binOf(s.id) && b.binTried < 3) || (!!ITEMS[k].gadget && b.wantGear && !s.gadget) || ITEMS[k].bulk < 2 || w.red.has(id); };
       let big = -1, bb = 1, inCart = false;
       for (const id of s.tote) { const k = ITEMS[w.items[id].kind].bulk; if (!keep(id) && k > bb) { bb = k; big = id; } }
       if (big < 0) for (const id of c.items) { const k = ITEMS[w.items[id].kind].bulk; if (!keep(id) && k > bb && k <= tFree) { bb = k; big = id; inCart = true; } }
@@ -1821,7 +1824,7 @@ function execute(w: World, s: Shopper, b: Brain) {
     case 'jump': {
       const p = w.pieces[g.id];
       if (s.state !== 'cart' || !p || !p.alive || g.t > 16) { b.goal = G('none'); return; }
-      const k = c!, u = uphill(p);
+      const k = c!, u = uphill(p), run = runUp(p);
       cmd.aimYaw = k.yaw;
       if (k.fly > 0) {
         if (g.step < 3) { g.step = 3; b.trickAt = w.rng.chance(b.skill * 0.55) ? w.rng.range(0.03, 0.34 + (1 - b.skill) * 0.5) : 9; }
@@ -1832,7 +1835,7 @@ function execute(w: World, s: Shopper, b: Brain) {
       if (g.step === 3) { b.goal = G('none'); return; } // down again, one way or the other
       const along = (k.x - p.x) * u.x + (k.y - p.y) * u.y, side = (k.x - p.x) * -u.y + (k.y - p.y) * u.x;
       if (g.step === 0) {
-        if (!(along < -4 && along > -7.5 && Math.abs(side) < 0.8) && !goTo(w, s, b, p.x - u.x * 5.4, p.y - u.y * 5.4, 0.8)) { if (!b.pathOk && g.t > 2) b.goal = G('none'); return; }
+        if (!(along < 1.4 - run && along > -2.1 - run && Math.abs(side) < 0.8) && !goTo(w, s, b, p.x - u.x * run, p.y - u.y * run, 0.8)) { if (!b.pathOk && g.t > 2) b.goal = G('none'); return; }
         g.step = 1; g.t = 0;
       }
       // nose on the middle of the strip, then floor it
