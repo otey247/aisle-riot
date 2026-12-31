@@ -9,7 +9,7 @@ import type { SimEvent } from '../src/sim/state';
 
 interface Seen { hits: number; all: number; place: number; kos: number }
 function play(seed: number, who: number, keep: boolean): Seen {
-  const w = new World({ mode: 'toyrun', seed, duration: 600, shoppers: 16, humans: [], skill: SKILL[1], skipIntro: true, grudges: keep ? [{ a: who, b: 0, heat: 10, keep: true }, { a: (who + 5) % 15 + 1, b: 0, heat: 6 }, { a: (who + 9) % 15 + 1, b: 0, heat: 6 }] : undefined });
+  const w = new World({ mode: 'toyrun', seed, duration: 600, shoppers: 16, humans: [], skill: SKILL[1], skipIntro: true, grudges: keep ? [{ a: who, b: 0, heat: 10, keep: true }, { a: (who + 5) % 15 + 1, b: 0, heat: 5 }, { a: (who + 9) % 15 + 1, b: 0, heat: 5 }] : undefined });
   let hits = 0, all = 0, kos = 0;
   while (w.ms.phase !== 'ended') { w.step(); for (const e of w.events) { if (e.type === 'hurt' && e.b === 0) { all++; if (e.a === who) hits++; } else if (e.type === 'ko' && e.b === 0) kos++; } }
   return { hits, all, kos, place: w.shoppers[0].place };

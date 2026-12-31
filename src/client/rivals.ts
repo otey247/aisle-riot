@@ -89,7 +89,7 @@ export function grudges(m: Memory, me: number): Grudge[] {
   if (m.rival < 0 || m.rival === me) return out;
   out.push({ a: m.rival, b: me, heat: 10, keep: true });
   const two = largest(m, [m.rival]), three = two < 0 ? -1 : largest(m, [m.rival, two]);
-  for (const id of [two, three]) if (id >= 0 && id !== me) out.push({ a: id, b: me, heat: 6 });
+  for (const id of [two, three]) if (id >= 0 && id !== me) out.push({ a: id, b: me, heat: 5 });
   return out;
 }
 

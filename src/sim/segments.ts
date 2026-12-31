@@ -443,9 +443,9 @@ export function remember(w: World, a: Shopper, by: number, n: number) {
 export const kept = (w: World, s: Shopper): number => w.opts.grudges?.find(g => g.a === s.id && g.keep)?.b ?? -1;
 function coolGrudges(w: World) {
   if (w.tick % 60) return;
-  // (after getting even it takes them a quarter of a minute to be cross again: whoever they are after has that long to get away)
+  // (after getting even it takes them half a minute to be cross again: whoever they are after has that long to get away)
   for (const g of w.opts.grudges ?? []) if (g.keep && w.shoppers[g.b].state !== 'out') {
-    const s = w.shoppers[g.a]; if (s.heat[g.b] < T.keptHeat) s.heat[g.b] = Math.min(T.keptHeat, s.heat[g.b] + 0.5);
+    const s = w.shoppers[g.a]; if (s.heat[g.b] < T.keptHeat) s.heat[g.b] = Math.min(T.keptHeat, s.heat[g.b] + 0.27);
     if (s.rival < 0 && s.heat[g.b] >= T.grudgeAt) s.rival = g.b;
   }
   for (const s of w.shoppers) {

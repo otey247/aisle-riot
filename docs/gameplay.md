@@ -65,7 +65,7 @@ With one life each, the moves that need carts and boxes become the same idea in 
 
 Contestants remember who hit or robbed them. Do it enough and they come looking for you. It works both ways: a rival you owe one is marked GRUDGE, and flooring them gives you composure back.
 
-**One of them remembers you from last time.** The game keeps an account with each contestant of carts, boxes, falls and knockouts, both ways. Whoever has the largest one is your rival. The camera finds them before the horn, and a card says what it is about ("You took their cart twice last time."). Their grudge does not cool down: once they have got even they leave you alone for a quarter of a minute, and then come back. Two others start with a smaller one. The receipt says who will remember this show. The accounts stay on your device, and online nobody remembers anything.
+**One of them remembers you from last time.** The game keeps an account with each contestant of carts, boxes, falls and knockouts, both ways. Whoever has the largest one is your rival. The camera finds them before the horn, and a card says what it is about ("You took their cart twice last time."). Their grudge does not cool down: once they have got even they leave you alone for half a minute, and then come back. Two others start with a smaller one. The receipt says who will remember this show. The accounts stay on your device, and online nobody remembers anything.
 
 ## Controls
 
