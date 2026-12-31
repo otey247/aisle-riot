@@ -102,7 +102,8 @@ function match() {
   // (through two doorways at once, from the far end of the store, somebody may turn up a moment late)
   if (missing > watched / 2e4) fail('too many turn up late', `${missing} of ${watched}`);
   // when it is over there is nothing to hide
-  if (w.ms.phase === 'ended') for (let v = 0; v < n; v++) { const d = differences(w, ms[v].w, v, to[v].who, { events: false }).filter(s => !/^(slopes|pieces|items)/.test(s)); if (d.length) fail('the end is not the same for everybody', `${v}: ${d.slice(0, 3).join('; ')}`); }
+  // (what lies on the floor is in the order each of them came across it)
+  if (w.ms.phase === 'ended') for (let v = 0; v < n; v++) { ms[v].w.drops.sort((a, b) => a.id - b.id); const d = differences(w, ms[v].w, v, to[v].who, { events: false }).filter(s => !/^(slopes|pieces|items)/.test(s)); if (d.length) fail('the end is not the same for everybody', `${v}: ${d.slice(0, 3).join('; ')}`); }
   const r = (x: number, d = 2) => x.toFixed(d);
   console.log(`${fails ? 'FAIL' : 'ok  '} ${mode} seed ${seed}, ${Math.round(steps * TICK)} s: ${r(100 * hidden / Math.max(1, pairs), 0)}% of rivals out of sight, ${r(bytes / n / (steps * TICK) / 1024)} KB a second each, ${r(tell / steps)} ms a step to tell all sixteen (${r(sim / steps)} to play it), ${r(100 * events.told / Math.max(1, events.all), 0)}% of what happens is told, ${r(untold / Math.max(1, moves), 0)} boxes not where a player thinks, ${watched} looks at somebody who could be seen${missing ? `, ${missing} of them missing` : ''}`);
 }
