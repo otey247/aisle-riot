@@ -39,6 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # season: whole seasons, put away and taken out again in the middle
         # soak: bots · temper: sixteen personalities, fair and told apart · rivals: somebody who remembers
         # is felt, and the match stays about as hard · ramps: every ramp and jump · players: sixteen outside players, bad commands, lost connections
         # mirror: whole matches as a player's browser would be told them, against the match
@@ -50,7 +51,7 @@ jobs:
         # want to play
         # veil: between strangers, nobody is told where somebody is whom they could not see, and everybody is told of those they could
         # keep: a match put away every few seconds is the same match
-        check: [soak, temper, rivals, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep, veil]
+        check: [soak, temper, rivals, season, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep, veil]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
