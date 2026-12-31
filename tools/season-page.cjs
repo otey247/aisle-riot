@@ -8,14 +8,14 @@ const html = path.resolve(process.argv[2] || 'out/dev.html'), N = +(process.argv
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 // over http, as it is played: opened from the disk, this browser does not always remember what the page before it kept
 const TYPE = { '.html': 'text/html', '.json': 'application/json', '.gltf': 'model/gltf+json', '.webp': 'image/webp' };
-const server = http.createServer((q, a) => { if (q.url === '/favicon.ico') { a.writeHead(204); a.end(); return; } const f = path.join(path.dirname(html), decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, b) => { a.writeHead(e ? 404 : 200, { 'content-type': TYPE[path.extname(f)] ?? 'application/octet-stream' }); a.end(e ? '' : b); }); });
+const server = http.createServer((q, a) => { if (q.url === '/favicon.ico' || q.url === '/rooms') { a.writeHead(204); a.end(); return; } /* (no icon, and no rooms to play online in) */ const f = path.join(path.dirname(html), decodeURIComponent(q.url.split('?')[0])); fs.readFile(f, (e, b) => { a.writeHead(e ? 404 : 200, { 'content-type': TYPE[path.extname(f)] ?? 'application/octet-stream' }); a.end(e ? '' : b); }); });
 const A = 0, B = 1, UP = 12, DOWN = 13, MENU = 9;
 let bad = 0;
 const ok = (is, what, more) => { if (!is) bad++; console.log(`${is ? 'ok  ' : 'FAIL'} ${what}${more !== undefined ? ': ' + (typeof more === 'string' ? more : JSON.stringify(more)) : ''}`); };
 
 async function open(ctx) {
   const p = await ctx.newPage(); p.errs = [];
-  p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });
+  p.on('pageerror', e => p.errs.push(e.message)); p.on('console', m => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) p.errs.push(m.text()); }); p.on('response', r => { if (r.status() >= 400) p.errs.push(`${r.status()} ${r.url()}`); });
   await p.addInitScript(() => {
     const pad = { id: 'Scripted Pad', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })), vibrationActuator: { playEffect: () => Promise.resolve('complete') } };
     window.__pad = pad; navigator.getGamepads = () => [pad, null, null, null];
