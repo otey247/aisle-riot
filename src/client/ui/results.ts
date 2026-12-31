@@ -42,6 +42,8 @@ export class Results {
   open = false;
   /** the title with this mode's contestants introduced, ROLL TAPE focused (set by the shell: ui/index.ts) */
   toLineup: ((mode: Mode) => void) | null = null;
+  /** the table, with the points of this episode still to go on (ui/index.ts) */
+  toSeason: () => void = () => {};
   constructor(parent: HTMLElement, private host: UiHost) { this.root = div('results off', parent); }
 
   hide() { this.open = false; this.again = this.room = null; this.asked = false; this.root.classList.add('off'); for (const t of this.timers) clearTimeout(t); this.timers.length = 0; this.root.textContent = ''; }
@@ -247,7 +249,8 @@ export class Results {
       this.again = mk('btn-primary', '', () => this.rematch()); this.room = div('res-room', side); foot.before(this.room);
       mk('', 'CHANGE THE LINE-UP', () => this.host.room.lineup()); mk('', 'LEAVE', () => this.host.room.leave());
       this.news();
-    } else mk('btn-primary', 'NEXT EPISODE', () => this.host.restart());
+    } else if (this.host.season.on) mk('btn-primary', 'THE SEASON', () => this.toSeason());
+    else mk('btn-primary', 'NEXT EPISODE', () => this.host.restart());
     if (this.host.room.line === 'off') mk('', 'MAIN MENU', () => this.host.quitToMenu());
     this.focus = -1; this.setFocus(0);
     const mine = rowsEl.querySelector('.is-me'); if (mine) (mine as HTMLElement).scrollIntoView({ block: 'nearest' });

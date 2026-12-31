@@ -3,6 +3,7 @@
 // by itself. A match played on a server is another kind behind the same interface (net/remote.ts), with a World that is a
 // copy of the server's (docs/multiplayer-plan.md), so nothing that reads it has to know which it is.
 import { World, type MatchOpts } from '../sim/world';
+import { takeOut, type KeptMatch } from '../sim/keep';
 import { MAX_ACTIONS, giveCommand } from '../sim/commands';
 import { SKILL } from '../sim/bots';
 import { TICK } from '../sim/defs';
@@ -60,7 +61,7 @@ export class LocalSession implements Session {
   private queue: WheelAction[] = [];
 
   /** alone: false makes it keep time like a match that other people are in (a stand-in for one, for the checks) */
-  constructor(opts: MatchOpts, readonly me: number, readonly alone = true) { this.w = new World(opts); }
+  constructor(of: MatchOpts | World, readonly me: number, readonly alone = true) { this.w = of instanceof World ? of : new World(of); }
 
   get part() { return this.clock / TICK; }
 
@@ -94,6 +95,8 @@ export class LocalSession implements Session {
   }
 }
 
+/** What is left of a match that was put away in the middle: it goes on from there. */
+export const goOn = (k: KeptMatch): Session => new LocalSession(takeOut(k), k.opts.humans[0]);
 /** What a player asked for, as a match is made: one of them against bots. */
 export function matchOpts({ mode, minutes, difficulty, seat = 0, grudges }: MatchRequest): MatchOpts {
   return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62, grudges };

@@ -5,6 +5,7 @@ import { ITEMS, T } from '../sim/defs';
 import { counted } from '../sim/modes';
 import type { QualitySetting } from './gfx/quality';
 import { freshMemory, type Memory, type Settling } from './rivals';
+import { EPISODES, type Season } from './season';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
@@ -122,6 +123,7 @@ export const STAMPS: { id: string; name: string; note: string }[] = [
   { id: 'podium', name: 'Podium', note: 'Finish in the top three.' },
   { id: 'flyer', name: 'Frequent Flyer', note: 'Fill the Frequent Flyer card: jump four ramps in one match.' },
   { id: 'settled', name: 'Settled', note: 'Put your rival on the floor and finish above them.' },
+  { id: 'champion', name: 'Season Champion', note: 'Win the finale of a season.' },
   { id: 'graduate', name: 'Graduate', note: 'Complete the practice aisle.' },
 ];
 
@@ -133,9 +135,10 @@ export interface Profile {
   outfit: string; decal: string;
   practiceDone: boolean;
   seenHints: string[];
+  seasons: number[]; // who won each season so far, by contestant
 }
 export function defaultProfile(): Profile {
-  return { version: 1, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [] };
+  return { version: 1, xp: 0, matches: 0, wins: 0, bestToyRun: 0, bestPlace: 0, stamps: [], outfit: 'outfit-floor', decal: 'decal-plain', practiceDone: false, seenHints: [], seasons: [] };
 }
 export const XP_PER_LEVEL = 600;
 export const levelOf = (xp: number) => 1 + Math.floor(xp / XP_PER_LEVEL);
@@ -244,5 +247,16 @@ export function loadMemory(): Memory {
   try { const m = JSON.parse(read('aisle-riot.rivals') ?? ''); if (m && m.version === 1) return { ...freshMemory(), ...m }; } catch { /* nobody remembers a thing */ }
   return freshMemory();
 }
+/** the season as it stands, and as it stood before the last thing that happened to it (in case this one cannot be read) */
+export function loadSeason(): Season | null {
+  for (const k of ['aisle-riot.season', 'aisle-riot.season.before']) {
+    try { const s = JSON.parse(read(k) ?? '') as Season; if (s?.version === 1 && Array.isArray(s.past) && s.order.every(id => id in EPISODES)) return s; } catch { /* the one before it, then */ }
+  }
+  return null;
+}
+export function saveSeason(s: Season) { const was = read('aisle-riot.season'); if (was) write('aisle-riot.season.before', was); write('aisle-riot.season', JSON.stringify(s)); }
+/** an episode that was left in the middle (main.ts) */
+export const loadTaping = (): string | null => read('aisle-riot.taping');
+export function saveTaping(t: string | null) { if (t !== null) { write('aisle-riot.taping', t); return; } delete mem['aisle-riot.taping']; try { window.localStorage.removeItem('aisle-riot.taping'); } catch { /* memory only */ } }
 export function saveMemory(m: Memory) { write('aisle-riot.rivals', JSON.stringify(m)); }
 export function saveProfile(p: Profile) { write('aisle-riot.profile', JSON.stringify(p)); }

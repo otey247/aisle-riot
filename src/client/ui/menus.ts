@@ -12,6 +12,7 @@ import { chipCss } from './hud';
 import { CONTESTANTS } from '../../sim/defs';
 import { temper } from '../../sim/temper';
 import { CAST } from '../cast';
+import { next } from '../season';
 import { SPONSORS } from '../sponsors';
 import { Focus } from './focus';
 import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
@@ -22,6 +23,7 @@ const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
+const SEASON_RULES = ['Whoever you wrong comes looking for you next time.', 'Seven episodes for points, and a finale for all of it.', 'Leave in the middle, and carry on another day.'];
 const LINEUP_LINE: Record<Mode, string> = {
   toyrun: 'Sixteen kids, one toy store, zero supervision. Most sealed boxes at the buzzer takes the prize package.',
   lss: 'Sixteen walk in. One walks out with the prize package. Everybody else meets the gunk tank.',
@@ -36,7 +38,7 @@ export class Menus extends Focus {
   private sheet: HTMLElement; private sheetTitle: HTMLElement; private sheetBody: HTMLElement; private sheetTabs: HTMLElement;
   private sheetOpen: SheetId | null = null; private opener: HTMLElement | null = null;
   private tab: Tab = 'controls'; private bindDevice: 'kbm' | 'pad' = 'kbm';
-  private mode: Mode = 'toyrun';
+  private mode: Mode | 'season' = 'season';
   private practiceWas = false;
   private kind: 'title' | 'pause' | 'over' | null = null;
   private confirmQuit = false;
@@ -64,7 +66,7 @@ export class Menus extends Focus {
   /** a sheet that was put over another screen has been put away (ui/index.ts) */
   onOver: () => void = () => {};
   /** One of the sheets on its own, over whatever is on the screen. */
-  openOver(id: 'settings' | 'how') { this.kind = 'over'; this.root.classList.remove('off'); this.root.dataset.kind = 'over'; this.openSheet(id, this.sheet); }
+  openOver(id: 'settings' | 'how' | 'locker') { this.kind = 'over'; this.root.classList.remove('off'); this.root.dataset.kind = 'over'; this.openSheet(id, this.sheet); }
 
   // ---------- focus ----------
   protected scope(): HTMLElement { return this.sheetOpen ? this.sheet : this.col; }
@@ -109,7 +111,7 @@ export class Menus extends Focus {
     this.kind = 'title'; this.confirmQuit = false;
     // the practice aisle just done for the first time: the title moves on to the first episode
     const prof = this.host.profile;
-    if (!this.practiceWas && prof.practiceDone && this.mode === 'practice') this.mode = 'toyrun';
+    if (!this.practiceWas && prof.practiceDone && this.mode === 'practice') this.mode = 'season';
     this.practiceWas = prof.practiceDone;
     this.stopAds();
     this.root.classList.remove('off'); this.root.dataset.kind = 'title';
@@ -129,29 +131,32 @@ export class Menus extends Focus {
     const rules = div('rules', c);
     const opts = div('opts', c);
     // practice goes straight to the floor; a real episode introduces the contestants first
-    const start = this.reg(div('start', c), { act: () => { if (this.mode === 'practice') this.rollTape(); else { this.host.sound('click'); this.openSheet('lineup', start); } } });
+    const start = this.reg(div('start', c), { act: () => { if (this.mode === 'practice') this.rollTape(); else if (this.mode === 'season') { this.host.sound('click'); this.onSeason(); } else { this.host.sound('click'); this.openSheet('lineup', start); } } });
     const startL = span('start-l', start); const startK = span('key', start, this.device === 'pad' ? 'A' : 'ENTER');
     void startK;
 
     const paint = () => {
       modes.querySelectorAll('.mode').forEach(e => e.classList.toggle('on', (e as HTMLElement).dataset.mode === this.mode));
       rules.textContent = '';
-      for (const r of MODE_INFO[this.mode].rules) { const li = div('rule', rules); ico('chev', '', li); span('', li, r); }
+      const sn = this.host.season.now, ep = sn && next(sn);
+      for (const r of this.mode === 'season' ? SEASON_RULES : MODE_INFO[this.mode].rules) { const li = div('rule', rules); ico('chev', '', li); span('', li, r); }
       opts.textContent = '';
       if (this.mode === 'toyrun') {
         const r = div('opt', opts); div('opt-l', r, 'CLOCK');
         this.seg<number>(r, [[5, '5 MIN'], [10, '10 MIN']], () => (set.minutes === 5 ? 5 : 10), v => { set.minutes = v; this.change(); });
       }
-      if (this.mode !== 'practice') {
+      if (this.mode === 'season') div('opt-note', opts, sn && ep ? `${sn.minutes} minute Toy Runs, ${DIFF[sn.skill].toLowerCase()} rivals.` : 'About eighty minutes in all, an episode at a time.');
+      else if (this.mode !== 'practice') {
         const r = div('opt', opts); div('opt-l', r, 'RIVALS');
         const note = div('opt-note', null, DIFF_NOTE[set.difficulty]);
         this.seg<number>(r, [[0, DIFF[0]], [1, DIFF[1]], [2, DIFF[2]]], () => set.difficulty, v => { set.difficulty = v as 0 | 1 | 2; note.textContent = DIFF_NOTE[v]; this.change(); });
         opts.appendChild(note);
       } else div('opt-note', opts, 'One rival, no clock pressure. Takes about three minutes.');
-      startL.textContent = this.mode === 'lss' ? 'START LAST SHOPPER' : 'START ' + MODE_INFO[this.mode].name.toUpperCase();
+      startL.textContent = this.mode === 'season' ? (!sn ? 'START A SEASON' : ep ? `EPISODE ${sn.past.length + 1}` : 'THE SEASON') : this.mode === 'lss' ? 'START LAST SHOPPER' : 'START ' + MODE_INFO[this.mode].name.toUpperCase();
     };
-    (['toyrun', 'lss', 'practice'] as Mode[]).forEach(m => {
-      const info = MODE_INFO[m];
+    const sn = this.host.season.now, ep = sn && next(sn);
+    (['season', 'toyrun', 'lss', 'practice'] as (Mode | 'season')[]).forEach(m => {
+      const info = m === 'season' ? { name: sn ? `Season ${sn.n}` : 'The Season', tag: !sn ? 'Eight episodes, and rivals who remember' : ep ? `Episode ${sn.past.length + 1} of ${sn.order.length}: ${ep.name}` : `${sn.champion === 0 ? 'You are' : `${CONTESTANTS[sn.champion].name} is`} the champion` } : MODE_INFO[m];
       const b = div('mode', modes); b.dataset.mode = m;
       const t = div('mode-t', b); span('mode-n', t, info.name.toUpperCase());
       if (m === 'practice' && !prof.practiceDone) span('tag', t, 'START HERE');
@@ -171,10 +176,12 @@ export class Menus extends Focus {
     const foot = div('col-foot', c);
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
     const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
-    span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · EPISODE ${prof.matches + 1}`);
+    span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · ${prof.matches} TAPED`);
     const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
   }
+  /** the way to the season (ui/index.ts) */
+  onSeason: () => void = () => {};
   /** the way to other people (ui/index.ts) */
   onOnline: () => void = () => {};
   /** it has turned out that there are rooms */
@@ -188,18 +195,18 @@ export class Menus extends Focus {
     this.openSheet('lineup', start ?? this.colBody);
   }
   private rollTape() {
-    const set = this.host.settings;
+    const set = this.host.settings; if (this.mode === 'season') return;
     this.host.sound('start');
     this.host.startMatch({ mode: this.mode, minutes: this.mode === 'toyrun' ? set.minutes : 10, difficulty: set.difficulty });
   }
 
   // ---------- tonight's contestants ----------
   private renderLineup(b: HTMLElement) {
-    const set = this.host.settings, info = MODE_INFO[this.mode];
+    const mode = this.mode === 'season' ? 'toyrun' : this.mode, set = this.host.settings, info = MODE_INFO[mode];
     const bar = div('lu-bar', b);
     const l = div('lu-l', bar);
-    div('lab', l, `${info.name.toUpperCase()} · ${this.mode === 'toyrun' ? set.minutes + ' MINUTES' : 'NO CLOCK'} · RIVALS: ${DIFF[set.difficulty]}`);
-    const say = div('lu-t', l, LINEUP_LINE[this.mode]);
+    div('lab', l, `${info.name.toUpperCase()} · ${mode === 'toyrun' ? set.minutes + ' MINUTES' : 'NO CLOCK'} · RIVALS: ${DIFF[set.difficulty]}`);
+    const say = div('lu-t', l, LINEUP_LINE[mode]);
     const roll = this.reg(div('btn btn-primary btn-roll', bar), { act: () => this.rollTape() });
     span('btn-l', roll, 'ROLL TAPE'); span('key', roll, this.device === 'pad' ? 'A' : 'ENTER');
     const grid = div('cast', b);
@@ -214,7 +221,7 @@ export class Menus extends Focus {
       // how they play, and the move to look out for; what it is and what to do about it is read out above
       const t = temper(i), sk = div('cc-sk', c);
       span('cc-skl', sk, i === 0 ? 'SPECIAL SKILL' : t.is.toUpperCase()); span('cc-skv', sk, i === 0 ? cd.skill : t.call);
-      this.reg(c, { on: () => { say.textContent = i === 0 ? LINEUP_LINE[this.mode] : `${t.call}. ${t.does} ${t.beat}`; } }); // focusable so a controller can read down the roster
+      this.reg(c, { on: () => { say.textContent = i === 0 ? LINEUP_LINE[mode] : `${t.call}. ${t.does} ${t.beat}`; } }); // focusable so a controller can read down the roster
     });
   }
 
@@ -259,14 +266,16 @@ export class Menus extends Focus {
     this.button(list, 'btn btn-primary btn-big', 'BACK TO THE SHOW', () => this.host.resume());
     const s = this.button(list, 'btn btn-big', 'SETTINGS', () => this.openSheet('settings', s));
     const h = this.button(list, 'btn btn-big', 'HOW TO PLAY', () => this.openSheet('how', h));
-    if (!online) this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
-    if (!this.confirmQuit) this.button(list, 'btn btn-big', online ? (room.anybody ? 'LEAVE THE SHOW' : `LEAVE ROOM ${room.code}`) : 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
+    const season = this.host.season.on;
+    if (season) this.button(list, 'btn btn-big', 'LEAVE THE TAPING', () => this.host.season.leave());
+    else if (!online) this.button(list, 'btn btn-big', 'RESTART EPISODE', () => this.host.restart());
+    if (!this.confirmQuit) this.button(list, 'btn btn-big', online ? (room.anybody ? 'LEAVE THE SHOW' : `LEAVE ROOM ${room.code}`) : season ? 'GIVE UP ON THIS EPISODE' : 'QUIT TO MENU', () => { this.confirmQuit = true; this.buildPause(); this.focusFirst('.btn-keep'); });
     else {
       const q = div('confirm', list);
-      div('confirm-t', q, online ? 'WALK OFF THE SET? A BOT GETS YOUR CART, AND YOU GET NOTHING.' : 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');
+      div('confirm-t', q, online ? 'WALK OFF THE SET? A BOT GETS YOUR CART, AND YOU GET NOTHING.' : season ? 'WALK OFF THE SET? IT COUNTS AS LAST PLACE.' : 'WALK OFF THE SET? THIS EPISODE WILL NOT COUNT.');
       const r = div('confirm-r', q);
       this.button(r, 'btn btn-keep', 'KEEP SHOPPING', () => { this.confirmQuit = false; this.buildPause(); this.focusFirst(); });
-      this.button(r, 'btn btn-danger', online ? 'LEAVE' : 'QUIT', () => (online ? room.leave() : this.host.quitToMenu()));
+      this.button(r, 'btn btn-danger', online ? 'LEAVE' : season ? 'GIVE UP' : 'QUIT', () => (online ? room.leave() : season ? this.host.season.giveUp() : this.host.quitToMenu()));
     }
   }
 

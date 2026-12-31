@@ -93,6 +93,9 @@ export function grudges(m: Memory, me: number): Grudge[] {
   return out;
 }
 
+/** a new season: what happened in the last one is a while ago */
+export function lastSeason(m: Memory) { for (const a of Object.values(m.all)) if (a.over.when) a.over.when = 'last season'; }
+
 const times = (n: number) => (n === 1 ? '' : n === 2 ? ' twice' : ` ${n} times`);
 /** "You took their cart twice in episode 2." */
 export function say(o: Grievance): string {

@@ -4,14 +4,14 @@ import { rampSites } from '../sim/ramps';
 import type { World } from '../sim/world';
 import { heardBy } from '../sim/announce';
 import { letGo } from '../sim/commands';
-import { initBot } from '../sim/bots';
+import { SKILL, initBot } from '../sim/bots';
 import { Commentary } from './commentary';
 import { padFeel } from './padfeel';
 import { TICK, CONTESTANTS, T } from '../sim/defs';
 import { knockout } from '../sim/shopper';
 import { emptyCmd, SimEvent } from '../sim/state';
 import { clamp, wrapAngle } from '../sim/util';
-import { localMatch, demoMatch, matchOpts, type Session, type Watcher } from './session';
+import { LocalSession, goOn, localMatch, demoMatch, matchOpts, type Session, type Watcher } from './session';
 import { View } from './gfx/view';
 import { stepDown } from './gfx/quality';
 import { Input } from './input';
@@ -19,9 +19,12 @@ import { createAudio } from './audio';
 import { assets } from './assets';
 import { createUi } from './ui/index';
 import { skipAhead, SKIP_FRAME } from './ui/skip';
-import type { FrameInfo, MatchRequest, RoomHost, UiHost, Ui, AudioCtl } from './api';
-import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
-import { Ledger, grudges, remember, say as grievance } from './rivals';
+import type { FrameInfo, MatchRequest, RoomHost, SeasonHost, UiHost, Ui, AudioCtl } from './api';
+import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, loadSeason, saveSeason, loadTaping, saveTaping, awardMatch, UNLOCKS, type Rewards, Action, Settings, Profile } from './settings';
+import { Ledger, grudges, lastSeason, remember, say as grievance, type Memory } from './rivals';
+import { episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
+import { pack, unpack } from './pack';
+import { putAway, type KeptMatch } from '../sim/keep';
 import { Recorder } from './replay';
 import { OUTSIDE } from '../net/table';
 import { Finale } from './finale';
@@ -46,6 +49,7 @@ function boot(): Booted {
 
   const settings: Settings = loadSettings();
   const profile: Profile = loadProfile(), memory = loadMemory();
+  let season = loadSeason();
   // (with other people everybody wears their contestant's own colours: it is how sixteen of them are told apart, and
   // contestant 01 may well be somebody else)
   const OWN_HUE = CONTESTANTS[0].hue; let company = false;
@@ -178,7 +182,7 @@ function boot(): Booted {
   let beaten = 0; setInterval(() => { party.step(); const t = performance.now(); if (party.line === 'in' && t - beaten > 1900) { beaten = t; beat(party.code); } }, 250);
 
   const host: UiHost = {
-    settings, profile, room,
+    settings, profile, room, get season() { return seasonHost; },
     coming: id => (view.actors?.absent(id) ? castPct : -1),
     applySettings() {
       saveSettings(settings);
@@ -242,7 +246,7 @@ function boot(): Booted {
   }
   /** off the floor, for a screen of some kind */
   function offAir(to: State) {
-    state = to; paused = false; finale.stop(); lineup.close(); kept.length = 0; ffT = -1;
+    state = to; paused = false; onAir = false; finale.stop(); lineup.close(); kept.length = 0; ffT = -1;
     if (wheelOpen) { ui.wheelClose(); wheelOpen = false; }
     input.gameplay = false; input.exitLock(); input.clear();
     audio.stopAll();
@@ -277,7 +281,7 @@ function boot(): Booted {
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
-    ledger = new Ledger(me); foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2;
+    ledger = new Ledger(me); onAir = false; earned = null; settle = 0; since = 0; foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2;
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
     // flyover: start high over the Demo Court, then swoop to the contestant door
@@ -313,21 +317,80 @@ function boot(): Booted {
       ui.finale.open(); ui.finale.plate({ kick: 'YOUR RIVAL', title: s.name.toUpperCase(), sub: over ? grievance(over) : undefined });
     } else if (met === 1 && t > 5.3) { met = 2; ui.finale.close(); introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 0); }
   }
+  /** The buzzer has gone: what it earned is the player's from now on, whatever becomes of the page while the show is being
+   *  wound up. (What it was is on the receipt, a while later) */
+  let earned: Rewards | null = null;
+  function settleUp() {
+    if (earned || me < 0) return;
+    earned = awardMatch(profile, w, me);
+    if (session.alone && w.mode !== 'practice') {
+      const place = (id: number) => w.shoppers[id].place || 99, s = onAir ? season : null, before = JSON.parse(JSON.stringify(memory)) as Memory;
+      earned.rival = remember(memory, ledger, s ? `in episode ${s.past.length + 1}` : '', id => place(me) < place(id), !!s);
+      if (earned.rival.settled) earn('settled');
+      saveMemory(memory);
+      if (s) aired(s, placesOf(w), before);
+    }
+    saveProfile(profile);
+  }
+  const earn = (stamp: string) => { if (!profile.stamps.includes(stamp)) { profile.stamps.push(stamp); earned?.newStamps.push(stamp); } };
   function finish() {
     if (me < 0) { toLineup(); return; } // (somebody who only looked on has nothing to pay for)
     state = 'results';
     input.gameplay = false; input.exitLock(); input.clear();
     finale.hold(); // (the winner is called before the receipt says so, however it was got to)
-    const rewards = awardMatch(profile, w, me);
-    if (session.alone && w.mode !== 'practice') {
-      const place = (id: number) => w.shoppers[id].place || 99;
-      rewards.rival = remember(memory, ledger, '', id => place(me) < place(id), false);
-      saveMemory(memory);
-    }
-    saveProfile(profile);
+    settleUp();
     audio.music('results');
-    ui.showResults(w, me, rewards);
+    ui.showResults(w, me, earned!);
   }
+
+  // ---------- the season ----------
+  /** an episode of it is what is being played */
+  let onAir = false, since = 0, settle = 0;
+  interface Taping { v: string; n: number; at: number; time: number; by: Ledger['by']; match: string }
+  const readTaping = (): Taping | null => {
+    try { const t = JSON.parse(loadTaping() ?? 'null') as Taping | null; if (t && season && t.v === VERSION && t.n === season.n && t.at === season.past.length + season.takes * 100) return t; } catch { /* then it starts again */ }
+    return null;
+  };
+  /** put the episode away as it is now, to go on from there: every half a minute, and whenever the page may be about to go */
+  function stow() {
+    if (!onAir || !season || earned || state !== 'play' || w.ms.phase === 'ended') return;
+    since = 0;
+    try { saveTaping(JSON.stringify({ v: VERSION, n: season.n, at: season.past.length + season.takes * 100, time: w.time, by: ledger.by, match: pack(putAway(w)) } satisfies Taping)); }
+    catch (e) { if (typeof DEV !== 'undefined' && DEV) throw e; }
+  }
+  function aired(s: Season, places: number[], before: Memory) {
+    const done = shown(s, places, before);
+    if (done) { profile.seasons = [...profile.seasons.slice(0, s.n - 1), s.champion]; if (s.champion === 0) earn('champion'); }
+    saveSeason(s); saveTaping(null);
+  }
+  const seasonHost: SeasonHost = {
+    get now() { return season; }, memory, get on() { return onAir; },
+    get taping() { const t = readTaping(); return t && { time: t.time }; },
+    begin(skill, minutes) {
+      season = newSeason((season?.n ?? 0) + (season && over(season) ? 1 : season ? 0 : 1), (Math.random() * 1e9) | 0, skill, minutes);
+      lastSeason(memory); saveMemory(memory); saveSeason(season); saveTaping(null);
+    },
+    roll() {
+      if (!season || over(season)) return;
+      audio.unlock();
+      const t = readTaping(), e = next(season)!, req: MatchRequest = { mode: e.mode, minutes: season.minutes, difficulty: season.skill };
+      if (t) {
+        try { const s = goOn(unpack(t.match) as KeptMatch); startMatch(req, s, true); ledger = new Ledger(me, t.by); met = 2; onAir = true; settle = 2.2; ui.toast(`Episode ${season.past.length + 1}, from where you left it`); return; }
+        catch (err) { if (typeof DEV !== 'undefined' && DEV) throw err; saveTaping(null); }
+      }
+      const opts = episodeOpts(season, memory, SKILL[season.skill]);
+      ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0)); onAir = true; });
+    },
+    rerun() { if (!season) return; const m = rerun(season); if (m) { Object.assign(memory, m); saveMemory(memory); } if (profile.seasons.length >= season.n) profile.seasons.length = season.n - 1; saveProfile(profile); saveSeason(season); saveTaping(null); },
+    leave() { stow(); toTitle(); },
+    giveUp() {
+      if (!season || !onAir) return;
+      const before = JSON.parse(JSON.stringify(memory)) as Memory, places = walkedOut(placesOf(w));
+      remember(memory, ledger, `in episode ${season.past.length + 1}`, () => false); saveMemory(memory);
+      aired(season, places, before); saveProfile(profile);
+      toTitle(); ui.showSeason(true);
+    },
+  };
 
   input.onNav = (k) => {
     if (state === 'play' && !paused) return;
@@ -357,7 +420,8 @@ function boot(): Booted {
   input.onType = key => ui.type(key);
   window.addEventListener('paste', e => { const t = e.clipboardData?.getData('text'); if (t && ui.room.paste(t)) e.preventDefault(); });
   window.addEventListener('resize', () => { view.resize(); redraw = true; });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') pause(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { stow(); if (state === 'play') pause(); } });
+  window.addEventListener('pagehide', () => stow());
   // first gesture anywhere unlocks audio for the title music
   const unlock = () => { audio.unlock(); };
   window.addEventListener('pointerdown', unlock, { once: true });
@@ -595,7 +659,8 @@ function boot(): Booted {
     if (!early) castSaid = 0;
     else if ((castSaid -= dt) <= 0) { castSaid = 1; ui.toast(castPct < 100 ? `The contestants are on their way: ${castPct}%` : 'The contestants are getting ready'); }
     // (a match with other people in it waits for nobody's picture, and no knockout beat slows it down)
-    const waits = (held || early) && session.alone, pace = session.alone ? view.timeScale : 1;
+    if (settle > 0 && !paused && !held && !early) settle -= dt;
+    const waits = (held || early || settle > 0) && session.alone, pace = session.alone ? view.timeScale : 1;
     let draw = true; // false on the frames the fast-forward's picture is held (ui/skip.ts)
 
     if (state === 'lineup') {
@@ -656,6 +721,7 @@ function boot(): Booted {
             // (while the match waits for others to be back, there is nobody to do it to)
             session.advance(dt * pace, party.waiting ? null : wish, playing, 5);
             if (heard) for (const k in latch) latch[k as Action] = false;
+            if (onAir && (since += dt) > 30) stow();
           }
         }
       } else if (finale.world) {
@@ -677,7 +743,7 @@ function boot(): Booted {
         if (ms.phase === 'intro' && !introCut && met < 2) introduce(ms.t);
         else if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
         else if (ms.phase !== 'intro' && view.mode !== 'chase' && ffT < 0) { introCut = true; view.setMode('chase', 0.8); }
-        if (ms.phase === 'ended') { state = 'ending'; endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (paused) { paused = false; ui.hidePause(); } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
+        if (ms.phase === 'ended') { state = 'ending'; settleUp(); endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (paused) { paused = false; ui.hidePause(); } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
       }
       if (state === 'ending' && !finale.active) {
         // a rehearsal ends on its winner; a broadcast has the staged ending
@@ -760,7 +826,7 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get ledger() { return ledger; }, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites,
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),

@@ -5,6 +5,8 @@ import type { SimEvent, WheelAction } from '../sim/state';
 import type { Mode } from '../sim/defs';
 import type { Grudge } from '../sim/world';
 import type { Settings, Profile, Action, Rewards } from './settings';
+import type { Season } from './season';
+import type { Memory } from './rivals';
 import type { FinaleUi } from './ui/finale';
 import type { RoomUi } from './ui/room';
 import type { RoomView, Settings as Show } from '../net/talk';
@@ -72,11 +74,27 @@ export interface RoomHost {
   leave(): void;
 }
 
+/** The season, as the screens see it and what they may ask of it (season.ts, main.ts). */
+export interface SeasonHost {
+  readonly now: Season | null; // null: none has been started
+  readonly memory: Memory;
+  /** the next episode was left in the middle, this many seconds into it */
+  readonly taping: { time: number } | null;
+  /** what is being played is an episode of it */
+  readonly on: boolean;
+  begin(skill: 0 | 1 | 2, minutes: 5 | 10): void;
+  roll(): void; // the next episode, or on with the one that was left
+  rerun(): void; // the last one again
+  leave(): void; // in the middle of one: it is kept
+  giveUp(): void; // and this is not: it counts as the last place
+}
+
 // Everything the interface may ask of the shell.
 export interface UiHost {
   settings: Settings;
   profile: Profile;
   readonly room: RoomHost;
+  readonly season: SeasonHost;
   /** this contestant's model is still on its way, and how much of the models is here, percent; or -1 */
   coming(id: number): number;
   applySettings(): void; // persist settings and push them to renderer / audio / input
@@ -100,7 +118,7 @@ export interface UiHost {
 }
 
 /** room: anything to do with other people that is not a match being played (ui/room.ts) */
-export type Screen = 'boot' | 'title' | 'room' | 'play' | 'pause' | 'results';
+export type Screen = 'boot' | 'title' | 'season' | 'room' | 'play' | 'pause' | 'results';
 export type NavKey = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'tabPrev' | 'tabNext';
 
 export interface Ui {
@@ -119,6 +137,8 @@ export interface Ui {
   showPause(): void;
   hidePause(): void;
   showResults(w: World, me: number, rewards: Rewards): void;
+  /** the season: the next episode and the table. fresh: straight from an episode, so the points are still to go on */
+  showSeason(fresh: boolean): void;
   nav(k: NavKey): void; // gamepad / keyboard menu navigation
   type(key: string): boolean; // a key as it would be typed: true when the screen that is up wanted it
   main(): void; // the controller's Menu button outside a match: the one thing this screen is for
