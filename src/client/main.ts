@@ -293,6 +293,7 @@ function boot(): Booted {
     input.gameplay = true; input.clear(); input.requestLock();
     audio.stopAll(); audio.music('match');
     ui.showPlay(w, me);
+    if (typeof DEV !== 'undefined' && DEV && (window as any).__game?.robot) (window as any).__game.autopilot();
   }
   function pause() {
     if (state !== 'play' || paused) return;
@@ -846,6 +847,7 @@ function boot(): Booted {
       /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),
+      /** test hook: a bot has the controls from the first tick of every match, however slow the machine is */ robot: false,
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
   return { prepared, progress: () => view.holdK };
