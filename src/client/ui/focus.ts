@@ -4,7 +4,7 @@
 import type { NavKey, UiSound } from '../api';
 import { div, span, clamp } from './dom';
 
-export interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; }
+export interface NavProps { act?: () => void; adj?: (d: -1 | 1) => void; deny?: boolean; /** it has been picked out */ on?: () => void; }
 
 export abstract class Focus {
   private props = new WeakMap<HTMLElement, NavProps>();
@@ -26,7 +26,7 @@ export abstract class Focus {
     if (this.focus === e) return;
     if (this.focus) this.focus.classList.remove('is-focus');
     this.focus = e;
-    if (e) { e.classList.add('is-focus'); if (scroll) e.scrollIntoView({ block: 'nearest' }); }
+    if (e) { this.props.get(e)?.on?.(); e.classList.add('is-focus'); if (scroll) e.scrollIntoView({ block: 'nearest' }); }
   }
   protected activate(e: HTMLElement) {
     const p = this.props.get(e);

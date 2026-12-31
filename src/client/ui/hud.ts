@@ -10,6 +10,7 @@ import { launchVz, newArc, trace } from '../../sim/ramps';
 import { PRACTICE_STEPS, counted } from '../../sim/modes';
 import { FOOT, LIP, RUN, alongOf, course, sideOf } from '../../sim/bigjump';
 import { frontRunner, segName, roomName } from '../../sim/segments';
+import { temper } from '../../sim/temper';
 import type { FrameInfo, UiHost } from '../api';
 import { MODE_INFO } from '../api';
 import { ordinal } from '../settings';
@@ -142,7 +143,7 @@ export class Hud {
   /** until when our latest knockout is being called out; the feed line a showing plate holds back; a tip held for later */
   private koCallUntil = -99; private elimLine = ''; private tipLater = '';
   // markers
-  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mGoal: Marker; private mShow: Marker; private mRival: Marker; private mRamp: Marker; private arc = newArc(); private cartCue: Flag;
+  private mCart: Marker; private mBin: Marker; private mThief: Marker; private mGoal: Marker; private mShow: Marker; private mRival: Marker; private mRamp: Marker; private calls: { m: Marker; id: number; till: number }[] = []; private arc = newArc(); private cartCue: Flag;
   // score feedback: where the last boxes went (TOTE / CART / BIN), who leads, our place
   private split = [0, 0, 0]; private tookAt = -99; private flyN!: HTMLElement; private flyL!: HTMLElement;
   private leadId = -1; private leadAt = -99; private placeWas = 0;
@@ -372,6 +373,7 @@ export class Hud {
     };
     this.mCart = mkr('m-cart', 'cart'); this.mBin = mkr('m-bin', 'bin'); this.mThief = mkr('m-thief', 'hands');
     this.mShow = mkr('m-show', 'prize'); this.mRival = mkr('m-rival', 'fist');
+    for (let i = 0; i < 2; i++) this.calls.push({ m: mkr('m-call', 'bang'), id: -1, till: -1 });
     this.mRamp = mkr('m-ramp', 'ramp'); this.mGoal = mkr('m-goal', 'star'); this.cartCue = new Flag(this.mCart.root, 'cue');
 
     // ---- overlays ----
@@ -710,6 +712,16 @@ export class Hud {
         if (ev.a === me && ev.k === 'toll') { this.pushAlert('toll', w.mode === 'lss' ? `SOMEBODY FLEW OFF YOUR RAMP · +${T.prizeComp} COMPOSURE` : 'SOMEBODY FLEW OFF YOUR RAMP · +1 PRIZE BOX', 1, 'ramp', 3, 3); break; }
         if (ev.a === me && ev.k !== 'payback' && ev.k !== 'air') this.pushAlert('prize', w.mode === 'lss' ? `PRIZE · +${Math.round(ev.n! * T.prizeComp)} COMPOSURE` : `+${ev.n} PRIZE ${ev.n === 1 ? 'BOX' : 'BOXES'} · NOBODY CAN STEAL THESE`, 1, 'prize', 3.2, 1);
         break;
+      // ---- the thing they always do: called over their head, so that it is known next time ----
+      case 'move': {
+        const o = w.shoppers[ev.a!], t = temper(ev.a!);
+        if (ev.a === me || !t.call || !o || o.state === 'out' || me < 0) break;
+        const mine = ev.b === me, d = Math.hypot(o.x - w.shoppers[me].x, o.y - w.shoppers[me].y);
+        if (d > (mine ? 26 : 13) || (!mine && this.calls.some(c => c.till > w.time && c.id >= 0))) break; // (one of other people's at a time)
+        const c = this.calls.find(q => q.id === ev.a || q.till <= w.time) ?? (mine ? this.calls[0] : null);
+        if (c) { c.id = ev.a!; c.till = w.time + (mine ? 2.2 : 1.6); c.m.label.set(t.call.toUpperCase()); }
+        break;
+      }
       // ---- grudges ----
       case 'grudge':
         if (ev.a === me) this.pushAlert('grudge', `YOU OWE ${this.name(ev.b!)} ONE · FLOOR THEM FOR +${T.paybackComp} COMPOSURE`, 0, 'fist', 4.5, 4);
@@ -1731,6 +1743,12 @@ export class Hud {
     const rvOn = !!rv && rv.state !== 'ko' && rv.state !== 'out' && !(g && g.holder === rv.id && g.phase !== 'done') && Math.hypot(rv.x - me.x, rv.y - me.y) < 24 && w.los(me.x, me.y, rv.x, rv.y);
     let rvIn = false;
     if (rvOn && rv && f.view.project(rv.x, rv.y, rv.z + 2.75, this.prj)) { const W = f.view.width, H = f.view.height; rvIn = this.prj.x > W * 0.07 && this.prj.x < W * 0.93 && this.prj.y > H * 0.13 && this.prj.y < H * 0.87; }
+    for (const q of this.calls) {
+      const o = q.id >= 0 && on && w.time < q.till ? w.shoppers[q.id] : null;
+      let see = !!o && o.state !== 'ko' && o.state !== 'out';
+      if (see && o) { const z = o.z + (rvIn && rv === o ? 3.25 : 2.85), W = f.view.width, H = f.view.height; see = f.view.project(o.x, o.y, z, this.prj) && this.prj.x > W * 0.07 && this.prj.x < W * 0.93 && this.prj.y > H * 0.13 && this.prj.y < H * 0.87 && w.los(me.x, me.y, o.x, o.y); if (see) this.place(q.m, f, o.x, o.y, z); }
+      q.m.vis.set(see); if (w.time >= q.till || (q.id >= 0 && !on)) q.id = -1;
+    }
     this.mRival.vis.set(rvIn); if (rvIn && rv) { this.place(this.mRival, f, rv.x, rv.y, rv.z + 2.75); this.mRival.label.set('GRUDGE'); }
     const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
     if (on && c && me.state !== 'cart' && me.state !== 'ko') {

@@ -11,18 +11,21 @@ import { releaseHandle } from './shopper';
 import { cordLive, CORD_X, CORD_Y } from './segments';
 import { rampSites, uphill, type RampSite } from './ramps';
 import { FOOT, JUMP_DIR, LIP, RUN, alongOf, course, sideOf } from './bigjump';
+import { temper, type Persona } from './temper';
+import { doMove, freshMine, ownMove, stays, type Mine } from './moves';
 
 const dt = TICK;
 
 /** Bot skill by the difficulty setting. */
 export const SKILL = [0.3, 0.62, 0.95];
 
-type GoalKind = 'stand' | 'run' | 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show' | 'ramp' | 'jump';
+type GoalKind = 'move' | 'stand' | 'run' | 'none' | 'dump' | 'clear' | 'shop' | 'toCart' | 'getCart' | 'steal' | 'snatch' | 'raid' | 'fight' | 'defend' | 'pickup' | 'gear' | 'evac' | 'roam' | 'guard' | 'bin' | 'wall' | 'stock' | 'wait' | 'ride' | 'cover' | 'show' | 'ramp' | 'jump';
 // step meaning for 'fight': 0 scrap, 1 shake a driver off a cart worth taking, 2 answering an attack
-interface Goal { k: GoalKind; id: number; x: number; y: number; t: number; step: number; }
+export interface Goal { k: GoalKind; id: number; x: number; y: number; t: number; step: number; n: number; } // n: tries at the wall in hand, for goals that count their steps themselves
 
-interface Brain {
-  persona: 'sweeper' | 'raider' | 'builder' | 'brawler' | 'dummy';
+export interface Brain {
+  persona: Persona;
+  mine: Mine; built: number; // their own move (moves.ts), and how long the wall in hand has taken
   aggr: number; greed: number; skill: number;
   goal: Goal;
   thinkT: number;
@@ -65,23 +68,23 @@ interface Brain {
 }
 
 const hp = { x: 0, y: 0 };
-const G = (k: GoalKind, id = -1, x = 0, y = 0): Goal => ({ k, id, x, y, t: 0, step: 0 });
+export const G = (k: GoalKind, id = -1, x = 0, y = 0): Goal => ({ k, id, x, y, t: 0, step: 0, n: 0 });
 
 export function initBot(w: World, s: Shopper) {
   const r = w.rng;
-  const roll = r.next();
   const lss = w.mode === 'lss';
-  const persona: Brain['persona'] = w.mode === 'practice' ? 'dummy' : lss ? (roll < 0.45 ? 'brawler' : roll < 0.75 ? 'raider' : 'builder') : roll < 0.34 ? 'sweeper' : roll < 0.6 ? 'raider' : roll < 0.8 ? 'builder' : 'brawler';
-  const skill = clamp(w.opts.skill + r.range(-0.12, 0.12), 0.05, 1);
+  // who they are is settled (temper.ts); a little give either way, so nobody is quite the same twice
+  const t = temper(s.id), persona: Persona = w.mode === 'practice' ? 'dummy' : t.persona;
+  const skill = clamp(w.opts.skill + t.edge + r.range(-0.06, 0.06), 0.05, 1);
   const b: Brain = {
-    persona,
-    aggr: persona === 'brawler' ? r.range(0.7, 1) : persona === 'raider' ? r.range(0.5, 0.85) : r.range(0.1, 0.45),
-    greed: r.range(0.4, 1), skill,
+    persona, mine: freshMine(r.range(lss ? 8 : 6, 24)), built: 0,
+    aggr: clamp(t.aggr + r.range(-0.08, 0.08), 0.05, 1),
+    greed: clamp(t.greed + r.range(-0.1, 0.1), 0.3, 1), skill,
     goal: G('none'), thinkT: r.range(0, 0.4),
     path: [], pi: 0, pathT: 0, destX: 0, destY: 0, pathCart: false, pathOk: false, segX: s.x, segY: s.y, planAt: -9, navKey: -1,
     stuckT: 0, lastX: s.x, lastY: s.y, stuckN: 0, reverseT: 0, esc: 0, wedgeN: 0, wedgeAt: -99, wedgeX: 0, wedgeY: 0, watchX: 0, watchY: 0, watchT: 0, jitterT: 0, jx: 0, jy: 0,
     tapT: 0, holdFocus: null,
-    wantGear: lss ? r.chance(0.92) : persona === 'brawler' ? true : persona === 'raider' ? r.chance(0.75) : r.chance(0.15), gearTried: 0,
+    wantGear: r.chance(lss ? Math.max(0.6, t.gear) : t.gear), gearTried: 0,
     hurtBy: -1, hurtT: -99, strafe: r.chance(0.5) ? 1 : -1, strafeT: 0, reactT: 0, binTried: 0, wallTried: 0, stole: false, lastSeen: -99, hurtSeen: -99, hesT: 0, hesOn: false,
     aimX: s.x, aimY: s.y, aimErr: 0, aimErrT: 0, avoid: -1,
     stealAt: r.range(25, 70), scrapAt: lss ? r.range(14, 45) : r.range(30, 80), // (the warm-up is there to be used)
@@ -89,29 +92,29 @@ export function initBot(w: World, s: Shopper) {
     ram: false, flee: false, cartBan: -1, burstAt: -1, shunId: -1, shunT: 0, upgrading: false, ignore: [],
     chargeHold: 0, tackleOk: false, baitT: 0, tauntAt: -1, throwD: 2, reactRoll: 0, ramT: 0, ramId: -1,
     flier: false, runSide: 0, kickAt: 99, segN: 0, segIn: false, foe: -1, foeT: 0, grudgeAt: 0, looseAt: r.range(10, 30), backAt: 0, standAt: r.range(2, 40), ramAt: r.range(12, 45), diveBy: -1, diveT: 0, fists: false,
-    rampy: persona === 'builder' || r.chance(0.35), rampRot: 0, rampTried: 0, jumpAt: r.range(20, 60), trickAt: 9,
+    rampy: t.ramps || r.chance(0.15), rampRot: 0, rampTried: 0, jumpAt: r.range(20, 60), trickAt: 9,
   };
   s.brain = b;
 }
 
 // ---------- perception ----------
-function sees(w: World, s: Shopper, x: number, y: number, range = 26): boolean {
+export function sees(w: World, s: Shopper, x: number, y: number, range = 26): boolean {
   const d = Math.hypot(x - s.x, y - s.y);
   if (d < 6) return true;
   const b = s.brain as Brain;
   if (d > range * (0.55 + 0.45 * b.skill)) return false;
   return w.los(s.x, s.y, x, y);
 }
-function myCart(w: World, s: Shopper): Cart | null { return s.cartId >= 0 ? w.carts[s.cartId] : null; }
-const alive = (o: Shopper) => o.state !== 'ko' && o.state !== 'out';
+export function myCart(w: World, s: Shopper): Cart | null { return s.cartId >= 0 ? w.carts[s.cartId] : null; }
+export const alive = (o: Shopper) => o.state !== 'ko' && o.state !== 'out';
 const GEAR_POWER: Record<string, number> = { bat: 1.8, blaster: 1.6, balls: 1.6, noodle: 1.45, gunk: 1.35, marbles: 1.15 };
 const power = (o: Shopper) => (o.gadget ? GEAR_POWER[o.gadget.kind] : 1) * o.comp;
-function attackersOn(w: World, id: number, except: Shopper): number {
+export function attackersOn(w: World, id: number, except: Shopper): number {
   let n = 0;
   for (const o of w.shoppers) { if (o === except || !alive(o) || !o.brain) continue; const g = (o.brain as Brain).goal; if (g.k === 'fight' && g.id === id) n++; }
   return n;
 }
-function inDoorway(w: World, x: number, y: number, pad = 1.2): boolean {
+export function inDoorway(w: World, x: number, y: number, pad = 1.2): boolean {
   for (const d of w.map.doors) if (x > d.x0 - pad && x < d.x1 + pad && y > d.y0 - pad && y < d.y1 + pad) return true;
   return false;
 }
@@ -139,7 +142,7 @@ function toHandle(w: World, s: Shopper, b: Brain, c: Cart): boolean {
 }
 
 // Head for (x,y). Returns true once within arriveR.
-function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: number, run = true, cap = 99): boolean {
+export function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: number, run = true, cap = 99): boolean {
   const cmd = s.cmd;
   const wheels = s.state === 'cart' || s.state === 'ride';
   const px = s.state === 'cart' ? w.carts[s.cartId].x : s.x, py = s.state === 'cart' ? w.carts[s.cartId].y : s.y;
@@ -320,16 +323,16 @@ function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriveR: num
   return false;
 }
 
-function hold(s: Shopper, f: Focus) { s.cmd.target = f; s.cmd.interact = true; }
+export function hold(s: Shopper, f: Focus) { s.cmd.target = f; s.cmd.interact = true; }
 // press E for a couple of ticks, then let go
-function tap(s: Shopper, b: Brain, f: Focus) {
+export function tap(s: Shopper, b: Brain, f: Focus) {
   b.tapT += dt;
   s.cmd.target = f;
   s.cmd.interact = b.tapT < 0.05 || (b.tapT > 0.3 && b.tapT < 0.35);
   if (b.tapT > 0.6) b.tapT = 0;
 }
 // Let go of the handle, but never leave the cart plugging a doorway.
-function park(w: World, s: Shopper, b: Brain) {
+export function park(w: World, s: Shopper, b: Brain) {
   const c = w.carts[s.cartId];
   if (b.goal.t < 25) for (const d of w.map.doors) {
     if (!(c.x > d.x0 - 1.4 && c.x < d.x1 + 1.4 && c.y > d.y0 - 1.4 && c.y < d.y1 + 1.4)) continue;
@@ -382,7 +385,7 @@ function bestBay(w: World, s: Shopper, b: Brain, smallOnly: boolean, maxDist = 9
   return best;
 }
 
-function kitBay(w: World, s: Shopper, pred: (b: Bay) => boolean, maxD = 1e9): Bay | null {
+export function kitBay(w: World, s: Shopper, pred: (b: Bay) => boolean, maxD = 1e9): Bay | null {
   let best: Bay | null = null, bd = maxD;
   for (const bay of w.map.bays) {
     if (!bay.items.length || !pred(bay) || w.closed[bay.dept] || bay.z > 1.5 || w.warn[bay.dept] >= 0) continue;
@@ -398,18 +401,18 @@ function gadgetBay(w: World, s: Shopper, maxD = 1e9): Bay | null {
     if (!bay.items.length || !ITEMS[bay.kind].gadget || w.closed[bay.dept] || bay.z > 1.5 || w.warn[bay.dept] >= 0) continue;
     const d = Math.hypot(bay.x - s.x, bay.y - s.y);
     if (d > maxD) continue;
-    const cost = d + ((bay.kind.length * 5 + bay.kind.charCodeAt(1) * 3 + s.id * 11) % 7) * 2.5 - (bay.kind === 'gunk' ? 5 : 0);
+    const cost = d - (ITEMS[bay.kind].gadget === temper(s.id).likes ? 26 : 0) + ((bay.kind.length * 5 + bay.kind.charCodeAt(1) * 3 + s.id * 11) % 7) * 2.5 - (bay.kind === 'gunk' ? 5 : 0);
     if (cost < bc) { bc = cost; best = bay; }
   }
   return best;
 }
 
 // the nearest TRY ME stand with something on it that nobody closer is already making for
-function standNear(w: World, s: Shopper, maxD: number): Stand | null {
-  let best: Stand | null = null, bd = maxD;
+export function standNear(w: World, s: Shopper, maxD: number): Stand | null {
+  let best: Stand | null = null, bd = maxD; const likes = temper(s.id).likes;
   for (const st of w.stands) {
     if (st.drop < 0 || w.closed[st.dept] || (w.warn[st.dept] >= 0 && w.warn[st.dept] < 25)) continue;
-    const d = Math.hypot(st.x - s.x, st.y - s.y);
+    const d = Math.hypot(st.x - s.x, st.y - s.y) - (st.kind === likes ? 6 : 0);
     if (d >= bd) continue;
     if (w.shoppers.some(o => o !== s && o.brain && (o.brain as Brain).goal.k === 'stand' && (o.brain as Brain).goal.id === st.id && Math.hypot(o.x - st.x, o.y - st.y) < d)) continue;
     bd = d; best = st;
@@ -452,7 +455,7 @@ function rampToJump(w: World, s: Shopper, maxD: number): Piece | null {
   return best;
 }
 
-function clearRun(w: World, x0: number, y0: number, x1: number, y1: number): boolean {
+export function clearRun(w: World, x0: number, y0: number, x1: number, y1: number): boolean {
   const d = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(d / 0.6);
   for (let i = 1; i < n - 2; i++) { const t = i / n; // (they may be standing where a cart cannot quite go)
     if (w.nav.blocked(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, true)) return false; }
@@ -501,7 +504,7 @@ function stealTarget(w: World, s: Shopper, b: Brain): Cart | null {
 }
 
 // Robbed only a moment ago: somebody else's turn (unless it is their own cart they are after).
-const spared = (w: World, s: Shopper, c: Cart) => { const o = c.owner >= 0 ? w.shoppers[c.owner] : null; return !!o && w.time - o.lostT < 75 && s.lostCart !== c.id; };
+export const spared = (w: World, s: Shopper, c: Cart) => { const o = c.owner >= 0 ? w.shoppers[c.owner] : null; return !!o && w.time - o.lostT < 75 && s.lostCart !== c.id; };
 
 // A cart whose driver has just been knocked off, close enough to reach before they are back on it.
 function looseCart(w: World, s: Shopper, b: Brain): Cart | null {
@@ -520,7 +523,7 @@ function looseCart(w: World, s: Shopper, b: Brain): Cart | null {
   return best;
 }
 
-function nearestEnemy(w: World, s: Shopper, range: number): Shopper | null {
+export function nearestEnemy(w: World, s: Shopper, range: number): Shopper | null {
   let best: Shopper | null = null, bd = range;
   for (const o of w.shoppers) {
     if (o === s || !alive(o) || o.protect > 0) continue;
@@ -531,7 +534,7 @@ function nearestEnemy(w: World, s: Shopper, range: number): Shopper | null {
 }
 
 // ---------- Last Shopper Standing: where to be ----------
-const openDept = (w: World, d: number, margin: number) => !w.closed[d] && (w.warn[d] < 0 || w.warn[d] > margin);
+export const openDept = (w: World, d: number, margin: number) => !w.closed[d] && (w.warn[d] < 0 || w.warn[d] > margin);
 
 function safePoint(w: World, s: Shopper): { x: number; y: number } {
   if (w.carpetR !== Infinity) { const a = (s.id * 2.399) % 6.283, r = Math.max(0, w.carpetR) * 0.45; return { x: 42 + Math.cos(a) * r, y: 42 + Math.sin(a) * r }; }
@@ -551,7 +554,7 @@ function safePoint(w: World, s: Shopper): { x: number; y: number } {
 }
 
 // A spot away from everyone else on open floor (also used to break off a losing fight).
-function quietPoint(w: World, s: Shopper, from: Shopper | null, far: boolean): { x: number; y: number } {
+export function quietPoint(w: World, s: Shopper, from: Shopper | null, far: boolean): { x: number; y: number } {
   let bx = s.x, by = s.y, bs = -1e9;
   const final = w.carpetR !== Infinity;
   for (let k = 0; k < 12; k++) {
@@ -631,6 +634,8 @@ function wantsShow(w: World, s: Shopper, b: Brain): boolean {
     }
     if (lss) b.fists = w.rng.chance(0.6);
   }
+  if (temper(s.id).move === 'first' && !seg.jump) b.segIn = true; // Sunny has never missed one
+  if (stays(w, s) && b.goal.k !== 'show') b.segIn = false;
   if (s.gold || s.glow > 0) return true;
   if (!b.segIn) return false;
   // walking wounded sit it out (a prize is composure with one life, so there they are braver)
@@ -906,7 +911,7 @@ function decideLss(w: World, s: Shopper, b: Brain) {
         if (!(lust > 0.5 && time > b.scrapAt)) return;
       }
     } else if (g.k === 'gear' || g.k === 'cover') { if (g.t < 28) return; }
-    else if (g.k === 'stand') { if (g.t < 12 && w.stands[g.id].drop >= 0 && !s.gadget) return; }
+    else if (g.k === 'stand') { if (g.t < 12 && w.stands[g.id].drop >= 0 && (!s.gadget || g.step === 7)) return; }
     else if (g.k === 'wait') { if (g.t < g.x) return; }
     else if (g.t < 25) return;
   }
@@ -975,6 +980,8 @@ function decide(w: World, s: Shopper, b: Brain) {
     return;
   }
   if (g.k === 'evac') { b.goal = G('none'); b.flee = false; }
+  // --- the one thing that is theirs: it comes before anything ordinary ---
+  if (!(g.k === 'fight' && g.t < 3) && !(c && c.thief >= 0 && g.k !== 'move') && g.k !== 'steal' && g.k !== 'gear' && ownMove(w, s, b)) return;
   // --- the host has called something ---
   if (g.k === 'show') { if (wantsShow(w, s, b)) return; b.goal = G('none'); }
   else if (b.persona !== 'dummy' && w.ms.seg && !(c && c.thief >= 0) && !(lss && g.k === 'fight' && g.t < 6) && wantsShow(w, s, b)) { b.goal = G('show'); b.flee = false; b.foe = -1; return; }
@@ -1083,7 +1090,7 @@ function decide(w: World, s: Shopper, b: Brain) {
 
   const cFree = cartFree(w, c), tFree = toteFree(w, s);
   const onFoot = s.state === 'foot';
-  const elective = left > 8 && s.comp > 45;
+  const elective = left > 8 && s.comp > 45 && !stays(w, s);
 
   // --- unfinished business: go and find the one who did it ---
   if (elective && s.rival >= 0 && time > b.grudgeAt && s.state !== 'ride' && b.aggr + s.heat[s.rival] * 0.06 > 0.45) {
@@ -1313,7 +1320,7 @@ function telegraph(w: World, s: Shopper, b: Brain, o: Shopper, k: TellKind, wind
 }
 export const dropTell = (s: Shopper) => { s.tellK = ''; s.tellOn = -1; s.tellT = 0; };
 
-function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
+export function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
   const cmd = s.cmd;
   const lss = w.mode === 'lss';
   if (s.state === 'cart') {
@@ -1474,18 +1481,18 @@ function fight(w: World, s: Shopper, b: Brain, o: Shopper) {
 }
 
 // Slide a build preview around until it is legal, then hold E. Returns 'done' | 'fail' | 'busy'.
-function buildAt(w: World, s: Shopper, b: Brain, item: number, cx: number, cy: number, rot: number, spread: number): 'done' | 'fail' | 'busy' {
+export function buildAt(w: World, s: Shopper, b: Brain, item: number, cx: number, cy: number, rot: number, spread: number, close = false): 'done' | 'fail' | 'busy' {
   const g = b.goal, cmd = s.cmd;
   const it = w.items[item];
   if (!it || it.loc === Loc.Gone) return 'done';
-  if (g.t > 11) { if (s.preview) cmd.actions.push({ a: 'cancel' }); return 'fail'; }
-  if (!s.preview) { if (g.step > 60) return 'fail'; cmd.actions.push({ a: 'build', item }); g.step++; return 'busy'; }
+  if (g.t > 11 && !close) { if (s.preview) cmd.actions.push({ a: 'cancel' }); return 'fail'; }
+  if (!s.preview) { if ((close ? g.n : g.step) > 60) return 'fail'; cmd.actions.push({ a: 'build', item }); if (close) g.n++; else g.step++; return 'busy'; }
   if (s.act && s.act.kind === 'build') { cmd.buildX = s.preview.x; cmd.buildY = s.preview.y; cmd.aimYaw = Math.atan2(s.preview.y - s.y, s.preview.x - s.x); cmd.interact = true; return 'busy'; }
   if (rot >= 0 && s.preview.rot !== rot) { cmd.actions.push({ a: 'rot' }); cmd.buildX = cx; cmd.buildY = cy; return 'busy'; }
   const mine = myCart(w, s);
-  // never fence the cart in with our own kit
-  if (!s.preview.ok || (mine && Math.hypot(s.preview.x - mine.x, s.preview.y - mine.y) < 2.5)) {
-    const n = g.step++;
+  // never fence the cart in with our own kit (unless that is the idea)
+  if (!s.preview.ok || (mine && !close && Math.hypot(s.preview.x - mine.x, s.preview.y - mine.y) < 2.5)) {
+    const n = close ? g.n++ : g.step++;
     const a = n * 2.4, r = Math.min(spread, 0.5 * Math.floor(n / 3));
     cmd.buildX = cx + Math.cos(a) * r; cmd.buildY = cy + Math.sin(a) * r;
     if (rot < 0 && n % 5 === 4) cmd.actions.push({ a: 'rot' });
@@ -1507,6 +1514,7 @@ function execute(w: World, s: Shopper, b: Brain) {
   const lss = w.mode === 'lss';
   switch (g.k) {
     case 'none': return;
+    case 'move': doMove(w, s, b); return;
     case 'wait': {
       // idle with the brake on
       if (s.state === 'cart') { cmd.throttle = 0; cmd.dodge = s.speed > 0.5; }
@@ -1801,6 +1809,7 @@ function execute(w: World, s: Shopper, b: Brain) {
         const it = w.items[g.id]; // the kit rides in the cart as far as here
         if (it.loc === Loc.Cart) { if (toteFree(w, s) < 2) cmd.actions.push({ a: 'toCart', item: s.tote.find(id => ITEMS[w.items[id].kind].bulk <= cartFree(w, c!)) ?? s.tote[0] }); else cmd.actions.push({ a: 'toTote', item: g.id }); if (g.t > 26) b.goal = G('none'); return; }
         if (g.t < 24 && !goTo(w, s, b, g.x - ux * 3.9 - uy * 1.2, g.y - uy * 3.9 + ux * 1.2, 0.5)) { if (!b.pathOk && g.t > 3) b.goal = G('none'); return; }
+        if (Math.hypot(g.x - ux * 3.9 - uy * 1.2 - s.x, g.y - uy * 3.9 + ux * 1.2 - s.y) > 1.6) { b.rampTried++; b.goal = G('none'); return; } // (no getting there)
         g.step = 1; g.t = 0;
       }
       const r = buildAt(w, s, b, g.id, g.x, g.y, b.rampRot, 0);
@@ -1851,7 +1860,7 @@ function execute(w: World, s: Shopper, b: Brain) {
     }
     case 'stand': {
       const st = w.stands[g.id];
-      if (!st || st.drop < 0 || s.gadget || s.state === 'ride') { b.goal = G('none'); return; }
+      if (!st || st.drop < 0 || (s.gadget && (g.step !== 7 || s.gadget.ammo > 2)) || s.state === 'ride') { b.goal = G('none'); return; }
       const f: Focus = { kind: 'drop', id: st.drop };
       if (inReach(w, s, f)) { if (s.state !== 'cart') cmd.aimYaw = Math.atan2(st.y - s.y, st.x - s.x); tap(s, b, f); if (s.state === 'cart') cmd.throttle = 0.4; return; }
       goTo(w, s, b, st.x, st.y, 0.8);
@@ -1997,7 +2006,7 @@ function incoming(w: World, s: Shopper, b: Brain): boolean {
     const t = eta(p.x, p.y, p.vx, p.vy, 0.7);
     if (t > 0.28) continue;
     if (b.diveBy !== 2000 + p.id) { b.diveBy = 2000 + p.id; b.diveT = w.time + 1; b.reactRoll = w.rng.next(); }
-    if (b.reactRoll > b.skill * 0.45) return false;
+    if (b.reactRoll > (temper(s.id).move === 'return' ? 0.85 : b.skill * 0.45)) return false; // (Nell gets nearly all of them)
     cmd.brace = true; cmd.attack = false; cmd.interact = false; cmd.sprint = false; cmd.aimYaw = Math.atan2(-p.vy, -p.vx);
     return true;
   }
@@ -2019,6 +2028,7 @@ export function botThink(w: World, s: Shopper) {
   resetCmd(cmd);
   cmd.aimYaw = keepAim;
   b.ram = false;
+  if ((s.downT > 0 || s.state === 'ko') && s.lastAttacker >= 0 && w.time - s.lastHurt < 0.5) { b.mine.floorBy = s.lastAttacker; b.mine.floorAt = w.time; }
   if (s.state === 'ko' || s.state === 'out' || w.ms.phase !== 'play') { b.goal = G('none'); b.flee = false; if (s.preview) cmd.actions.push({ a: 'cancel' }); return; }
   // hits land after this shopper has thought (later shoppers' swings, every projectile), so compare against the last one noticed;
   // the closed-floor drain also stamps lastHurt and is nobody's doing
@@ -2050,7 +2060,7 @@ export function botThink(w: World, s: Shopper) {
   b.thinkT -= dt;
   if (b.thinkT <= 0 || b.goal.k === 'none') { b.thinkT = lerp(0.7, 0.2, b.skill) + w.rng.next() * 0.2; decide(w, s, b); }
   // a preview left over from an abandoned build would block the reticle
-  if (s.preview && b.goal.k !== 'bin' && b.goal.k !== 'wall' && b.goal.k !== 'cover' && b.goal.k !== 'ramp') cmd.actions.push({ a: 'cancel' });
+  if (s.preview && b.goal.k !== 'move' && b.goal.k !== 'bin' && b.goal.k !== 'wall' && b.goal.k !== 'cover' && b.goal.k !== 'ramp') cmd.actions.push({ a: 'cancel' });
   execute(w, s, b);
   // carrying marbles with someone bearing down (on foot or behind a cart): turn tail and tip them out
   if (s.state === 'foot' && s.gadget && s.gadget.kind === 'marbles' && b.goal.k !== 'fight' && b.skill > 0.25) {

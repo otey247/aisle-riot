@@ -10,6 +10,7 @@ import { div, span, el, keyLabel, padLabel, clamp } from './dom';
 import { ico } from './icons';
 import { chipCss } from './hud';
 import { CONTESTANTS } from '../../sim/defs';
+import { temper } from '../../sim/temper';
 import { CAST } from '../cast';
 import { SPONSORS } from '../sponsors';
 import { Focus } from './focus';
@@ -198,7 +199,7 @@ export class Menus extends Focus {
     const bar = div('lu-bar', b);
     const l = div('lu-l', bar);
     div('lab', l, `${info.name.toUpperCase()} · ${this.mode === 'toyrun' ? set.minutes + ' MINUTES' : 'NO CLOCK'} · RIVALS: ${DIFF[set.difficulty]}`);
-    div('lu-t', l, LINEUP_LINE[this.mode]);
+    const say = div('lu-t', l, LINEUP_LINE[this.mode]);
     const roll = this.reg(div('btn btn-primary btn-roll', bar), { act: () => this.rollTape() });
     span('btn-l', roll, 'ROLL TAPE'); span('key', roll, this.device === 'pad' ? 'A' : 'ENTER');
     const grid = div('cast', b);
@@ -210,8 +211,10 @@ export class Menus extends Focus {
       div('cc-n', nm, i === 0 ? 'YOU' : CONTESTANTS[i % CONTESTANTS.length].name.toUpperCase());
       div('cc-a', nm, `AGE ${cd.age} · ${i === 0 ? 'RIGHT HERE' : cd.from.toUpperCase()}`);
       div('cc-bio', c, cd.bio);
-      const sk = div('cc-sk', c); span('cc-skl', sk, 'SPECIAL SKILL'); span('cc-skv', sk, cd.skill);
-      this.reg(c, {}); // focusable so a controller can read down the roster
+      // how they play, and the move to look out for; what it is and what to do about it is read out above
+      const t = temper(i), sk = div('cc-sk', c);
+      span('cc-skl', sk, i === 0 ? 'SPECIAL SKILL' : t.is.toUpperCase()); span('cc-skv', sk, i === 0 ? cd.skill : t.call);
+      this.reg(c, { on: () => { say.textContent = i === 0 ? LINEUP_LINE[this.mode] : `${t.call}. ${t.does} ${t.beat}`; } }); // focusable so a controller can read down the roster
     });
   }
 
