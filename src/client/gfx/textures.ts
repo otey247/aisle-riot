@@ -430,8 +430,12 @@ export function boxArt(kind: ItemKind, H = 512): BoxTex {
 
 // Sponsor posters (assets/packaging/posters, made for this game) packed into one atlas: one material, one draw.
 export const POSTERS = ['pocket-blip', 'turbo-laces', 'kapow-discs', 'glorp', 'sugar-orbits', 'foam-fury'];
-/** The posters in a 3 × 2 atlas of 480 × 640 cells (the size they ship at) times `scale`. */
-export async function posterAtlas(scale = 1): Promise<{ tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } | null> {
+type Atlas = { tex: THREE.Texture; uv: (i: number) => [number, number, number, number] } | null;
+let inHand: Promise<unknown> = Promise.resolve();
+/** The posters in a 3 × 2 atlas of 480 × 640 cells (the size they ship at) times `scale`. One at a time: a second store
+ *  can want them while the first is still at it, and the first throws the pictures away when it is done. */
+export function posterAtlas(scale = 1): Promise<Atlas> { const a = inHand.then(() => drawPosters(scale)); inHand = a.catch(() => null); return a; }
+async function drawPosters(scale: number): Promise<Atlas> {
   await assets.init().then(() => assets.when('boot')).catch(() => null);
   const paths = POSTERS.map(p => `packaging/posters/${p}.webp`).filter(p => assets.has(p));
   const got = (await Promise.all(paths.map(p => assets.image(p)))).filter((b): b is ImageBitmap => !!b);
