@@ -239,7 +239,7 @@ function strangers() {
   ok(told(join({ v: 'yesterday' })).why === 'old' && told(join({ v: 'yesterday', hat: undefined, back: 99 })).why === 'old', 'a page from yesterday is told to load again, whatever it thinks that there is to wear');
   ok([join({ token: 'short' }), join({ seat: 16 }), join({ seat: 1.5 }), join({ outfit: '<b>' }), join({ hat: 99 }), join({ parts: '1' }), join({ back: undefined }), '{', 'null', '[]', '{"t":"start","again":true}', '{"t":"__proto__"}', new Uint8Array([3, 1, 2]), 'x'.repeat(LONGEST + 1)].every(m => told(m).why === 'rubbish'), 'whoever does not make sense is shown the door');
   ok(told(join(), [join({ token: 'y'.repeat(20) })]).why === 'rubbish', 'and nobody is two people'); s.run(25);
-  const quiet = told(null); s.run(12); ok(quiet.why === 'silent' && !quiet.c.caller.open, 'nor does anybody stand in the door saying nothing');
+  const quiet = told(null); s.run(14); /* (ten seconds' patience, looked at every four) */ ok(quiet.why === 'silent' && !quiet.c.caller.open, 'nor does anybody stand in the door saying nothing');
   const flood = told(join({ token: 'z'.repeat(20) })); for (let i = 0; i < 400; i++) flood.c.send('{"t":"ready","on":true}'); s.run(0.3); ok(flood.why === 'rubbish', 'somebody who will not stop talking is stopped');
   s.run(25); ok(s.room.people.length === 1 && !a.over, 'and nobody else has noticed', s.room.people.length);
   for (let i = 1; i < SEATS + ONLOOKERS; i++) s.come(-1); const seats = s.room.people.map(p => p.seat);
