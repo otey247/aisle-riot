@@ -2,7 +2,8 @@
 // Only information the shopper legitimately has: own position, own cart, own bin, closures, restocks.
 import type { World } from '../../sim/world';
 import { FOOT, LIP, RUN, course } from '../../sim/bigjump';
-import { T, DEPT_SHORT, DEPT_HUE, D, STORE } from '../../sim/defs';
+import { T, DEPT_HUE, D, STORE } from '../../sim/defs';
+import { roomShort } from '../../sim/floor';
 
 const ORG = -7.5, SPAN = 99; // world metres shown
 const MINI_NAME = ['GAMES', 'PLUSH', 'WHEELS', 'BUILD', '', 'SPORTS', 'DOLLS', 'TILLS', 'PARTY'];
@@ -67,13 +68,13 @@ export class StoreMapView {
       const cx = (d % 3) * D + D / 2, cy = Math.floor(d / 3) * D + (this.big ? 3.4 : D / 2);
       if (this.big) {
         g.font = `600 2.5px "Barlow Condensed", sans-serif`;
-        const name = DEPT_SHORT[d].toUpperCase();
+        const name = roomShort(w.map.plan, d).toUpperCase();
         const tw = g.measureText(name).width;
         g.fillStyle = INK; g.fillRect(cx - tw / 2 - 2.6, cy - 1.7, tw + 4.2, 3.4);
-        g.fillStyle = d === 4 ? RED : `hsl(${DEPT_HUE[d]} 80% 55%)`; g.fillRect(cx - tw / 2 - 1.8, cy - 0.7, 1.4, 1.4);
+        g.fillStyle = d === 4 ? RED : `hsl(${DEPT_HUE[w.map.plan[d]]} 80% 55%)`; g.fillRect(cx - tw / 2 - 1.8, cy - 0.7, 1.4, 1.4);
         g.fillStyle = '#fff'; g.fillText(name, cx + 0.8, cy + 0.15);
       } else if (d !== 4) {
-        const nm = MINI_NAME[d];
+        const nm = MINI_NAME[w.map.plan[d]];
         g.font = `700 6.4px "Barlow Condensed", sans-serif`;
         const tw = g.measureText(nm).width, fit = D - 5;
         if (tw > fit) g.font = `700 ${(6.4 * fit / tw).toFixed(2)}px "Barlow Condensed", sans-serif`;

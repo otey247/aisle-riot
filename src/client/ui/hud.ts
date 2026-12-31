@@ -3,8 +3,9 @@
 import type { World } from '../../sim/world';
 import type { SimEvent, Shopper, Cart, Piece, WheelAction, Focus, SegKind } from '../../sim/state';
 import { Loc } from '../../sim/state';
-import { T, ITEMS, PIECES, CONTESTANTS, DEPT_SHORT, D, ItemKind } from '../../sim/defs';
+import { T, ITEMS, PIECES, CONTESTANTS, D, ItemKind } from '../../sim/defs';
 import { deptAt } from '../../sim/map';
+import { roomShort } from '../../sim/floor';
 import { usableItems, handlePos } from '../../sim/interact';
 import { launchVz, newArc, trace } from '../../sim/ramps';
 import { PRACTICE_STEPS, counted } from '../../sim/modes';
@@ -558,7 +559,7 @@ export class Hud {
         if (ev.a === me && ev.s !== 'dismantle') this.pushAlert('broke' + ev.b, ev.s === 'closed' ? `YOUR ${up(PIECES[ev.k as keyof typeof PIECES].name)} WAS CLEARED AT CLOSING` : `YOUR ${up(PIECES[ev.k as keyof typeof PIECES].name)} WAS SMASHED`, 2, ev.k === 'bin' ? 'bin' : 'wall', 4, 3);
         break;
       case 'restock': this.pushAlert('restock', `RESTOCK IS DOWN · ${ev.n ?? 12} BOXES ON THE DEMO COURT`, 1, 'rocket', 6, 2); break;
-      case 'close': this.pushAlert('closed', `${up(DEPT_SHORT[ev.a!])}${ev.b !== ev.a ? ' + ' + up(DEPT_SHORT[ev.b!]) : ''} CLOSED`, 2, 'lock', 5, 2); break;
+      case 'close': this.pushAlert('closed', `${up(roomShort(w.map.plan, ev.a!))}${ev.b !== ev.a ? ' + ' + up(roomShort(w.map.plan, ev.b!)) : ''} CLOSED`, 2, 'lock', 5, 2); break;
       case 'leader': {
         // the event names one leader; a tie is read off the standings (the PA calls it as a tie too)
         let lead = 0, tied = 0, top = -1;
@@ -1378,7 +1379,7 @@ export class Hud {
       }
       const d = deptAt(me.x, me.y);
       if (w.closed[d]) list.push({ key: 'leave', text: 'LEAVE NOW · THIS FLOOR IS CLOSED', tone: 2, icon: 'door', val: '−10/S', meter: -1, until: 0, pri: 0 });
-      else if (w.warn[d] > 0) list.push({ key: 'closing-here', text: `${up(DEPT_SHORT[d])} IS CLOSING · FOLLOW THE ARROWS`, tone: 2, icon: 'door', val: mmss(w.warn[d]), meter: -1, until: 0, pri: 0 });
+      else if (w.warn[d] > 0) list.push({ key: 'closing-here', text: `${up(roomShort(w.map.plan, d))} IS CLOSING · FOLLOW THE ARROWS`, tone: 2, icon: 'door', val: mmss(w.warn[d]), meter: -1, until: 0, pri: 0 });
       if (ms.carpetOn) {
         const out = w.carpetR !== Infinity && Math.hypot(me.x - 42, me.y - 42) > w.carpetR;
         list.push(out ? { key: 'carpet', text: 'GET ON THE RED CARPET', tone: 2, icon: 'rocket', val: '−10/S', meter: -1, until: 0, pri: 0 }
@@ -1387,7 +1388,7 @@ export class Hud {
       // other departments on warning
       let a = -1, b = -1, t = 0;
       for (let i = 0; i < 9; i++) if (w.warn[i] > 0 && i !== d) { if (a < 0) a = i; else if (b < 0) b = i; t = w.warn[i]; }
-      if (a >= 0 && !(w.warn[d] > 0)) list.push({ key: 'closing', text: `${up(DEPT_SHORT[a])}${b >= 0 ? ' + ' + up(DEPT_SHORT[b]) : ''} CLOSING`, tone: 0, icon: 'lock', val: mmss(t), meter: -1, until: 0, pri: 4 });
+      if (a >= 0 && !(w.warn[d] > 0)) list.push({ key: 'closing', text: `${up(roomShort(w.map.plan, a))}${b >= 0 ? ' + ' + up(roomShort(w.map.plan, b)) : ''} CLOSING`, tone: 0, icon: 'lock', val: mmss(t), meter: -1, until: 0, pri: 4 });
       if (ms.restockIn >= 0) list.push({ key: 'restock-in', text: 'RESTOCK INCOMING · DEMO COURT', tone: 1, icon: 'rocket', val: mmss(ms.restockIn), meter: -1, until: 0, pri: 3 });
       // (not while the practice aisle is teaching you to take your own cart back)
       const chase = me.cartId < 0 && w.time - me.lostT < 20 ? this.lostCart(w, me) : null;
@@ -1663,7 +1664,7 @@ export class Hud {
     const g = w.ms.seg, on = live && !!g && !this.mapOpen && !this.scoresOpen && (this.turns.card || !!w.ms.tut);
     this.card.set(on); this.cardOn.set(on);
     if (!on || !g) return;
-    const lss = w.mode === 'lss', room = up(roomName(g.dept)), id = me.id, warn = g.phase === 'warn';
+    const lss = w.mode === 'lss', room = up(roomName(w, g.dept)), id = me.id, warn = g.phase === 'warn';
     const nm = (i: number) => (i === id ? 'YOU' : up(w.shoppers[i].name));
     const here = me.state !== 'out' && deptAt(me.x, me.y) === g.dept;
     let s = '', mine = false, bad = false, m = -1, mn = 0;

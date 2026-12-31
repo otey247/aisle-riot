@@ -9,10 +9,10 @@ import type { World } from '../sim/world';
 /** a line-up is sixteen contestants. This many more may look on */
 export const SEATS = 16, ONLOOKERS = 8;
 
-export interface Settings { mode: 'toyrun' | 'lss'; /** the Toy Run's clock */ minutes: number; /** the bots: 0 easy, 1 fair, 2 hard */ difficulty: number }
+export interface Settings { mode: 'toyrun' | 'lss'; /** the Toy Run's clock */ minutes: number; /** the bots: 0 easy, 1 fair, 2 hard */ difficulty: number; /** the departments change places for every match */ mixed?: boolean }
 export const MODES: readonly Settings['mode'][] = ['toyrun', 'lss'], MINUTES: readonly number[] = [5, 10], DIFFICULTIES: readonly number[] = [0, 1, 2];
 /** What anybody who comes along plays: the shows as they are meant to be, with bots that give a stranger a game */
-export const SHOWS: Record<Settings['mode'], Settings> = { toyrun: { mode: 'toyrun', minutes: 10, difficulty: 1 }, lss: { mode: 'lss', minutes: 10, difficulty: 1 } };
+export const SHOWS: Record<Settings['mode'], Settings> = { toyrun: { mode: 'toyrun', minutes: 10, difficulty: 1, mixed: true }, lss: { mode: 'lss', minutes: 10, difficulty: 1, mixed: true } };
 /** What somebody has on. Only what it is called: whoever draws them knows the wardrobe, and what to do with a stranger's. */
 export interface Look { outfit: string; decal: string }
 
@@ -114,7 +114,7 @@ export function ask(text: string): Ask | null {
     case 'seat': return seat(m.seat) ? { t: 'seat', seat: m.seat } : null;
     case 'look': return named(m.outfit) && named(m.decal) ? { t: 'look', outfit: m.outfit, decal: m.decal } : null;
     case 'ready': return typeof m.on === 'boolean' ? { t: 'ready', on: m.on } : null;
-    case 'settings': return MODES.includes(m.mode) && MINUTES.includes(m.minutes) && DIFFICULTIES.includes(m.difficulty) ? { t: 'settings', mode: m.mode, minutes: m.minutes, difficulty: m.difficulty } : null;
+    case 'settings': return MODES.includes(m.mode) && MINUTES.includes(m.minutes) && DIFFICULTIES.includes(m.difficulty) ? { t: 'settings', mode: m.mode, minutes: m.minutes, difficulty: m.difficulty, mixed: m.mixed === true } : null;
     case 'start': return typeof m.again === 'boolean' ? { t: 'start', again: m.again } : null;
     case 'leave': return { t: 'leave' };
     case 'report': return REPORT.every(k => whole(m[k], 0, 1e6)) ? { t: 'report', ...(Object.fromEntries(REPORT.map(k => [k, m[k]])) as unknown as Report) } : null;

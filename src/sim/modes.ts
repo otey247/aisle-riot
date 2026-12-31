@@ -1,5 +1,6 @@
 // The two broadcasts, plus the practice aisle.
-import { T, TICK, DEPT, DEPT_SHORT, ITEMS } from './defs';
+import { T, TICK, DEPT, ITEMS } from './defs';
+import { roomShort } from './floor';
 import type { World } from './world';
 import { Shopper, Segment, SegKind } from './state';
 import { knockout, outsideCarpet } from './shopper';
@@ -160,7 +161,7 @@ export function stepModePre(w: World) {
       if (!c.warned && time >= c.at - 30) {
         c.warned = true;
         w.emit('closeWarn', { a: c.depts[0], b: c.depts[1] });
-        w.pa(`${DEPT_SHORT[c.depts[0]]} and ${DEPT_SHORT[c.depts[1]]} close in thirty seconds. Follow the arrows. Walk, do not... no, run.`, 'closure');
+        w.pa(`${roomShort(w.map.plan, c.depts[0])} and ${roomShort(w.map.plan, c.depts[1])} close in thirty seconds. Follow the arrows. Walk, do not... no, run.`, 'closure');
       }
       if (c.warned) for (const d of c.depts) w.warn[d] = Math.max(0, c.at - time);
       if (time >= c.at) {
@@ -169,7 +170,7 @@ export function stepModePre(w: World) {
         // closing a department removes pieces inside it after its evacuation warning
         for (const p of w.pieces) if (p.alive && c.depts.includes(p.dept)) w.removePiece(p, 'closed');
         w.emit('close', { a: c.depts[0], b: c.depts[1] });
-        w.pa(`${DEPT_SHORT[c.depts[0]]} and ${DEPT_SHORT[c.depts[1]]} are closed. Anyone still inside, that feeling is your composure leaving.`, 'closure');
+        w.pa(`${roomShort(w.map.plan, c.depts[0])} and ${roomShort(w.map.plan, c.depts[1])} are closed. Anyone still inside, that feeling is your composure leaving.`, 'closure');
       }
     }
     if (!ms.finalCalled && time >= 450.5) { ms.finalCalled = true; w.pa('The Demo Court is the final open room. Everyone under the rocket.', 'closure'); }
@@ -244,7 +245,7 @@ function stepPractice(w: World) {
     // brawling: a knockdown, then a taunt (both move on by themselves if the rival stays out of reach)
     case 3: if (me.stat.downs > tut.n || tut.t > 40) { next(); tut.n = 0; } break;
     case 4: if (me.tauntT > 0) tut.n = 1; if ((tut.n === 1 && me.tauntT <= 0 && tut.t > 1) || tut.t > 25) next(); break;
-    case 5: if (tut.t < dt * 1.5) w.emit('buzzer'); if (tut.t > 6) { next(); const d = deptAt(me.x, me.y); if (d !== DEPT.court) { w.warn[d] = 30; tut.base = d; w.emit('closeWarn', { a: d, b: d }); w.pa(`${DEPT_SHORT[d]} is closing. Follow the arrows to the rocket.`, 'closure'); } } break;
+    case 5: if (tut.t < dt * 1.5) w.emit('buzzer'); if (tut.t > 6) { next(); const d = deptAt(me.x, me.y); if (d !== DEPT.court) { w.warn[d] = 30; tut.base = d; w.emit('closeWarn', { a: d, b: d }); w.pa(`${roomShort(w.map.plan, d)} is closing. Follow the arrows to the rocket.`, 'closure'); } } break;
     case 6:
       if (w.warn[tut.base] > 0) w.warn[tut.base] = Math.max(0, 30 - tut.t);
       if (Math.hypot(me.x - 42, me.y - 42) < 9) { w.warn[tut.base] = -1; next(); }

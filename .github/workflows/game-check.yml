@@ -39,6 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # floors: all 576 floor plans, and matches on twelve of them
         # twists: every episode's own rules, and two at once
         # season: whole seasons, put away and taken out again in the middle
         # soak: bots · temper: sixteen personalities, fair and told apart · rivals: somebody who remembers
@@ -52,7 +53,7 @@ jobs:
         # want to play
         # veil: between strangers, nobody is told where somebody is whom they could not see, and everybody is told of those they could
         # keep: a match put away every few seconds is the same match
-        check: [soak, temper, rivals, season, twists, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep, veil]
+        check: [soak, temper, rivals, season, twists, floors, ramps, players, mirror, ahead, duels, voices, room, room-node, room-cloudflare, keep, veil]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

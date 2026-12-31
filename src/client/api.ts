@@ -39,7 +39,7 @@ export interface FrameInfo {
 }
 
 /** seat: which of the sixteen the local player is (0 unless said otherwise; the menus always play as contestant 01) */
-export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; seat?: number; grudges?: Grudge[]; }
+export interface MatchRequest { mode: Mode; minutes: number; difficulty: 0 | 1 | 2; seat?: number; grudges?: Grudge[]; /** which floor (sim/floor.ts); none: the usual one */ floor?: number; }
 
 export type UiSound = 'hover' | 'click' | 'back' | 'toggle' | 'start' | 'tick' | 'stamp' | 'level' | 'deny';
 

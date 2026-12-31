@@ -151,6 +151,7 @@ export class Menus extends Focus {
         const note = div('opt-note', null, DIFF_NOTE[set.difficulty]);
         this.seg<number>(r, [[0, DIFF[0]], [1, DIFF[1]], [2, DIFF[2]]], () => set.difficulty, v => { set.difficulty = v as 0 | 1 | 2; note.textContent = DIFF_NOTE[v]; this.change(); });
         opts.appendChild(note);
+        const st = div('opt', opts); div('opt-l', st, 'STORE'); this.seg<boolean>(st, [[false, 'THE USUAL'], [true, 'REARRANGED']], () => set.mixed, v => { set.mixed = v; this.change(); });
       } else div('opt-note', opts, 'One rival, no clock pressure. Takes about three minutes.');
       startL.textContent = this.mode === 'season' ? (!sn ? 'START A SEASON' : ep ? `EPISODE ${sn.past.length + 1}` : 'THE SEASON') : this.mode === 'lss' ? 'START LAST SHOPPER' : 'START ' + MODE_INFO[this.mode].name.toUpperCase();
     };

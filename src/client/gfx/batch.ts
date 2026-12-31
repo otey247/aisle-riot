@@ -1,11 +1,30 @@
 // Geometry batching: thousands of coloured boxes collapse into a handful of draw calls.
 import * as THREE from 'three';
 import { addPatch } from './patch';
+import { STORE } from '../../sim/defs';
 
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _nm = new THREE.Matrix3();
+
+// Where what is being added stands tonight: an upright quarter turn or a mirroring in plan, or nothing (see `placed`).
+let _at: THREE.Matrix4 | null = null, _flip = false;
+const _an = new THREE.Matrix3();
+/**
+ * Whatever `draw` adds to any batch goes where `at` puts it: a fixture is drawn where it was designed and lands in the
+ * room it has tonight. A mirroring turns the faces' winding round, and leaves print the right way round (plane()).
+ */
+export function placed(at: THREE.Matrix4 | null, draw: () => void) {
+  if (!at) { draw(); return; }
+  _at = at; _an.setFromMatrix4(at); _flip = at.determinant() < 0;
+  try { draw(); } finally { _at = null; _flip = false; }
+}
+
+/** in the middle of a `placed`, something that has already been put where it belongs */
+export function outside(draw: () => void) { const a = _at, f = _flip; _at = null; _flip = false; try { draw(); } finally { _at = a; _flip = f; } }
+/** a turn of the whole hall about its middle, clockwise seen from above: north to east, once for each `k` */
+export const quarterTurns = (k: number) => new THREE.Matrix4().makeTranslation(STORE / 2, 0, STORE / 2).multiply(new THREE.Matrix4().makeRotationY(-k * Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-STORE / 2, 0, -STORE / 2));
 
 export class Batch {
   pos: number[] = []; nor: number[] = []; col: number[] = []; uv: number[] = []; idx: number[] = [];
@@ -22,7 +41,16 @@ export class Batch {
     this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz);
     this.col.push(r, g, b, r, g, b, r, g, b, r, g, b);
     this.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    if (_at) this.move(i, 4);
+    if (_flip) this.idx.push(i, i + 2, i + 1, i, i + 3, i + 2); else this.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  }
+
+  /** the last `n` corners, from `i`, to where they stand tonight */
+  private move(i: number, n: number) {
+    for (let k = i * 3; k < (i + n) * 3; k += 3) {
+      _v.set(this.pos[k], this.pos[k + 1], this.pos[k + 2]).applyMatrix4(_at!); this.pos[k] = _v.x; this.pos[k + 1] = _v.y; this.pos[k + 2] = _v.z;
+      _n.set(this.nor[k], this.nor[k + 1], this.nor[k + 2]).applyMatrix3(_an); this.nor[k] = _n.x; this.nor[k + 1] = _n.y; this.nor[k + 2] = _n.z;
+    }
   }
 
   // Axis-aligned box in render space (y up). Bottom face omitted unless asked.
@@ -66,14 +94,15 @@ export class Batch {
     this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
     this.col.push(r, g, b, r, g, b, r, g, b);
     this.uv.push(0, 0, 1, 0, 0.5, 1);
-    this.idx.push(i, i + 1, i + 2);
+    if (_at) this.move(i, 3);
+    if (_flip) this.idx.push(i, i + 2, i + 1); else this.idx.push(i, i + 1, i + 2);
   }
   // Textured vertical or horizontal quad given four corners (counter-clockwise from outside).
   plane(a: number[], b: number[], c: number[], d: number[], color: THREE.ColorRepresentation = 0xffffff, uv: [number, number, number, number] = [0, 0, 1, 1]) {
     _c.set(color);
     _v.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]); _n.set(d[0] - a[0], d[1] - a[1], d[2] - a[2]);
     _v.cross(_n).normalize();
-    this.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], _v.x, _v.y, _v.z, _c.r, _c.g, _c.b, uv[0], uv[1], uv[2], uv[3]);
+    this.quad(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2], _v.x, _v.y, _v.z, _c.r, _c.g, _c.b, _flip ? uv[2] : uv[0], uv[1], _flip ? uv[0] : uv[2], uv[3]);
   }
 
   // Append any geometry with a transform and flat colour.
@@ -90,8 +119,9 @@ export class Batch {
       this.nor.push(_n.x, _n.y, _n.z);
       this.col.push(_c.r, _c.g, _c.b);
       if (this.planar <= 0) { if (u) this.uv.push(u.getX(i), u.getY(i)); else this.uv.push(0, 0); }
-      this.idx.push(base + i);
+      if (!_flip) this.idx.push(base + i); else if (i % 3 === 2) this.idx.push(base + i - 2, base + i, base + i - 1);
     }
+    if (_at) this.move(base, p.count);
     if (this.planar > 0) {
       // per triangle, so a face never mixes two projections
       const P = this.pos, k = this.planar;

@@ -8,7 +8,8 @@
 import type { Blow } from './replay';
 import type { World } from '../sim/world';
 import type { SimEvent, Shopper } from '../sim/state';
-import { DEPT_SHORT, T } from '../sim/defs';
+import { T } from '../sim/defs';
+import { roomShort } from '../sim/floor';
 import { SPONSORS } from './sponsors';
 import { castLine } from './cast';
 import { INTRO_TIME } from '../sim/modes';
@@ -990,7 +991,7 @@ export class Commentary {
         break;
       }
       case 'restock': this.say('restockAfter', 1, {}, 9); break;
-      case 'close': if (this.chance(0.7)) this.say('closeAfter', 1, { d: DEPT_SHORT[a] ?? 'that department' }, 9); break;
+      case 'close': if (this.chance(0.7)) this.say('closeAfter', 1, { d: roomShort(w.map.plan, a) ?? 'that department' }, 9); break;
       case 'count': if (ev.k === 'end' && ev.n === 10) this.say('tenSeconds', 3, {}, 3); break;
       case 'goldGrab':
         if (mine) this.say('me_gold', 2, {}, 4); else if (this.chance(0.45)) this.say('gold', 1, { a: na });

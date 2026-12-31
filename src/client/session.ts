@@ -98,13 +98,13 @@ export class LocalSession implements Session {
 /** What is left of a match that was put away in the middle: it goes on from there. */
 export const goOn = (k: KeptMatch): Session => new LocalSession(takeOut(k), k.opts.humans[0]);
 /** What a player asked for, as a match is made: one of them against bots. */
-export function matchOpts({ mode, minutes, difficulty, seat = 0, grudges }: MatchRequest): MatchOpts {
-  return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62, grudges };
+export function matchOpts({ mode, minutes, difficulty, seat = 0, grudges, floor }: MatchRequest): MatchOpts {
+  return { mode, seed: seed(), duration: mode === 'toyrun' ? (minutes || 10) * 60 : 600, shoppers: mode === 'practice' ? 2 : 16, humans: [seat], skill: SKILL[difficulty] ?? 0.62, grudges, ...(floor ? { floor } : {}) };
 }
 /** The match a player asked for, against bots. */
 export const localMatch = (req: MatchRequest, alone = true): Session => new LocalSession(matchOpts(req), req.seat ?? 0, alone);
 
-/** The match behind the title screen: sixteen bots, and nobody playing. */
-export function demoMatch(): Session {
-  return new LocalSession({ mode: 'toyrun', seed: seed(), duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true }, -1);
+/** The match behind the title screen: sixteen bots, and nobody playing. It is in the store as it was left. */
+export function demoMatch(floor = 0): Session {
+  return new LocalSession({ mode: 'toyrun', seed: seed(), duration: 600, shoppers: 16, humans: [], skill: 0.7, skipIntro: true, floor }, -1);
 }

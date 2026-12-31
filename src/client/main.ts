@@ -1,6 +1,7 @@
 // Aisle Riot — match shell. Owns the frame loop, the camera direction and every hand-off between the match (session.ts),
 // renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
+import { another } from '../sim/floor';
 import type { MatchOpts, World } from '../sim/world';
 import { heardBy } from '../sim/announce';
 import { letGo } from '../sim/commands';
@@ -146,7 +147,7 @@ function boot(): Booted {
       keepKid(party.seat);
       if (back) {
         try { history.replaceState(null, '', '#' + v.code); } catch { /* an address that cannot be written on */ }
-        if (mine) { mine = false; party.set({ mode: 'toyrun', minutes: settings.minutes === 5 ? 5 : 10, difficulty: settings.difficulty }); }
+        if (mine) { mine = false; party.set({ mode: 'toyrun', minutes: settings.minutes === 5 ? 5 : 10, difficulty: settings.difficulty, mixed: settings.mixed }); }
         // nothing on: to the line. (With a match on, it comes next: `match`.) Somebody at an ending, or reading their receipt, is left to it
         const missed = (state === 'play' || state === 'watch') && w.ms.phase !== 'ended';
         if (!v.playing && (state === 'title' || missed)) { toLineup(); if (missed) ui.toast('The show ended while you were away'); }
@@ -235,7 +236,7 @@ function boot(): Booted {
   // ---------- flow ----------
   function join(s: Session) { session = s; w = s.w; me = s.me; view.live = !s.alone; }
   function attract() {
-    join(demoMatch()); watch = 0;
+    join(demoMatch(view.floor)); watch = 0;
     view.setWorld(w, -1, profile);
     // start mid-action so the store is already busy behind the menu
     session.run(60 * 14, {});
@@ -259,7 +260,7 @@ function boot(): Booted {
   /** The line at the doors, before the next match in a room. (The store behind it is one that nobody is playing in.) */
   function toLineup() {
     offAir('lineup'); audio.music('menu');
-    join(demoMatch()); watch = 0;
+    join(demoMatch(view.floor)); watch = 0;
     view.setWorld(w, -1, profile);
     lineup.open(w, Math.max(0, party.seat));
     ui.showRoom('lineup'); lineup.show(ui.room.stands());
@@ -274,7 +275,7 @@ function boot(): Booted {
     ui.showRoom('watch');
   }
   /** late: it is on already, and there is no time for introductions */
-  function startMatch(req: MatchRequest, match = localMatch({ ...req, grudges: req.mode === 'practice' ? undefined : grudges(memory, req.seat ?? 0) }), late = false) {
+  function startMatch(req: MatchRequest, match = localMatch({ ...req, grudges: req.mode === 'practice' ? undefined : grudges(memory, req.seat ?? 0), floor: req.floor ?? (settings.mixed && req.mode !== 'practice' ? another(view.floor, (Math.random() * 1e6) | 0) : 0) }), late = false) {
     lastReq = req; finale.stop(); lineup.close(); kept.length = 0;
     join(match);
     watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;

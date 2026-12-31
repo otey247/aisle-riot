@@ -251,13 +251,14 @@ export class RoomUi extends Focus {
     const had = [...e.querySelectorAll('.nav')].indexOf(this.focus!); this.showSig = sig; e.textContent = '';
     if (!host) {
       div('lab', e, 'TONIGHT\u2019S SHOW'); div('rm-show-t', e, s.mode === 'lss' ? 'LAST SHOPPER STANDING' : 'TOY RUN');
-      div('rm-show-s', e, `${s.mode === 'toyrun' ? count(s.minutes, 'minute', 'minutes') + ' on the clock' : 'No clock'}, ${DIFF[s.difficulty].toLowerCase()} bots.${this.room.anybody ? '' : ' The host picks.'}`);
+      div('rm-show-s', e, `${s.mode === 'toyrun' ? count(s.minutes, 'minute', 'minutes') + ' on the clock' : 'No clock'}, ${DIFF[s.difficulty].toLowerCase()} bots, ${s.mixed ? 'and a rearranged store' : 'in the usual store'}.${this.room.anybody ? '' : ' The host picks.'}`);
       return;
     }
     const row = (label: string) => { const r = div('opt', e); div('opt-l', r, label); return r; }, tell = () => { this.room.set({ ...s }); this.buildShow(); };
     this.seg(row('SHOW'), [['toyrun', MODE.toyrun], ['lss', MODE.lss]] as ['toyrun' | 'lss', string][], () => s.mode, m => { s.mode = m; tell(); });
     if (s.mode === 'toyrun') this.seg(row('CLOCK'), [[5, '5 MIN'], [10, '10 MIN']] as [number, string][], () => s.minutes, m => { s.minutes = m; tell(); });
     this.seg(row('BOTS'), DIFF.map((d, i) => [i, d]) as [number, string][], () => s.difficulty, d => { s.difficulty = d; tell(); });
+    this.seg(row('STORE'), [[false, 'THE USUAL'], [true, 'REARRANGED']] as [boolean, string][], () => !!s.mixed, m => { s.mixed = m; tell(); });
     const now = e.querySelectorAll<HTMLElement>('.nav'); if (had >= 0) this.setFocus(now[Math.min(had, now.length - 1)]);
   }
   private paint() {

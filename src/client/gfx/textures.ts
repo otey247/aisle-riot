@@ -1,6 +1,7 @@
 // Everything on screen is drawn at boot: box art, floor paint, signage, standees. No external assets.
 import * as THREE from 'three';
-import { ITEMS, ItemKind, DEPT_HUE, DEPT_NAMES, DEPT_SHORT, CONTESTANTS, STORE, D } from '../../sim/defs';
+import { ITEMS, ItemKind, DEPT, DEPT_HUE, DEPT_NAMES, DEPT_SHORT, CONTESTANTS, STORE, D } from '../../sim/defs';
+import { carry } from '../../sim/floor';
 import type { StoreMap } from '../../sim/map';
 import { assets } from '../assets';
 import { addPatch, inject } from './patch';
@@ -516,6 +517,8 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   const WORLD = 100, ORG = -8;
   const [c, g] = canvas(size, size);
   const k = size / WORLD;
+  const go = carry(DEPT.wheels, map.plan.indexOf(DEPT.wheels)), [gx0, gy0] = go(0, 0), [gx1, gy1] = go(1, 0), [gx2, gy2] = go(0, 1);
+  const toRoom = (g: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) => g.transform(gx1 - gx0, gy1 - gy0, gx2 - gx0, gy2 - gy0, gx0, gy0);
   g.save(); g.scale(k, k); g.translate(-ORG, -ORG);
   // back-of-house concrete outside, sales floor inside
   g.fillStyle = '#6b6d71'; g.fillRect(ORG, ORG, WORLD, WORLD);
@@ -534,7 +537,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   for (let d = 0; d < 9; d++) {
     const cx = (d % 3) * D, cy = Math.floor(d / 3) * D;
     if (d === 4) continue;
-    g.fillStyle = hsl(DEPT_HUE[d], 60, 52, 0.035); g.fillRect(cx, cy, D, D);
+    g.fillStyle = hsl(DEPT_HUE[map.plan[d]], 60, 52, 0.035); g.fillRect(cx, cy, D, D);
   }
   // court medallion
   g.fillStyle = '#c4c5c7'; g.fillRect(28, 28, 28, 28);
@@ -542,8 +545,8 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   g.strokeStyle = '#2452c4'; g.lineWidth = 0.22; g.strokeRect(28.9, 28.9, 26.2, 26.2);
   // contestant alcoves
   for (const p of map.pads) { g.fillStyle = '#7c8088'; g.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0); }
-  // wheels oval
-  g.save();
+  // wheels oval, wherever the ride-ons are tonight
+  g.save(); toRoom(g);
   g.fillStyle = '#4b4f58'; rr(g, 57.6, 10.4, 16.8, 13.2, 6); g.fill();
   g.fillStyle = '#e4e0d6'; g.fillStyle = hsl(140, 40, 38); rr(g, 61.4, 14.4, 9.2, 5.2, 2.2); g.fill();
   g.strokeStyle = '#fff'; g.lineWidth = 0.12; rr(g, 57.9, 10.7, 16.2, 12.6, 5.8); g.stroke();
@@ -594,7 +597,7 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
     for (let i = 0; i < n; i += 2) { if (d.axis === 0) g.fillRect(d.x0 + 0.38, d.y0 + i * 0.8 + 0.2, 0.24, 0.8); else g.fillRect(d.x0 + i * 0.8 + 0.2, d.y0 + 0.38, 0.8, 0.24); }
     // floor lettering either side
     for (const side of [0, 1]) {
-      const dept = side ? d.b : d.a;
+      const dept = map.plan[side ? d.b : d.a];
       const off = side ? -1 : 1;
       g.save();
       g.translate(d.cx + (d.axis === 0 ? off * 2.6 : 0), d.cy + (d.axis === 1 ? off * 2.6 : 0));
@@ -656,13 +659,13 @@ export function floorTex(map: StoreMap, size: number): { color: THREE.Texture; r
   rg.fillStyle = '#003c00'; rg.fillRect(0, 0, STORE, STORE);
   rg.fillStyle = '#002600'; for (const l of map.lanes) rg.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
   rg.fillStyle = '#00c800'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
-  rg.fillStyle = '#008a00'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
+  rg.save(); toRoom(rg); rg.fillStyle = '#008a00'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill(); rg.restore();
   rg.strokeStyle = '#008a00'; rg.lineWidth = 0.06;
   rg.beginPath(); for (let v = 28; v <= 56; v += 2) { rg.moveTo(v, 28); rg.lineTo(v, 56); rg.moveTo(28, v); rg.lineTo(56, v); } rg.stroke();
   rg.globalCompositeOperation = 'lighter';
   rg.fillStyle = '#800000'; rg.fillRect(28, 28, 28, 28);
   rg.fillStyle = '#7f0000'; rg.beginPath(); rg.arc(42, 42, 10, 0, 7); rg.fill();
-  rg.fillStyle = '#0000ff'; rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill();
+  rg.fillStyle = '#0000ff'; rg.save(); toRoom(rg); rr(rg as Ctx, 57.6, 10.4, 16.8, 13.2, 6); rg.fill(); rg.restore();
   for (const p of map.pads) rg.fillRect(p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0);
   for (const d of map.doors) rg.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
   rg.globalCompositeOperation = 'source-over';

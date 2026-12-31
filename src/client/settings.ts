@@ -84,6 +84,7 @@ export interface Settings {
   pad: Record<Action, number>;
   difficulty: 0 | 1 | 2;
   minutes: number; // Toy Run length
+  mixed: boolean; // a single match gets the store rearranged
 }
 
 export function defaultSettings(): Settings {
@@ -91,7 +92,7 @@ export function defaultSettings(): Settings {
     version: 5, sens: 1, padSens: 1, invertY: false, fov: 64, shake: 1, quality: 'auto',
     master: 0.9, sfx: 0.9, music: 0.55, voice: 0.9, announcer: true, captions: true, captionSize: 1, hudScale: 1,
     holdToggle: false, sprintToggle: false, reduceMotion: false, colorAssist: false, cartSteer: 'camera', minimap: true, rumble: 1, tells: true, aimAssist: 1, tube: false,
-    keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10,
+    keys: JSON.parse(JSON.stringify(DEFAULT_KEYS)), pad: { ...DEFAULT_PAD }, difficulty: 1, minutes: 10, mixed: false,
   };
 }
 

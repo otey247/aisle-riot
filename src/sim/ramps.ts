@@ -260,10 +260,10 @@ export interface RampSite {
   /** room for a dash (otherwise a jog is plenty) */ dash: boolean;
 }
 export const RUN_UP = 4.5;
-let sites: RampSite[] | null = null;
+const sites = new Map<number, RampSite[]>(); // by floor
 /** Every spot in the store with a clear run-up, a clear flight and a clear landing. The floor never changes: worked out once. */
 export function rampSites(map: StoreMap, nav: Nav): RampSite[] {
-  if (sites) return sites;
+  const had = sites.get(map.floor); if (had) return had;
   const list: RampSite[] = [], def = PIECES.ramp;
   const open = (x: number, y: number) => !nav.blockedStatic(x, y, true);
   const land = { x: 0, y: 0, over: false };
@@ -290,5 +290,6 @@ export function rampSites(map: StoreMap, nav: Nav): RampSite[] {
       list.push({ x, y, rot, rx: x - ux * (def.d / 2 + RUN_UP - 0.5), ry: y - uy * (def.d / 2 + RUN_UP - 0.5), lx: at.x, ly: at.y, over: at.over, dash });
     }
   }
-  return sites = list;
+  if (sites.size > 3) sites.delete(sites.keys().next().value!); // (a server plays on many floors)
+  sites.set(map.floor, list); return list;
 }

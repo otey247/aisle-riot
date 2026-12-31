@@ -85,7 +85,7 @@ function call(w: World, kind: SegKind, quiet = false, on = -1): boolean {
   } else if (kind === 'golden') seg.tokens.push(token(w, p.x, p.y, 7.2));
   w.emit('segWarn', { k: kind, a: seg.holder, n: dept, x: seg.x, y: seg.y });
   if (quiet) return true;
-  const room = DEPT_NAME[dept], lss = w.mode === 'lss';
+  const room = roomName(w, dept), lss = w.mode === 'lss';
   const r = w.rng.int(mark ? 2 : 3); // (the third way of calling a bounty says that they are in front)
   if (kind === 'golden') w.pa([
     `Golden box, coming down in ${room}. Whoever is holding it at the bell keeps it. Hug it like rent money.`,
@@ -470,4 +470,5 @@ function coolGrudges(w: World) {
   }
 }
 export const segName: Record<SegKind, string> = { golden: 'Golden Box', bounty: 'Bounty', lights: 'Lights Out', cord: 'Pull the Cord', jump: 'The Big Jump' };
-export const roomName = (d: number) => DEPT_NAME[d];
+/** what it is called on the air: the department that stands in the room tonight */
+export const roomName = (w: World, room: number) => DEPT_NAME[w.map.plan[room]];
