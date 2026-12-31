@@ -323,7 +323,8 @@ export function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriv
   return false;
 }
 
-export function hold(s: Shopper, f: Focus) { s.cmd.target = f; s.cmd.interact = true; }
+// hold E, and let go of it for a moment when that press has had its day: whoever was hit in the middle of it starts again
+export function hold(s: Shopper, f: Focus) { s.cmd.target = f; s.cmd.interact = !!s.act || !s.consumed; }
 // press E for a couple of ticks, then let go
 export function tap(s: Shopper, b: Brain, f: Focus) {
   b.tapT += dt;
