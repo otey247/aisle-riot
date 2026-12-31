@@ -9,6 +9,7 @@ import { clamp, wrapAngle, segAabb } from '../../sim/util';
 import type { Settings, Profile } from '../settings';
 import type { ViewApi } from '../api';
 import { buildStore, storeOccluders, storeHeaders, HEADER, StoreGfx, CEIL } from './store';
+import type { Night } from './textures';
 import * as MT from './materials';
 import { cutUniforms } from './batch';
 import { Interp } from './interp';
@@ -37,12 +38,12 @@ export type CamMode = 'chase' | 'orbit' | 'still';
 const FxShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
-    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 }, uCon: { value: 1.0 },
+    uBlur: { value: 0 }, uVig: { value: 0.55 }, uCA: { value: 0.012 }, uTime: { value: 0 }, uSat: { value: 1.08 }, uCon: { value: 1.0 }, uTint: { value: new THREE.Vector3(1, 1, 1) },
     uDanger: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 0 }, uTube: { value: 0 }, uRes: { value: new THREE.Vector2(1280, 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes;
+    uniform sampler2D tDiffuse; uniform float uBlur, uVig, uCA, uTime, uSat, uCon, uDanger, uFlash, uFade, uTube; uniform vec2 uRes; uniform vec3 uTint;
     varying vec2 vUv;
     ${GRADE_GLSL}
     void main(){
@@ -82,7 +83,7 @@ const FxShader = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       // the grade (gfx/lighting.ts GRADE_GLSL): saturation, contrast about a mid grey eased off in the deep shadows,
       // cool shadows and warm highlights; low runs the same in its tone curve
-      col = lookGrade(col, uSat, uCon);
+      col = lookGrade(col, uSat, uCon) * uTint;
       float vig = smoothstep(0.92, 0.25, sqrt(r2) * 1.22);
       col *= mix(1.0, vig, uVig);
       col = mix(col, vec3(1.0, 0.06, 0.05) * (0.25 + l), uDanger * (1.0 - vig));
@@ -383,13 +384,22 @@ export class View implements ViewApi {
     // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
     this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
     this.mirror.setHeaders(storeHeaders(this.map), HEADER.y0, HEADER.y1);
-    for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
+    for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition' || s.kind === 'boards') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
     for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
 
     // what stands between a replay's camera and the play, with the toys that are heaped on it (gfx/toybox.ts)
-    const heaped: Record<string, number> = { softbin: 0.65, table: 1.05, season: 1.7 };
-    for (const s of this.map.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.top > 0.5) this.lens.push({ x0: s.x0 - 0.1, y0: s.y0 - 0.1, x1: s.x1 + 0.1, y1: s.y1 + 0.1, top: s.top + (heaped[s.kind] ?? 0.12) });
+    const heaped: Record<string, number> = { softbin: 0.65, pallet: 0.7, table: 1.05, season: 1.7 };
+    for (const s of this.map.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.kind !== 'boards' && s.top > 0.5) this.lens.push({ x0: s.x0 - 0.1, y0: s.y0 - 0.1, x1: s.x1 + 0.1, y1: s.y1 + 0.1, top: s.top + (heaped[s.kind] ?? 0.12) });
   }
+
+  private dressed: Night | null = null;
+  /** What tonight looks like: the banners round the walls, and the color of the light (none: as always). */
+  night(n: Night | null) {
+    if (n === this.dressed) return; this.dressed = n; this.store.night(n);
+    const [r, g, b] = n?.tint ?? [1, 1, 1], l = r * 0.2126 + g * 0.7152 + b * 0.0722; this.tint.set(r / l, g / l, b / l); // (it is no brighter for it)
+    this.dimK = -1; this.dim(0); this.rig.invalidateProbe(this.time);
+  }
+  private tint = new THREE.Vector3(1, 1, 1);
 
   /** which floor the store is built on (sim/floor.ts) */
   get floor() { return this.map.floor; }
@@ -403,7 +413,7 @@ export class View implements ViewApi {
     this.scene.remove(old.group); old.thin();
     this.map = buildMap(floor);
     const store = this.store = buildStore(this.map, r.capabilities.getMaxAnisotropy(), r.capabilities.maxTextureSize >= 4096 ? 4096 : 2048, this.mirror);
-    this.scene.add(store.group); this.survey();
+    this.scene.add(store.group); this.survey(); if (this.dressed) store.night(this.dressed);
     this.rig.calibrateEmissives(store.group); this.rig.liftHighCasters(store.group); store.setShadows(t.shadows);
     const id = ++this.holdId; this.holding = true; this.holdK = 0; this.holdAt = performance.now();
     // (whatever is slow to arrive is let in later, as it is at the start of the page)
@@ -638,6 +648,7 @@ export class View implements ViewApi {
     const t = tierRender(q);
     this.renderer.shadowMap.enabled = t.shadows;
     this.rig.setQuality(q);
+    { const k = Math.max(0, this.dimK); this.dimK = -1; this.dim(k); } // (tonight's color is in the light on the one tier, and in the grade on the others)
     this.store.setShadows(t.shadows);
     this.mirror.enabled = t.mirror > 0;
     this.mirror.setLamps(t.floorLamps);
@@ -1144,8 +1155,9 @@ export class View implements ViewApi {
   private dim(k: number) {
     if (k === this.dimK) return;
     this.dimK = k; const m = 1 - 0.9 * k;
-    this.rig.house(m);
+    this.rig.house(m); this.rig.tone(tierRender(this.quality).post ? null : this.tint); // (without a post chain there is no grade: the light itself has tonight's color)
     (this.scene.fog as THREE.FogExp2).color.set(LOOK.fogColor).multiplyScalar(m); (this.scene.background as THREE.Color).set(LOOK.fogColor).multiplyScalar(m);
+    for (const c of [(this.scene.fog as THREE.FogExp2).color, this.scene.background as THREE.Color]) { c.r *= this.tint.x; c.g *= this.tint.y; c.b *= this.tint.z; }
   }
 
   // ---------- frame ----------
@@ -1270,7 +1282,7 @@ export class View implements ViewApi {
       { const on = cutUniforms.uCutOn.value; cutUniforms.uCutOn.value = 0; this.mirror.render(this.renderer, this.scene, cam, this.store.mirrorHide); cutUniforms.uCutOn.value = on; }
       if (this.composer && this.fxPass) {
         const u = this.fxPass.uniforms;
-        u.uTime.value = time % 100; u.uBlur.value = blur; u.uDanger.value = this.danger; u.uFlash.value = this.flash * 0.35; u.uSat.value = this.sat; u.uFade.value = this.fade;
+        u.uTime.value = time % 100; u.uBlur.value = blur; u.uDanger.value = this.danger; u.uFlash.value = this.flash * 0.35; u.uSat.value = this.sat; (u.uTint.value as THREE.Vector3).copy(this.tint); u.uFade.value = this.fade;
         u.uCA.value = calm ? 0 : 0.012;
         u.uTube.value = this.settings.tube ? 1 : 0; (u.uRes.value as THREE.Vector2).set(this.width * this.dpr, this.height * this.dpr);
         this.composer.render(dt);

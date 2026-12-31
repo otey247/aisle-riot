@@ -55,6 +55,8 @@ export interface StoreGfx {
   /** resolves when the texture sets and props for the current tier have arrived and been swapped in (or failed) */
   ready(): Promise<void>;
   dispose(): void;
+  /** the banners round the walls say what tonight is; nothing: the usual ones */
+  night(n: TX.Night | null): void;
   /** it is on its way out: the heavy part goes at once (geometry, the floor's paint), the rest with dispose() */
   thin(): void;
 }
@@ -105,6 +107,7 @@ export function storeOccluders(map: StoreMap): Occluder[] {
         break;
       case 'table': box(s.x0, s.y0, s.x1, s.y1, t); box(s.x0 + 0.95, s.y0 + 0.95, s.x1 - 0.95, s.y1 - 0.95, t + 0.56); break;
       case 'softbin': box(cx - 0.89, cy - 0.89, cx + 0.89, cy + 0.89, t); break; // the square of the bin's area
+      case 'boards': box(s.x0, s.y0, s.x1, s.y1, 3.06); break;
       case 'standee': box(s.x0, s.y0, s.x1, s.y1, 1.7); break;
       case 'rack': box(s.x0, s.y0, s.x1, s.y1, 1.0); break; // the corral's rails are open above the bed
       case 'kiosk': box(s.x0, s.y0, s.x1, s.y1, t + 0.2); break; // register and pole display
@@ -142,6 +145,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const signB = new Map<number, Batch>();
   const signFor = (d: number) => { let b = signB.get(d); if (!b) signB.set(d, b = new Batch()); return b; };
   const texPlanes: THREE.Mesh[] = [];
+  // the banners round the walls, and what they say on a night with a name
+  const murals: { i: number; mat: THREE.MeshStandardMaterial; own: THREE.Texture }[] = []; let nightT: THREE.Texture[] = [];
   const posterSpots: { x: number; y: number; nx: number; ny: number; w: number; top: number }[] = [];
   const topperSpots: { x: number; y: number; nx: number; ny: number; w: number; z: number }[] = [];
   const slotSeen = new Set<string>();
@@ -278,8 +283,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     batches.forEach((b, i) => {
       if (b.empty) return;
       const t = TX.muralTex(i); t.anisotropy = maxAniso;
-      const m = b.mesh(new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.18, roughness: 0.8 }), false);
-      texPlanes.push(m);
+      const mat = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: 0.18, roughness: 0.8 }), m = b.mesh(mat, false);
+      texPlanes.push(m); murals.push({ i, mat, own: t });
     });
   }
   // department supergraphics on bare partition faces, tone on tone
@@ -288,7 +293,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     const forDept = (d: number) => { let b = batches.get(d); if (!b) { b = new Batch(); batches.set(d, b); } return b; };
     const mm = new THREE.Matrix4(), rot = new THREE.Matrix4();
     const blocked = (x: number, y: number) => {
-      for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.base > 0.5) continue; if (x > o.x0 - 1.3 && x < o.x1 + 1.3 && y > o.y0 - 1.3 && y < o.y1 + 1.3) return true; }
+      for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.kind === 'boards' || o.base > 0.5) continue; if (x > o.x0 - 1.3 && x < o.x1 + 1.3 && y > o.y0 - 1.3 && y < o.y1 + 1.3) return true; }
       for (const d of map.doors) if (x > d.x0 - 2.4 && x < d.x1 + 2.4 && y > d.y0 - 2.4 && y < d.y1 + 2.4) return true;
       return false;
     };
@@ -623,6 +628,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   }
 
   let standeeN = 0, beltN = 0;
+  let boardsT: THREE.Texture | null = null;
   const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.id - b.id);
   for (const s of map.solids) {
     const own = plan[s.dept], dc = deptColor(own, 46), dcDark = deptColor(own, 32), dcLight = deptColor(own, 62, 80);
@@ -702,6 +708,33 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         fix.add(new THREE.CylinderGeometry(0.97, 0.97, 0.04, 28), m.makeTranslation(cx, s.top - 0.02, cy), dcDark);
         fix.add(new THREE.TorusGeometry(1.0, 0.07, 8, 28).rotateX(Math.PI / 2), m.makeTranslation(cx, s.top - 0.03, cy), WHITE);
         fix.add(new THREE.TorusGeometry(0.94, 0.03, 6, 28).rotateX(Math.PI / 2), m.makeTranslation(cx, 0.36, cy), dcLight);
+        break;
+      }
+      case 'pallet': {
+        // a wooden deck, cartons strapped down in two layers, and a sheet of board on top for the display boxes
+        const long = Math.max(s.x1 - s.x0, s.y1 - s.y0) > 1.8, onX = s.axis === 0, r = rnd(s.id * 131 + 5), WOOD = [0xb58a58, 0xa97e4d, 0xc09764];
+        for (let k = 0; k < 3; k++) { const t = k * 0.5; if (onX) bx(fix, s.x0, s.y0 + 0.04 + t * 1.02, s.x1, s.y0 + 0.14 + t * 1.02, 0, 0.1, WOOD[k]); else bx(fix, s.x0 + 0.04 + t * 1.02, s.y0, s.x0 + 0.14 + t * 1.02, s.y1, 0, 0.1, WOOD[k]); }
+        for (let u = 0; u < (long ? 12 : 6); u++) { const a = u * 0.2 + 0.02; if (onX) bx(fix, s.x0 + a, s.y0, s.x0 + a + 0.15, s.y1, 0.1, 0.13, WOOD[u % 3]); else bx(fix, s.x0, s.y0 + a, s.x1, s.y0 + a + 0.15, 0.1, 0.13, WOOD[u % 3]); }
+        const tones = [0xc9a26f, 0xbd9460, 0xd3b184, 0xc4a070], nx = Math.round((s.x1 - s.x0) / 0.6), ny = Math.round((s.y1 - s.y0) / 0.6), h = (s.top - 0.17) / 2;
+        for (let l = 0; l < 2; l++) for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+          const x = s.x0 + i * 0.6 + 0.015 + r() * 0.02, y = s.y0 + j * 0.6 + 0.015 + r() * 0.02, z = 0.13 + l * h;
+          bx(fix, x, y, x + 0.55, y + 0.55, z, z + h - 0.012, tones[Math.floor(r() * 4)]);
+          bx(fix, onX ? x - 0.003 : x + 0.25, onX ? y + 0.25 : y - 0.003, onX ? x + 0.553 : x + 0.3, onX ? y + 0.3 : y + 0.553, z + h * 0.35, z + h - 0.008, 0xe3cfa6); // tape
+        }
+        for (const e of long ? [0.3, 0.9, 1.5, 2.1] : [0.3, 0.9]) { if (onX) bx(fix, s.x0 + e - 0.025, s.y0 - 0.006, s.x0 + e + 0.025, s.y1 + 0.006, 0.13, s.top - 0.03, YELLOW); else bx(fix, s.x0 - 0.006, s.y0 + e - 0.025, s.x1 + 0.006, s.y0 + e + 0.025, 0.13, s.top - 0.03, YELLOW); }
+        bx(fix, s.x0 - 0.01, s.y0 - 0.01, s.x1 + 0.01, s.y1 + 0.01, s.top - 0.035, s.top, ROYAL_DK, { bottom: true });
+        break;
+      }
+      case 'boards': {
+        // sheets of board on battens, not quite in line, and one long sign on each side
+        const onX = s.axis === 0, a0 = onX ? s.x0 : s.y0, a1 = onX ? s.x1 : s.y1, c0 = onX ? (s.y0 + s.y1) / 2 : (s.x0 + s.x1) / 2, r = rnd(s.id * 77 + 3), n = Math.round((a1 - a0) / 1.2), w = (a1 - a0) / n, PLY = [0xc8a571, 0xbd9863, 0xd2b07d, 0xb38d59];
+        const slab = (p0: number, p1: number, v0: number, v1: number, z0: number, z1: number, col: number) => (onX ? bx(fix, p0, v0, p1, v1, z0, z1, col) : bx(fix, v0, p0, v1, p1, z0, z1, col));
+        for (let k = 0; k < n; k++) { const t = (r() - 0.5) * 0.05; slab(a0 + k * w + 0.008, a0 + (k + 1) * w - 0.008, c0 - 0.07 + t, c0 + 0.07 + t, 0.02, 2.96 + r() * 0.08, PLY[(k + Math.floor(r() * 2)) % 4]); }
+        for (const z of [0.35, 1.05, 2.72]) slab(a0, a1, c0 - 0.14, c0 + 0.14, z, z + 0.12, 0x8d6b41);
+        for (let k = 0; k <= n; k++) for (const z of [0.41, 1.11, 2.78]) slab(Math.min(a1 - 0.06, Math.max(a0 + 0.02, a0 + k * w - 0.02)), Math.min(a1 - 0.02, Math.max(a0 + 0.06, a0 + k * w + 0.02)), c0 - 0.15, c0 + 0.15, z - 0.02, z + 0.02, 0x39424f);
+        const len = Math.min(a1 - a0 - 0.6, 6), sign = new Batch(); boardsT ??= TX.boardsTex(); boardsT.anisotropy = maxAniso;
+        for (const f of [-1, 1]) sign.add(new THREE.PlaneGeometry(len, len * 0.3125 * 0.7), onX ? mA.makeTranslation((a0 + a1) / 2, 1.95, c0 + f * 0.16).multiply(mB.makeRotationY(f > 0 ? 0 : Math.PI)) : mA.makeTranslation(c0 + f * 0.16, 1.95, (a0 + a1) / 2).multiply(mB.makeRotationY(f > 0 ? Math.PI / 2 : -Math.PI / 2)), 0xffffff);
+        const m = sign.mesh(new THREE.MeshStandardMaterial({ map: boardsT, roughness: 0.7 }), false); m.receiveShadow = true; texPlanes.push(m);
         break;
       }
       case 'platform':
@@ -854,6 +887,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       if (alongY) bollard((d.x0 + d.x1) / 2 + side * 0.64, end ? d.y1 + 0.16 : d.y0 - 0.16);
       else bollard(end ? d.x1 + 0.16 : d.x0 - 0.16, (d.y0 + d.y1) / 2 + side * 0.64);
     }
+    if (d.a === map.shut || d.b === map.shut) continue; // (boarded up: nothing comes down in it, and nothing lights up over it)
     const sm = new THREE.Mesh(new THREE.BoxGeometry(alongY ? 0.16 : len, 3.0, alongY ? len : 0.16), shutterMat);
     { // ribs run across the opening on both faces: tile the slats along the door, once over the height
       const uv = sm.geometry.getAttribute('uv') as THREE.BufferAttribute;
@@ -1228,7 +1262,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     }
     // partition faces halfway between the supergraphics, where nothing stands in front
     const clear = (x: number, y: number) => {
-      for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.base > 0.5) continue; if (x > o.x0 - 1.1 && x < o.x1 + 1.1 && y > o.y0 - 1.1 && y < o.y1 + 1.1) return false; }
+      for (const o of map.solids) { if (o.kind === 'partition' || o.kind === 'outer' || o.kind === 'boards' || o.base > 0.5) continue; if (x > o.x0 - 1.1 && x < o.x1 + 1.1 && y > o.y0 - 1.1 && y < o.y1 + 1.1) return false; }
       for (const d of map.doors) if (x > d.x0 - 2.0 && x < d.x1 + 2.0 && y > d.y0 - 2.0 && y < d.y1 + 2.0) return false;
       return x > 1 && y > 1 && x < STORE - 1 && y < STORE - 1;
     };
@@ -1331,6 +1365,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     // shadows are off on the low tier: the light shafts go with them
     setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; furMesh.castShadow = on; props.setShadows(on); toys.setShadows(on); shaftG.visible = on; },
     ready: () => MT.settledAll().then(() => props.ready()),
+    night(n) {
+      for (const t of nightT) t.dispose(); nightT = [];
+      const small = n ? TX.nightTex(n, false) : null, big = n ? TX.nightTex(n, true) : null;
+      for (const t of [small, big]) if (t) { t.anisotropy = maxAniso; nightT.push(t); }
+      for (const u of murals) { const t = n && (u.i === 5 || u.i === 2 || n.all) ? (u.i === 5 || u.i === 1 || u.i === 3 ? small! : big!) : u.own; u.mat.map = t; u.mat.emissiveMap = t; }
+    },
     thin() { group.traverse(o => (o as THREE.Mesh).geometry?.dispose()); ft.color.dispose(); ft.rough.dispose(); },
     dispose() { gone = true; unwarm(); unPosters(); for (const s of slots) s.dispose(); props.dispose(); toys.dispose(); MT.cancelSwaps(owner); for (const o of ownExtra) o.dispose(); group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
   };

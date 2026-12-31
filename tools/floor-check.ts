@@ -1,14 +1,16 @@
-// Every way to put the departments (src/sim/floor.ts): each of them has to be a store one can play in. Then whole
+// Every way to put the departments (src/sim/floor.ts), as they are, with a room boarded up and with pallets on the
+// floor: each of them has to be a store one can play in. Then whole
 // matches on some of them beside the usual one, a match that comes over a connection on another floor, and the same
 // match with another floor being played on beside it.
-//   npm run floors        [matches a mode, 12]
+//   npm run floors        the floors as they are
+//   npm run sets          with a room boarded up, and with pallets
 import { spawn } from 'node:child_process';
 import { cpus } from 'node:os';
 import { World, type MatchOpts } from '../src/sim/world';
 import { SKILL } from '../src/sim/bots';
 import { D, DEPT, STORE } from '../src/sim/defs';
 import { deptAt, deptRect } from '../src/sim/map';
-import { FLOORS, another, planOf } from '../src/sim/floor';
+import { BOARDED, FLOORS, PALLETS, another, palletsOn, planOf } from '../src/sim/floor';
 import { rampSites } from '../src/sim/ramps';
 import { CLOSE_PAIRS } from '../src/sim/modes';
 import { Caster } from '../src/net/cast';
@@ -22,34 +24,37 @@ const apart = (a: { x0: number; y0: number; x1: number; y1: number }, b: { x0: n
 
 /** what is wrong with one floor, in words */
 function wrong(floor: number, usual: World): string[] {
-  const out: string[] = [], w = new World(opts(floor, 'toyrun', 5)), m = w.map, open = new Array(9).fill(false), route: number[] = [];
+  const out: string[] = [], w = new World(opts(floor, 'toyrun', 5)), m = w.map, open = m.recovery.map((_, d) => d === m.shut), route: number[] = [], was = (i: number) => usual.map.solids[i];
   const say = (n: number, of: string) => { if (n) out.push(`${n} ${of}`); };
   let n = 0;
-  for (const a of m.solids) for (const b of m.solids) if (a.id < b.id && a.base === b.base && !apart(a, b) && apart(usual.map.solids[a.id], usual.map.solids[b.id])) n++;
+  for (const a of m.solids) for (const b of m.solids) if (a.id < b.id && a.base === b.base && !apart(a, b) && (!was(b.id) || apart(was(a.id), was(b.id)))) n++;
   say(n, 'fixtures standing in each other');
-  n = 0; for (const s of m.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.kind !== 'rack') { const r = deptRect(s.dept); if (s.x0 < r.x0 - 0.01 || s.x1 > r.x1 + 0.01 || s.y0 < r.y0 - 0.01 || s.y1 > r.y1 + 0.01) n++; }
+  n = 0; for (const s of m.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.kind !== 'rack' && s.kind !== 'boards') { const r = deptRect(s.dept); if (s.x0 < r.x0 - 0.01 || s.x1 > r.x1 + 0.01 || s.y0 < r.y0 - 0.01 || s.y1 > r.y1 + 0.01) n++; }
   say(n, 'fixtures outside their room');
-  n = 0; for (const s of m.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && [...m.lanes, ...m.doorZones].some(l => !apart(s, l)) && !usual.map.lanes.concat(usual.map.doorZones).some(l => !apart(usual.map.solids[s.id], l))) n++;
+  n = 0; for (const s of m.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.kind !== 'boards' && [...m.lanes, ...m.doorZones].some(l => !apart(s, l)) && !usual.map.lanes.concat(usual.map.doorZones).some(l => was(s.id) && !apart(was(s.id), l))) n++;
   say(n, 'fixtures on a main aisle or in a doorway');
   // from the Demo Court to everywhere, on foot, and with a cart to every shelf a cart was good for
   const from = m.recovery[DEPT.court], way = (x: number, y: number, cart = false) => w.nav.findPath(from.x, from.y, x, y, cart, open, route);
-  n = 0; for (const b of m.bays) if (Math.hypot(b.ax - b.x, b.ay - b.y) > 2.1 || deptAt(b.ax, b.ay) !== b.dept || !way(b.ax, b.ay)) n++; say(n, 'shelves nobody can get to');
-  const carts = (x: World) => x.map.bays.filter(b => b.cartOk).length, c = carts(w) / carts(usual); if (c < 0.97) out.push(`only ${Math.round(c * 100)}% of the shelves a cart is usually good for`);
-  n = 0; for (const s of w.stands) if (w.nav.blocked(s.x, s.y, false) || !way(s.x, s.y)) n++; say(n, 'TRY ME stands out of reach');
+  n = 0; for (const b of m.bays) if (b.dept !== m.shut) if (Math.hypot(b.ax - b.x, b.ay - b.y) > 2.1 || deptAt(b.ax, b.ay) !== b.dept || !way(b.ax, b.ay)) n++; say(n, 'shelves nobody can get to');
+  const carts = (x: World) => x.map.bays.filter((b, i) => b.cartOk && i < usual.map.bays.length && planOf(floor)[x === w ? b.dept : planOf(floor).indexOf(b.dept)] !== planOf(floor)[m.shut]).length, c = carts(w) / carts(usual); if (c < 0.97) out.push(`only ${Math.round(c * 100)}% of the shelves a cart is usually good for`);
+  n = 0; for (const s of w.stands) if (s.dept !== m.shut) if (w.nav.blocked(s.x, s.y, false) || !way(s.x, s.y)) n++; say(n, 'TRY ME stands out of reach');
   n = 0; for (const r of w.rides) if (w.nav.blocked(r.x, r.y, false) || !way(r.x, r.y)) n++; say(n, 'ride-ons out of reach');
   n = 0; m.recovery.forEach((p, d) => { if (w.nav.blocked(p.x, p.y, true) || (d !== DEPT.court && !way(p.x, p.y, true))) n++; }); say(n, 'rooms a cart cannot be taken to');
+  // boarded up is boarded up, and what stands on pallets leaves room for a cart on every side of it
+  if (m.shut >= 0) { const r = deptRect(m.shut), none = new Array(9).fill(false); n = 0; for (const b of m.bays) if (b.dept === m.shut && (w.nav.findPath(from.x, from.y, b.ax, b.ay, false, none, route) || b.items.length)) n++; void r; say(n, 'shelves behind the boards that are not out of reach, or not empty'); if (m.solids.filter(s => s.kind === 'boards').length !== 3) out.push('not three doorways boarded up'); }
+  if (palletsOn(floor)) { const k = m.solids.filter(s => s.kind === 'pallet'); if (k.length !== 12) out.push(`${k.length} pallets`); n = 0; for (const a of k) for (const b of m.solids) if (a !== b && Math.max(a.x0 - b.x1, b.x0 - a.x1, a.y0 - b.y1, b.y0 - a.y1) < 1.89) n++; say(n, 'things too close to a pallet'); }
   // whatever has closed by then, whoever is in an open room can get to the Demo Court
-  const shut = new Array(9).fill(false);
+  const shut = open.slice();
   for (const pair of CLOSE_PAIRS) { for (const d of pair) shut[d] = true; for (let d = 0; d < 9; d++) if (!shut[d] && d !== DEPT.court && !w.nav.findPath(m.recovery[d].x, m.recovery[d].y, from.x, from.y, false, shut, route)) out.push(`no way out of room ${d} once ${pair.join(' and ')} have closed`); }
-  if (m.startStock.length !== usual.map.startStock.length) out.push('other stock');
-  const kinds = (x: World) => x.map.bays.map(b => b.kind).sort().join(); if (kinds(w) !== kinds(usual)) out.push('other shelves');
-  if (m.bays.some(b => planOf(floor)[b.dept] !== usual.map.bays[b.id].dept)) out.push('a shelf in the wrong department');
+  const more = m.startStock.length - usual.map.startStock.length; if (m.shut >= 0 ? more >= 0 || more < -70 : palletsOn(floor) ? more < 12 || more > 48 : more) out.push(`other stock (${more})`);
+  const kinds = (x: World) => x.map.bays.slice(0, usual.map.bays.length).map(b => b.kind).sort().join(); if (kinds(w) !== kinds(usual)) out.push('other shelves');
+  if (m.bays.some(b => (usual.map.bays[b.id] ? planOf(floor)[b.dept] !== usual.map.bays[b.id].dept : deptAt(b.x, b.y) !== b.dept))) out.push('a shelf in the wrong department');
   if (rampSites(m, w.nav).length < 1500) out.push(`only ${rampSites(m, w.nav).length} places for a ramp`);
   return out;
 }
 function some() {
   const usual = new World(opts(0, 'toyrun', 5)); let n = 0;
-  for (let f = +args[0]; f < FLOORS; f += +args[1]) { const w = wrong(f, usual); if (w.length) { n++; if (n < 6) console.log(`     floor ${f} (${planOf(f).join('')}): ${w.join('; ')}`); } }
+  for (const set of args[2] === 'plain' ? [0] : args[2] === 'sets' ? [BOARDED, PALLETS] : [0, BOARDED, PALLETS]) for (let f = set + +args[0]; f < set + FLOORS; f += +args[1]) { const w = wrong(f, usual); if (w.length) { n++; if (n < 6) console.log(`     floor ${f} (${planOf(f).join('')}): ${w.join('; ')}`); } }
   console.log(`#${n}`); process.exit(0);
 }
 /** the figures of one match */
@@ -84,22 +89,24 @@ function rest() {
 }
 const run = (a: string[]) => new Promise<string>(r => { let out = ''; const p = spawn(process.execPath, [process.argv[1], ...a]); p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', c => r(out + (c ? '\n!' : ''))); });
 async function main() {
-  const many = Math.max(2, cpus().length), each = +(what ?? 12);
-  const parts = await Promise.all([...Array(many)].map((_, i) => run(['some', String(i), String(many)])));
+  const many = Math.max(2, cpus().length), each = +(what ?? 12), only = args[0]; // (only: 'plain' or 'sets', to do one half of the matches)
+  const parts = await Promise.all([...Array(many)].map((_, i) => run(['some', String(i), String(many), only ?? ''])));
   for (const p of parts) for (const l of p.split('\n')) if (l.startsWith('     ')) console.log(l);
-  const n = parts.reduce((a, p) => a + +(p.match(/#(\d+)/)?.[1] ?? NaN), 0); ok('all 576 are stores one can play in', n === 0, `${n} are not`);
-  const r = await run(['rest']); process.stdout.write(r.replace(/\n!$/, '\n')); if (r.includes('FAIL') || r.endsWith('!')) bad++;
+  const n = parts.reduce((a, p) => a + +(p.match(/#(\d+)/)?.[1] ?? NaN), 0); ok(only === 'plain' ? 'all 576 are stores one can play in' : 'all 576 are stores one can play in with a room boarded up, and with pallets', n === 0, `${n} are not`);
+  if (only !== 'sets') { const r = await run(['rest']); process.stdout.write(r.replace(/\n!$/, '\n')); if (r.includes('FAIL') || r.endsWith('!')) bad++; }
   // the same number of matches on the usual floor and on as many others
   const jobs: { mode: 'toyrun' | 'lss'; floor: number; seed: number }[] = [];
-  for (const mode of ['toyrun', 'lss'] as const) for (let i = 0; i < each; i++) { jobs.push({ mode, floor: 0, seed: 70 + i }, { mode, floor: another(0, i * 53 + 11), seed: 70 + i }); }
+  for (const mode of ['toyrun', 'lss'] as const) for (let i = 0; i < each; i++) { { const f = another(0, i * 53 + 11); if (only !== 'sets') jobs.push({ mode, floor: f, seed: 70 + i }); if (only !== 'plain') jobs.push({ mode, floor: f + BOARDED, seed: 70 + i }, { mode, floor: f + PALLETS, seed: 70 + i }); jobs.push({ mode, floor: 0, seed: 70 + i }); } }
   const got = new Map<string, Record<string, number>[]>();
-  const work = async () => { for (let j = jobs.shift(); j; j = jobs.shift()) { const o = await run(['match', String(j.floor), j.mode, String(j.seed)]), k = j.mode + (j.floor ? '' : '0'); const x = o.match(/#(\{.*\})/); if (!x) { ok(`floor ${j.floor}`, false, o.slice(-300)); continue; } (got.get(k) ?? got.set(k, []).get(k)!).push(JSON.parse(x[1])); } };
+  const work = async () => { for (let j = jobs.shift(); j; j = jobs.shift()) { const o = await run(['match', String(j.floor), j.mode, String(j.seed)]), k = j.mode + (j.floor ? Math.floor(j.floor / FLOORS) + 1 : '0'); const x = o.match(/#(\{.*\})/); if (!x) { ok(`floor ${j.floor}`, false, o.slice(-300)); continue; } (got.get(k) ?? got.set(k, []).get(k)!).push(JSON.parse(x[1])); } };
   await Promise.all([...Array(many)].map(work));
-  for (const mode of ['toyrun', 'lss']) {
+  for (const mode of ['toyrun', 'lss']) for (const [set, what] of [['1', 'on others'], ['2', 'with a room boarded up'], ['3', 'with pallets']]) {
+    if (!got.has(mode + set)) continue;
     const mean = (k: string, f: string) => got.get(k)!.reduce((a, x) => a + x[f], 0) / got.get(k)!.length, keys = mode === 'toyrun' ? ['all', 'win', 'swept', 'stolen', 'rams', 'kos'] : ['time', 'kos', 'rams'], main = mode === 'toyrun' ? 'all' : 'time';
-    const by = (f: string) => mean(mode, f) / mean(mode + '0', f) - 1, list = keys.map(f => `${f} ${mean(mode + '0', f).toFixed(0)} and ${mean(mode, f).toFixed(0)}`).join(', ');
-    ok(`${mode === 'toyrun' ? 'Toy Run' : 'Last Shopper Standing'}, ${each} on the usual floor and ${each} on others: within 10%`, Math.abs(by(main)) < 0.1, list);
-    ok('and nobody is stuck', Math.max(...got.get(mode)!.map(x => x.still)) < 60 && got.get(mode)!.every(x => x.won > 0), `${Math.max(...got.get(mode)!.map(x => x.still)).toFixed(0)} s in one place at the most`);
+    const by = (f: string) => mean(mode + set, f) / mean(mode + '0', f) - 1, list = keys.map(f => `${f} ${mean(mode + '0', f).toFixed(0)} and ${mean(mode + set, f).toFixed(0)}`).join(', '), all = got.get(mode + set)!, most = Math.max(...all.map(x => x.still));
+    // (a room's stock less is a room's stock less: a Toy Run with one boarded up may be up to a sixth smaller)
+    ok(`${mode === 'toyrun' ? 'Toy Run' : 'Last Shopper Standing'}, ${each} on the usual floor and ${each} ${what}: within ${set === '2' && mode === 'toyrun' ? '17' : '10'}%`, Math.abs(by(main)) < (set === '2' && mode === 'toyrun' ? 0.17 : 0.1), list);
+    ok('and nobody is stuck', most < 60 && all.every(x => x.won > 0), `${most.toFixed(0)} s in one place at the most`);
   }
   process.exit(bad ? 1 : 0);
 }

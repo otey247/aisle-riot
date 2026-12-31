@@ -564,7 +564,10 @@ export class LightRig {
   }
 
   /** The store's own light, 1 = as designed (show segments pull the breaker on the low tier). */
-  house(k: number) { this.key.intensity = lux(LOOK.keyLux) * k; this.scene.environmentIntensity = LOOK.probeIntensity * k; }
+  house(k: number) { this.lit = k; this.key.intensity = lux(LOOK.keyLux) * k; this.scene.environmentIntensity = LOOK.probeIntensity * k; }
+  private lit = 1;
+  /** what color the key is, on top of its own (strongly: it is only some of the light there is, and has to do it alone) */
+  tone(t: THREE.Vector3 | null) { const c = this.key.color.copy(kelvin(LOOK.keyK)); if (t) { c.r *= t.x ** 4; c.g *= t.y ** 4; c.b *= t.z ** 4; } }
 
   setQuality(q: Quality) {
     const t = tierRender(q), key = this.key;
@@ -677,7 +680,7 @@ export class LightRig {
     this.probeRT?.dispose(); // the previous capture lit this one; it is done with
     this.probeRT = rt;
     this.scene.environment = rt.texture;
-    this.scene.environmentIntensity = LOOK.probeIntensity;
+    this.scene.environmentIntensity = LOOK.probeIntensity * this.lit;
     this.fill.intensity = 0;
   }
 
@@ -691,9 +694,10 @@ export class LightRig {
   captureProbe(renderer: THREE.WebGLRenderer, hide: THREE.Object3D[], passes = 1): boolean {
     // fog and shadows stay as they are: toggling either would compile every material once more
     const scene = this.scene, vis = hide.map(o => o.visible), sm = renderer.shadowMap, auto = sm.autoUpdate;
-    const ax = this.at.x, az = this.at.z;
+    const ax = this.at.x, az = this.at.z, k = this.lit;
     let ok = false;
     try {
+      this.house(1); // (taken with everything on, however few of the lights are tonight: what it gives is turned down, not what it is)
       for (const o of hide) o.visible = false;
       this.follow(LOOK.probePos.x, LOOK.probePos.z);
       sm.autoUpdate = false; sm.needsUpdate = true;
@@ -707,7 +711,7 @@ export class LightRig {
       hide.forEach((o, i) => { o.visible = vis[i]; });
       // the next render draws the shadow again, over the camera's subject
       sm.autoUpdate = auto; sm.needsUpdate = true;
-      this.follow(ax, az);
+      this.follow(ax, az); this.house(k);
     }
     this.sig = this.signature(); this.staleT = -1;
     return ok;

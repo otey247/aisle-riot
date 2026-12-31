@@ -53,12 +53,12 @@ export class StoreMapView {
       g.fillStyle = '#5c1620'; g.beginPath(); g.arc(42, 42, 10, 0, 7); g.fill();
     } else { g.fillStyle = '#4a1a22'; g.beginPath(); g.arc(42, 42, 10, 0, 7); g.fill(); }
     for (const s of w.map.solids) {
-      if (s.kind === 'outer' || s.kind === 'partition') continue;
+      if (s.kind === 'outer' || s.kind === 'partition' || s.kind === 'boards') continue;
       if (!this.big && (s.x1 - s.x0) * (s.y1 - s.y0) < 5) continue;
       g.fillStyle = this.big ? FIX : 'rgba(120,128,142,0.34)'; g.fillRect(s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0);
     }
     g.fillStyle = this.big ? WALL : '#aab1bd';
-    for (const s of w.map.solids) if (s.kind === 'outer' || s.kind === 'partition') {
+    for (const s of w.map.solids) if (s.kind === 'outer' || s.kind === 'partition' || s.kind === 'boards') {
       const pad = this.big ? 0 : 0.25; // keep walls visible at corner-map scale
       g.fillRect(s.x0 - pad, s.y0 - pad, s.x1 - s.x0 + pad * 2, s.y1 - s.y0 + pad * 2);
     }

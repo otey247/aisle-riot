@@ -1,7 +1,7 @@
 // What is different about tonight. A match comes with a set of rules or with none, and without any it is the show as it
 // always was. They are written into the match and never into the tuning table (T): one server runs many matches at once,
 // and all of them read that.
-import { ITEMS } from './defs';
+import { ITEMS, freshGadget, type GadgetKind } from './defs';
 import type { World } from './world';
 import type { SegKind } from './state';
 import { Loc } from './state';
@@ -23,6 +23,8 @@ export interface Rules {
   ramps?: boolean;
   /** everybody starts with a kit to build something with */
   kit?: boolean;
+  /** everybody starts with a toy weapon */
+  gear?: boolean;
   /** how much of the house lights are on. (For the picture, and for whoever writes about it: nobody plays differently) */
   house?: number;
 }
@@ -49,7 +51,7 @@ export function worth(w: World, ids: readonly number[]): number {
 
 /** Before the first step of the match: what the crew have put out. */
 export function setUp(w: World) {
-  const { ramps, kit } = w.rules;
+  const { ramps, kit, gear } = w.rules;
   if (ramps) JUMP_DIR.forEach((_, d) => { const p = course(d, (FOOT + LIP) / 2); w.addPiece('ramp', -1, p.x, p.y, (d + 3) % 4, true); });
   if (kit) for (const s of w.shoppers) {
     // one half has something to keep boxes in, and the other something to fly off
@@ -57,6 +59,7 @@ export function setUp(w: World) {
     const it = w.spawnItemInBay(bay.kind, bay.id); bay.items.splice(bay.items.indexOf(it.id), 1);
     it.loc = Loc.Tote; it.ref = s.id; it.moved = w.time - 9; s.tote.push(it.id);
   }
+  if (gear) { const r = new Rng((w.opts.seed ^ 0x6ea4) >>> 0), all: GadgetKind[] = ['bat', 'noodle', 'balls', 'blaster', 'gunk', 'marbles']; let bag: GadgetKind[] = []; for (const s of w.shoppers) { if (!bag.length) bag = r.shuffle(all.slice()); s.gadget = freshGadget(bag.pop()!); } }
 }
 /** the ramp that stands in this doorway already, or none */
 export const standing = (w: World, dir: number) => (w.rules.ramps ? w.pieces.find(p => p.alive && p.show && p.rot === (dir + 3) % 4) ?? null : null);

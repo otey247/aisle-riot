@@ -787,6 +787,34 @@ export function muralTex(i: number): THREE.Texture {
   return tex(c);
 }
 
+/** What an episode is dressed in: its name and what it is about on the banners round the walls, in its own two colors. */
+export interface Night { name: string; line: string; ground: string; ink: string; /** and what the light is like: a white that is not quite white */ tint: [number, number, number]; /** all of the banners, and not every third */ all?: boolean }
+export function nightTex(n: Night, big: boolean): THREE.Texture {
+  const W = 1536, H = 512, [c, g] = canvas(W, H);
+  const fit = (text: string, maxW: number, size: number) => { let fs = size; g.font = `${fs}px ${DISPLAY_FONT}`; while (g.measureText(text).width > maxW && fs > 40) { fs -= 6; g.font = `${fs}px ${DISPLAY_FONT}`; } };
+  g.fillStyle = n.ground; g.fillRect(0, 0, W, H); g.textBaseline = 'middle'; g.textAlign = 'left';
+  // stage lights along the top and bottom
+  for (let x = 40; x < W; x += 56) for (const y of [30, H - 30]) { g.fillStyle = (x / 56) & 1 ? n.ink : '#fff'; g.beginPath(); g.arc(x, y, 11, 0, 7); g.fill(); }
+  g.fillStyle = n.ink;
+  if (big) { fit(n.name.toUpperCase(), W - 160, 330); g.textAlign = 'center'; g.fillText(n.name.toUpperCase(), W / 2, H * 0.52); return tex(c); }
+  fit(n.name.toUpperCase(), W - 160, 260); g.fillText(n.name.toUpperCase(), 80, H * 0.42);
+  g.fillStyle = '#fff'; let fs = 74; g.font = `700 ${fs}px ${UI_FONT}`; while (g.measureText(n.line).width > W - 170 && fs > 30) { fs -= 4; g.font = `700 ${fs}px ${UI_FONT}`; }
+  g.fillText(n.line, 84, H * 0.76);
+  return tex(c);
+}
+/** The boards across a doorway: what is behind them is being worked on. */
+export function boardsTex(): THREE.Texture {
+  const W = 1024, H = 320, [c, g] = canvas(W, H);
+  g.fillStyle = '#f5c400'; g.fillRect(0, 0, W, H);
+  g.save(); g.beginPath(); g.rect(0, 0, W, 60); g.rect(0, H - 60, W, 60); g.clip(); g.fillStyle = '#15181e';
+  for (let x = -H; x < W + H; x += 96) { g.beginPath(); g.moveTo(x, H); g.lineTo(x + 48, H); g.lineTo(x + 48 + H, 0); g.lineTo(x + H, 0); g.closePath(); g.fill(); }
+  g.restore();
+  g.fillStyle = '#15181e'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let fs = 170; g.font = `${fs}px ${DISPLAY_FONT}`; while (g.measureText('UNDER CONSTRUCTION').width > W - 90) { fs -= 4; g.font = `${fs}px ${DISPLAY_FONT}`; }
+  g.fillText('UNDER CONSTRUCTION', W / 2, H / 2 + 4);
+  return tex(c);
+}
+
 // Tone-on-tone department supergraphic painted on the partition walls.
 export function superTex(dept: number): THREE.Texture {
   const [c, g] = canvas(256, 256);

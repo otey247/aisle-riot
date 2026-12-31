@@ -37,16 +37,29 @@ It is all kept on your device. If the browser's storage is cleared, the season g
 | 2. Clearance Night | Toy Run | Rearranged | Twenty boxes have a red tag, and each of those counts as two, in your hands, a cart or a bin. |
 | 3. Lights Out Special | Last Shopper Standing | Rearranged | Every show segment is Lights Out, and the rest of the store is not much brighter. |
 | 4. Stunt Night | Toy Run | The usual | Four big ramps stand in the doorways of the Demo Court. Each pays you once, and the Big Jump comes twice. |
-| 5. Holiday Rush | Toy Run | Rearranged | Four restocks instead of two, all in the Demo Court. |
+| 5. Holiday Rush | Toy Run | Rearranged, with twelve pallets on the floor | Four restocks instead of two, all in the Demo Court. |
 | 6. Grudge Match | Last Shopper Standing | Rearranged | There is a price on your rival. When that is settled, there is one on you. |
-| 7. Under Construction | Toy Run | The usual | Everybody starts with something to build: a tent to keep boxes in, or a track kit to fly off. |
+| 7. Under Construction | Toy Run | One room boarded up | Everybody starts with something to build: a tent to keep boxes in, or a track kit to fly off. |
 | 8. The Finale | Toy Run | The usual | All five show segments, the Golden Box last. The table decides who starts ahead. |
+
+From the second season on, the first and the last episode stay, and the six between them are drawn from ten: these four are in the draw as well. Whoever has won a season is offered the next one a step harder.
+
+| Episode | Show | Store | What is different |
+| --- | --- | --- | --- |
+| Golden Hour | Toy Run | Rearranged, with pallets | Every show segment is a Golden Box. |
+| Gunk Night | Last Shopper Standing | Rearranged | Every show segment is the Pull Cord. |
+| Free Sample Day | Last Shopper Standing | Rearranged | Everybody walks in with a toy weapon. |
+| Night Shift | Toy Run | Rearranged, one room boarded up | The store is closed, and half the lights are off. |
+
+Every episode has its own light and its own banners round the walls.
 
 ## The store
 
 Nine rooms: eight departments round the Demo Court. The aisles, the doorways and the sixteen contestant doors never move. **The departments can.** Any of the four in the corners can be in any corner, and any of the four between them on any side, which makes 576 stores. Signs, floor lettering, the big toys and the landmarks on the walls go with their department, and the map shows where everything is.
 
-- In a season, four of the eight episodes are in a rearranged store.
+- In a season, four of the eight episodes or more are in a rearranged store.
+- **Pallets,** on some nights of a season: twelve stacks of cartons on the open floor, with toys on top. They break up the long sight lines and there is something to go round, but there is always room for a cart on every side.
+- **A room boarded up,** on others: nobody gets in, nothing is in it, and it has closed before the match starts. That is a sixth of the stock or so less to go round.
 - For a single match, pick *The usual* or *Rearranged* before you start. So can the host of a private room.
 - Matches with strangers are in another store every round. A rematch is in the same one.
 - The practice aisle is always in the usual store.

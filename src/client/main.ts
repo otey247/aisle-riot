@@ -2,6 +2,7 @@
 // renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
 import { another } from '../sim/floor';
+import type { Night } from './gfx/textures';
 import type { MatchOpts, World } from '../sim/world';
 import { heardBy } from '../sim/announce';
 import { letGo } from '../sim/commands';
@@ -275,8 +276,8 @@ function boot(): Booted {
     ui.showRoom('watch');
   }
   /** late: it is on already, and there is no time for introductions */
-  function startMatch(req: MatchRequest, match = localMatch({ ...req, grudges: req.mode === 'practice' ? undefined : grudges(memory, req.seat ?? 0), floor: req.floor ?? (settings.mixed && req.mode !== 'practice' ? another(view.floor, (Math.random() * 1e6) | 0) : 0) }), late = false) {
-    lastReq = req; finale.stop(); lineup.close(); kept.length = 0;
+  function startMatch(req: MatchRequest, match = localMatch({ ...req, grudges: req.mode === 'practice' ? undefined : grudges(memory, req.seat ?? 0), floor: req.floor ?? (settings.mixed && req.mode !== 'practice' ? another(view.floor, (Math.random() * 1e6) | 0) : 0) }), late = false, night: Night | null = null) {
+    view.night(night); lastReq = req; finale.stop(); lineup.close(); kept.length = 0;
     join(match);
     watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
@@ -384,11 +385,11 @@ function boot(): Booted {
       audio.unlock();
       const t = readTaping(), e = next(season)!, req: MatchRequest = { mode: e.mode, minutes: season.minutes, difficulty: season.skill };
       if (t) {
-        try { const s = goOn(unpack(t.match) as KeptMatch); startMatch(req, s, true); ledger = new Ledger(me, t.by); met = 2; onAir = true; settle = 2.2; ui.toast(`Episode ${season.past.length + 1}, from where you left it`); return; }
+        try { const s = goOn(unpack(t.match) as KeptMatch); startMatch(req, s, true, next(season)!.night); ledger = new Ledger(me, t.by); met = 2; onAir = true; settle = 2.2; ui.toast(`Episode ${season.past.length + 1}, from where you left it`); return; }
         catch (err) { if (typeof DEV !== 'undefined' && DEV) throw err; saveTaping(null); }
       }
       const opts = episodeOpts(season, memory, SKILL[season.skill]);
-      ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0)); onAir = true; });
+      ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0), false, next(season!)!.night); onAir = true; });
     },
     rerun() { if (!season) return; const m = rerun(season); if (m) { Object.assign(memory, m); saveMemory(memory); } if (profile.seasons.length >= season.n) profile.seasons.length = season.n - 1; saveProfile(profile); saveSeason(season); saveTaping(null); },
     leave() { stow(); toTitle(); },
@@ -840,7 +841,7 @@ function boot(): Booted {
     __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, commentary, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites, EPISODES,
       // any match at all, played from the first of its people
-      play: (o: MatchOpts) => startMatch({ mode: o.mode, minutes: 5, difficulty: 1 }, new LocalSession(o, o.humans[0] ?? 0)),
+      play: (o: MatchOpts, night?: Night) => startMatch({ mode: o.mode, minutes: 5, difficulty: 1 }, new LocalSession(o, o.humans[0] ?? 0), false, night),
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),
       // a room on a server that is running somewhere (src/client/net/online.ts)
