@@ -22,6 +22,7 @@ Follow the root [README quick start](README.md#quick-start). The self-test and t
    npm run temper
    npm run rivals
    npm run looks
+   npm run host
    npm run season
    npm run twists
    npm run floors

@@ -126,6 +126,8 @@ export class Finale {
     v.interp.pre(s); v.interp.blend(s, 1);
     if (this.part === 'hold') { const a = Math.sin(this.t * 0.11) * 0.42; this.look({ ...WIDE, px: 42 + Math.sin(a) * 9.4, py: 42 + Math.cos(a) * 9.4 }); if (!this.h.calm() && Math.random() < dt * 14) v.rain(CX, CY, 5, 3, 1); return; }
     this.look(this.cam(this.t));
+    // and the host has the last word on it: who has won the season, a hat, or a paper crown
+    if (this.called && !this.cutting && (this.part === 'you' ? this.t > 0.5 && this.t < 14 : this.t > this.winAt + 2.6 && this.t < this.winAt + 18)) { const d = this.h.commentary.bow(this.part === 'you' || this.on.has(this.me)); if (d) this.len = Math.max(this.len, this.t + d + 0.7); }
     if (this.called && this.t < this.winAt + 4 && Math.random() < dt * (this.h.calm() ? 12 : 40)) v.rain(CX, CY, 5, 2.4, 1);
     if (this.t > this.len && !this.cutting) {
       if (this.part === 'podium' && this.me >= 0 && !this.on.has(this.me)) this.openYou(); else this.h.finish();

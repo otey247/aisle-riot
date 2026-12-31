@@ -32,7 +32,7 @@ All of these are from the current build at the high quality tier, with the game'
 - **A staged ending:** the hit of the night in slow motion from two cameras, a podium called third to first, confetti for the winner and the gunk tank for everybody else.
 - **A store that moves:** the departments change places between episodes, with their signs, landmarks and stock. There are 576 ways to put them, and a match is as fair in one as in another.
 - **A store worth raiding:** toys out of their boxes on every aisle, from bins of plush to giants hung from the roof and a railway overhead, all of them invented brands.
-- **A produced show:** a recorded host and store PA with live captions, produced music in stems that rises with the match, recorded effects and a studio audience, and invented sponsors on the set.
+- **A produced show:** a recorded host who knows who has it in for you, where you are in the season and whose hat that is, a store PA, live captions for both, produced music in stems that rises with the match, recorded effects and a studio audience, and invented sponsors on the set.
 - **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.
 - **Runs anywhere WebGL 2 does:** one self-contained page with four quality tiers chosen automatically from the GPU, full rebinding, controller aim assist and rumble, and accessibility options such as caption size, reduced motion and colour assist.
 
@@ -52,7 +52,7 @@ npm run build
 npm run serve
 ```
 
-**Expected result:** the build prints `dist/index.html` and an asset summary (226 files, about 75 MiB). Open http://localhost:8787/ in a desktop browser. The title screen shows the store behind a menu with Toy Run, Last Shopper Standing and Practice Aisle. Press Enter to start the highlighted mode.
+**Expected result:** the build prints `dist/index.html` and an asset summary (232 files, about 92 MiB). Open http://localhost:8787/ in a desktop browser. The title screen shows the store behind a menu with the season, single matches, playing online and the Practice Aisle. Press Enter to start the highlighted mode.
 
 For controls and rules, see [How to play](docs/gameplay.md).
 
@@ -100,6 +100,9 @@ npm run rivals
 
 # What there is to wear, how it is won and lost, and what an old save becomes
 npm run looks
+
+# What the host says in each episode of a season, about each rival, and on the steps at the end
+npm run host
 
 # All 17 hats on all 16 heads, in a real page: nobody bald, nothing coming through
 npm run hats
@@ -170,7 +173,7 @@ See [Configuration](docs/configuration.md) for the full reference and [Security 
 - [How to play: modes, controls and weapons](docs/gameplay.md)
 - [Architecture and asset pipeline](docs/architecture.md)
 - [Multiplayer plan](docs/multiplayer-plan.md)
-- [Rivals, season, store and costumes plan (proposed)](docs/season-plan.md)
+- [Rivals, season, store and costumes plan](docs/season-plan.md)
 - [Configuration reference](docs/configuration.md)
 - [Deployment](docs/deployment.md)
 - [Troubleshooting](docs/troubleshooting.md)

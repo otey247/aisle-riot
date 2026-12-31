@@ -711,6 +711,252 @@ const L: Record<string, string[]> = {
     'The whole tank, straight down. {b} will find some of that in 2004.',
     '{b} was winning. {b} is now marinating.',
   ],
+  // ---------- a season: how each episode opens (ep_), and what is odd about it (tw_) ----------
+  ep_pilot: [
+    'A new season. Sixteen kids, and no enemies yet. Give it a minute.',
+    'Episode one. They have only just met. Look how polite they are.',
+  ],
+  ep_clearance: [
+    'It is Clearance Night! A red tag counts as two. So does a bruise.',
+    'Welcome to Clearance Night. Red tags double, manners half off.',
+  ],
+  ep_dark: [
+    'The Lights Out Special. Somebody forgot the electric bill. Me.',
+    'The Lights Out Special. If you cannot see it, neither can they.',
+  ],
+  ep_stunts: [
+    'Stunt Night! Four big ramps, and one very quiet insurance man.',
+    'It is Stunt Night. The ramps are up, and I am behind the glass.',
+  ],
+  ep_rush: [
+    'The Holiday Rush! Four deliveries, one court, and no good will.',
+    'The Holiday Rush. A wonderful time to hit somebody with a cart.',
+  ],
+  ep_grudge: [
+    'The Grudge Match. There is a price on a head. It is a fair price.',
+    'Grudge Match tonight. You know who you are. So do they.',
+  ],
+  ep_works: [
+    'We are Under Construction. Everybody gets a kit. No hard hats.',
+    'Pardon our dust. The children have been given building supplies.',
+  ],
+  ep_finale: [
+    'This is the finale. Win tonight, and you win the whole season.',
+    'Seven episodes, and a lot of gunk. Welcome to the finale.',
+  ],
+  ep_golden: [
+    'It is the Golden Hour. Nobody has ever carried one in peace.',
+    'The Golden Hour. It is heavy, it is shiny, it will hurt somebody.',
+  ],
+  ep_gunk: [
+    'It is Gunk Night! The tank is full, and I have brought a coat.',
+    'Gunk Night. Look up. Then look at your shoes, and say goodbye.',
+  ],
+  ep_samples: [
+    'Free Sample Day! Everybody is armed. That was somebody\'s idea.',
+    'Free Sample Day. One each, they were told. Count them later.',
+  ],
+  ep_shift: [
+    'The Night Shift. We closed at nine. Nobody told the children.',
+    'It is the Night Shift. The lights are half off. So is security.',
+  ],
+  tw_pilot: [
+    'First-night nerves out there. Nobody has hit anybody they know yet.',
+    'Remember that face, whoever it was. There are seven more nights of it.',
+  ],
+  tw_clearance: [
+    'Look for the red tags. There are twenty, and fifteen other people just heard me say that.',
+    'A red tag counts as two. The math has been explained to them. It did not take.',
+  ],
+  tw_dark: [
+    'For anybody adjusting the picture at home: do not. It really is this dark.',
+    'You can hear them, can you not? Little sneakers. Everywhere.',
+  ],
+  tw_stunts: [
+    'Each ramp pays you once. After that, you\'re only doing it because you like it.',
+    'Four ramps, four payouts, and one ambulance, with the engine running.',
+  ],
+  tw_rush: [
+    'There is another delivery coming. There is always another. That is the holidays.',
+    'Everything lands in the Demo Court tonight. So will most of them.',
+  ],
+  tw_grudge: [
+    'There is a price on one head now, and on yours a little later. We do plan these things.',
+    'If somebody is paid to hit you tonight, try to take it as a compliment.',
+  ],
+  tw_works: [
+    'They have sixteen building kits. Soon this will be a maze with a toy store in it.',
+    'That room is boarded up. I was not told why. I did ask.',
+  ],
+  tw_finale: [
+    'All five segments tonight, with the golden box last. Pace yourselves. Nobody will.',
+    'The top eight walked in with boxes already. That is the prize for not being fair.',
+  ],
+  tw_golden: [
+    'That is another golden box. We only have the one. Do not tell them.',
+    'It is golden boxes all night. We asked for variety. The budget said gold paint.',
+  ],
+  tw_gunk: [
+    'There is plenty in the tank tonight. I looked. I should not have looked.',
+    'One cord, one tank, and whoever is winning stands under it. That is democracy.',
+  ],
+  tw_samples: [
+    'Everybody is armed, and we have only just opened. I give the peace nine seconds.',
+    'The samples are free. What they are doing with them is not.',
+  ],
+  tw_shift: [
+    'Half the lights, twice the trouble. The night manager is hiding in the office.',
+    'If you hear a vacuum cleaner, that is Gary. He does not know that we are here.',
+  ],
+  // whoever has it in for the player, before the horn; and once the player has put them on the floor, what that is worth
+  riv_jules: ['There is Jules, smiling. Jules was not smiling the last time.'],
+  riv_ren: ['Ren is perfectly still, and looking at one person. You.'],
+  riv_mika: ['Mika has a plan for tonight. You are on every page of it.'],
+  riv_odette: ['Odette has a list. Tonight it is one name long. Yours.'],
+  riv_bram: ['That is Bram, backing up for a run at you. Already.'],
+  riv_sunny: ['Sunny got up at five this morning to be cross with you.'],
+  riv_dex: ['Dex has watched the tape of last time. Twice. Good luck.'],
+  riv_pilar: ['Pilar has been asking what you are worth. Not to buy.'],
+  riv_koji: ['Koji has put up three initials. They are yours.'],
+  riv_wren: ['You will not see Wren tonight. I thought you should know.'],
+  riv_tavi: ['Tavi has rezoned the store. There is no room in it for you.'],
+  riv_lux: ['Lux has a flashlight, and has been looking for you.'],
+  riv_nell: ['Nell wrote you a letter. It says, see you tonight.'],
+  riv_gus: ['Gus has four lawns to mow this week. And then there is you.'],
+  riv_faye: ['Faye keeps everything mint. You\'re going to be an exception.'],
+  flr_jules: ['Jules is down! Finish above Jules tonight, and that red headband is yours.'],
+  flr_ren: ['You floored Ren! Finish ahead tonight, and the propeller beanie comes home with you.'],
+  flr_mika: ['Mika did not plan for that. Stay ahead tonight, and the dinosaur hood is yours.'],
+  flr_odette: ['Odette is down, and livid. Finish above Odette, and you take the cat ears.'],
+  flr_bram: ['Down goes Bram! Stay in front to the end, and the party hat changes heads.'],
+  flr_sunny: ['Sunny, meet floor. Finish higher than Sunny, and you win one swim cap.'],
+  flr_dex: ['Dex is down! Finish above Dex, and the wizard hat is yours. Magic not included.'],
+  flr_pilar: ['That is Pilar on the floor. Finish above Pilar, and you walk out in a frog hat.'],
+  flr_koji: ['Koji goes down, no extra lives! Stay ahead, and the bobble hat is yours.'],
+  flr_wren: ['You found Wren! And floored Wren. Finish above, and the space helmet is yours.'],
+  flr_tavi: ['Tavi has been evicted! Stay ahead tonight, and you keep the pirate hat.'],
+  flr_lux: ['Lux is out like a light! Finish above Lux, and you will be wearing the crown.'],
+  flr_nell: ['Nell is down. Special delivery. Finish ahead tonight, and you win the chef\'s hat.'],
+  flr_gus: ['Gus is on the lawn! Stay ahead to the end, and the robot head is yours.'],
+  flr_faye: ['Faye is not so mint any more. Finish above Faye, and the unicorn horn is yours.'],
+  // what each of them does that nobody else does (sim/temper.ts)
+  mv_orders: [
+    'Last orders! Jules is after whoever has the most in their cart. Check if that is you.',
+    'One minute left, and Jules has finished browsing. That is somebody else\'s cart.',
+  ],
+  mv_freeze: [
+    'Ren has stopped dead. Do not swing at that. Everybody always swings at that.',
+    'Ren is a statue. A statue with a very good left.',
+  ],
+  mv_pen: [
+    'Mika has built a wall around the cart, and is guarding the gate. The permit is laminated.',
+    'That is Mika\'s pen, with the cart in it. Please knock. With another cart.',
+  ],
+  mv_list: [
+    'Odette knows who did it, and is on the way over. There is no point in running.',
+    'There goes Odette, across the whole store, for one person. Everybody else may relax.',
+  ],
+  mv_send: [
+    'Bram is backing up. That is not parking. Somebody should move.',
+    'Here comes Bram, with half a store of run-up, and no brakes.',
+  ],
+  mv_first: [
+    'Sunny is first in line again, and taking a bow about it.',
+    'First to every party, that is Sunny. One day the bow is going to cost Sunny.',
+  ],
+  mv_rewind: [
+    'Somebody took something from Dex. And here comes Dex, to rewind it.',
+    'Dex is going straight back for it. Be kind, and get out of the way.',
+  ],
+  mv_trade: [
+    'Pilar has left one cart, and taken a fuller one. That is called commerce.',
+    'Pilar just traded up. The other party has not been told.',
+  ],
+  mv_initials: [
+    'Koji, at a distance, with a blaster. Three in a row is a high score.',
+    'That is Koji, going for three in a row. Get close, or get behind something.',
+  ],
+  mv_behind: [
+    'Has anybody seen Wren? No? That is how it starts.',
+    'Wren is behind somebody. I would say who, but it would spoil it.',
+  ],
+  mv_toll: [
+    'Tavi has closed a doorway, and is charging for it. The paperwork is in order.',
+    'There is a wall in that doorway, and Tavi is beside it. Exact change only.',
+  ],
+  mv_torch: [
+    'The lights are out, and Lux is wide awake. So that is what the naps were for.',
+    'This is Lux\'s time of night. Mind your bins.',
+  ],
+  mv_return: [
+    'Return to sender! Nell has something for whoever did that. It is coming by air.',
+    'Somebody hit Nell. Nell is writing back.',
+  ],
+  mv_mow: [
+    'Gus is mowing the lawn. Up the aisle, and down the aisle, until there is no aisle.',
+    'There goes Gus, in straight lines. There will be nothing left on those shelves but dust.',
+  ],
+  mv_mint: [
+    'Faye has ten boxes, and will not leave their side. Do not touch. Do not breathe.',
+    'Faye is guarding the collection. You may look. From over there.',
+  ],
+  // how the player came into tonight
+  me_tblTop: [
+    'You came in tonight at the top of the table. Fifteen people have read that table.',
+    'Season leader. That is you. Try to look as though you expected it.',
+    'You lead the season. It is lovely up there, and people throw things.',
+  ],
+  me_tblMid: [
+    'You are in the middle of the season table. Very comfortable. Very easy to forget.',
+    'There is nothing wrong with the middle of the table. Nobody ever made a poster of it.',
+    'A good night here, and you are among the leaders. A bad one, and you are furniture.',
+  ],
+  me_tblLow: [
+    'About the season table. I would not look at it just now. You look busy.',
+    'You are near the bottom of the table. The good news is, nobody is watching you.',
+    'The table says that you\'re out of it. The finale says that the table can be wrong.',
+  ],
+  tblLead: [
+    'The season leader tonight is {a}. You can tell by the walk.',
+    'Somebody has to catch {a}. Look at the table. Somebody really has to.',
+  ],
+  me_head: [
+    'You walked in with a head start. You earned that. I am told that you earned that.',
+    'Those are bonus boxes. Seven episodes of hard work, or something like it.',
+  ],
+  me_noHead: ['No head start for you tonight. You will have to do this the old way. Stealing.'],
+  // on the steps, at the end
+  me_champion: [
+    'You are the champion of Aisle Riot! A whole season, and nobody stopped you. They did try.',
+    'That is the season, and it is yours! Somebody get that child a cape.',
+    'Season champion! That goes on your permanent record, next to everything else.',
+  ],
+  champion: [
+    'That is the season. And the champion of Aisle Riot is {a}!',
+    'A whole season, and one name on the cup. It is {a}!',
+  ],
+  me_settled: [
+    'And that is settled. The hat is yours. Wear it where they can see it.',
+    'Somebody owed you, and now you have their hat. Paid in full.',
+    'That was personal. And now, it is headwear.',
+  ],
+  you_paper: [
+    'Last place gets a paper crown. It says, try again. The crown, I mean. And me.',
+    'Somebody has to come last, and somebody gets a paper crown for it. Somebody is you.',
+  ],
+  // hats: a rival's on the player, the paper crown on the player, and on a rival
+  me_hat: [
+    'That is not your hat. Everybody knows whose hat that is. They know best of all.',
+    'A bold choice, that hat, in front of whoever used to own it.',
+  ],
+  me_paper: [
+    'You\'re wearing the paper crown. It is an honor just to be a warning.',
+    'Nice crown. Very recyclable.',
+  ],
+  paper: [
+    'The paper crown over there was not a choice. Somebody lost a hat.',
+    'There is somebody here in a paper crown. Be nice. Or take that as well.',
+  ],
   // ---------- grudges ----------
   me_grudge: [
     '{b} has had enough fun at your expense. I am just saying they are right over there.',
@@ -762,6 +1008,17 @@ const showTime = (text: string) => Math.min(6.5, Math.max(2.4, 1.6 + text.length
 // ends before the horn at 10.5 s)
 const OPEN_WAIT = 3.0;
 
+/** What the host knows about tonight when it is an episode of a season. */
+export interface Tonight {
+  episode: string; // season.ts
+  rival: number; // whoever has it in for the player, if their hat is still to be won; or -1
+  place: number; leader: number; // in the table: the player's, and whoever is first (0 and -1: there is no table yet)
+  finale: boolean; start: number; // and the boxes that the player starts with
+  hat: 'won' | 'paper' | ''; paper: boolean; // what the player has on that is not theirs, and whether a rival is in a paper crown
+}
+/** Something to be said on the steps: at once, or when the player is in the picture. */
+interface Bow { key: string; a?: string; you: boolean }
+
 export class Commentary {
   // main.ts routes this to the caption strip (kind: host | closure | alert | tutorial | color). Lines the voice
   // director speaks don't come through here: it captions them itself.
@@ -782,13 +1039,43 @@ export class Commentary {
   private opened = false; private introN = 0; private introT = 0;
   private idleAt = 0; private fillBag: { text: string; id: string }[] = [];
   private quiet = false;
+  private tonight: Tonight | null = null;
+  private foe = -1; // who the camera finds before the horn
+  /** what he means to say tonight, in match time: when nobody has just spoken, or (now) before anything else */
+  private agenda: { from: number; to: number; key: string; i?: number; a?: string; now?: boolean }[] = [];
+  private moved = new Set<string>(); private floored = false; private bows: Bow[] = [];
 
   reset(w: World, me: number) {
     this.now = 0; this.free = 0; this.last = -99; this.pend = null; this.me = me;
     this.leader = -1; this.leadT = 0; this.leadCheck = 0; this.opened = false; this.introN = 0; this.introT = 0;
     this.idleAt = 24 + Math.random() * 8; this.lastKey = '';
     this.quiet = w.mode === 'practice'; // the practice coach has the floor to themselves
+    this.tonight = null; this.agenda = []; this.moved.clear(); this.floored = false; this.bows = [];
+    this.foe = me >= 0 ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1;
     voice.matchStart(w, me);
+  }
+  /** It is an episode of a season: said right after reset, also when it goes on from the middle. */
+  season(t: Tonight, w: World) {
+    this.tonight = t; const tw = 'tw_' + t.episode, add = (from: number, to: number, key: string, a?: string, i?: number) => { if (from >= w.time) this.agenda.push({ from, to, key, i, a }); };
+    const first = t.episode === 'golden' ? 1 : 0; // (what is said early on would not be true later, and the other way about: "another golden box")
+    add(12, 90, tw, undefined, first);
+    if (t.finale) add(45, 240, t.start > 0 ? 'me_head' : 'me_noHead');
+    else if (t.place === 1) add(45, 240, 'me_tblTop'); else if (t.place > 11) add(45, 240, 'me_tblLow');
+    else if (t.place > 4 && t.place < 11) add(45, 240, 'me_tblMid'); else if (t.place > 0 && t.leader >= 0) add(45, 240, 'tblLead', w.shoppers[t.leader].name);
+    if (t.hat || t.paper) add(110, 400, t.hat === 'won' ? 'me_hat' : t.hat ? 'me_paper' : 'paper');
+    add(170, 500, tw, undefined, 1 - first);
+  }
+  /** What there is to say once the winner has been called. champion: whoever has won the season just now, or -1 */
+  signOff(champion: number, name: string, settled: boolean, paper: boolean) {
+    this.bows = []; if (champion >= 0) this.bows.push(champion === this.me ? { key: 'me_champion', you: false } : { key: 'champion', a: name, you: false });
+    if (settled) this.bows.push({ key: 'me_settled', you: true }); else if (paper) this.bows.push({ key: 'you_paper', you: true });
+  }
+  /** The next of that, once nobody else is speaking. you: the player is in the picture. Returns how long to wait for it, in
+   *  seconds: as long as it takes, or a moment more while the PA has not finished with the winner. */
+  bow(you: boolean): number {
+    const i = this.bows.findIndex(b => you || !b.you); if (i < 0) return 0; if (voice.busy()) return 0.1;
+    const b = this.bows.splice(i, 1)[0], k = this.pickI(b.key); if (k < 0) return 0;
+    return this.emit(L[b.key][k].replace(/\{a\}/g, b.a ?? ''), `host.${b.key}.${k}`, { a: b.a }, 3);
   }
 
   // ---------- line picking ----------
@@ -837,6 +1124,9 @@ export class Commentary {
     const S = w.shoppers, a = ev.a ?? -1, b = ev.b ?? -1;
     const A: Shopper | undefined = a >= 0 ? S[a] : undefined, B: Shopper | undefined = b >= 0 ? S[b] : undefined;
     const mine = a === me && me >= 0, onMe = b === me && me >= 0;
+    // the rival is on the floor, and it was the player: half of what it takes to win their hat
+    const R = this.tonight?.rival ?? -1;
+    if (R >= 0 && !this.floored && (ev.type === 'ko' ? mine && b === R : ev.type === 'knockdown' && onMe && a === R)) { this.floored = true; this.agenda.unshift({ from: 0, to: w.time + 14, key: 'flr_' + S[R].name.toLowerCase(), now: true }); return; }
     const na = A ? A.name : '', nb = B ? B.name : '';
     switch (ev.type) {
       case 'jabHit':
@@ -1013,6 +1303,9 @@ export class Commentary {
         if (!B) break;
         if (onMe) this.say('you_dumped', 3, {}, 6); else this.say('dumped', 2, { b: nb }, 5);
         break;
+      case 'move': // (once each: it is what they always do, and not what the host always says)
+        if (!A || !ev.k || this.moved.has(ev.k) || !(onMe ? this.chance(0.85) : this.chance(0.4))) break;
+        this.moved.add(ev.k); this.say('mv_' + ev.k, onMe ? 2 : 1, {}, 5); break;
       case 'grudge':
         if (mine) this.say('me_grudge', 2, { b: nb }, 5); else if (onMe) this.say('you_grudge', 2, { a: na }, 5); else if (this.chance(0.12)) this.say('grudge', 1, { a: na, b: nb });
         break;
@@ -1038,11 +1331,13 @@ export class Commentary {
     if (ms.phase === 'intro') {
       this.introT += dt;
       // the title line, at 0.5 s; on a slow link it waits up to OPEN_WAIT for the recorded voice still downloading
-      if (!this.opened && this.introT > 0.5 && (this.introT > OPEN_WAIT || !voice.warming())) { this.opened = true; const i = this.pickI('open'); if (i >= 0) this.emit(L.open[i], `host.open.${i}`, {}, 3); }
+      if (!this.opened && this.introT > 0.5 && (this.introT > OPEN_WAIT || !voice.warming())) { this.opened = true; const key = this.tonight ? 'ep_' + this.tonight.episode : 'open', i = this.pickI(key); if (i >= 0) this.emit(L[key][i], `host.${key}.${i}`, {}, 3); }
       else if (this.opened && this.now >= this.free && !voice.busy() && this.introN < 1 && w.shoppers.length > 2) {
         this.introN++;
         // a contestant card that ends before the horn (the PA has the floor then): seconds left of intro + countdown
         const left = INTRO_TIME - ms.t + 3 - 0.4;
+        // whoever the camera is about to find, when somebody has it in for the player
+        if (this.foe >= 0) { const key = 'riv_' + w.shoppers[this.foe].name.toLowerCase(), d = voice.lineDur(`host.${key}.0`); if (d === null || d <= left) this.emit(L[key][0], `host.${key}.0`, {}, 3); return; }
         const ids: number[] = [];
         for (let i = 0; i < w.shoppers.length; i++) if (i !== me) ids.push(i);
         for (let i = ids.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
@@ -1086,6 +1381,14 @@ export class Commentary {
 
     if (this.pend && this.pend.until <= this.now) this.pend = null;
     const talking = voice.busy(); // the recorded host or PA is still speaking (or a line waits)
+    if (this.agenda.length && this.now >= this.free && !talking) {
+      const n = this.agenda.findIndex(x => x.from <= w.time && x.to > w.time && (x.now ? this.now - this.last >= 1.2 : !hold && this.now - this.last >= 5 && (!this.pend || (this.pend.pri < 2 && w.time > (x.from + x.to) / 2)))); // (small talk gives way to it once half its time has gone)
+      if (n >= 0) {
+        const x = this.agenda.splice(n, 1)[0], i = x.i ?? this.pickI(x.key); this.lastKey = x.key; this.idleAt = this.now + 13 + Math.random() * 7;
+        if (i >= 0) this.emit(L[x.key][i].replace(/\{a\}/g, x.a ?? ''), `host.${x.key}.${i}`, { a: x.a }, x.now ? 3 : 2);
+        return;
+      }
+    }
     if (this.pend && this.now >= this.free && !talking && !(hold && this.pend.pri < 3)) {
       const gap = this.pend.pri >= 3 ? 1.2 : this.pend.pri === 2 ? 4.2 : 5.5;
       if (this.now - this.last >= gap) {
@@ -1140,11 +1443,12 @@ export class Commentary {
     this.pend = null;
     this.emit(text, `host.${key}.${i}`, slots, 3);
   }
-  private emit(text: string, id?: string, slots: Slots = {}, pri = 1) {
-    if (!text) return;
+  private emit(text: string, id?: string, slots: Slots = {}, pri = 1): number {
+    if (!text) return 0;
     const dur = id ? voice.host({ id, slots, text, pri }) : null;
     this.last = this.now; this.free = this.now + (dur ?? showTime(text)) + 0.4;
     if (dur === null) this.onLine(text, 'color');
+    return dur ?? showTime(text);
   }
 }
 
