@@ -141,7 +141,8 @@ See [Configuration](docs/configuration.md) for the full reference and [Security 
 
 - [How to play: modes, controls and weapons](docs/gameplay.md)
 - [Architecture and asset pipeline](docs/architecture.md)
-- [Multiplayer plan (proposed)](docs/multiplayer-plan.md)
+- [Multiplayer plan](docs/multiplayer-plan.md)
+- [Rivals, season, store and costumes plan (proposed)](docs/season-plan.md)
 - [Configuration reference](docs/configuration.md)
 - [Deployment](docs/deployment.md)
 - [Troubleshooting](docs/troubleshooting.md)
