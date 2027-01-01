@@ -10,4 +10,4 @@ export const UPDATE = 1, WELCOME = 2, INPUT = 3;
 export const RUNS = 16;
 
 /** The match a browser has come into, and which contestant it plays (-1: only watching). */
-export interface Welcome { mode: Mode; seed: number; duration: number; shoppers: number; names: string[]; me: number; tick: number; now: number; run: number; rules?: Rules }
+export interface Welcome { mode: Mode; seed: number; duration: number; shoppers: number; names: string[]; me: number; tick: number; now: number; run: number; rules?: Rules; floor?: number }

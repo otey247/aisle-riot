@@ -1,5 +1,6 @@
 // Map 01 / The Big Box — one public floor, eight departments looping around the Demo Court.
 import { D, STORE, ITEMS, ItemKind, DeptId, DEPT } from './defs';
+import { planOf, carry, turn, swing, carryRect } from './floor';
 
 export type FixKind =
   | 'outer' | 'partition' | 'gondola' | 'wallshelf' | 'lowrack' | 'counter' | 'softbin' | 'platform'
@@ -62,6 +63,8 @@ export interface StoreMap {
   startStock: { kind: ItemKind; bay: number }[];
   stripes: Rect[]; // red floor stripe to the Court
   dress: Dress[];
+  /** which floor this is, and which department stands in each room (floor.ts). `dept` everywhere is the room */
+  floor: number; plan: DeptId[];
 }
 
 export const HASH_CELL = 2;
@@ -81,7 +84,7 @@ export function deptCenter(d: number) { const r = deptRect(d); return { x: (r.x0
 
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
-export function buildMap(): StoreMap {
+export function buildMap(floor = 0): StoreMap {
   const solids: Solid[] = [];
   const slopes: Slope[] = [];
   const bays: Bay[] = [];
@@ -432,6 +435,29 @@ export function buildMap(): StoreMap {
     { x: 6, y: 78 }, { x: 42, y: 78 }, { x: 78, y: 78 },
   ];
 
+  // ---------- The floor plan: each department goes to the room it has tonight ----------
+  const plan = planOf(floor), to: number[] = [];
+  plan.forEach((d, room) => { to[d] = room; });
+  if (plan.some((d, room) => d !== room)) {
+    const stays = new Set<FixKind>(['outer', 'partition', 'rack']);
+    const go = to.map((room, d) => carry(d, room)), moves = solids.map(s => !stays.has(s.kind) && s.dept !== DEPT.court);
+    const dirOf = (nx: number, ny: number) => DIRS.findIndex(d => d[0] === nx && d[1] === ny);
+    const face2 = (o: Dress | Bay, c: ReturnType<typeof carry>) => { [o.x, o.y] = c(o.x, o.y); if (o.nx || o.ny) [o.nx, o.ny] = DIRS[turn(c, dirOf(o.nx, o.ny))]; };
+    for (const o of dress) if (moves[o.solid]) face2(o, go[solids[o.solid].dept]);
+    for (const b of bays) if (moves[b.solid]) {
+      const c = go[b.dept], stand = b.ay - b.y; // (a bin is reached from its south side: world.ts looks for a better one)
+      face2(b, c); b.dept = to[b.dept] as DeptId;
+      if (b.nx || b.ny) { b.ax = b.x + b.nx * 0.85; b.ay = b.y + b.ny * 0.85; } else { b.ax = b.x; b.ay = b.y + stand; }
+    }
+    for (const s of slopes) { const c = go[deptAt((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2)]; carryRect(c, s); s.dir = turn(c, s.dir); }
+    for (const r of rideSpots) { const c = go[DEPT.wheels]; r.yaw = swing(c, r.yaw); [r.x, r.y] = c(r.x, r.y); }
+    solids.forEach((s, i) => {
+      if (!moves[i]) return;
+      const c = go[s.dept]; carryRect(c, s); if (s.face !== undefined) s.face = turn(c, s.face);
+      s.axis = s.x1 - s.x0 >= s.y1 - s.y0 ? 0 : 1; s.dept = to[s.dept] as DeptId;
+    });
+  }
+
   // ---------- Spatial hash ----------
   const lists: number[][] = [];
   for (let i = 0; i < HASH_N * HASH_N; i++) lists.push([]);
@@ -442,7 +468,7 @@ export function buildMap(): StoreMap {
   }
   const hash = lists.map(l => Int32Array.from(l));
 
-  return { solids, slopes, bays, doors, spawns, lanes, doorZones, pads, rideSpots, recovery, hash, startStock, stripes, dress };
+  return { solids, slopes, bays, doors, spawns, lanes, doorZones, pads, rideSpots, recovery, hash, startStock, stripes, dress, floor, plan };
 }
 
 export function slopeHeight(s: Slope, x: number, y: number): number {

@@ -29,6 +29,7 @@ All of these are from the current build at the high quality tier, with the game'
 - **Launch ramps:** unfold a track kit into a ramp and drive a cart up it to clear the shelves, throw a trick, land on somebody and stamp a Frequent Flyer card for prize boxes. The landing spot is drawn on the floor before you build. Rivals build and jump them too.
 - **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, a cord that dumps the gunk tank, or the Big Jump, where the longest flight off one very large ramp wins. Contestants also hold grudges and come back for whoever hit or robbed them.
 - **A staged ending:** the hit of the night in slow motion from two cameras, a podium called third to first, confetti for the winner and the gunk tank for everybody else.
+- **A store that moves:** the departments change places between episodes, with their signs, landmarks and stock. There are 576 ways to put them, and a match is as fair in one as in another.
 - **A store worth raiding:** toys out of their boxes on every aisle, from bins of plush to giants hung from the roof and a railway overhead, all of them invented brands.
 - **A produced show:** a recorded host and store PA with live captions, produced music in stems that rises with the match, recorded effects and a studio audience, and invented sponsors on the set.
 - **Realistic contestants:** sixteen skinned, animated kid characters with two detail levels, plus a procedural cast that stands in whenever the model files are absent.
@@ -101,6 +102,9 @@ npm run season
 
 # Every episode's own rules, from end to end, and two different ones at the same time
 npm run twists
+
+# All 576 floor plans can be played, and matches on them come out like the usual ones
+npm run floors
 
 # Matches played from outside: bad commands, lost connections, sixteen players
 npm run players

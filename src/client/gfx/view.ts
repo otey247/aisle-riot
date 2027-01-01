@@ -363,16 +363,7 @@ export class View implements ViewApi {
     MT.attach(r, this.scene, this.camera, () => !!(this.composer && this.fxPass)); // env: texture upgrades compile for the main pass
     this.studio = new StudioGfx(this.map, aniso);
     this.scene.add(this.studio.group);
-    // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
-    this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
-    this.mirror.setHeaders(storeHeaders(this.map), HEADER.y0, HEADER.y1);
-    for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
-    for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
-
-    // what stands between a replay's camera and the play, with the toys that are heaped on it (gfx/toybox.ts)
-    const heaped: Record<string, number> = { softbin: 0.65, table: 1.05, season: 1.7 };
-    for (const s of this.map.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.top > 0.5) this.lens.push({ x0: s.x0 - 0.1, y0: s.y0 - 0.1, x1: s.x1 + 0.1, y1: s.y1 + 0.1, top: s.top + (heaped[s.kind] ?? 0.12) });
-
+    this.survey();
     // the fixtures' glow panels at their real luminance; props hung high stop casting the key's shadow
     this.rig.calibrateEmissives(this.store.group); this.rig.calibrateEmissives(this.studio.group);
     this.rig.liftHighCasters(this.store.group); this.rig.liftHighCasters(this.studio.group);
@@ -384,6 +375,43 @@ export class View implements ViewApi {
     // the store lights itself (gfx/lighting.ts), with the tier's lights in place, so no material compiles twice
     this.bootProbe();
     this.resize();
+  }
+
+  /** what the camera, the lenses and the floor's reflections have to know about where things stand */
+  private survey() {
+    this.hard.length = this.tall.length = this.lens.length = 0;
+    // what stands on the floor hides the lamps' worked-out reflections in it (gfx/mirror.ts)
+    this.mirror.setOccluders([...storeOccluders(this.map), ...studioOccluders()]);
+    this.mirror.setHeaders(storeHeaders(this.map), HEADER.y0, HEADER.y1);
+    for (const s of this.map.solids) if (s.kind === 'outer' || s.kind === 'partition') this.hard.push({ x0: s.x0 - 0.3, y0: s.y0 - 0.3, x1: s.x1 + 0.3, y1: s.y1 + 0.3, top: s.kind === 'outer' ? 99 : 4.2 });
+    for (const s of this.map.solids) if (s.top >= 1.1) this.tall.push({ x0: s.x0 - 0.15, y0: s.y0 - 0.15, x1: s.x1 + 0.15, y1: s.y1 + 0.15, top: s.kind === 'outer' ? 99 : s.kind === 'partition' ? 4.2 : s.top + 0.1 });
+
+    // what stands between a replay's camera and the play, with the toys that are heaped on it (gfx/toybox.ts)
+    const heaped: Record<string, number> = { softbin: 0.65, table: 1.05, season: 1.7 };
+    for (const s of this.map.solids) if (s.kind !== 'outer' && s.kind !== 'partition' && s.top > 0.5) this.lens.push({ x0: s.x0 - 0.1, y0: s.y0 - 0.1, x1: s.x1 + 0.1, y1: s.y1 + 0.1, top: s.top + (heaped[s.kind] ?? 0.12) });
+  }
+
+  /** which floor the store is built on (sim/floor.ts) */
+  get floor() { return this.map.floor; }
+  /**
+   * The departments change places: the store is built again, and nothing is drawn until its programs are compiled, its
+   * texture sets are in and the lamps' horizon is baked. The old one's materials live until then, so that what both of
+   * them use compiles once; its geometry and its floor, most of the memory, go before the new ones arrive on the card.
+   */
+  private furnish(floor: number) {
+    const old = this.store, r = this.renderer, t = tierRender(this.quality);
+    this.scene.remove(old.group); old.thin();
+    this.map = buildMap(floor);
+    const store = this.store = buildStore(this.map, r.capabilities.getMaxAnisotropy(), r.capabilities.maxTextureSize >= 4096 ? 4096 : 2048, this.mirror);
+    this.scene.add(store.group); this.survey();
+    this.rig.calibrateEmissives(store.group); this.rig.liftHighCasters(store.group); store.setShadows(t.shadows);
+    const id = ++this.holdId; this.holding = true; this.holdK = 0; this.holdAt = performance.now();
+    // (whatever is slow to arrive is let in later, as it is at the start of the page)
+    const inTime = Promise.race([store.ready(), new Promise<void>(res => setTimeout(res, 2500))]);
+    void inTime.then(() => (this.holdId === id ? this.holdFor(!t.post) : undefined)).then(() => {
+      old.dispose(); if (this.store !== store) return;
+      this.rig.watch(store.group, this.studio.group); this.rig.invalidateProbe(this.time); this.captureProbe(t.post ? 2 : 1);
+    });
   }
 
   /**
@@ -684,6 +712,7 @@ export class View implements ViewApi {
     this.studio.setWorld(w, me);
     this.stagedK = false; this.rate = 1; this.podium(false); this.doors(false); this.studio.seal(false);
     if (!w) return;
+    if (w.map.floor !== this.map.floor) this.furnish(w.map.floor);
     this.interp.reset(w); this.held.reset();
     this.items = new ItemsGfx(w, this.renderer.capabilities.getMaxAnisotropy()); this.scene.add(this.items.group);
     this.actors = new ActorsGfx(w, me, this.settings, profile); this.scene.add(this.actors.group); this.actors.setQuality(this.quality);

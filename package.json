@@ -30,6 +30,7 @@
     "rivals": "node tools/bundle.mjs tools/rivals-check.ts out/rivals-check.cjs && node out/rivals-check.cjs",
     "season": "node tools/bundle.mjs tools/season-check.ts out/season-check.cjs && node out/season-check.cjs",
     "twists": "node tools/bundle.mjs tools/twist-check.ts out/twist-check.cjs && node out/twist-check.cjs",
+    "floors": "node tools/bundle.mjs tools/floor-check.ts out/floors.cjs && node out/floors.cjs",
     "temper": "node tools/bundle.mjs tools/temper-check.ts out/temper-check.cjs && node out/temper-check.cjs 40 24",
     "soak": "esbuild tools/soak.ts --bundle --platform=node --outfile=out/soak.cjs --log-level=error && node out/soak.cjs batch toyrun 1 4 0.6"
   },

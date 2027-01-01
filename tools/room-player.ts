@@ -22,7 +22,7 @@ export class Player {
   matches = 0; over: string = ''; /** matches it was given before it had been told that one was on */ early = 0; heard = 0;
   /** nobody is looking at the page: it draws nothing, and only the connection is alive */
   hidden = false; idle = false; /** is told of every step that is shown */ watch?: () => void;
-  readonly me: Me; private lag = 0; private readonly hands = new Hands(); private readonly cmd = emptyCmd();
+  readonly me: Me; private lag = 0; private asked = 0; private readonly hands = new Hands(); private readonly cmd = emptyCmd();
   constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }; }
 
   come(socket: Socket, open = true): this {
@@ -31,6 +31,8 @@ export class Player {
       room: v => { this.view = v; this.heard++; },
       match: s => { if (!this.leads) s.ahead = null; this.session = s; this.matches++; if (!this.online.view?.playing) this.early++; this.hands.take(s.w, s.me); },
       over: why => { this.over = why; },
+      // (asked whether they are there, they put a guard up for a moment: some of them stand in a doorway for the better part of a minute)
+      idle: secs => { this.asked = secs > 0 ? 0.3 : 0; },
     };
     this.online = new Online(socket, this.me, on);
     if (open) socket.onopen?.(null);
@@ -47,7 +49,7 @@ export class Player {
     const s = this.session, me = s.w.shoppers[s.me], out = !me || me.state === 'out', d = Math.min(0.1, this.lag); this.lag = 0;
     s.follow(out ? s.w.shoppers.find(o => o.state !== 'out')?.id ?? 0 : s.me);
     const c = out || this.idle ? null : this.hands.think(s.w, me.id);
-    if (c) { Object.assign(this.cmd, c); for (const a of c.actions) s.choose(a); }
+    if (c) { Object.assign(this.cmd, c); if (this.asked > 0) { this.asked -= d; this.cmd.brace = true; } for (const a of c.actions) s.choose(a); }
     s.advance(d, c ? this.cmd : null, { after: this.watch }, 5);
   }
 }

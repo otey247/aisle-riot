@@ -1,10 +1,11 @@
 // The Big Box: shell, fixtures, signage and the pieces of set that react to the match
 // (shutters, lockdown lighting, exit arrows, the rocket over the Demo Court).
 import * as THREE from 'three';
-import { Batch, applyCutout } from './batch';
+import { Batch, placed, quarterTurns, applyCutout } from './batch';
 import type { StoreMap, Solid, Slope } from '../../sim/map';
 import { deptAt } from '../../sim/map';
-import { DEPT_HUE, STORE, D, ITEMS } from '../../sim/defs';
+import { carry, carryRect, type Carry } from '../../sim/floor';
+import { DEPT, DEPT_HUE, STORE, D, ITEMS } from '../../sim/defs';
 import type { World } from '../../sim/world';
 import * as TX from './textures';
 import type { FloorMirror, Occluder } from './mirror';
@@ -54,11 +55,15 @@ export interface StoreGfx {
   /** resolves when the texture sets and props for the current tier have arrived and been swapped in (or failed) */
   ready(): Promise<void>;
   dispose(): void;
+  /** it is on its way out: the heavy part goes at once (geometry, the floor's paint), the rest with dispose() */
+  thin(): void;
 }
 
 const STANDEE_GEO = new THREE.PlaneGeometry(1.1, 2.2);
 const OCULUS = 8.2; // radius of the skylight drum over the Demo Court
 const TRUSS = 1.7; // truss depth below the deck
+/** a floor plan's move, as a matrix in render space */
+const planMatrix = (c: Carry) => { const [x, y] = c(0, 0), [ax, ay] = c(1, 0), [bx, by] = c(0, 1); return new THREE.Matrix4().set(ax - x, 0, bx - x, x, 0, 1, 0, 0, ay - y, 0, by - y, y, 0, 0, 0, 1); };
 const onPerimeter = (s: Solid) => s.x0 < 1.2 || s.y0 < 1.2 || s.x1 > STORE - 1.2 || s.y1 > STORE - 1.2;
 
 /** the doorway headers: slabs over the partitions' openings, from HEADER.y0 to HEADER.y1 above the floor, `lip` proud of the wall */
@@ -143,7 +148,18 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
   const rackSpots: RackSpot[] = [];
   const ownExtra: { dispose(): void }[] = []; // upgrades made here (posters, printed decor), freed with the store
   const mA = new THREE.Matrix4(), mB = new THREE.Matrix4();
-  const toys = new ToyBox(wall, CEIL);
+  const toys = new ToyBox(wall, CEIL, map.plan);
+  // rooms keep their numbers; what is painted, hung and shown in them goes by the department that is in there tonight
+  const plan = map.plan, standsIn = (d: number) => plan.indexOf(d as (typeof plan)[number]);
+  /** a fixture drawn by its designed shape rather than by its box: as it stood in its own department's room */
+  const asDesigned = (s: Solid, draw: (s: Solid) => void) => {
+    const home = plan[s.dept]; if (home === s.dept) { draw(s); return; }
+    const h = { ...s }; carryRect(carry(s.dept, home), h); h.axis = h.x1 - h.x0 >= h.y1 - h.y0 ? 0 : 1;
+    placed(planMatrix(carry(home, s.dept)), () => draw(h));
+  };
+  /** a landmark turns with its wall and is never mirrored: how many quarter turns from its own room, and the turn */
+  const turned = (d: number) => { const ring = [0, 0, 1, 3, 0, 1, 3, 2, 2]; return (ring[standsIn(d)] - ring[d] + 4) % 4; };
+  const landmark = (d: number, draw: () => void) => { const k = turned(d); placed(k ? quarterTurns(k) : null, draw); };
 
   // powder-coated and painted steel is a dielectric: metalness 0 (the old 0.12 only greyed the colour)
   const fixMat = applyCutout(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 }));
@@ -198,15 +214,15 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const xm = (s.x0 + s.x1) / 2, runs = splitAt(s.y0, s.y1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const ym = (runs[i] + runs[i + 1]) / 2;
-          bx(cmu, s.x0 - 0.03, runs[i], xm, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x0 - 1, ym), 50));
-          bx(cmu, xm, runs[i], s.x1 + 0.03, runs[i + 1], 2.82, 2.9, deptColor(deptAt(s.x1 + 1, ym), 50));
+          bx(cmu, s.x0 - 0.03, runs[i], xm, runs[i + 1], 2.82, 2.9, deptColor(plan[deptAt(s.x0 - 1, ym)], 50));
+          bx(cmu, xm, runs[i], s.x1 + 0.03, runs[i + 1], 2.82, 2.9, deptColor(plan[deptAt(s.x1 + 1, ym)], 50));
         }
       } else {
         const ym = (s.y0 + s.y1) / 2, runs = splitAt(s.x0, s.x1);
         for (let i = 0; i + 1 < runs.length; i++) {
           const xm = (runs[i] + runs[i + 1]) / 2;
-          bx(cmu, runs[i], s.y0 - 0.03, runs[i + 1], ym, 2.82, 2.9, deptColor(deptAt(xm, s.y0 - 1), 50));
-          bx(cmu, runs[i], ym, runs[i + 1], s.y1 + 0.03, 2.82, 2.9, deptColor(deptAt(xm, s.y1 + 1), 50));
+          bx(cmu, runs[i], s.y0 - 0.03, runs[i + 1], ym, 2.82, 2.9, deptColor(plan[deptAt(xm, s.y0 - 1)], 50));
+          bx(cmu, runs[i], ym, runs[i + 1], s.y1 + 0.03, 2.82, 2.9, deptColor(plan[deptAt(xm, s.y1 + 1)], 50));
         }
       }
       bx(cmu, s.x0 - 0.05, s.y0 - 0.05, s.x1 + 0.05, s.y1 + 0.05, 3.8, 3.9, STEEL);
@@ -285,7 +301,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const px = alongY ? off + f * 0.7 : a, py = alongY ? a : off + f * 0.7;
         if (px < 0.5 || py < 0.5 || px > STORE - 0.5 || py > STORE - 0.5 || blocked(px, py)) continue;
         mm.makeTranslation(x, 1.52, y).multiply(rot.makeRotationY(alongY ? (f > 0 ? Math.PI / 2 : -Math.PI / 2) : (f > 0 ? 0 : Math.PI)));
-        forDept(deptAt(px, py)).add(new THREE.PlaneGeometry(2.1, 2.1), mm, 0xffffff);
+        forDept(plan[deptAt(px, py)]).add(new THREE.PlaneGeometry(2.1, 2.1), mm, 0xffffff);
       }
     }
     for (const [d, b] of batches) {
@@ -487,7 +503,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
             if (r() < 0.07) { t += w * 0.8; continue; }
             // some runs are the toy itself, out of its box
             if (r() < 0.3) {
-              const kind = toys.next(s.dept), k = Math.min(1, toys.fit(kind, 0.5, e.depth - 0.15, room - 0.06)), tw = toy(kind, 0).w * k + 0.05;
+              const kind = toys.next(plan[s.dept]), k = Math.min(1, toys.fit(kind, 0.5, e.depth - 0.15, room - 0.06)), tw = toy(kind, 0).w * k + 0.05;
               const yaw = Math.atan2(e.nx, e.ny);
               for (let q = 0; q < Math.min(run, 3) && t + tw < h - 0.03; q++) { const p = onFace(e, t + tw / 2, 0.07 + (e.depth - 0.1) / 2, z); toys.put('loose', kind, p[0], p[1], p[2], yaw + (r() - 0.5) * 0.5, k, 0.84); t += tw; }
               if (t + 0.3 > h) break;
@@ -516,7 +532,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         if (z1 - z0 > 0.2) slotB.plane([sx - rx, z0, sy - rz], [sx + rx, z0, sy + rz], [sx + rx, z1, sy + rz], [sx - rx, z1, sy - rz], 0xffffff, [0, z0 / 0.05, 1, z1 / 0.05]);
       }
     }
-    if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.72, s.id, s.dept);
+    if (o.overstock && !openTop) overstock(s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, capTop + 0.02, 0.85, 0.72, s.id, plan[s.dept]);
   }
   function bigPack(x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, ci: number) {
     const uv = cell(ci), W = 0xf2f2f2, S = 0xd9d9d9, top = hslc(packHue(ci), 66, 42);
@@ -599,17 +615,17 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
           PB(p0, p1, z + 0.1, z + 0.14, WOOD);
           for (const q of [p0, p1 - 0.1]) PB(q, q + 0.1, z, z + 0.1, 0x9a784c);
           const maxH = (z > 3 ? TOP + 0.55 : Z2 - 0.14) - (z + 0.14);
-          if (onX) overstock(p0 + 0.03, v0 + 0.03, p1 - 0.03, v1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), s.dept, s.y0 < 1 ? 1 : -1);
-          else overstock(v0 + 0.03, p0 + 0.03, v1 - 0.03, p1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), s.dept, s.x0 < 1 ? 1 : -1);
+          if (onX) overstock(p0 + 0.03, v0 + 0.03, p1 - 0.03, v1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), plan[s.dept], s.y0 < 1 ? 1 : -1);
+          else overstock(v0 + 0.03, p0 + 0.03, v1 - 0.03, p1 - 0.03, z + 0.14, maxH, 0.95, s.id * 31 + i * 7 + k + (z > 3 ? 100 : 0), plan[s.dept], s.x0 < 1 ? 1 : -1);
         }
       }
     }
   }
 
   let standeeN = 0, beltN = 0;
-  const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.x0 - b.x0);
+  const kiosks = map.solids.filter(s => s.kind === 'kiosk').sort((a, b) => a.id - b.id);
   for (const s of map.solids) {
-    const dc = deptColor(s.dept, 46), dcDark = deptColor(s.dept, 32), dcLight = deptColor(s.dept, 62, 80);
+    const own = plan[s.dept], dc = deptColor(own, 46), dcDark = deptColor(own, 32), dcLight = deptColor(own, 62, 80);
     switch (s.kind) {
       case 'gondola': case 'endcap': shelving(s, { header: ROYAL, overstock: true }); break;
       case 'wallshelf': shelving(s, { header: ROYAL, headerH: 0.26, overstock: !onPerimeter(s) }); if (onPerimeter(s)) racking(s); break;
@@ -624,7 +640,8 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       }
       case 'kiosk': {
         shelving(s, { body: STEEL_DK, header: ROYAL_DK });
-        const cx = (s.x0 + s.x1) / 2, n = kiosks.indexOf(s);
+        asDesigned(s, s => {
+        const cx = (s.x0 + s.x1) / 2, n = kiosks.findIndex(k => k.id === s.id);
         // numbered lane light on a pole
         bx(fix, cx - 0.035, s.y0 + 0.1, cx + 0.035, s.y0 + 0.17, s.top, 3.05, STEEL);
         const u0 = n / 6 + 0.004, u1 = (n + 1) / 6 - 0.004, L0 = 3.05, L1 = 3.5, hw = 0.225, cy = s.y0 + 0.135;
@@ -644,10 +661,11 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         cashRegister(prop, glow, cx + 0.2 + (r(1) - 0.5) * 0.12, s.y0 + 0.66 + (r(2) - 0.5) * 0.08, s.top, (r(3) - 0.5) * 0.35);
         bx(prop, cx - 0.5, s.y0 + 0.2, cx - 0.36, s.y0 + 0.34, s.top, s.top + 0.06, PUTTY);
         bx(prop, cx - 0.48, s.y0 + 0.215, cx - 0.38, s.y0 + 0.262, s.top + 0.06, s.top + 0.066, POS_DARK);
+        });
         break;
       }
       case 'house': {
-        shelving(s, { body: deptColor(s.dept, 84, 45), header: undefined });
+        shelving(s, { body: deptColor(own, 84, 45), header: undefined });
         // gable roof and trim
         const alongX = s.x1 - s.x0 >= s.y1 - s.y0;
         fix.roof(s.x0 - 0.12, s.top, s.y0 - 0.12, s.x1 + 0.12, s.top + (alongX ? 0.55 : 0.5), s.y1 + 0.12, alongX, dcDark);
@@ -656,6 +674,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       }
       case 'season': {
         shelving(s, { body: dc, header: YELLOW });
+        asDesigned(s, s => {
         // stepped crown with a bunch of balloons
         bx(fix, s.x0 + 1.1, s.y0 + 0.9, s.x1 - 1.1, s.y1 - 0.9, s.top, s.top + 0.35, WHITE);
         const cx = s.x0 + 1.5, cy = (s.y0 + s.y1) / 2, r = rnd(s.id * 53 + 9);
@@ -666,6 +685,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
           prop.add(new THREE.SphereGeometry(0.3, 14, 10), mA.makeTranslation(bxp, hgt, byp).multiply(mB.makeScale(1, 1.18, 1)), hslc(hues[(k + s.id) % 7], 82, 54));
           beam(prop, cx, s.top + 0.35, cy, bxp, hgt - 0.34, byp, 0.012, 0xdfe3e9);
         }
+        });
         break;
       }
       case 'lowrack': shelving(s, { body: PANEL }); break;
@@ -685,10 +705,12 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         break;
       }
       case 'platform':
+        asDesigned(s, s => {
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0, s.top - 0.08, STEEL_DK);
         bx(fix, s.x0 - 0.02, s.y0 - 0.02, s.x1 + 0.02, s.y1 + 0.02, s.top - 0.08, s.top - 0.02, YELLOW);
         bx(fix, s.x0, s.y0, s.x1, s.y1, s.top - 0.02, s.top, 0x566176);
         for (let x = s.x0 + 0.6; x < s.x1 - 0.3; x += 1.2) glow.box(x - 0.2, 0.28, s.y0 - 0.012, x + 0.2, 0.36, s.y1 + 0.012, new THREE.Color(1.3, 1.05, 0.3), { shade: 1 });
+        });
         break;
       case 'pedestal':
         bx(fix, s.x0 + 0.08, s.y0 + 0.08, s.x1 - 0.08, s.y1 - 0.08, s.base, s.top - 0.08, WHITE);
@@ -696,6 +718,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         bx(fix, s.x0, s.y0, s.x1, s.y1, s.base, s.base + 0.08, INK);
         break;
       case 'belt': {
+        asDesigned(s, s => {
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0, 0.12, INK);
         bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, s.top - 0.12, ROYAL);
         bx(fix, s.x0 + 0.03, s.y0, s.x1 - 0.03, s.y1, 0.12, 0.3, ROYAL_DK);
@@ -716,6 +739,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const dy = s.y0 + 0.9 + ((n * 0.37) % 1) * 1.6;
         // a three-sided prism across the belt, lying on a face (its foot 2 mm clear of the belt)
         fix.add(new THREE.CylinderGeometry(0.034, 0.034, s.x1 - s.x0 - 0.24, 3).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2), mA.makeRotationY((n % 3 - 1) * 0.05).premultiply(mB.makeTranslation(cx, s.top + 0.019, dy)), 0x2b3038);
+        });
         break;
       }
       case 'standee': {
@@ -743,6 +767,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         bx(fix, s.x0 + 0.9, s.y0 + 0.9, s.x1 - 0.9, s.y1 - 0.9, s.top + 0.5, s.top + 0.56, YELLOW, { bottom: true });
         break;
       case 'island': {
+        asDesigned(s, s => {
         bx(fix, s.x0 + 0.05, s.y0 + 0.05, s.x1 - 0.05, s.y1 - 0.05, 0, 0.12, INK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0.12, s.top - 0.08, STEEL_DK);
         bx(fix, s.x0, s.y0, s.x1, s.y1, 0.5, 0.62, YELLOW);
@@ -751,12 +776,13 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         const cy = (s.y0 + s.y1) / 2, cx = (s.x0 + s.x1) / 2, m = new THREE.Matrix4();
         bx(fix, s.x0 + 0.5, cy - 0.5, s.x1 - 0.5, cy + 0.5, s.top, s.top + 0.1, 0x2c3038);
         for (const lx of [s.x0 + 1.5, s.x1 - 1.5]) {
-          fix.add(new THREE.TorusGeometry(0.7, 0.09, 8, 28), m.makeTranslation(lx, s.top + 0.8, cy), deptColor(s.dept, 48));
+          fix.add(new THREE.TorusGeometry(0.7, 0.09, 8, 28), m.makeTranslation(lx, s.top + 0.8, cy), deptColor(own, 48));
           fix.add(new THREE.TorusGeometry(0.7, 0.03, 6, 28), m.makeTranslation(lx, s.top + 0.8, cy + 0.11), YELLOW);
         }
         fix.add(new THREE.CylinderGeometry(1.15, 1.2, 0.16, 32), m.makeTranslation(cx, s.top + 0.18, cy), STEEL_LT);
         fix.add(new THREE.CylinderGeometry(1.2, 1.2, 0.05, 32), m.makeTranslation(cx, s.top + 0.115, cy), YELLOW);
         buggy(cx, s.top + 0.26, cy, 0.5, 1.15, RED);
+        });
         break;
       }
       case 'rack': {
@@ -821,7 +847,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       const off = (side === 0 ? -1 : 1) * 0.59;
       if (alongY) mA.makeTranslation(d.cx + off, 3.86, d.cy).multiply(mB.makeRotationY(side === 0 ? -Math.PI / 2 : Math.PI / 2));
       else mA.makeTranslation(d.cx, 3.86, d.cy + off).multiply(mB.makeRotationY(side === 0 ? Math.PI : 0));
-      signFor(dept).add(new THREE.PlaneGeometry(sw, sh), mA, 0xffffff);
+      signFor(plan[dept]).add(new THREE.PlaneGeometry(sw, sh), mA, 0xffffff);
     }
     // yellow guard posts tucked against each jamb
     for (const end of [0, 1]) for (const side of [-1, 1]) {
@@ -870,7 +896,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     const W = FIX_SIGNS.w, H = FIX_SIGNS.h, y = FIX_SIGNS.y; // the floor's lamp reflections pass behind them (mirror.ts signsClear)
     for (let k = 0; k < 4; k++) {
       const a = k * Math.PI / 2;
-      signFor(dpt).add(new THREE.PlaneGeometry(W, H), mA.makeTranslation(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2).multiply(mB.makeRotationY(a)), 0xffffff);
+      signFor(plan[dpt]).add(new THREE.PlaneGeometry(W, H), mA.makeTranslation(cx + Math.sin(a) * W / 2, y, cy + Math.cos(a) * W / 2).multiply(mB.makeRotationY(a)), 0xffffff);
     }
     // open square frame: rails top and bottom, a dark liner inside, four rods up to the trusses
     const q = W / 2;
@@ -946,7 +972,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       bx(wall, x0 - 0.03, y0 - 0.03, x1 + 0.03, y1 + 0.03, z - 0.06, z + 0.02, YELLOW, { bottom: true });
     };
     // Plush Parade: a giant bear sitting on the north wall, looking down the stripe at the court
-    {
+    landmark(1, () => {
       const X = 42, Z = 2.95, Y = 1.35; // render: x, height of the seat, distance out from the wall
       plinth(X - 2.5, 0.0, X + 2.5, 2.6, Z);
       // (short brackets: they stay over the shelf, out of the way of heads and of the camera behind them)
@@ -965,9 +991,9 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       // scarf
       prop.add(new THREE.TorusGeometry(0.78, 0.2, 10, 28).rotateX(Math.PI / 2), mA.makeTranslation(X, Z + 2.22, Y + 0.08), ROYAL);
       prop.add(new THREE.BoxGeometry(0.4, 0.9, 0.12), mA.makeTranslation(X + 0.5, Z + 1.75, Y + 0.95).multiply(mB.makeRotationZ(-0.12)), ROYAL);
-    }
+    });
     // Building Yard: a brick-built robot on the west wall
-    {
+    landmark(3, () => {
       const X = 1.15, Y = 42, Z = 3.6;
       plinth(0.0, Y - 2.4, 2.3, Y + 2.4, Z);
       for (const o of [-2.1, 2.1]) beam(wall, 2.2, Z - 0.3, Y + o, 0.3, Z - 1.7, Y + o, 0.1, ROYAL_DK);
@@ -994,9 +1020,9 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       glow.box(X + 0.47, Z + 1.42, Y + 0.1, X + 0.475, Z + 1.56, Y + 0.38, new THREE.Color(1.6, 1.2, 0.3), { shade: 1 });
       prop.add(new THREE.CylinderGeometry(0.03, 0.03, 0.5, 8), mA.makeTranslation(X, Z + 3.7, Y), 0x4a5463);
       prop.add(S(0.11, 12, 8), mA.makeTranslation(X, Z + 3.98, Y), R);
-    }
+    });
     // Sports & Foam: a giant target with foam darts stuck in it on the east wall
-    {
+    landmark(5, () => {
       const X = STORE - 0.12, Y = 42, Z = 6.0;
       const rings: [number, number][] = [[2.3, 0xe6e8ec], [1.85, 0xc4202e], [1.4, 0xe6e8ec], [0.95, 0x2452c4], [0.5, 0xf5c400]];
       rings.forEach(([r, c], i) => prop.add(new THREE.CylinderGeometry(r, r, 0.12 + i * 0.03, 40).rotateZ(Math.PI / 2), mA.makeTranslation(X - 0.06 - i * 0.015, Z, Y), c));
@@ -1007,21 +1033,21 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
         prop.add(new THREE.CylinderGeometry(0.11, 0.11, 1.3, 12), base.clone().multiply(mB.makeTranslation(0, 0.7, 0)), 0x2a8fe0);
         prop.add(new THREE.CylinderGeometry(0.13, 0.13, 0.2, 12), base.clone().multiply(mB.makeTranslation(0, 1.42, 0)), 0xf07a1a);
       }
-    }
+    });
     const dockT = shutterTex('STOCK ROOM'); dockT.anisotropy = Math.min(8, maxAniso);
     const dockMat = new THREE.MeshStandardMaterial({ map: dockT, roughness: 0.45, metalness: 0.4 });
-    // loading doors on the free stretch of the west and east walls, under the landmarks
-    for (const east of [false, true]) {
+    // loading doors on the free stretch of the Building Yard's and the sports department's walls, under the landmarks
+    for (const east of [false, true]) landmark(east ? DEPT.sports : DEPT.building, () => {
       const x = east ? STORE - 0.06 : 0.06;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 3.2), dockMat);
-      m.position.set(x, 1.6, 42); m.rotation.y = east ? -Math.PI / 2 : Math.PI / 2; m.matrixAutoUpdate = false; m.updateMatrix(); texPlanes.push(m);
+      m.position.set(x, 1.6, 42); m.rotation.y = east ? -Math.PI / 2 : Math.PI / 2; m.matrixAutoUpdate = false; m.updateMatrix(); m.matrix.premultiply(quarterTurns(turned(east ? DEPT.sports : DEPT.building))); texPlanes.push(m);
       const fx0 = east ? STORE - 0.14 : 0, fx1 = east ? STORE : 0.14;
       bx(wall, fx0, 42 - 2.3, fx1, 42 - 2.1, 0, 3.4, STEEL_DK); bx(wall, fx0, 42 + 2.1, fx1, 42 + 2.3, 0, 3.4, STEEL_DK);
       bx(wall, fx0 - (east ? 0.1 : 0), 42 - 2.3, fx1 + (east ? 0 : 0.1), 42 + 2.3, 3.2, 3.55, STEEL_DK, { bottom: true });
       for (const o of [-2.0, -0.67, 0.67, 2.0]) bollard(east ? STORE - 0.2 : 0.2, 42 + o);
-    }
+    });
     // Games & Gadgets: an oversized controller on the north wall
-    {
+    landmark(0, () => {
       const X = 7, Z = 7.4, Yw = 0.5;
       const body = 0x39424f;
       prop.add(new THREE.BoxGeometry(3.4, 1.5, 0.5), mA.makeTranslation(X, Z, Yw), body);
@@ -1035,7 +1061,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
       const bc = [0xf5c400, 0xc4202e, 0x2f9e4a, 0x2a8fe0];
       [[0, 0.36], [0.36, 0], [0, -0.36], [-0.36, 0]].forEach(([dx, dz], i) => prop.add(new THREE.CylinderGeometry(0.19, 0.19, 0.16, 18).rotateX(Math.PI / 2), mA.makeTranslation(X + 1.75 + dx, Z + 0.12 + dz, Yw + 0.3), bc[i]));
       glow.box(X - 0.5, Z + 0.3, Yw + 0.25, X + 0.5, Z + 0.42, Yw + 0.262, new THREE.Color(0.5, 1.2, 1.9), { shade: 1 });
-    }
+    });
   }
 
   // ---------- lockdown tint + carpet ring ----------
@@ -1305,6 +1331,7 @@ export function buildStore(map: StoreMap, maxAniso: number, floorSize: number, m
     // shadows are off on the low tier: the light shafts go with them
     setShadows(on) { fixMesh.castShadow = on; propMesh.castShadow = on; furMesh.castShadow = on; props.setShadows(on); toys.setShadows(on); shaftG.visible = on; },
     ready: () => MT.settledAll().then(() => props.ready()),
+    thin() { group.traverse(o => (o as THREE.Mesh).geometry?.dispose()); ft.color.dispose(); ft.rough.dispose(); },
     dispose() { gone = true; unwarm(); unPosters(); for (const s of slots) s.dispose(); props.dispose(); toys.dispose(); MT.cancelSwaps(owner); for (const o of ownExtra) o.dispose(); group.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); }); },
   };
 }

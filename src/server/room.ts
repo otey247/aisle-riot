@@ -12,6 +12,7 @@
 // played and when. The other is for `anybody`: a page is sent there when somebody presses play (lobby.ts), it starts by
 // itself, a bot takes over from whoever goes or falls asleep, and whoever comes late takes over from a bot.
 import { TICK, T } from '../sim/defs';
+import { another } from '../sim/floor';
 import { SKILL } from '../sim/bots';
 import { comeBack, dropOut, quit, takeOver } from '../sim/leaving';
 import { REWIND } from '../sim/distance';
@@ -74,7 +75,7 @@ const IN_HAND = 6, UNEVEN = 2;
 
 /** A room as it is written down. It shares what is in it with the room: write it down before anything else happens. */
 export interface KeptRoom {
-  anybody: boolean; code: string; settings: Settings; floor: number; number: number; ids: number; last: Outcome | null;
+  anybody: boolean; code: string; settings: Settings; floor: number; store: number; number: number; ids: number; last: Outcome | null;
   people: { id: number; token: string; seat: number; outfit: string; decal: string; playing: number; here: boolean }[];
   /** the match that was on, and the build it was played by: no other can go on with it */
   match: { v: string; scored: boolean; tally: Tally; w: KeptMatch } | null;
@@ -116,7 +117,7 @@ export class Room {
   settings: Settings;
   /** the match that is on */
   game: Game | null = null; private number = 0; private began = 0; private steps = 0; private scored = false;
-  last: Outcome | null = null; private floor = 0;
+  last: Outcome | null = null; private floor = 0; private store = 0; // (the seed of the match, and where the departments are for it)
   /** whom a match that has been taken up again is waiting for, and until when */
   private held: { who: Guest[]; until: number } | null = null; private tally = new Tally();
   /** something about the room is not as it was when it was last written down. (That a match has moved on goes without saying) */
@@ -146,11 +147,11 @@ export class Room {
   // ---------- being written down ----------
   keep(): KeptRoom {
     this.changed = false;
-    const { anybody, code, settings, floor, number, ids, last, game, scored, tally } = this;
-    return { anybody, code, settings, floor, number, ids, last, people: this.people.map(p => ({ id: p.id, token: p.token, seat: p.seat, outfit: p.outfit, decal: p.decal, playing: p.playing, here: p.here || !!this.held?.who.includes(p) })), match: game && { v: VERSION, scored, tally, w: putAway(game.w) } };
+    const { anybody, code, settings, floor, store, number, ids, last, game, scored, tally } = this;
+    return { anybody, code, settings, floor, store, number, ids, last, people: this.people.map(p => ({ id: p.id, token: p.token, seat: p.seat, outfit: p.outfit, decal: p.decal, playing: p.playing, here: p.here || !!this.held?.who.includes(p) })), match: game && { v: VERSION, scored, tally, w: putAway(game.w) } };
   }
   private wake(k: KeptRoom, now: number) {
-    this.floor = k.floor; this.number = k.number; this.ids = k.ids; this.last = k.last;
+    this.floor = k.floor; this.store = k.store ?? 0; this.number = k.number; this.ids = k.ids; this.last = k.last;
     const m = k.match?.v === VERSION ? k.match : null, was: Guest[] = [];
     for (const o of k.people) { const p = new Guest(o.id, o.token, o.seat, o.outfit, o.decal, null); p.gone = now; p.playing = m ? o.playing : -1; this.people.push(p); if (o.here && p.playing >= 0) was.push(p); }
     if (!m || !this.people.length) return;
@@ -232,7 +233,7 @@ export class Room {
       case 'seat': if (a.seat < 0 ? !this.anybody : !this.people.some(o => o !== p && o.seat === a.seat)) { p.seat = a.seat; p.ready = false; } break;
       case 'look': p.outfit = a.outfit; p.decal = a.decal; break;
       case 'ready': p.ready = a.on && p.seat >= 0; break;
-      case 'settings': if (p === this.host && !this.game) this.settings = { mode: a.mode, minutes: a.minutes, difficulty: a.difficulty }; break;
+      case 'settings': if (p === this.host && !this.game) this.settings = { mode: a.mode, minutes: a.minutes, difficulty: a.difficulty, mixed: a.mixed }; break;
       case 'start': if (p === this.host && this.start(a.again, now)) return; break;
     }
     this.count(now);
@@ -313,9 +314,10 @@ export class Room {
   private start(again: boolean, now: number): boolean {
     const playing = this.people.filter(p => p.seat >= 0);
     if (this.game || this.closing || !playing.some(p => p.here)) return false;
-    const { mode, minutes, difficulty } = this.settings;
-    if (!again || !this.last) this.floor = Math.floor(this.rnd() * 1e9);
-    this.game = new Game({ mode, seed: this.floor, duration: mode === 'toyrun' ? minutes * 60 : 600, shoppers: SEATS, humans: playing.map(p => p.seat), skill: SKILL[difficulty], cover: this.anybody }, this.number = (this.number + 1) % RUNS);
+    const { mode, minutes, difficulty, mixed } = this.settings;
+    // (a rematch is the same match in the same store)
+    if (!again || !this.last) { this.floor = Math.floor(this.rnd() * 1e9); this.store = mixed ? another(this.store, this.floor) : 0; }
+    this.game = new Game({ mode, seed: this.floor, duration: mode === 'toyrun' ? minutes * 60 : 600, shoppers: SEATS, humans: playing.map(p => p.seat), skill: SKILL[difficulty], cover: this.anybody, floor: this.store }, this.number = (this.number + 1) % RUNS);
     this.began = now; this.steps = 0; this.scored = false; this.held = null; this.due = 0; this.tally = new Tally(playing.length, this.anybody);
     for (const p of this.people) {
       p.playing = p.seat; p.ready = p.asked = false;

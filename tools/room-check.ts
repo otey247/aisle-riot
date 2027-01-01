@@ -101,7 +101,7 @@ function anybody() {
   // and again
   const was = s.w.opts.seed, w = s.w; s.buzzer(); s.run(8, () => !s.room.game); const over = s.now; s.run(0.3); ok(Math.abs(b.view!.starts - BETWEEN) < 1000, 'after a match there is an ending to watch and a receipt to read', b.view!.starts);
   s.run(3); s.come(9); ok(Math.abs(s.now * 1000 + b.view!.starts - over * 1000 - ENDING) < 1000, 'but no more than the ending when somebody new comes along', b.view!.starts);
-  s.run(60, () => !!s.room.game); s.run(1); ok(s.w !== w && s.w.opts.seed !== was && s.players.filter(p => p.session?.w.opts.seed === s.w.opts.seed).length === 3, 'and the next one starts by itself, on another floor, with everybody who is still there');
+  s.run(60, () => !!s.room.game); s.run(1); ok(s.w !== w && s.w.opts.seed !== was && w.map.floor > 0 && s.w.map.floor > 0 && s.w.map.floor !== w.map.floor && s.players.filter(p => p.session?.w.opts.seed === s.w.opts.seed).length === 3, 'and the next one starts by itself, on another floor, with everybody who is still there');
   // the server goes in the middle of it
   s.run(20); const kept = s.kept(); s.restart(kept); for (const p of s.players.slice(1)) p.come(s.cable()); s.run(1.5); ok(s.room.anybody && s.room.game && s.players.slice(1).every(p => p.view!.anybody && s.w.shoppers[p.seat].away <= 0) && s.w.opts.cover, 'a room that is opened again is still one for anybody');
   for (const p of [...s.players]) if (p.online.view) p.online.leave(); s.run(0.5); const left = s.now; ok(!s.room.game, 'when they have all gone the match is over'); s.run(60, () => s.room.closed); ok(Math.abs(s.now - left - EMPTY_ANYBODY / 1000) < 2, 'and the room soon after', (s.now - left).toFixed(1));
@@ -173,6 +173,7 @@ function lineUp() {
   b.online.sit(-1); s.run(0.2); b.online.ready(true); s.run(0.2); ok(b.seat === -1 && !a.view!.people[1].ready, 'somebody who only looks on has nothing to be ready for'); b.online.sit(9);
   b.online.set({ mode: 'lss', minutes: 5, difficulty: 2 }); b.online.start(); s.run(0.2); ok(a.view!.settings.mode === 'toyrun' && !s.room.game, 'what is played, and when, is for the host to say');
   a.online.set({ mode: 'lss', minutes: 5, difficulty: 2 }); s.run(0.2); ok(c.view!.settings.mode === 'lss' && c.view!.settings.difficulty === 2, 'and the host has said');
+  a.online.set({ mode: 'lss', minutes: 5, difficulty: 2, mixed: true }); s.run(0.2); ok(c.view!.settings.mixed === true, 'the store can be rearranged as well');
   a.online.leave(); s.run(0.3); ok(b.online.host && b.view!.people.length === 2 && a.over === 'left', 'the host has gone, and whoever has been here longest is host');
 }
 function starting() {
@@ -226,7 +227,10 @@ function again() {
   b.online.sit(11); s.run(0.2); a.online.start(true); s.run(0.5); const two = s.w;
   ok(two !== one && two.opts.seed === one.opts.seed && b.session!.me === 11 && b.matches === 2 && b.w.tick > 5, 'a rematch: the same floor, and whoever wanted to be somebody else is');
   s.run(12); ok(!s.players.some(p => p.over) && two.ms.phase === 'play', 'commands for the last match do no harm in this one', s.players.map(p => p.over));
-  s.buzzer(); s.run(8); a.online.start(); s.run(0.5); ok(s.w.opts.seed !== one.opts.seed, 'and otherwise it is a new one');
+  s.buzzer(); s.run(8); a.online.start(); s.run(0.5); ok(s.w.opts.seed !== one.opts.seed && s.w.map.floor === 0, 'and otherwise it is a new one, in the usual store');
+  const done = () => { s.run(12); s.buzzer(); s.run(8); }, round = (rematch: boolean) => { done(); a.online.start(rematch); s.run(0.5); return s.w.map.floor; };
+  done(); a.online.set({ mode: 'toyrun', minutes: 5, difficulty: 1, mixed: true }); a.online.start(); s.run(0.5); const f = s.w.map.floor, g = round(true), h = round(false);
+  ok(f > 0 && g === f && h > 0 && h !== f && s.players.every(p => p.session!.w.map.floor === h), 'a rearranged store is another one every time, but for a rematch, and everybody is in the same one', [f, g, h]);
 }
 function strangers() {
   const s = new Stage(8), a = s.come(0);

@@ -31,16 +31,25 @@ It is all kept on your device. If the browser's storage is cleared, the season g
 
 **No two episodes play the same.** What is different is on the season screen, and once more on a card before the horn.
 
-| Episode | Show | What is different |
-| --- | --- | --- |
-| 1. Pilot | Toy Run | Nothing. It is where you make an enemy. |
-| 2. Clearance Night | Toy Run | Twenty boxes have a red tag, and each of those counts as two, in your hands, a cart or a bin. |
-| 3. Lights Out Special | Last Shopper Standing | Every show segment is Lights Out, and the rest of the store is not much brighter. |
-| 4. Stunt Night | Toy Run | Four big ramps stand in the doorways of the Demo Court. Each pays you once, and the Big Jump comes twice. |
-| 5. Holiday Rush | Toy Run | Four restocks instead of two, all in the Demo Court. |
-| 6. Grudge Match | Last Shopper Standing | There is a price on your rival. When that is settled, there is one on you. |
-| 7. Under Construction | Toy Run | Everybody starts with something to build: a tent to keep boxes in, or a track kit to fly off. |
-| 8. The Finale | Toy Run | All five show segments, the Golden Box last. The table decides who starts ahead. |
+| Episode | Show | Store | What is different |
+| --- | --- | --- | --- |
+| 1. Pilot | Toy Run | The usual | Nothing. It is where you make an enemy. |
+| 2. Clearance Night | Toy Run | Rearranged | Twenty boxes have a red tag, and each of those counts as two, in your hands, a cart or a bin. |
+| 3. Lights Out Special | Last Shopper Standing | Rearranged | Every show segment is Lights Out, and the rest of the store is not much brighter. |
+| 4. Stunt Night | Toy Run | The usual | Four big ramps stand in the doorways of the Demo Court. Each pays you once, and the Big Jump comes twice. |
+| 5. Holiday Rush | Toy Run | Rearranged | Four restocks instead of two, all in the Demo Court. |
+| 6. Grudge Match | Last Shopper Standing | Rearranged | There is a price on your rival. When that is settled, there is one on you. |
+| 7. Under Construction | Toy Run | The usual | Everybody starts with something to build: a tent to keep boxes in, or a track kit to fly off. |
+| 8. The Finale | Toy Run | The usual | All five show segments, the Golden Box last. The table decides who starts ahead. |
+
+## The store
+
+Nine rooms: eight departments round the Demo Court. The aisles, the doorways and the sixteen contestant doors never move. **The departments can.** Any of the four in the corners can be in any corner, and any of the four between them on any side, which makes 576 stores. Signs, floor lettering, the big toys and the landmarks on the walls go with their department, and the map shows where everything is.
+
+- In a season, four of the eight episodes are in a rearranged store.
+- For a single match, pick *The usual* or *Rearranged* before you start. So can the host of a private room.
+- Matches with strangers are in another store every round. A rematch is in the same one.
+- The practice aisle is always in the usual store.
 
 ## Show segments
 

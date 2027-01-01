@@ -7,9 +7,10 @@
 // Everything still is merged per area and per kind of place, so frustum culling works by area and each area costs one
 // draw call; the small stuff drops out past a distance that depends on the tier.
 import * as THREE from 'three';
-import { STORE, D } from '../../sim/defs';
-import type { StoreMap, Solid } from '../../sim/map';
-import { Batch, applyCutout } from './batch';
+import { STORE, D, DEPT } from '../../sim/defs';
+import { deptAt, type StoreMap, type Solid } from '../../sim/map';
+import { carry, swing } from '../../sim/floor';
+import { Batch, applyCutout, placed, outside, quarterTurns } from './batch';
 import { toy, stamp, toyGeometry, toyMaterial, ToyKind, Detail } from './toys';
 import * as MT from './materials';
 
@@ -63,7 +64,7 @@ export class ToyBox {
   private solid = toyMaterial();
   private seen = new Map<number, number>();
 
-  constructor(private wall: Batch, private ceil: number) { this.group.name = 'toybox'; this.own.push(this.solid); }
+  constructor(private wall: Batch, private ceil: number, /** which department stands in each room */ private plan: readonly number[]) { this.group.name = 'toybox'; this.own.push(this.solid); }
 
   /** the next toy a department puts out, going round its list */
   next(dept: number): ToyKind { const n = this.seen.get(dept) ?? 0; this.seen.set(dept, n + 1); const l = SHOWS[dept]; return l[(n * 5 + dept) % l.length]; }
@@ -82,6 +83,14 @@ export class ToyBox {
     for (const o of [-spread, spread]) this.wall.box(x + o - 0.012, y, z - 0.012, x + o + 0.012, this.ceil - 0.3, z + 0.012, 0x7f8a98);
   }
 
+  /** where something hung in a department is tonight: its place, and which way it looks (yaw about the vertical, from +z) */
+  private here(x: number, z: number, yaw = 0): [number, number, number] {
+    const d = deptAt(x, z), c = carry(d, this.plan.indexOf(d)), [a, b] = c(x, z), t = swing(c, Math.PI / 2 - yaw);
+    return [a, b, Math.PI / 2 - t];
+  }
+  /** the same for what looks in from a wall or a corner: the hall turned about its middle, in quarter turns from its own room */
+  private wallTurn(d: number) { const ring = [0, 0, 1, 3, 0, 1, 3, 2, 2]; return ring[this.plan.indexOf(d)]; }
+
   /** everything that belongs to a place on the map rather than to a shelf */
   dressMap(map: StoreMap) {
     // hung over the departments, clear of the signs, the railway and the lamps
@@ -95,7 +104,7 @@ export class ToyBox {
       ['till', 35.0, 75.0, 6.0, 2.2, 2.7], ['camera', 49.2, 75.2, 6.1, 2.2, -2.7],
       ['poodle', 63.8, 65.2, 5.9, 2.3, -2.4], ['drum', 79.4, 62.4, 5.9, 2.0, -2.2], ['kite', 63.2, 79.6, 5.9, 2.4, -2.8],
     ];
-    for (const [k, x, z, y, s, yaw] of hang) { this.put('giant', k, x, y, z, yaw, s); this.cable(x, y + toy(k, 1).h * s * 0.94, z, toy(k, 1).w * s * 0.16); }
+    for (const [k, x0, z0, y, s, yaw0] of hang) { const [x, z, yaw] = this.here(x0, z0, yaw0); this.put('giant', k, x, y, z, yaw, s); this.cable(x, y + toy(k, 1).h * s * 0.94, z, toy(k, 1).w * s * 0.16); }
 
     // three corners of the store carry a giant on a shelf of its own, looking in at its department
     const shelf = (x0: number, z0: number, x1: number, z1: number, y: number) => {
@@ -106,21 +115,30 @@ export class ToyBox {
       const g = new THREE.BoxGeometry(0.14, 1, 0.14), d = _p.set(bx - ax, by - ay, bz - az), L = d.length();
       this.wall.add(g, new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), new THREE.Quaternion().setFromUnitVectors(UP, d.clone().divideScalar(L)), new THREE.Vector3(1, L, 1)), 0x193a94); g.dispose();
     };
-    const corner = (sx: number, sz: number) => { const X = (u: number) => (sx > 0 ? STORE - u : u), Z = (u: number) => (sz > 0 ? STORE - u : u); shelf(Math.min(X(0), X(5)), Math.min(Z(0), Z(5)), Math.max(X(0), X(5)), Math.max(Z(0), Z(5)), Y); strut(X(4.6), Y - 0.3, Z(1.2), X(0.95), 5.02, Z(1.2)); strut(X(1.2), Y - 0.3, Z(4.6), X(1.2), 5.02, Z(0.95)); };
-    const N = STORE, Y = 5.85;
-    corner(1, -1); this.put('giant', 'truck', N - 2.6, Y + 0.02, 2.6, -Math.PI / 4, 2.9, 1, 2);
-    corner(-1, 1); this.put('giant', 'castle', 2.5, Y + 0.02, N - 2.5, Math.PI * 0.75, 2.35, 1, 2);
-    corner(1, 1); this.put('giant', 'jack', N - 2.4, Y + 0.02, N - 2.4, -Math.PI * 0.75, 3.1, 1, 2);
-    // Checkouts: a gumball machine a grown-up could not reach the top of, facing the bear down the length of the store
-    shelf(42 - 3.5, N - 2.7, 42 + 3.5, N, 2.95);
-    this.put('giant', 'gumball', 42, 2.97, N - 1.45, Math.PI, 4.5, 1, 2);
-    for (const o of [-1, 1]) this.put('giant', 'lolly', 42 + o * 2.55, 2.97, N - 1.5, Math.PI, 3.1, 1, 2);
+    // each is set out in the north-west corner, or on the north wall, and turned with the hall to where its department is
+    const at = (d: number, set: (put: (kind: ToyKind, x: number, y: number, z: number, s: number, yaw: number) => void) => void) => {
+      const k = this.wallTurn(d), m = quarterTurns(k);
+      placed(m, () => set((kind, x, y, z, s, yaw) => { const v = new THREE.Vector3(x, y, z).applyMatrix4(m); outside(() => this.put('giant', kind, v.x, v.y, v.z, yaw - k * Math.PI / 2, s, 1, 2)); }));
+    };
+    const Y = 5.85;
+    for (const [d, kind, off, s] of [[DEPT.wheels, 'truck', 2.6, 2.9], [DEPT.dolls, 'castle', 2.5, 2.35], [DEPT.party, 'jack', 2.4, 3.1]] as [number, ToyKind, number, number][]) at(d, put => {
+      shelf(0, 0, 5, 5, Y); strut(4.6, Y - 0.3, 1.2, 0.95, 5.02, 1.2); strut(1.2, Y - 0.3, 4.6, 1.2, 5.02, 0.95);
+      put(kind, off, Y + 0.02, off, s, Math.PI / 4);
+    });
+    // Checkouts: a gumball machine a grown-up could not reach the top of, looking down the length of the store
+    at(DEPT.checkouts, put => {
+      shelf(42 - 3.5, 0, 42 + 3.5, 2.7, 2.95);
+      put('gumball', 42, 2.97, 1.45, 4.5, 0); for (const o of [-1, 1]) put('lolly', 42 + o * 2.55, 2.97, 1.5, 3.1, 0);
+    });
 
     for (const s of map.solids) {
       const cx = (s.x0 + s.x1) / 2, cz = (s.y0 + s.y1) / 2;
       if (s.kind === 'softbin') this.heap(s, cx, cz);
       else if (s.kind === 'table') { const k: ToyKind = cx < 42 ? (cz < 42 ? 'robot' : 'cube') : cz < 42 ? 'rex' : 'yoyo', q = 1; this.put('giant', k, cx, s.top + 0.56, cz, Math.atan2(42 - cx, 42 - cz) + Math.PI, 0.78 / toy(k, q).h); }
-      else if (s.kind === 'season') { const k: ToyKind = (['gift', 'donkey', 'drum', 'rings'] as const)[(cx > 66 ? 1 : 0) + (cz > 66 ? 2 : 0)]; this.put('giant', k, cx + 0.5, s.top + 0.35, cz, cx > 66 ? -0.5 : 0.5, 1.75 / toy(k, 1).h); }
+      else if (s.kind === 'season') {
+        const [hx, hz] = carry(s.dept, this.plan[s.dept])(cx, cz), k: ToyKind = (['gift', 'donkey', 'drum', 'rings'] as const)[(hx > 66 ? 1 : 0) + (hz > 66 ? 2 : 0)];
+        const [x, z, yaw] = this.here(hx + 0.5, hz, hx > 66 ? -0.5 : 0.5); this.put('giant', k, x, s.top + 0.35, z, yaw, 1.75 / toy(k, 1).h);
+      }
     }
     this.railway();
     this.moving();
@@ -168,13 +186,13 @@ export class ToyBox {
   // the few that move: a yo-yo going up and down on its string, and two turning on a cable
   private moving() {
     const mk = (k: ToyKind, x: number, y: number, z: number, s: number) => { const g = toyGeometry(k, 1), m = new THREE.Mesh(g, this.solid); m.position.set(x, y, z); m.scale.setScalar(s); this.own.push(g); this.casters.push(m); this.group.add(m); return m; };
-    const x = 19.4, z = 4.6;
+    const [x, z] = this.here(19.4, 4.6), [cx, cz] = this.here(5.0, 15.2), [tx, tz] = this.here(49.6, 63.6);
     this.yoyo = mk('yoyo', x, 5.6, z, 1.9); this.yoyo.rotation.y = 0.7;
     const g = new THREE.CylinderGeometry(0.03, 0.03, 1, 6).translate(0, 0.5, 0); this.string = new THREE.Mesh(g, this.solid); this.own.push(g);
     const c = new Float32Array(g.getAttribute('position').count * 3).fill(0.9); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
     this.string.position.set(x, 0, z); this.group.add(this.string);
-    this.turning.push({ m: mk('cube', 5.0, 6.0, 15.2, 2.0), v: 0.35 }, { m: mk('top', 49.6, 5.9, 63.6, 2.3), v: -0.6 });
-    this.cable(5.0, 6.0 + 1.86, 15.2, 0.02); this.cable(49.6, 5.9 + 2.4, 63.6, 0.02);
+    this.turning.push({ m: mk('cube', cx, 6.0, cz, 2.0), v: 0.35 }, { m: mk('top', tx, 5.9, tz, 2.3), v: -0.6 });
+    this.cable(cx, 6.0 + 1.86, cz, 0.02); this.cable(tx, 5.9 + 2.4, tz, 0.02);
   }
 
   build() {

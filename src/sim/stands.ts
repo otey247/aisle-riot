@@ -5,8 +5,9 @@ import { T, TICK, GadgetKind, freshGadget } from './defs';
 import type { World } from './world';
 import type { Shopper, Stand } from './state';
 import { deptAt } from './map';
+import { carry } from './floor';
 
-// one beside every main aisle, two on the Demo Court
+// one beside every main aisle, two on the Demo Court. They go where their department goes
 const SPOTS: [number, number][] = [
   [16, 8.6], [35, 8.7], [66, 8.8], [13, 39.4], [33.5, 36.2], [50.5, 47.8], [70, 44.6], [14, 75.6], [48.5, 75.8], [67, 66],
 ];
@@ -15,7 +16,7 @@ const BAG: GadgetKind[] = ['bat', 'balls', 'noodle', 'gunk', 'bat', 'balls', 'no
 
 export function initStands(w: World) {
   if (w.mode === 'practice') return; // the lesson brings its own props
-  SPOTS.forEach(([x, y], id) => { w.stands.push({ id, x, y, dept: deptAt(x, y), kind: 'bat', drop: -1, t: 0, bump: -9 }); });
+  SPOTS.forEach(([x0, y0], id) => { const d = deptAt(x0, y0), [x, y] = carry(d, w.map.plan.indexOf(d))(x0, y0); w.stands.push({ id, x, y, dept: deptAt(x, y), kind: 'bat', drop: -1, t: 0, bump: -9 }); });
   for (const s of w.stands) stock(w, s, false);
 }
 

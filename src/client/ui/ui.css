@@ -904,8 +904,10 @@ body.touch .ar-ui[data-screen='play'] .caps { bottom: 9.5em; }
 .subnav.is-one { grid-template-columns: 1fr; margin-top: 0.5em; }
 .subnav.is-one + .subnav { margin-top: 0.3em; }
 /* (the title has that much less to say for itself, so that everything still fits) */
-.ar-ui:not(.tall) .menus[data-kind='title'] .has-rooms :is(.brand-sub, .foot-note) { display: none; }
-.ar-ui:not(.tall) .menus[data-kind='title'] .has-rooms .wordmark { font-size: 6.2em; }
+/* (on a wide screen the column is as high as the screen: what has to be chosen comes before what is only said) */
+.ar-ui:not(.tall) .menus[data-kind='title'] :is(.brand-sub, .foot-note, .rule:nth-child(n + 3), .opt + .opt-note) { display: none; }
+.ar-ui:not(.tall) .menus[data-kind='title'] .wordmark { font-size: 6em; }
+.ar-ui:not(.tall) .menus[data-kind='title'] .has-rooms .wordmark { font-size: 4.7em; }
 .btn-online { padding: 0.78em 0.8em 0.7em; font-size: 1.12em; }
 .btn-online .ic { font-size: 0.95em; margin-top: -0.08em; }
 .room { position: absolute; inset: 0; pointer-events: none; }

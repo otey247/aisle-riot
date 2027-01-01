@@ -38,6 +38,8 @@ export interface MatchOpts {
   grudges?: Grudge[];
   /** prize boxes each of them starts with (a season's finale: client/season.ts) */
   start?: number[];
+  /** which floor, of all the ways to put the departments (floor.ts). 0, or none: the usual one */
+  floor?: number;
   /** what is different about tonight (rules.ts) */
   rules?: Rules;
 }
@@ -89,7 +91,7 @@ export class World {
     this.opts = opts; this.rules = opts.rules ?? NONE;
     this.mode = opts.mode;
     this.rng = new Rng(opts.seed);
-    this.map = buildMap();
+    this.map = buildMap(opts.mode === 'practice' ? 0 : opts.floor); // (the lesson is about the usual store)
     this.nav = new Nav(this.map);
     // per-bay access: where a shopper stands, where a cart parks, and whether the cart can sweep from there
     const pt = { x: 0, y: 0 };
@@ -518,5 +520,5 @@ export class World {
       else if (p.kind === 'screen') this.pa(`Cleanup in ${this.deptName(p.dept)}. One dollhouse, slightly used. No refunds.`);
     }
   }
-  deptName(d: DeptId) { return ['Games', 'Plush', 'Wheels', 'Building', 'the Court', 'Sports', 'Dolls', 'Checkouts', 'Party'][d]; }
+  deptName(d: DeptId) { return ['Games', 'Plush', 'Wheels', 'Building', 'the Court', 'Sports', 'Dolls', 'Checkouts', 'Party'][this.map.plan[d]]; }
 }
