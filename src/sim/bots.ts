@@ -138,6 +138,7 @@ function navKey(w: World) { let k = w.nav.version * 16; for (let d = 0; d < 9; d
 /** Round to where the handle can be taken from: behind the cart, or alongside it when its back is to a wall. */
 function toHandle(w: World, s: Shopper, b: Brain, c: Cart): boolean {
   if (handleWalled(w, c)) return goTo(w, s, b, c.x, c.y, w.rayHit(s.x, s.y, c.x, c.y, s.z + 1.25) >= 1 ? 1.15 : 0.3); // (not from the other side of the wall)
+  if (c.z - s.z > 0.7) return goTo(w, s, b, c.x, c.y, 0.3); // (up on somebody's ramp, and the handle out over the high end: up after it, and take it from there)
   return goTo(w, s, b, c.x + Math.cos(c.yaw) * (CART_HANDLE - 0.35), c.y + Math.sin(c.yaw) * (CART_HANDLE - 0.35), 0.35);
 }
 
@@ -201,7 +202,7 @@ export function goTo(w: World, s: Shopper, b: Brain, x: number, y: number, arriv
         const yw = s.state === 'ride' ? w.rides[s.rideId].yaw : w.carts[s.cartId].yaw;
         w.collide(s.x - Math.cos(yw) * 0.6, s.y - Math.sin(yw) * 0.6, T.shopperR, s.z, false);
         const behind = w.hit;
-        b.esc = behind || b.esc === 0 && b.stuckN > 1 ? 1 : 0;
+        b.esc = behind === (b.stuckN % 2 === 1) ? 1 : 0; // (and whichever it was that did not help, the other one next)
       }
       else {
         b.jitterT = 0.45; const a = w.rng.range(0, 6.28); b.jx = Math.cos(a); b.jy = Math.sin(a);

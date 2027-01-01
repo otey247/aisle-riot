@@ -106,6 +106,9 @@ npm run twists
 # All 576 floor plans can be played, and matches on them come out like the usual ones
 npm run floors
 
+# The same with a room boarded up, and with pallets on the floor
+npm run sets
+
 # Matches played from outside: bad commands, lost connections, sixteen players
 npm run players
 

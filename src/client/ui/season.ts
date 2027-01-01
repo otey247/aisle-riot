@@ -26,7 +26,8 @@ export class SeasonUi extends Focus {
   protected scope() { return this.root; }
 
   show(fresh: boolean) {
-    const { settings } = this.host; this.open = true; this.setUp = false; this.skill = settings.difficulty; this.minutes = settings.minutes === 5 ? 5 : 10;
+    const { settings } = this.host; this.open = true; this.setUp = false; const was = this.host.season.now; this.skill = was && over(was) ? Math.min(2, was.skill + +(was.champion === 0)) as 0 | 1 | 2 : settings.difficulty; // (whoever has won one is offered a harder one)
+    this.minutes = settings.minutes === 5 ? 5 : 10;
     this.root.classList.remove('off'); this.build(fresh);
   }
   hide() { this.open = false; this.root.classList.add('off'); for (const t of this.timers) clearTimeout(t); this.timers.length = 0; this.root.textContent = ''; }

@@ -22,8 +22,9 @@ export interface Mine {
   seg: number; // the last segment they took a bow at, or went wild in
   shopAt: number; // when to look for what the move needs again
   hot: number; // until when they are not themselves
+  gate: number; // the doorway they last stood in with a hand out
 }
-export const freshMine = (at: number): Mine => ({ at, n: 0, floorBy: -1, floorAt: -99, robBy: -1, robAt: -99, robN: 0, seg: -1, shopAt: 0, hot: -1 });
+export const freshMine = (at: number): Mine => ({ at, n: 0, floorBy: -1, floorAt: -99, robBy: -1, robAt: -99, robN: 0, seg: -1, shopAt: 0, hot: -1, gate: -1 });
 
 interface Move {
   /** Is this the moment? True if they have something to do now (having set the goal). */
@@ -198,13 +199,15 @@ const pen: Move = {
       b.built = w.time; g.n = 0; g.step = r === 'fail' && g.step === 1 && !kits(w, s, 'bricks', c).length ? 4 : g.step + 1; if (g.step >= 3) g.t = Math.max(g.t, 26); return;
     }
     if (g.step === 4) { done(b); return; }
+    // (no wall came of it: there is nothing to stand behind)
+    if (!w.pieces.some(p => p.alive && p.owner === s.id && Math.abs(p.x - c.x) < 3 && Math.abs(p.y - c.y) < 3)) { b.mine.at = Math.max(b.mine.at, w.time + 24); done(b); return; }
     // at the gate: anybody who wants in has to come this way
     const o = nearestEnemy(w, s, 3.4);
     if (o) { fight(w, s, b, o); return; }
     handlePos(c, hp);
     if (near(s, hp) > 1.2) { goTo(w, s, b, hp.x, hp.y, 0.7, false); return; }
     cmd.aimYaw = c.yaw + Math.PI;
-    if (g.t > 33) done(b);
+    if (g.t > 33) { b.mine.at = Math.max(b.mine.at, w.time + 24); done(b); } // (they shop for a while before the next one)
   },
 };
 const hp = { x: 0, y: 0 };
@@ -474,7 +477,7 @@ const toll: Move = {
     // the busiest doorway hereabouts, and the side of it we are on
     let bs = 0, bx = 0, by = 0, bi = -1;
     for (const d of w.map.doors) {
-      if (d.court || w.closed[d.a] || w.closed[d.b] || w.warn[d.a] >= 0 || w.warn[d.b] >= 0) continue;
+      if (d.court || d.id === b.mine.gate || w.closed[d.a] || w.closed[d.b] || w.warn[d.a] >= 0 || w.warn[d.b] >= 0) continue;
       const r = Math.hypot(d.cx - s.x, d.cy - s.y);
       if (r > 24) continue;
       const sg = d.axis === 0 ? (s.x < d.cx ? -1 : 1) : (s.y < d.cy ? -1 : 1), x = d.axis === 0 ? d.cx + sg * 2.75 : d.cx, y = d.axis === 0 ? d.cy : d.cy + sg * 2.75;
@@ -487,7 +490,8 @@ const toll: Move = {
   },
   go(w, s, b, g) {
     const d = w.map.doors[g.id], c = myCart(w, s), cmd = s.cmd, horiz = d.axis === 1;
-    if (g.t > 46 || w.closed[s.dept] || s.comp < 24) { if (s.preview) cmd.actions.push({ a: 'cancel' }); done(b); return; }
+    // (after that they shop for a while like anybody else, and the next gate is another one)
+    if (g.t > 46 || w.closed[s.dept] || s.comp < 24) { if (s.preview) cmd.actions.push({ a: 'cancel' }); b.mine.gate = g.id; b.mine.at = w.time + 28; done(b); return; }
     if (g.step === 0) {
       if (s.state === 'cart') { // the cart waits on our side of the gate
         const ix = horiz ? g.x : g.x + Math.sign(g.x - d.cx) * 3.4, iy = horiz ? g.y + Math.sign(g.y - d.cy) * 3.4 : g.y;

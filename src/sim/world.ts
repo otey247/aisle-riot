@@ -92,6 +92,7 @@ export class World {
     this.mode = opts.mode;
     this.rng = new Rng(opts.seed);
     this.map = buildMap(opts.mode === 'practice' ? 0 : opts.floor); // (the lesson is about the usual store)
+    if (this.map.shut >= 0) this.closed[this.map.shut] = true;
     this.nav = new Nav(this.map);
     // per-bay access: where a shopper stands, where a cart parks, and whether the cart can sweep from there
     const pt = { x: 0, y: 0 };

@@ -7,7 +7,8 @@ import { SKILL } from '../src/sim/bots';
 import { putAway, takeOut, type KeptMatch } from '../src/sim/keep';
 import { Rng } from '../src/sim/util';
 import { Ledger, freshMemory, remember } from '../src/client/rivals';
-import { EPISODES, HEAD, LAST, POINTS, canRerun, episodeOpts, headStart, newSeason, next, over, placesOf, rerun, shown, table, walkedOut, type Season } from '../src/client/season';
+import { EPISODES, HEAD, LAST, POINTS, canRerun, episodeOpts, headStart, newSeason, next, over, placesOf, rerun, shown, table, walkedOut, type Season, floorOf } from '../src/client/season';
+import { FLOORS, palletsOn, planOf, shutOf } from '../src/sim/floor';
 import { pack, unpack } from '../src/client/pack';
 
 let bad = 0;
@@ -36,6 +37,12 @@ function rules() {
   while (!over(s)) { const last = s.past.length === LAST; if (last) { const h = headStart(s), t = table(s); ok('the first eight have a head start in the finale', t.every((l, i) => h[l.id] === (HEAD[i] ?? 0)) && same(episodeOpts(s, m, 0.6).start, h)); } shown(s, deal(r, flat), m); }
   ok('whoever wins the finale is the champion', s.past[LAST].places[s.champion] === 1);
   ok('and then there is no next one', next(s) === null && shown(s, p1, m) && s.past.length === 8);
+  // later seasons: another running order, between the same first and last
+  { const kinds = new Set<string>(); let odd = 0;
+    for (let i = 0; i < 300; i++) { const o = newSeason(2 + (i % 5), i * 7919, 1, 10).order; o.slice(1, 7).forEach(e => kinds.add(e)); const lss = o.map(e => EPISODES[e].mode === 'lss'); if (o.length !== 8 || o[0] !== 'pilot' || o[7] !== 'finale' || new Set(o).size !== 8 || lss.filter(Boolean).length !== 2 || lss.some((x, k) => x && lss[k + 1])) odd++; }
+    ok('later seasons draw their six in the middle from ten', odd === 0 && kinds.size === 10 && newSeason(1, 3, 1, 10).order.join() === 'pilot,clearance,dark,stunts,rush,grudge,works,finale', kinds.size); }
+  // the store: as always for the first and the last, and in other places from one episode to the next where it moves
+  { let odd = 0; for (let i = 0; i < 200; i++) { const q = newSeason(1 + (i % 4), i * 31 + 7, 1, 10); let was = 0; for (let at = 0; at < 8; at++) { const f = floorOf(q, at), e = EPISODES[q.order[at]], a = planOf(f), b = planOf(was); if (!!e.boards !== (shutOf(f) >= 0) || !!e.pallets !== palletsOn(f) || (e.moved ? a.filter((d, r) => d !== b[r]).length < 7 : f % FLOORS !== 0) || floorOf(q, at) !== f) odd++; was = f; } } ok('each episode has its store, and it is not the one from the time before', odd === 0, odd); }
   const tied = newSeason(2, 5, 1, 10); for (let i = 0; i < LAST; i++) shown(tied, p1, m);
   const both = p1.map(p => (p <= 2 ? 1 : p)); shown(tied, both, m); ok('level in the finale: whoever led the table', tied.champion === p1.indexOf(1));
   const w = walkedOut([3, 1, 2, 4, 5]); ok('walking out is the last place', same(w, [5, 1, 2, 3, 4]), w.join(' '));

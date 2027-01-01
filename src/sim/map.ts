@@ -1,9 +1,10 @@
 // Map 01 / The Big Box — one public floor, eight departments looping around the Demo Court.
 import { D, STORE, ITEMS, ItemKind, DeptId, DEPT } from './defs';
-import { planOf, carry, turn, swing, carryRect } from './floor';
+import { Rng } from './util';
+import { SPOTS, carry, carryRect, palletsOn, planOf, shutOf, swing, turn } from './floor';
 
 export type FixKind =
-  | 'outer' | 'partition' | 'gondola' | 'wallshelf' | 'lowrack' | 'counter' | 'softbin' | 'platform'
+  | 'outer' | 'partition' | 'gondola' | 'wallshelf' | 'lowrack' | 'counter' | 'softbin' | 'pallet' | 'boards' | 'platform'
   | 'pedestal' | 'house' | 'belt' | 'kiosk' | 'standee' | 'table' | 'tower' | 'island' | 'endcap' | 'season' | 'rack';
 
 export interface Solid {
@@ -65,6 +66,8 @@ export interface StoreMap {
   dress: Dress[];
   /** which floor this is, and which department stands in each room (floor.ts). `dept` everywhere is the room */
   floor: number; plan: DeptId[];
+  /** the room that is boarded up tonight, or -1 */
+  shut: number;
 }
 
 export const HASH_CELL = 2;
@@ -83,6 +86,9 @@ export function deptRect(d: number): Rect {
 export function deptCenter(d: number) { const r = deptRect(d); return { x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2 }; }
 
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+
+/** what stands about on pallets: the big boxes */
+const PALLET: ItemKind[] = ['plush', 'pillow', 'bricks', 'dollhouse', 'playhouse'];
 
 export function buildMap(floor = 0): StoreMap {
   const solids: Solid[] = [];
@@ -458,6 +464,34 @@ export function buildMap(floor = 0): StoreMap {
     });
   }
 
+  // ---------- A room shut off for building work: boards across its doorways, and nothing on its shelves ----------
+  const shut = shutOf(floor);
+  if (shut >= 0) {
+    for (const d of doors) if (d.a === shut || d.b === shut) solid(d.x0 + (d.axis ? 0 : 0.35), d.y0 + (d.axis ? 0.35 : 0), d.x1 - (d.axis ? 0 : 0.35), d.y1 - (d.axis ? 0.35 : 0), 3, 'boards', { dept: shut as DeptId });
+    for (let i = startStock.length - 1; i >= 0; i--) if (bays[startStock[i].bay].dept === shut) startStock.splice(i, 1);
+    recovery[shut] = { x: 42, y: 50 }; // (nobody is sent in there)
+  }
+
+  // ---------- Pallets of stock left standing on the open floor, clear of the marked aisles and of everything else ----------
+  if (palletsOn(floor)) {
+    const r = new Rng(0x9a11e7 + floor), wide = 1.9, near = (o: Rect, x0: number, y0: number, x1: number, y1: number, by: number) => o.x1 > x0 - by && o.x0 < x1 + by && o.y1 > y0 - by && o.y0 < y1 + by;
+    const go = carry(DEPT.wheels, plan.indexOf(DEPT.wheels)), oval = { x0: 57.6, y0: 10.4, x1: 74.4, y1: 23.6 }; carryRect(go, oval);
+    const keep = [...lanes, ...doorZones, ...pads, ...slopes, oval], per = new Array(9).fill(0);
+    const points = [...recovery, ...rideSpots, ...SPOTS.map(([x, y]) => { const d = deptAt(x, y), [a, b] = carry(d, plan.indexOf(d))(x, y); return { x: a, y: b }; })];
+    for (let n = 0, g = 0; n < 12 && g < 6000; g++) {
+      const long = r.next() < 0.5, up = r.next() < 0.5, w = long && !up ? 2.4 : 1.2, h = long && up ? 2.4 : 1.2;
+      const x = 1 + r.next() * 80, y = 1 + r.next() * 80, d = deptAt(x + w / 2, y + h / 2);
+      if (d === DEPT.court || d === shut || per[d] > 2) continue;
+      if (solids.some(o => near(o, x, y, x + w, y + h, wide)) || keep.some(o => near(o, x, y, x + w, y + h, 0.5)) || points.some(p => p.x > x - 1.6 && p.x < x + w + 1.6 && p.y > y - 1.6 && p.y < y + h + 1.6)) continue;
+      const s = solid(x, y, x + w, y + h, 1.1, 'pallet', { tall: false });
+      for (let k = 0; k < (long ? 2 : 1); k++) {
+        const kind = PALLET[r.int(PALLET.length)];
+        omni({ ...s, x0: x + (up ? 0 : k * 1.2), x1: x + (up ? w : (k + 1) * 1.2), y0: y + (up ? k * 1.2 : 0), y1: y + (up ? (k + 1) * 1.2 : h) }, kind, ITEMS[kind].bulk === 4 ? 1 : 2);
+      }
+      per[d]++; n++;
+    }
+  }
+
   // ---------- Spatial hash ----------
   const lists: number[][] = [];
   for (let i = 0; i < HASH_N * HASH_N; i++) lists.push([]);
@@ -468,7 +502,7 @@ export function buildMap(floor = 0): StoreMap {
   }
   const hash = lists.map(l => Int32Array.from(l));
 
-  return { solids, slopes, bays, doors, spawns, lanes, doorZones, pads, rideSpots, recovery, hash, startStock, stripes, dress, floor, plan };
+  return { solids, slopes, bays, doors, spawns, lanes, doorZones, pads, rideSpots, recovery, hash, startStock, stripes, dress, floor, plan, shut };
 }
 
 export function slopeHeight(s: Slope, x: number, y: number): number {
