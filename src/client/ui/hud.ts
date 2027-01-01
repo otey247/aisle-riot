@@ -19,6 +19,7 @@ import { ico, setIco } from './icons';
 import { StoreMapView } from './minimap';
 import { capBus, type VoCaption } from '../vo/captions';
 import { Coach } from './coach';
+import { notices, turns, type Turns } from './notices';
 import { Tells } from './tells';
 import { skipAhead, SKIP_ARM } from './skip';
 
@@ -106,6 +107,7 @@ export class Hud {
   private rows: Row[] = []; private standAcc = 1; private standVis: Vis;
   private feedEls: { root: HTMLElement; vis: Vis; html: string }[] = []; private feed: FeedItem[] = []; private feedDirty = true;
   // alerts
+  private readonly turns: Turns = { urgent: 0, card: true, rest: 0, coach: true };
   private alertEls: AlertEl[] = []; private timed: Alert[] = []; private alertAcc = 1; private alertList: Alert[] = [];
   // the show card: what the host has called, how long is left, and what it means for you
   private card: Vis; private cardEl: HTMLElement; private cardOn: Flag; private cardIc: HTMLElement; private cardIcName = ''; private cardT: Txt; private cardV: Txt; private cardVVis: Vis;
@@ -1394,8 +1396,15 @@ export class Hud {
     // (a move tip steps aside while our own knockout is being called out: see koCall)
     for (const a of this.timed) if (a.key !== 'tip' || now >= this.koCallUntil) list.push(a);
     list.sort((x, y) => x.pri - y.pri);
+    // (the practice aisle has nothing but the one thing it is teaching)
+    let some = this.alertEls.length;
+    if (!ms.tut) {
+      let urgent = 0; while (urgent < list.length && list[urgent].pri <= 1) urgent++;
+      const t = turns(urgent, live && !!ms.seg && !this.mapOpen && !this.scoresOpen, list.length - urgent, notices.said, this.turns);
+      some = t.urgent + t.rest; if (!t.coach) this.coach.hush(0.15);
+    }
     for (let i = 0; i < this.alertEls.length; i++) {
-      const e = this.alertEls[i], a = list[i];
+      const e = this.alertEls[i], a = i < some ? list[i] : undefined;
       e.vis.set(!!a);
       if (!a) continue;
       if (e.root.dataset.tone !== String(a.tone)) e.root.dataset.tone = String(a.tone);
@@ -1651,7 +1660,7 @@ export class Hud {
   }
   // What the host called, in one line, from where this player is standing.
   private updateCard(w: World, me: Shopper, live: boolean) {
-    const g = w.ms.seg, on = live && !!g && !this.mapOpen && !this.scoresOpen;
+    const g = w.ms.seg, on = live && !!g && !this.mapOpen && !this.scoresOpen && (this.turns.card || !!w.ms.tut);
     this.card.set(on); this.cardOn.set(on);
     if (!on || !g) return;
     const lss = w.mode === 'lss', room = up(roomName(g.dept)), id = me.id, warn = g.phase === 'warn';
@@ -1870,7 +1879,8 @@ export class Captions {
   }
   toast(text: string) { this.toastTxt.set(text); this.toastVis.set(true); this.toastUntil = this.now + 3.2; }
   clear() { this.queue.length = 0; this.until = 0; this.vis.set(false); this.voList.length = 0; this.vo = null; }
-  tick(dt: number) {
+  tick(dt: number) { this.turn(dt); notices.said = this.vis.on || this.toastVis.on; }
+  private turn(dt: number) {
     this.now += dt;
     const set = this.host.settings;
     if (this.box.dataset.size !== String(set.captionSize)) this.box.dataset.size = String(set.captionSize);

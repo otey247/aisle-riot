@@ -7,6 +7,7 @@ import type { World } from './world';
 import type { BigJump, Cart, Ride, Segment, Shopper } from './state';
 import { Loc } from './state';
 import type { Flier } from './ramps';
+import { standing } from './rules';
 
 const dt = TICK, MID = STORE / 2;
 export const JUMP_DIR = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
@@ -98,6 +99,7 @@ function raise(w: World, seg: Segment, j: BigJump) {
     if (a < FOOT - pad || a > LIP + pad || Math.abs(s) > half + pad) continue;
     const to = (s < 0 ? -1 : 1) * (half + pad + 0.05) - s; o.x += -uy * to; o.y += ux * to;
   }
+  const up = standing(w, j.dir); if (up) { j.piece = up.id; return; } // (it has been up all night)
   const at = course(j.dir, (FOOT + LIP) / 2);
   // anything built in the doorway since goes back in its box
   for (const p of w.pieces) if (p.alive && Math.abs(p.x - at.x) < (p.x1 - p.x0) / 2 + 2.3 && Math.abs(p.y - at.y) < (p.y1 - p.y0) / 2 + 2.3) w.removePiece(p, 'dismantle');
@@ -107,7 +109,7 @@ function raise(w: World, seg: Segment, j: BigJump) {
   void seg;
 }
 /** Everything back in the van. */
-export function strikeSet(w: World, j: BigJump) { const p = j.piece >= 0 ? w.pieces[j.piece] : null; if (p && p.alive) w.removePiece(p, 'dismantle'); }
+export function strikeSet(w: World, j: BigJump) { const p = j.piece >= 0 && !w.rules.ramps ? w.pieces[j.piece] : null; if (p && p.alive) w.removePiece(p, 'dismantle'); }
 
 /** Bop bags wobble, get flattened and stand up again. They take some of your speed with them. */
 function stepBags(w: World, j: BigJump) {

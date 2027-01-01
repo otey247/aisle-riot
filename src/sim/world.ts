@@ -17,6 +17,7 @@ import { Nav } from './nav';
 import { botThink, initBot } from './bots';
 import type { Announcement } from './announce';
 import { stepLeaving, type Parting } from './leaving';
+import { NONE, redTags, setUp, worth, type Rules } from './rules';
 
 /** `a` comes in with something against `b`. heat: how much, as in Shopper.heat. keep: it does not cool down, and once
  *  they have got even they work themselves up again */
@@ -37,6 +38,8 @@ export interface MatchOpts {
   grudges?: Grudge[];
   /** prize boxes each of them starts with (a season's finale: client/season.ts) */
   start?: number[];
+  /** what is different about tonight (rules.ts) */
+  rules?: Rules;
 }
 
 export class World {
@@ -44,6 +47,9 @@ export class World {
   nav: Nav;
   rng: Rng;
   opts: MatchOpts;
+  rules: Rules;
+  /** boxes that count as two */
+  red: Set<number> = new Set();
   mode: Mode;
   ms!: ModeState;
   tick = 0;
@@ -80,7 +86,7 @@ export class World {
   cx = 0; cy = 0; hit = false; hnx = 0; hny = 0; hitSolid = -1; hitPiece = -1; hitTop = 0; hitVault = false;
 
   constructor(opts: MatchOpts) {
-    this.opts = opts;
+    this.opts = opts; this.rules = opts.rules ?? NONE;
     this.mode = opts.mode;
     this.rng = new Rng(opts.seed);
     this.map = buildMap();
@@ -98,6 +104,7 @@ export class World {
       } else { b.px = b.ax; b.py = b.ay; b.cartOk = false; }
     }
     for (const st of this.map.startStock) this.spawnItemInBay(st.kind, st.bay);
+    if (this.rules.red) this.red = redTags(this, this.rules.red);
     this.map.rideSpots.forEach((r, i) => this.rides.push({ id: i, x: r.x, y: r.y, z: 0, vz: 0, vx: 0, vy: 0, yaw: r.yaw, driver: -1, steer: 0, speed: 0, air: false, ...freshFlight() }));
     const n = opts.shoppers;
     // contestants spread across doors: pick bays so each door fills before any doubles up only when needed
@@ -377,10 +384,10 @@ export class World {
   }
   snapshotScores() {
     for (const s of this.shoppers) {
-      s.sTote = s.tote.length;
-      s.sCart = s.cartId >= 0 ? this.carts[s.cartId].items.length : 0;
+      s.sTote = worth(this, s.tote);
+      s.sCart = s.cartId >= 0 ? worth(this, this.carts[s.cartId].items) : 0;
       const b = this.binOf(s.id);
-      s.sBin = b ? b.items.length : 0;
+      s.sBin = b ? worth(this, b.items) : 0;
       const total = s.sTote + s.sCart + s.sBin + s.prize;
       if (total !== s.score) { this.emit('score', { a: s.id, n: total, b: total - s.score }); s.score = total; }
     }
@@ -392,7 +399,7 @@ export class World {
   // ---------- step ----------
   step() {
     this.events.length = 0; this.transfers.length = 0;
-    this.tick++;
+    if (!this.tick++) setUp(this);
     stepModePre(this);
     const live = this.ms.phase === 'play';
     if (live) this.time += TICK;

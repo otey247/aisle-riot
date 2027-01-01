@@ -165,6 +165,7 @@ export function computeFocus(w: World, s: Shopper): Focus | null {
   return best;
 }
 
+const tag = (w: World, id: number) => (w.red.has(id) ? ' · RED TAG, COUNTS AS TWO' : '');
 export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
   if (!f) return null;
   const driving = s.state === 'cart';
@@ -173,7 +174,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
       const b = w.map.bays[f.id];
       const def = ITEMS[b.kind];
       const free = driving ? cartFree(w, w.carts[s.cartId]) : toteFree(w, s);
-      const name = `${def.name} · ${def.bulk} bulk`;
+      const name = `${def.name} · ${def.bulk} bulk${tag(w, b.items[b.items.length - 1])}`;
       if (free < def.bulk) return { label: '', name, blocked: driving ? 'Cart full' : 'Tote full' };
       return { tap: 'grab', hold: 'sweep', label: driving ? 'Grab to cart · hold to sweep' : 'Grab · hold to sweep', name };
     }
@@ -181,7 +182,7 @@ export function verbFor(w: World, s: Shopper, f: Focus | null): Verb | null {
       const def = ITEMS[w.items[f.id].kind];
       const free = driving ? cartFree(w, w.carts[s.cartId]) : toteFree(w, s);
       if (free < def.bulk) return { label: '', name: def.name, blocked: driving ? 'Cart full' : 'Tote full' };
-      return { tap: 'pickup', label: 'Pick up', name: `${def.name} · ${def.bulk} bulk` };
+      return { tap: 'pickup', label: 'Pick up', name: `${def.name} · ${def.bulk} bulk${tag(w, f.id)}` };
     }
     case 'drop': {
       const d = w.drops.find(o => o.id === f.id)!;

@@ -54,6 +54,16 @@ export function prewarmPackaging(): () => void {
 
 const _fr = new THREE.Frustum(), _vp = new THREE.Matrix4();
 
+const TAG = 0.34; // metres across
+/** A sale sticker with points all round, and what it is worth on it. */
+function redTag(): THREE.Texture {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d')!;
+  const star = (r0: number, r1: number, col: string) => { g.beginPath(); for (let i = 0; i < 28; i++) { const a = (i / 28) * Math.PI * 2, r = i % 2 ? r0 : r1; g.lineTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); } g.closePath(); g.fillStyle = col; g.fill(); };
+  star(104, 126, '#ffffff'); star(93, 113, '#e3121f');
+  g.fillStyle = '#ffffff'; g.font = '400 112px Anton, Impact, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('×2', 128, 136);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
 export class ItemsGfx {
   group = new THREE.Group();
   private mesh = {} as Record<ItemKind, THREE.InstancedMesh>;
@@ -66,6 +76,8 @@ export class ItemsGfx {
   private gloss = -1;
   private unsub: () => void = () => {};
   private job: { promise: Promise<boolean>; cancel: () => void } | null = null;
+  /** the red tags, stuck on the corner of the boxes that have one (sim/rules.ts) */
+  private tags: THREE.InstancedMesh | null = null; private tagged = 0;
   private cartPack = new Packer(0.5, 0.76);
   private binPack = new Packer(1.7, 1.2);
 
@@ -86,6 +98,7 @@ export class ItemsGfx {
       this.mesh[k] = im; this.cap[k] = cap; this.used[k] = 0;
       this.group.add(im);
     }
+    if (w.red.size) { const t = redTag(); this.texs.push(t); this.tags = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide }), w.red.size); this.tags.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.tags.frustumCulled = false; this.tags.count = 0; this.group.add(this.tags); }
     this.gloss = +coated(MT.getTier());
     // a tier change mid-match: compile the other finish off to the side (the queue waits for a pause or the results),
     // then swap every kind at once
@@ -142,12 +155,17 @@ export class ItemsGfx {
     const e = _m.elements, R = -3;
     for (const p of this.planes) if (p.normal.x * e[12] + p.normal.y * e[13] + p.normal.z * e[14] + p.constant < R) return;
     if (this.used[it.kind] < this.cap[it.kind]) this.mesh[it.kind].setMatrixAt(this.used[it.kind]++, _m);
+    if (this.tags && w.red.has(it.id)) {
+      const z = ITEMS[it.kind].size, k = TAG / Math.sqrt(sc);
+      this.tags.setMatrixAt(this.tagged++, _m.multiply(_l.makeRotationZ(0.2).scale(_s.set(k, k, 1)).setPosition(z[0] / 2 - k * 0.24, z[1] / 2 - k * 0.2, z[2] / 2 + 0.014)));
+    }
   }
 
   update(w: World, rs: Interp, actors: ActorsGfx, time: number, cam: THREE.Camera) {
     const items = w.items;
     this.planes = _fr.setFromProjectionMatrix(_vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).planes;
     for (const k of ITEM_KINDS) this.used[k] = 0;
+    this.tagged = 0;
     // shelves
     for (const b of w.map.bays) {
       const n = b.items.length;
@@ -230,11 +248,13 @@ export class ItemsGfx {
       }
     }
     for (const k of ITEM_KINDS) { const im = this.mesh[k]; im.count = this.used[k]; im.instanceMatrix.needsUpdate = true; }
+    if (this.tags) { this.tags.count = this.tagged; this.tags.instanceMatrix.needsUpdate = true; }
   }
 
   dispose() {
     this.unsub(); MT.cancelSwaps(this); // a pending finish swap resolves false and drops its materials
     for (const k of ITEM_KINDS) { this.mesh[k].geometry.dispose(); this.mesh[k].dispose(); }
+    if (this.tags) { this.tags.geometry.dispose(); (this.tags.material as THREE.Material).dispose(); this.tags.dispose(); }
     for (const m of this.mats) m.dispose();
     for (const t of this.texs) t.dispose();
   }

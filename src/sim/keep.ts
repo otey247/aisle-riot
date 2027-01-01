@@ -8,8 +8,8 @@
 // never were.
 import { World, type MatchOpts } from './world';
 
-/** what a match is made of that is the same in every one, belongs to a connection, or is only used within a step */
-const LEFT_OUT = ['map', 'nav', 'far', 'rng', 'past', 'slot', 'tmp', 'events'] as const;
+/** what a match is made of that is the same in every one or follows from its options, belongs to a connection, or is only used within a step */
+const LEFT_OUT = ['map', 'nav', 'far', 'rng', 'past', 'slot', 'tmp', 'events', 'rules', 'red'] as const;
 
 /** A match as it is kept. It shares everything with the match it was made from: write it down before the next step. */
 export interface KeptMatch { opts: MatchOpts; rest: Record<string, unknown>; rng: number; was: unknown[]; bays: number[][]; walls: { version: number; ped: Uint8Array; cart: Uint8Array } }

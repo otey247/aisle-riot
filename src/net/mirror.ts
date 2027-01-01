@@ -22,9 +22,9 @@ export class Mirror {
   constructor(message: Uint8Array) {
     if ((message[0] & 3) !== WELCOME) throw new BadMessage('not a welcome');
     const b = new Reader(new Memory(PUBLIC_SIZE + PLAIN)).open(message.subarray(1)), hello = plain(b, PUBLIC_SIZE, null) as unknown as Welcome;
-    const { mode, seed, duration, shoppers, names } = hello;
+    const { mode, seed, duration, shoppers, names, rules } = hello;
     // (nobody in it is a bot from here: whoever they are, somebody else is doing their thinking)
-    const w = this.w = new World({ mode: mode as Mode, seed, duration, shoppers, names, humans: names.map((_, i) => i), skill: 0 });
+    const w = this.w = new World({ mode: mode as Mode, seed, duration, shoppers, names, humans: names.map((_, i) => i), skill: 0, rules });
     this.me = hello.me; this.run = hello.run;
     const sh = this.sheet = new Sheet({ shoppers, rides: w.rides.length, stands: w.stands.length }, w.map.startStock);
     sh.tick = hello.tick; sh.now = hello.now;

@@ -1,7 +1,7 @@
 // Aisle Riot — match shell. Owns the frame loop, the camera direction and every hand-off between the match (session.ts),
 // renderer, interface and audio.
 import { rampSites } from '../sim/ramps';
-import type { World } from '../sim/world';
+import type { MatchOpts, World } from '../sim/world';
 import { heardBy } from '../sim/announce';
 import { letGo } from '../sim/commands';
 import { SKILL, initBot } from '../sim/bots';
@@ -22,7 +22,7 @@ import { skipAhead, SKIP_FRAME } from './ui/skip';
 import type { FrameInfo, MatchRequest, RoomHost, SeasonHost, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, loadSeason, saveSeason, loadTaping, saveTaping, awardMatch, UNLOCKS, type Rewards, Action, Settings, Profile } from './settings';
 import { Ledger, grudges, lastSeason, remember, say as grievance, type Memory } from './rivals';
-import { episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
+import { EPISODES, LAST, episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
 import { pack, unpack } from './pack';
 import { putAway, type KeptMatch } from '../sim/keep';
 import { Recorder } from './replay';
@@ -281,7 +281,7 @@ function boot(): Booted {
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
-    ledger = new Ledger(me); onAir = false; earned = null; settle = 0; since = 0; foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2;
+    ledger = new Ledger(me); onAir = false; earned = null; settle = 0; since = 0; foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2; titled = late ? 2 : 0;
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
     // flyover: start high over the Demo Court, then swoop to the contestant door
@@ -293,6 +293,7 @@ function boot(): Booted {
     input.gameplay = true; input.clear(); input.requestLock();
     audio.stopAll(); audio.music('match');
     ui.showPlay(w, me);
+    if (typeof DEV !== 'undefined' && DEV && (window as any).__game?.robot) (window as any).__game.autopilot();
   }
   function pause() {
     if (state !== 'play' || paused) return;
@@ -307,15 +308,22 @@ function boot(): Booted {
   }
   // ---------- whoever remembers the player from last time ----------
   let ledger = new Ledger(0), foe = -1, met = 0; // met: 0 not introduced yet, 1 on the screen, 2 done
+  let titled = 0; // the episode's own card, the same way
+  /** first of all: which episode it is, and what is different tonight */
+  function title(t: number) {
+    const e = onAir && season ? next(season) : null;
+    if (titled === 0 && t > 0.75) { titled = e ? 1 : 2; if (e && season) { ui.finale.open(); ui.finale.plate({ kick: season.past.length === LAST ? 'THE FINALE' : `EPISODE ${season.past.length + 1}`, title: season.past.length === LAST ? 'WINNER TAKES THE SEASON' : e.name.toUpperCase(), sub: e.card }); } }
+    else if (titled === 1 && t > 4.3) { titled = 2; if (met !== 1) ui.finale.close(); }
+  }
   /** before the horn: the camera finds them, and a card says what it is about */
   function introduce(t: number) {
-    if (met === 0 && t > 2.3) {
+    if (met === 0 && t > (titled === 1 ? 3 : 2.3)) {
       met = 1;
       const s = w.shoppers[foe], over = memory.all[foe]?.over;
       view.orbit.x = s.x; view.orbit.y = s.y; view.orbit.z = 1.25; view.orbit.r = 3.7; view.orbit.h = 1.75; view.orbit.speed = 0.16; view.orbit.fov = 46; view.orbit.collide = true; view.orbit.sight = true; view.orbit.a = s.yaw; view.orbit.span = 3;
       view.setMode('orbit', 0);
       ui.finale.open(); ui.finale.plate({ kick: 'YOUR RIVAL', title: s.name.toUpperCase(), sub: over ? grievance(over) : undefined });
-    } else if (met === 1 && t > 5.3) { met = 2; ui.finale.close(); introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 0); }
+    } else if (met === 1 && t > (titled ? 5.9 : 5.3)) { met = 2; ui.finale.close(); introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 0); }
   }
   /** The buzzer has gone: what it earned is the player's from now on, whatever becomes of the page while the show is being
    *  wound up. (What it was is on the receipt, a while later) */
@@ -740,9 +748,11 @@ function boot(): Booted {
       // camera direction through the match phases
       const ms = w.ms;
       if (state === 'play') {
+        if (ms.phase === 'intro' && !introCut) title(ms.t);
         if (ms.phase === 'intro' && !introCut && met < 2) introduce(ms.t);
         else if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
         else if (ms.phase !== 'intro' && view.mode !== 'chase' && ffT < 0) { introCut = true; view.setMode('chase', 0.8); }
+        if (introCut && (titled === 1 || met === 1)) { titled = met = 2; ui.finale.close(); }
         if (ms.phase === 'ended') { state = 'ending'; settleUp(); endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (paused) { paused = false; ui.hidePause(); } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
       }
       if (state === 'ending' && !finale.active) {
@@ -826,8 +836,10 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
-      rampSites,
+    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get season() { return season; }, seasonHost, stow, get ledger() { return ledger; }, view, input, ui, audio, commentary, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+      rampSites, EPISODES,
+      // any match at all, played from the first of its people
+      play: (o: MatchOpts) => startMatch({ mode: o.mode, minutes: 5, difficulty: 1 }, new LocalSession(o, o.humans[0] ?? 0)),
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),
       // a room on a server that is running somewhere (src/client/net/online.ts)
@@ -835,6 +847,7 @@ function boot(): Booted {
       /** test hook: has the last word on the player's command each tick */ hold: null,
       // test hook: let the AI drive the local shopper so the HUD and camera can be reviewed in motion
       knockout: (id: number) => knockout(w, w.shoppers[id], -1, 'test'),
+      /** test hook: a bot has the controls from the first tick of every match, however slow the machine is */ robot: false,
       autopilot(on = true) { const sh = w.shoppers[me]; sh.bot = on; if (on && !sh.brain) initBot(w, sh); } },
   });
   return { prepared, progress: () => view.holdK };

@@ -8,7 +8,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 
 const [mode, seed, player] = [process.argv[2] as any, +process.argv[3], process.argv[4] === 'player'];
 // what a later version may add to a match without changing it, and the names (contestant 01 used to be called "You")
-const SKIP = new Set(['name', 'names', 'away', 'gone', 'brain', 'map', 'nav']);
+const SKIP = new Set(['name', 'names', 'away', 'gone', 'brain', 'map', 'nav', 'segDue']);
 
 let h = 0x811c9dc5;
 // PARITY_LOG=<file>: every line that goes into the sum, to find where two matches part (diff the two files)
