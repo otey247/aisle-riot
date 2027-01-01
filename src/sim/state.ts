@@ -242,6 +242,7 @@ export type EvType =
   // ram {a: driver, b: victim, n: speed × 10, x, y} · boost {a: driver} · swing k also 'homer' | 'noodle' | 'gunk' | 'marbles'
   // contact {a, b, x, y: which way it was going, k: which blow (distance.ts), n: how far into a run of them}: it has touched somebody who plays from
   // a long way off, and what comes of it follows in a moment. Only in a match with such people in it
+  | 'move' // {a, b: at whom (-1 nobody), k: MoveKind}: somebody is doing the thing they always do (moves.ts)
   | 'tell' | 'evade' | 'contact' | 'jab' | 'jabHit' | 'chargeStart' | 'chargeHit' | 'guardBreak' | 'tackle' | 'tackleHit' | 'tackleMiss' | 'knockdown' | 'getUp'
   | 'taunt' | 'tauntDone' | 'noodleHit' | 'gunkSplat' | 'gunked' | 'marbles' | 'slip' | 'hazardEnd' | 'ram' | 'boost' | 'gadgetBreak' // gadgetBreak {a, k: 'bat' | 'noodle', x, y}: worn out after its last hit
   // rattled {a: victim, b: by} · stagger {a: thrown off balance by a crash} · bowl {a: launcher, b: victim, x, y} · strike {a, n: floored in one run, x, y}

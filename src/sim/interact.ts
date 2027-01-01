@@ -10,6 +10,7 @@ import { freshFlight } from './ramps';
 import { startReload } from './shopper';
 import { standTaken } from './stands';
 import { cordLive, pullCord, putDownGold, remember, CORD_X, CORD_Y } from './segments';
+import { robbed } from './moves';
 
 const dt = TICK;
 const TAP = 0.2;
@@ -473,7 +474,7 @@ function complete(w: World, s: Shopper, act: Act) {
       // taken off somebody who was just knocked off it, or taken back from whoever has it now: both worth a mention
       const how = prev < 0 ? '' : s.lostCart === c.id && w.time - s.lostT < T.robbedTime ? 'back' : isLoose(w, c) || act.dur < T.retagTime ? 'loose' : '';
       if (s.lostCart === c.id) s.lostCart = -1;
-      if (prev >= 0) { const o = w.shoppers[prev]; o.lostCart = c.id; o.lostT = w.time; s.boostCd = 0; /* the getaway kick-off is ready */ o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
+      if (prev >= 0) { const o = w.shoppers[prev]; o.lostCart = c.id; o.lostT = w.time; s.boostCd = 0; /* the getaway kick-off is ready */ o.cartId = -1; o.stat.lost += n; s.stat.stolen += n; robbed(w, o, s.id, n); remember(w, o, s.id, 2 + Math.min(2, n * 0.25)); }
       c.owner = s.id; c.thief = -1; c.loose = -1; s.cartId = c.id; s.act = null; s.consumed = true;
       takeHandle(w, s, c);
       w.emit('retagDone', { a: s.id, b: c.id, n, k: String(prev), s: how });
@@ -487,7 +488,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const it = w.items[c.items[c.items.length - 1]];
       if (toteFree(w, s) < ITEMS[it.kind].bulk) return;
       w.moveItem(it, Loc.Tote, s.id);
-      if (c.owner >= 0 && c.owner !== s.id) { w.shoppers[c.owner].stat.lost++; s.stat.stolen++; remember(w, w.shoppers[c.owner], s.id, 0.8); }
+      if (c.owner >= 0 && c.owner !== s.id) { w.shoppers[c.owner].stat.lost++; s.stat.stolen++; robbed(w, w.shoppers[c.owner], s.id, 1); remember(w, w.shoppers[c.owner], s.id, 0.8); }
       w.emit('snatch', { a: s.id, b: c.id, n: it.id, k: String(c.owner) });
       return;
     }
@@ -498,7 +499,7 @@ function complete(w: World, s: Shopper, act: Act) {
       const it = w.items[p.items[p.items.length - 1]];
       if (toteFree(w, s) < ITEMS[it.kind].bulk) return;
       w.moveItem(it, Loc.Tote, s.id);
-      if (p.owner !== s.id) { w.shoppers[p.owner].stat.lost++; s.stat.stolen++; remember(w, w.shoppers[p.owner], s.id, 0.8); }
+      if (p.owner !== s.id) { w.shoppers[p.owner].stat.lost++; s.stat.stolen++; robbed(w, w.shoppers[p.owner], s.id, 1); remember(w, w.shoppers[p.owner], s.id, 0.8); }
       w.emit('binTake', { a: s.id, b: p.id, n: it.id, k: String(p.owner) });
       return;
     }

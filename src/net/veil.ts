@@ -45,7 +45,7 @@ const NEWS: Partial<Record<EvType, string>> = {
 /** what is said to the whole store, or is on everybody's map */
 const SAID = new Set<EvType>(['phase', 'horn', 'buzzer', 'count', 'pa', 'end', 'leader', 'warmUpOver', 'tutorial', 'restockWarn', 'restock', 'closeWarn', 'close', 'carpet', 'segWarn', 'segStart', 'segOver', 'segEnd', 'rampUp', 'hazardEnd', 'standStock']);
 /** `b` is a contestant in these. (In the others it is a cart, a box, or how many) */
-const WITH = new Set<EvType>(['ko', 'eliminated', 'knockdown', 'guardBreak', 'tackleHit', 'jabHit', 'batHit', 'noodleHit', 'chargeHit', 'shoveHit', 'ram', 'slam', 'bowl', 'gunked', 'slip', 'ballCatch', 'ballHit', 'dartHit', 'payback', 'grudge', 'goldDrop', 'glowSpill', 'bountyHit', 'dump', 'dumpHit', 'cordPull', 'hurt', 'contact', 'impact', 'braceBlock', 'stagger', 'evade', 'rattled', 'crowdPay', 'tell', 'away', 'back', 'left', 'drain']);
+const WITH = new Set<EvType>(['move', 'ko', 'eliminated', 'knockdown', 'guardBreak', 'tackleHit', 'jabHit', 'batHit', 'noodleHit', 'chargeHit', 'shoveHit', 'ram', 'slam', 'bowl', 'gunked', 'slip', 'ballCatch', 'ballHit', 'dartHit', 'payback', 'grudge', 'goldDrop', 'glowSpill', 'bountyHit', 'dump', 'dumpHit', 'cordPull', 'hurt', 'contact', 'impact', 'braceBlock', 'stagger', 'evade', 'rattled', 'crowdPay', 'tell', 'away', 'back', 'left', 'drain']);
 /** `a` is a cart in these */
 const OF_CARTS = new Set<EvType>(['cartCrash', 'cartJump', 'cartLand', 'broadside', 'spill']);
 /** `x` and `y` are which way, and not where */

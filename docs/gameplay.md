@@ -41,6 +41,28 @@ Most scraps end with somebody on the floor, not out of the show. While the field
 
 ## Grudges
 
+**Every rival plays their own way.** It is always the same way, whatever the difficulty, and each of them has one move that nobody else does. Its name comes up over their head when they do it near you. Before a match, pick a contestant's card in the line-up to read what their move is and what to do about it.
+
+| Contestant | Their move | What to do about it |
+| --- | --- | --- |
+| Jules, the closer | **Last orders:** goes for the fullest cart in the store in the last minute | Be at your cart at the end |
+| Ren, the statue | **Freeze:** stands dead still when chased, slips the first swing and answers it | Wait, or charge straight through |
+| Mika, the engineer | **By the book:** builds a pen, parks the cart in it and stands at the gate | Smash a wall |
+| Odette, the grudge | **The list:** whoever floored them last is next, however far away | Stand your ground. They come straight at you |
+| Bram, the battering ram | **Full send:** backs up for a long run and rams at top speed | Step aside, and the cart spills |
+| Sunny, the show-off | **First in line:** first to every segment, and takes a bow for it | Wait for the bow |
+| Dex, the rewinder | **Rewind:** goes straight back for whatever was just taken | Keep moving, or get it into a bin |
+| Pilar, the trader | **Trade up:** leaves a light cart and takes a fuller one | Empty yours into the bin |
+| Koji, the high score | **Three initials:** keeps their distance and goes for three darts in a row | Guard, and close in |
+| Wren, the shadow | **Behind you:** comes from where you are not looking and helps themselves | Look round when it goes quiet |
+| Tavi, the landlord | **Zoning:** walls off a doorway and charges people for using it | Go round, or through the wall |
+| Lux, the night shift | **Torch time:** does nothing much until the lights go out, then everything | Watch your bin in the dark |
+| Nell, the postal service | **Return to sender:** whatever hits them comes back by air | Catch it |
+| Gus, the mower | **Mowing the lawn:** drives a ride-on up and down one aisle until it is clear | Gunk on the driver |
+| Faye, the collector | **Mint condition:** from ten boxes on, never leaves them | Draw them off, or go for the bin |
+
+With one life each, the moves that need carts and boxes become the same idea in a fight: Bram takes a run-up and tackles, Jules waits until two others are worn out, and Pilar swaps an empty weapon for a full one.
+
 Contestants remember who hit or robbed them. Do it enough and they come looking for you. It works both ways: a rival you owe one is marked GRUDGE, and flooring them gives you composure back.
 
 ## Controls

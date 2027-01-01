@@ -24,6 +24,7 @@ All of these are from the current build at the high quality tier, with the game'
 
 - **Three modes:** Toy Run (most sealed boxes in your tote, tagged cart and display bin at the buzzer), Last Shopper Standing (one life while departments close around you), and Practice Aisle (a guided run through every move against one rival).
 - **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons, from foam bats to gunk balloons and marbles, off the shelves or straight from the TRY ME stands around the store.
+- **Fifteen rivals with a way of their own:** each always plays the same way and has one move nobody else does. Bram backs up for a long run at you, Wren comes from behind, Koji keeps score. You learn who to watch, and what to do about them.
 - **Launch ramps:** unfold a track kit into a ramp and drive a cart up it to clear the shelves, throw a trick, land on somebody and stamp a Frequent Flyer card for prize boxes. The landing spot is drawn on the floor before you build. Rivals build and jump them too.
 - **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, a cord that dumps the gunk tank, or the Big Jump, where the longest flight off one very large ramp wins. Contestants also hold grudges and come back for whoever hit or robbed them.
 - **A staged ending:** the hit of the night in slow motion from two cameras, a podium called third to first, confetti for the winner and the gunk tank for everybody else.
@@ -88,6 +89,9 @@ npm run selftest
 # Four bot-only Toy Run matches, headless, with balance figures
 npm run soak
 
+# Fifteen rivals: everybody's own move turns up, and nobody wins more than their share
+npm run temper
+
 # Matches played from outside: bad commands, lost connections, sixteen players
 npm run players
 
@@ -123,7 +127,7 @@ npm run dev
 npm run build
 ```
 
-**Tests:** `npm run selftest` checks the match loop, what a page does when its connection to a room goes, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run ahead` checks that a player's own moves, shown before the server has answered, come out where the server puts them, and `npm run duels` that a slow connection does not lose fights. `npm run room` fills a room with scripted players and checks that every screen ends with the same result, `npm run veil` that strangers are not told where somebody is whom they could not see, and `npm run party` and `npm run public` take real pages through an evening with friends and one with strangers (they need Chromium, and GitHub does not run them). GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
+**Tests:** `npm run selftest` checks the match loop, what a page does when its connection to a room goes, the shader-patch composer and, in Chromium, the asset build, manifest and loader. `npm run soak` plays whole matches with bots to catch simulation faults and balance drift, `npm run temper` that sixteen personalities stay fair and can be told apart, and `npm run players` does the same with sixteen outside players. `npm run mirror` plays matches through the network format and compares every field a player is sent with the match itself. `npm run ahead` checks that a player's own moves, shown before the server has answered, come out where the server puts them, and `npm run duels` that a slow connection does not lose fights. `npm run room` fills a room with scripted players and checks that every screen ends with the same result, `npm run veil` that strangers are not told where somebody is whom they could not see, and `npm run party` and `npm run public` take real pages through an evening with friends and one with strangers (they need Chromium, and GitHub does not run them). GitHub runs these on every pull request. The development build exposes `window.__game` for the scripted harnesses in `tools/`, including `tools/capture.cjs` for deterministic screenshots and pixel comparisons between builds. There is no unit test runner or linter configured.
 
 **Development conventions:** Read [Contributing](CONTRIBUTING.md) before submitting a change.
 
