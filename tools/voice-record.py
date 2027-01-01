@@ -112,7 +112,7 @@ def words(s):
     s = re.sub(r'\b([1-9])00\b', lambda m: say(int(m[1])) + ' hundred', s)
     s = re.sub(r'\d+', lambda m: say(int(m[0])) if int(m[0]) < 100 else m[0], s)
     s = re.sub(r"[^a-z' ]+", ' ', s).replace("'", '')
-    for heard, same in ((r'meter', 'metre'), (r'liter', 'litre'), (r'kart', 'cart'), (r'cheque', 'check'), (r'bye', 'by'), (r'through', 'threw'), (r'isle', 'aisle'), (r'in to', 'into'), (r'peek', 'peak')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
+    for heard, same in ((r'meter', 'metre'), (r'liter', 'litre'), (r'kart', 'cart'), (r'cheque', 'check'), (r'bye', 'by'), (r'through', 'threw'), (r'isle', 'aisle'), (r'in to', 'into'), (r'peek', 'peak'), (r'whos', 'whose'), (r'any more', 'anymore'), (r'fae|fay', 'faye'), (r'wren', 'ren')): s = re.sub(rf'\b{heard}(s?)\b', rf'{same}\1', s)  # one sound, two spellings
     s = re.sub(r'\b(front|glow|loose)(runner|box)', r'\1 \2', s).replace('box is', 'boxes')
     return s.split()
 class Ears:

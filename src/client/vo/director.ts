@@ -41,6 +41,8 @@ interface Job {
   capOnly?: boolean;
   /** composed while a bank it needs was still downloading (a set piece waits for it, up to BANK_WAIT) */
   waitBank?: boolean;
+  /** offered after the buzzer: it is about the replay or the steps, not about play that is over */
+  after?: boolean;
   /** resume point after a pause: part index and seconds into it */
   from?: { part: number; off: number };
   /** the clips playing, and the caption's id on the strip */
@@ -94,6 +96,8 @@ class Director {
   private live = 0;
   private held = false;
   private closed = false;
+  /** the buzzer has gone */
+  private over = false;
   private cur: Job | null = null;
   private queue: Job[] = [];
   private paused: Job | null = null;
@@ -295,6 +299,7 @@ class Director {
     if (!plan && set) { plan = this.bank!.compose(l.id, l.slots, this.loading()); waitBank = !!plan; }
     if (!plan) { this.note('unvoiced', l.id, l.text); return null; }
     const job = this.job('host', 'color', plan, l.pri, set ? STALE.set : STALE.pbp, 0);
+    job.after = this.over;
     if (waitBank) { job.waitBank = true; this.note('bank-wait', plan.line); }
     const pend = this.queue.find(j => j.src === 'host');
     if (pend) {
@@ -560,9 +565,10 @@ class Director {
       }
     }
     // the match is over: the store PA has the winner call, the host's play-by-play is done
-    if (w.ms.phase === 'ended' && this.queue.some(j => j.src === 'host')) {
-      for (const j of this.queue) if (j.src === 'host') this.note('dropped-end', j.plan.line, undefined, j);
-      this.queue = this.queue.filter(j => j.src !== 'host');
+    this.over = w.ms.phase === 'ended';
+    if (this.over && this.queue.some(j => j.src === 'host' && !j.after)) {
+      for (const j of this.queue) if (j.src === 'host' && !j.after) this.note('dropped-end', j.plan.line, undefined, j);
+      this.queue = this.queue.filter(j => j.src !== 'host' || j.after);
     }
     // a pause holds the show (not the match end, whose frames also come as "paused")
     const held = paused && w.ms.phase !== 'ended' && (want === 'match' || want === 'final');

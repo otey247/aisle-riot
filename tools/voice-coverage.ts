@@ -257,6 +257,10 @@ const open = Object.keys(idx.lines).filter(k => k.startsWith('host.open.')).map(
 const cast = CONTESTANTS.map(c => bank.compose(`host.cast.${c.name.toLowerCase()}`, {})?.dur ?? NaN);
 const left = (o: number) => 7.5 + 3 - 0.4 - (0.5 + o + 0.4);
 const cardFit = open.map(o => cast.filter(c => c <= left(o)).length);
+// an episode of a season: its own opening, then whoever has it in for the player, always both of them
+const durs = (p: string) => Object.keys(idx.lines).filter(k => k.startsWith(p)).map(k => ({ k, d: bank.compose(k, {})!.dur })), eps = durs('host.ep_'), rivs = durs('host.riv_');
+const tight = eps.flatMap(e => rivs.filter(r => r.d > left(e.d)).map(r => `${e.k} + ${r.k}`));
+if (tight.length) fails.push(`${tight.length} openings of an episode run into the horn: ${tight.slice(0, 4).join(', ')}`);
 const endsLong = ends.filter(e => !e.fits);
 const stat = (v: number[]) => { const r = [...v].sort((a, b) => a - b); return { min: +r[0].toFixed(2), median: +r[r.length >> 1].toFixed(2), max: +r[r.length - 1].toFixed(2) }; };
 const r = {
@@ -275,6 +279,7 @@ const r = {
     underResults: stat(ends.map(e => Math.max(0, e.lead + e.dur - Math.max(5.2, Math.min(e.lead + e.dur + 0.3, RESULTS_UNDER))))),
   },
   coldOpen: { openDur: [Math.min(...open), Math.max(...open)].map(x => +x.toFixed(2)), castDur: [Math.min(...cast), Math.max(...cast)].map(x => +x.toFixed(2)), cardsThatFitPerOpen: cardFit },
+  seasonOpen: { episodes: eps.length, rivals: rivs.length, longest: +(Math.max(0, ...eps.map(e => e.d)) + Math.max(0, ...rivs.map(e => e.d))).toFixed(2), intoTheHorn: tight.length },
   fails: fails.slice(0, 40),
 };
 console.log(JSON.stringify(r, null, 1));

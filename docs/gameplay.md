@@ -23,6 +23,7 @@ Eight episodes with the same fifteen rivals. The first seven are for points, and
 
 - **The table buys a head start.** The first eight walk into the finale with 5, 4, 3, 2, 2, 1, 1 and 1 boxes. Leading helps, and it settles nothing.
 - **Between episodes** one screen shows the next episode, who has something against you and why, and the table. One press starts the taping.
+- **The host keeps up with it.** He opens each episode as what it is, says who has it in for you and why anybody would, knows where you are in the table, and calls each rival's own move when it lands on you.
 - **You can stop at any time,** in the middle of an episode too. It is kept every half minute and when you leave, and goes on from there.
 - **One Rerun a season:** the last episode never happened, whatever was done in it, and is taped again.
 - **Difficulty and length** are picked when a season starts and stay for all of it. Accounts with your rivals go on into the next season.

@@ -1,6 +1,6 @@
 # Rivals, season, store and costumes plan
 
-Status: proposed, December 2026. Nothing here is built yet.
+Status: steps 0 to 9 are built, one pull request each. Step 10, tuning with people, is not. The rest is the plan as it was written in December 2026; [Gameplay](gameplay.md) and [Architecture](architecture.md) describe the game as it is.
 
 ## The plan in short
 

@@ -24,8 +24,8 @@ import { skipAhead, SKIP_FRAME } from './ui/skip';
 import type { FrameInfo, MatchRequest, RoomHost, SeasonHost, UiHost, Ui, AudioCtl } from './api';
 import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, loadSeason, saveSeason, loadTaping, saveTaping, awardMatch, UNLOCKS, type Rewards, Action, Settings, Profile } from './settings';
 import { Ledger, grudges, lastSeason, remember, say as grievance, type Memory } from './rivals';
-import { EPISODES, LAST, episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
-import { DRESS, cameLast, dress, wearing } from './looks';
+import { EPISODES, LAST, episodeOpts, headStart, newSeason, next, over, placesOf, rerun, shown, table, walkedOut, type Season } from './season';
+import { DRESS, PAPER, cameLast, dress, hatOn, wearing } from './looks';
 import { pack, unpack } from './pack';
 import { putAway, type KeptMatch } from '../sim/keep';
 import { Recorder } from './replay';
@@ -344,7 +344,7 @@ function boot(): Booted {
       earned.rival = remember(memory, ledger, s ? `in episode ${s.past.length + 1}` : '', id => place(me) < place(id), !!s);
       if (earned.rival.settled) earn('settled');
       saveMemory(memory);
-      if (s) { aired(s, placesOf(w), before); earned.last = cameLast(s); }
+      if (s) { aired(s, placesOf(w), before); earned.last = cameLast(s); commentary.signOff(s.champion, s.champion >= 0 ? w.shoppers[s.champion].name : '', earned.rival.settled, earned.last); }
     }
     saveProfile(profile);
   }
@@ -374,6 +374,12 @@ function boot(): Booted {
     try { saveTaping(JSON.stringify({ v: VERSION, n: season.n, at: season.past.length + season.takes * 100, time: w.time, by: ledger.by, match: pack(putAway(w)) } satisfies Taping)); }
     catch (e) { if (typeof DEV !== 'undefined' && DEV) throw e; }
   }
+  /** the host is told what tonight is */
+  function brief() {
+    const s = season!, e = next(s)!, t = s.past.length ? table(s) : [], r = memory.rival, hat = hatOn(profile, memory, s);
+    commentary.season({ episode: e.id, rival: r >= 0 && !memory.settled.includes(r) ? r : -1, place: t.find(l => l.id === me)?.rank ?? 0, leader: t[0]?.id ?? -1, finale: s.past.length === LAST, start: headStart(s)[me],
+      hat: hat === PAPER ? 'paper' : hat > 0 && hat < PAPER ? 'won' : '', paper: DRESS.some((d, i) => i !== me && d.hat === PAPER) }, w);
+  }
   function aired(s: Season, places: number[], before: Memory) {
     const done = shown(s, places, before);
     profile.took = false; if (cameLast(s)) profile.paper = true;
@@ -392,11 +398,11 @@ function boot(): Booted {
       audio.unlock();
       const t = readTaping(), e = next(season)!, req: MatchRequest = { mode: e.mode, minutes: season.minutes, difficulty: season.skill };
       if (t) {
-        try { const s = goOn(unpack(t.match) as KeptMatch); startMatch(req, s, true, next(season)!.night); ledger = new Ledger(me, t.by); met = 2; onAir = true; settle = 2.2; ui.toast(`Episode ${season.past.length + 1}, from where you left it`); return; }
+        try { const s = goOn(unpack(t.match) as KeptMatch); startMatch(req, s, true, next(season)!.night); ledger = new Ledger(me, t.by); met = 2; onAir = true; brief(); settle = 2.2; ui.toast(`Episode ${season.past.length + 1}, from where you left it`); return; }
         catch (err) { if (typeof DEV !== 'undefined' && DEV) throw err; saveTaping(null); }
       }
       const opts = episodeOpts(season, memory, SKILL[season.skill]);
-      ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0), false, next(season!)!.night); onAir = true; });
+      ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0), false, next(season!)!.night); onAir = true; brief(); });
     },
     rerun() { if (!season) return; const m = rerun(season); if (m) { Object.assign(memory, m); saveMemory(memory); } if (profile.seasons.length >= season.n) profile.seasons.length = season.n - 1; saveProfile(profile); saveSeason(season); saveTaping(null); getDressed(); },
     leave() { stow(); toTitle(); },
