@@ -5,7 +5,7 @@ import type { Shopper } from '../../sim/state';
 import type { Mode } from '../../sim/defs';
 import type { UiHost, NavKey } from '../api';
 import { MODE_INFO } from '../api';
-import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, XP_PER_LEVEL } from '../settings';
+import { Rewards, STAMPS, UNLOCKS, levelProgress, ordinal, TOP_LEVEL } from '../settings';
 import { div, span, mmssFloor } from './dom';
 import { chipCss } from './hud';
 import { counted } from '../../sim/modes';
@@ -13,6 +13,7 @@ import { castCard } from '../cast';
 import { grandPrize, consolationPrize } from '../sponsors';
 import { nameOf as nameFor, say } from '../rivals';
 import { yours } from '../looks';
+const WHAT = { outfit: 'OUTFIT', decal: 'CART FLAG', part: 'ON THE CART', back: 'ON THE BAG' } as const;
 
 const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
@@ -111,23 +112,23 @@ export class Results {
     if (!rw.lines.length) line('NOTHING THIS TIME', '+0');
     line('POINTS THIS MATCH', `+${rw.xp} XP`, 'pl-big');
     const lv = div('p-level', paper);
-    const lvA = span('p-lv', lv, 'LVL ' + rw.levelBefore);
+    const lvl = (n: number) => (n > TOP_LEVEL ? 'TOP' : 'LVL ' + n), lvA = span('p-lv', lv, 'LVL ' + rw.levelBefore);
     const bar = span('p-bar', lv); const fill = span('p-fill', bar);
-    const lvB = span('p-lv', lv, 'LVL ' + (rw.levelBefore + 1));
+    const lvB = span('p-lv', lv, lvl(rw.levelBefore + 1));
     const p = this.host.profile;
     const before = Math.max(0, p.xp - rw.xp);
-    const fromP = levelProgress(before), toP = levelProgress(p.xp), ups = rw.levelAfter - rw.levelBefore;
+    const fromP = levelProgress(before).k, at = levelProgress(p.xp), toP = at.k, ups = rw.levelAfter - rw.levelBefore;
     fill.style.width = (fromP * 100) + '%';
-    const lvNote = div('p-c p-lvnote', paper, ups > 0 ? `LEVEL ${rw.levelAfter} REACHED` : `${XP_PER_LEVEL - (p.xp % XP_PER_LEVEL)} XP TO LEVEL ${rw.levelAfter + 1}`);
+    const lvNote = div('p-c p-lvnote', paper, ups > 0 ? `LEVEL ${rw.levelAfter} REACHED` : at.of ? `${at.of - at.done} XP TO LEVEL ${rw.levelAfter + 1}` : 'THERE IS NO LEVEL AFTER THIS ONE');
     void lvNote;
     const later = (ms: number, fn: () => void) => { if (rm) fn(); else this.timers.push(window.setTimeout(fn, ms)); };
     if (ups > 0) {
       later(500, () => { fill.style.width = '100%'; });
-      later(1300, () => { fill.style.transition = 'none'; fill.style.width = '0%'; lvA.textContent = 'LVL ' + rw.levelAfter; lvB.textContent = 'LVL ' + (rw.levelAfter + 1); this.host.sound('level'); void fill.offsetWidth; fill.style.transition = ''; fill.style.width = (toP * 100) + '%'; });
+      later(1300, () => { fill.style.transition = 'none'; fill.style.width = '0%'; lvA.textContent = 'LVL ' + rw.levelAfter; lvB.textContent = lvl(rw.levelAfter + 1); this.host.sound('level'); void fill.offsetWidth; fill.style.transition = ''; fill.style.width = (toP * 100) + '%'; });
     } else later(500, () => { fill.style.width = (toP * 100) + '%'; });
     if (rw.newUnlocks.length) {
       rule(); div('p-h', paper, 'NEW IN YOUR LOCKER');
-      for (const id of rw.newUnlocks) { const u = UNLOCKS.find(x => x.id === id); if (u) line(u.name.toUpperCase(), u.kind === 'outfit' ? 'OUTFIT' : 'CART FLAG'); }
+      for (const id of rw.newUnlocks) { const u = UNLOCKS.find(x => x.id === id); if (u) line(u.name.toUpperCase(), WHAT[u.kind]); }
     }
     rule();
     div('p-c p-end', paper, practice ? 'PRACTICE AISLE · NO PURCHASE NECESSARY' : 'ALL TOTALS FINAL AT THE BUZZER · PRIZES NOT ACTUAL SIZE');

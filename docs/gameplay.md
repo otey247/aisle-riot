@@ -59,7 +59,26 @@ Every episode has its own light and its own banners round the walls.
 - **The paper crown** is for whoever comes last. You wear it in the next episode, unless you take it off in the locker. After that it is yours to put on whenever you like.
 - **The locker** has your contestant on a turntable. Whatever you look at is on them at once, also what you do not have yet, with the name of who has it. Turn them with the right stick, the mouse or a finger.
 - Hats are for looking at. Nobody runs faster in a wizard hat.
-- With other people in the match, everybody is in their own.
+
+## Levels, carts and backs
+
+Every match pays points. Levels 1 to 12 take 600 points each, and from there on each takes 50 more than the one before, up to level 40.
+
+| Bolted onto your cart | Level | On your back | How it comes |
+| --- | --- | --- | --- |
+| Streamers | 9 | Balloon | The *Graduate* stamp |
+| Rubber duck | 11 | Cardboard wings | The *Frequent Flyer* stamp |
+| Mud flaps | 14 | Traffic cone | Level 15 |
+| Brass horn | 17 | Wind-up key | Level 22 |
+| Head lamps | 20 | Jet pack | Level 40 |
+| Bull bar | 25 | Champion's cape | The *Season Champion* stamp |
+| Spoiler | 30 | | |
+| Sail | 36 | | |
+
+- **Cart parts go on together,** as many as you like, and on whichever cart is yours. Steal one and it is dressed as yours at once. The horn honks when you kick off.
+- **They are for looking at too.** A bull bar rams no harder.
+- **Every season you win** is a cup in the locker. The ones you did not win say who did.
+- **With other people in the match,** everybody sees what each of you has on: hat, back, jersey, flag and cart.
 
 ## The store
 

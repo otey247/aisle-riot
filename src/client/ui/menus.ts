@@ -1,10 +1,10 @@
 // Title, tonight's line-up, locker, settings, how-to and the commercial break (pause).
 // One focus model drives mouse, touch, keyboard and gamepad.
 import type { Mode } from '../../sim/defs';
-import type { UiHost, NavKey } from '../api';
+import type { UiHost, NavKey, Wearing } from '../api';
 import { MODE_INFO } from '../api';
 import {
-  ACTIONS, Action, DEFAULT_KEYS, DEFAULT_PAD, UNLOCKS, STAMPS, levelOf, levelProgress, XP_PER_LEVEL, isUnlocked, ordinal, Settings,
+  ACTIONS, Action, DEFAULT_KEYS, DEFAULT_PAD, UNLOCKS, STAMPS, levelOf, levelProgress, isUnlocked, ordinal, Settings, type Unlock,
 } from '../settings';
 import { div, span, el, keyLabel, padLabel, clamp } from './dom';
 import { ico } from './icons';
@@ -14,8 +14,8 @@ import { temper } from '../../sim/temper';
 import { CAST } from '../cast';
 import { next } from '../season';
 import { SPONSORS } from '../sponsors';
-import { BARE, HATS, OWN, PAPER, hatOn, ownsHat, yours } from '../looks';
-import { thing } from './things';
+import { BACKS, BARE, HATS, OWN, PAPER, PARTS, backOn, hatOn, ownsHat, partsOn, unlockOf, yours } from '../looks';
+import { SHEET, thing } from './things';
 import { Focus } from './focus';
 import { BUNDLED, assetCredits, groupCredits, safeUrl, shortUrl, type Credit } from '../credits';
 
@@ -23,8 +23,8 @@ type SheetId = 'locker' | 'settings' | 'how' | 'lineup' | 'credits';
 type Tab = 'controls' | 'gameplay' | 'video' | 'audio' | 'access' | 'credits';
 const TABS: [Tab, string][] = [['controls', 'CONTROLS'], ['gameplay', 'GAMEPLAY'], ['video', 'VIDEO'], ['audio', 'AUDIO'], ['access', 'ACCESSIBILITY'], ['credits', 'CREDITS']];
 
-type Shelf = 'wear' | 'record';
-const LOCKER: [Shelf, string][] = [['wear', 'WEAR'], ['record', 'RECORD']];
+type Shelf = 'wear' | 'cart' | 'record';
+const LOCKER: [Shelf, string][] = [['wear', 'WEAR'], ['cart', 'CART'], ['record', 'RECORD']];
 
 const DIFF = ['ROOKIE', 'REGULAR', 'RUTHLESS'];
 const DIFF_NOTE = ['Rivals dawdle and fumble steals.', 'A fair floor. Thieves know what they are doing.', 'Fifteen sharks. Guard your handle.'];
@@ -185,7 +185,7 @@ export class Menus extends Focus {
 
     const foot = div('col-foot', c);
     const lv = div('foot-lv', foot); span('foot-lv-n', lv, 'LVL ' + levelOf(prof.xp));
-    const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp) * 100) + '%';
+    const bar = span('foot-bar', lv); const fill = span('foot-fill', bar); fill.style.width = Math.round(levelProgress(prof.xp).k * 100) + '%';
     span('foot-stat', lv, `${prof.wins} ${prof.wins === 1 ? 'WIN' : 'WINS'} · ${prof.matches} TAPED`);
     const cr = this.button(lv, 'btn foot-cr', 'CREDITS', () => this.openSheet('credits', cr));
     div('foot-note', foot, 'Taped before a live studio audience. Prizes not actual size.');
@@ -503,10 +503,10 @@ export class Menus extends Focus {
   }
   /** what they have on just now, by what the locker says */
   private hat() { return hatOn(this.host.profile, this.host.season.memory, this.host.season.now); }
-  private see(shot: 'head' | 'body', kick: string, name: string, note: string, try_: { hat?: number; hue?: number } = {}, pleased = false) {
-    const t = this.theStage(), hue = UNLOCKS.find(u => u.id === this.host.profile.outfit)?.hue ?? 48;
+  private see(shot: 'head' | 'body' | 'back' | 'cart' | 'tail', kick: string, name: string, note: string, try_: Partial<Wearing> = {}, pleased = false) {
+    const t = this.theStage(), p = this.host.profile, hue = UNLOCKS.find(u => u.id === p.outfit)?.hue ?? 48;
     t.kick.textContent = kick; t.name.textContent = name.toUpperCase(); t.note.textContent = note;
-    this.host.stand.show({ hat: try_.hat ?? this.hat(), hue: try_.hue ?? hue }, shot, pleased);
+    this.host.stand.show({ hat: this.hat(), hue, back: backOn(p), parts: partsOn(p), decal: p.decal, ...try_ }, shot, pleased);
   }
   private renderLocker(b: HTMLElement) {
     this.sheetTabs.classList.remove('off');
@@ -517,8 +517,13 @@ export class Menus extends Focus {
     if (this.shelf === 'record') { this.host.stand.close(); this.renderRecord(b); return; }
     const wrap = div('lk', b), stage = this.theStage(), list = div('lk-list', wrap); wrap.prepend(stage.root);
     this.host.stand.open(stage.canvas);
-    this.renderHats(list); this.renderPicks(list);
-    const h = this.hat(); this.see('body', `LEVEL ${levelOf(this.host.profile.xp)}`, h === BARE ? 'No Hat' : HATS[h < 0 ? 0 : h].name, 'Turn it with a finger, the mouse or the right stick.');
+    const p = this.host.profile, lvl = `LEVEL ${levelOf(p.xp)}`, turn = 'Turn it with a finger, the mouse or the right stick.';
+    if (this.shelf === 'cart') {
+      this.renderParts(list); this.renderPicks(list, 'CART FLAG', 'So that everybody knows whose cart it was.', 'decal', 'FLYING');
+      this.see('cart', lvl, unlockOf(p.decal)?.name ?? 'Your Cart', turn); return;
+    }
+    this.renderHats(list); this.renderBacks(list); this.renderPicks(list, 'JERSEY', 'On the floor and on the receipt.', 'outfit', 'WEARING');
+    const h = this.hat(); this.see('body', lvl, h === BARE ? 'No Hat' : HATS[h < 0 ? 0 : h].name, turn);
   }
   private section(b: HTMLElement, title: string, note: string) { const h = div('sec-h', b); div('sec-t', h, title); div('sec-n', h, note); return div('grid', b); }
 
@@ -539,22 +544,43 @@ export class Menus extends Focus {
       });
     }
   }
-  private renderPicks(b: HTMLElement) {
-    const p = this.host.profile;
-    const row = (title: string, note: string, kind: 'outfit' | 'decal', on: string) => {
-      const g = this.section(b, title, note);
-      for (const u of UNLOCKS.filter(x => x.kind === kind)) {
-        const open = isUnlocked(p, u), wears = p[kind] === u.id, t = div('tile' + (wears ? ' on' : '') + (open ? '' : ' locked'), g), art = div('tile-art', t);
-        const i = ico(kind === 'outfit' ? 'jersey' : 'flag', 'tile-ic', art); if (kind === 'outfit' && open) i.style.color = `hsl(${u.hue ?? 48} 88% 52%)`;
-        div('tile-n', t, u.name.toUpperCase()); div('tile-s', t, open ? (wears ? on : '') : `LEVEL ${u.level}`); t.dataset.id = u.id;
-        this.reg(t, {
-          deny: !open, on: () => this.see('body', open ? (wears ? on : 'YOURS') : `LEVEL ${u.level}`, u.name, u.note, kind === 'outfit' ? { hue: u.hue } : {}),
-          act: () => { if (wears) return; p[kind] = u.id; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile(u.id); this.see('body', on, u.name, u.note, {}, kind === 'outfit'); },
-        });
-      }
-    };
-    row('JERSEY', 'On the floor and on the receipt.', 'outfit', 'WEARING');
-    row('CART FLAG', 'So that everybody knows whose cart it was.', 'decal', 'FLYING');
+  /** One thing there is to be had, with its picture (or a sign for it), and what it takes to have it if it is not theirs. */
+  private tile(g: HTMLElement, u: Unlock, art: (at: HTMLElement, open: boolean) => void, on: boolean, word: string, see: (kick: string, note: string, pleased: boolean) => void, take: () => void) {
+    const open = isUnlocked(this.host.profile, u), stamp = u.stamp ? STAMPS.find(s => s.id === u.stamp) : undefined, needs = stamp ? `STAMP · ${stamp.name.toUpperCase()}` : `LEVEL ${u.level}`;
+    const t = div('tile' + (on ? ' on' : '') + (open ? '' : ' locked'), g); art(div('tile-art', t), open);
+    div('tile-n', t, u.name.toUpperCase()); div('tile-s', t, open ? (on ? word : '') : needs); t.dataset.id = u.id;
+    this.reg(t, {
+      deny: !open, on: () => see(open ? (on ? word : 'YOURS') : needs, open || !stamp ? u.note : `${stamp.note} The ${stamp.name} stamp comes with it.`, false),
+      act: () => { take(); this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile(u.id); see(word, u.note, true); },
+    });
+    return t;
+  }
+  private renderBacks(b: HTMLElement) {
+    const p = this.host.profile, worn = backOn(p), g = this.section(b, 'ON YOUR BACK', 'Hung on the bag. Some come with a level, and some with a stamp.'); g.classList.add('hats');
+    const none = div('tile pic' + (worn ? '' : ' on'), g); thing(div('tile-art', none), SHEET.bag); div('tile-n', none, 'JUST THE BAG'); div('tile-s', none, worn ? '' : 'WEARING'); none.dataset.id = 'back';
+    const bare = (pleased = false) => this.see('back', backOn(p) ? 'YOURS' : 'WEARING', 'Just the Bag', 'Room for eight, and nothing in the way.', { back: 0 }, pleased);
+    this.reg(none, { on: () => bare(), act: () => { if (!backOn(p)) return; p.back = ''; this.host.saveProfile(); this.host.sound('toggle'); this.renderSheet(); this.refocusTile('back'); bare(); } });
+    BACKS.forEach((id, i) => {
+      const u = unlockOf('back-' + id)!, on = worn === i + 1;
+      this.tile(g, u, at => { thing(at, SHEET.backs + i); }, on, 'WEARING', (kick, note, pleased) => this.see('back', kick, u.name, note, { back: i + 1 }, pleased), () => { p.back = id; }).classList.add('pic');
+    });
+  }
+  private renderParts(b: HTMLElement) {
+    const p = this.host.profile, on = partsOn(p), n = PARTS.filter((_, i) => on & (1 << i)).length;
+    const g = this.section(b, 'BOLTED ON', n ? `${n} of ${PARTS.length} fitted. They go on whichever cart is yours.` : 'As many at once as you like. They go on whichever cart is yours.'); g.classList.add('hats');
+    PARTS.forEach((id, i) => {
+      const u = unlockOf('part-' + id)!, fitted = !!(on & (1 << i)), shot = id === 'streamers' || id === 'flaps' ? 'tail' : 'cart', open = isUnlocked(p, u);
+      // (what is looked at is on the cart, whether or not it has been fitted; and once it has just come off, it is off)
+      this.tile(g, u, at => { thing(at, SHEET.parts + i); }, fitted, 'FITTED', (kick, note, pleased) => { const has = partsOn(p), off = pleased && !(has & (1 << i)); this.see(shot, off ? 'TAKEN OFF' : kick, u.name, note, { parts: off ? has : has | (1 << i) }); },
+        () => { if (open) p.parts = fitted ? p.parts.filter(x => x !== id) : [...p.parts, id]; }).classList.add('pic');
+    });
+  }
+  private renderPicks(b: HTMLElement, title: string, note: string, kind: 'outfit' | 'decal', word: string) {
+    const p = this.host.profile, g = this.section(b, title, note);
+    for (const u of UNLOCKS.filter(x => x.kind === kind)) {
+      this.tile(g, u, (at, open) => { const i = ico(kind === 'outfit' ? 'jersey' : 'flag', 'tile-ic', at); if (kind === 'outfit' && open) i.style.color = `hsl(${u.hue ?? 48} 88% 52%)`; }, p[kind] === u.id, word,
+        (kick, say, pleased) => this.see(kind === 'outfit' ? 'body' : 'cart', kick, u.name, say, kind === 'outfit' ? { hue: u.hue } : { decal: u.id }, pleased && kind === 'outfit'), () => { p[kind] = u.id; });
+    }
   }
   private renderRecord(b: HTMLElement) {
     const p = this.host.profile;
@@ -563,12 +589,19 @@ export class Menus extends Focus {
     const card = div('lock-card', top);
     div('lab', card, 'CONTESTANT LEVEL');
     div('lock-lvl', card, String(lvl));
-    const bar = div('xpbar', card); const fill = div('xpbar-f', bar); fill.style.width = Math.round(levelProgress(p.xp) * 100) + '%';
-    div('lock-xp', card, `${p.xp % XP_PER_LEVEL} / ${XP_PER_LEVEL} XP TO LEVEL ${lvl + 1}`);
+    const at = levelProgress(p.xp), next = UNLOCKS.filter(u => !u.stamp && u.level > lvl).sort((x, y) => x.level - y.level)[0];
+    const bar = div('xpbar', card); const fill = div('xpbar-f', bar); fill.style.width = Math.round(at.k * 100) + '%';
+    div('lock-xp', card, at.of ? `${at.done} / ${at.of} XP TO LEVEL ${lvl + 1}` : 'THERE IS NO LEVEL AFTER THIS ONE');
+    if (next) div('lock-xp', card, `NEXT PRIZE: ${next.name.toUpperCase()}, LEVEL ${next.level}`);
     const stats = div('lock-stats', top);
     const stat = (l: string, v: string) => { const s = div('stat', stats); div('stat-v', s, v); div('lab', s, l); };
     stat('MATCHES', String(p.matches)); stat('WINS', String(p.wins));
     stat('BEST TOY RUN', p.bestToyRun ? String(p.bestToyRun) : '—'); stat('BEST FINISH', p.bestPlace ? ordinal(p.bestPlace).toUpperCase() : '—');
+    const won = p.seasons.filter(i => i === 0).length, cups = this.section(b, 'TROPHIES', won ? `${won} of ${p.seasons.length} ${p.seasons.length === 1 ? 'season' : 'seasons'} won.` : 'Win a season and the cup is yours.'); cups.classList.add('hats');
+    for (let i = 0; i < Math.max(1, p.seasons.length); i++) {
+      const who = p.seasons[i], mine = who === 0, t = div('tile pic cup' + (mine ? '' : ' locked'), cups); thing(div('tile-art', t), SHEET.cup);
+      div('tile-n', t, `SEASON ${i + 1}`); div('tile-s', t, who === undefined ? 'NOT YET' : mine ? 'YOU WON IT' : `${CONTESTANTS[who].name.toUpperCase()} WON IT`);
+    }
     const got = p.stamps.length;
     const stamps = this.section(b, 'RECEIPT STAMPS', `${got} of ${STAMPS.length} collected. Earned in matches, inked on your receipt.`);
     stamps.classList.add('stamps');

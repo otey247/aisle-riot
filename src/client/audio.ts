@@ -10,6 +10,7 @@ import type { World } from '../sim/world';
 import type { SimEvent } from '../sim/state';
 import { CARPET_AT } from '../sim/modes';
 import type { Settings } from './settings';
+import { DRESS, PARTS } from './looks';
 import type { AudioCtl, UiSound } from './api';
 import { Mixer, SYNTH_LIFT, type DuckKind, type VoiceKind } from './mixer';
 import { SoundBank, EAGER, LAZY, type Cat } from './audiobank';
@@ -1912,6 +1913,7 @@ class Engine {
         break;
       }
       case 'boost': {
+        if (sa && DRESS[sa.id].parts & HORN) this.sx('honk', sa.x, sa.y, mine, 0.75, { delay: 0.04 }); // (what the horn is for)
         if (smp('boost', sa, mine, 0.95, 'boost', 0.1)) { smp('cartJump', sa, mine, 0.6, undefined, 0, { delay: 0.05 }); break; }
         d = at(sa, mine, 0.6, 0.95, 'boost', 0.1); if (!d) break;
         this.noise(d, now, true, 0.16, 0.4, 'bandpass', 900, 400, 1.4, 0.004); this.whoosh(d, now + 0.04, 1, 350, 1900, 0.34);
@@ -2298,6 +2300,7 @@ class Engine {
   }
 }
 
+const HORN = 1 << PARTS.indexOf('horn');
 export function createAudio(settings: Settings): AudioCtlEx {
   let eng: Engine | null = null;
   let dead = false;

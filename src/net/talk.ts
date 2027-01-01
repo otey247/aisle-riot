@@ -5,6 +5,7 @@
 // The room believes nothing it is told: `ask` turns whatever came in into one of the things a player can ask for, or
 // nothing at all.
 import type { World } from '../sim/world';
+import { VERSION } from './version';
 
 /** a line-up is sixteen contestants. This many more may look on */
 export const SEATS = 16, ONLOOKERS = 8;
@@ -13,8 +14,12 @@ export interface Settings { mode: 'toyrun' | 'lss'; /** the Toy Run's clock */ m
 export const MODES: readonly Settings['mode'][] = ['toyrun', 'lss'], MINUTES: readonly number[] = [5, 10], DIFFICULTIES: readonly number[] = [0, 1, 2];
 /** What anybody who comes along plays: the shows as they are meant to be, with bots that give a stranger a game */
 export const SHOWS: Record<Settings['mode'], Settings> = { toyrun: { mode: 'toyrun', minutes: 10, difficulty: 1, mixed: true }, lss: { mode: 'lss', minutes: 10, difficulty: 1, mixed: true } };
-/** What somebody has on. Only what it is called: whoever draws them knows the wardrobe, and what to do with a stranger's. */
-export interface Look { outfit: string; decal: string }
+/** What somebody has on. Only what it is called, or its number: whoever draws them knows the wardrobe (src/client/looks.ts),
+ *  and it is nobody's business here how they came by it. It is on whichever contestant they are. */
+export interface Look { outfit: string; decal: string; /** whose hat, or one of the others; -1 their own */ hat: number; /** 0: nothing */ back: number; /** what is on their cart, a bit each */ parts: number }
+/** somebody in what they came in */
+export const PLAIN: Look = { outfit: '', decal: '', hat: -1, back: 0, parts: 0 };
+export const HAT_IDS = 18, BACK_IDS = 7, PART_BITS = 8;
 
 /** What a player asks of a room. */
 export type Ask =
@@ -100,6 +105,10 @@ export const SLOW = 250;
 const whole = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 const seat = (v: unknown) => whole(v, -1, SEATS - 1);
 const named = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9-]{0,32}$/.test(v);
+/** (those five and nothing else that may have come with them) */
+export const lookOf = ({ outfit, decal, hat, back, parts }: Look): Look => ({ outfit, decal, hat, back, parts });
+/** what they say that they have on, if there is such a thing */
+export const look = (m: any): Look | null => (named(m.outfit) && named(m.decal) && whole(m.hat, -1, HAT_IDS - 1) && whole(m.back, 0, BACK_IDS - 1) && whole(m.parts, 0, (1 << PART_BITS) - 1) ? lookOf(m) : null);
 /** what a token may be: enough of it that nobody guesses one */
 const secret = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{16,64}$/.test(v);
 
@@ -110,9 +119,12 @@ export function ask(text: string): Ask | null {
   if (typeof m !== 'object' || !m) return null;
   switch (m.t) {
     // (somebody from another build is told so, whatever else they said)
-    case 'join': return typeof m.v !== 'string' || !secret(m.token) || !seat(m.seat) || !named(m.outfit) || !named(m.decal) ? null : { t: 'join', v: m.v, token: m.token, seat: m.seat, outfit: m.outfit, decal: m.decal };
+    case 'join': {
+      const l = look(m); // (another build may have another idea of what there is to wear)
+      return typeof m.v !== 'string' || !secret(m.token) || !seat(m.seat) || (!l && m.v === VERSION) ? null : { t: 'join', v: m.v, token: m.token, seat: m.seat, ...(l ?? PLAIN) };
+    }
     case 'seat': return seat(m.seat) ? { t: 'seat', seat: m.seat } : null;
-    case 'look': return named(m.outfit) && named(m.decal) ? { t: 'look', outfit: m.outfit, decal: m.decal } : null;
+    case 'look': { const l = look(m); return l && { t: 'look', ...l }; }
     case 'ready': return typeof m.on === 'boolean' ? { t: 'ready', on: m.on } : null;
     case 'settings': return MODES.includes(m.mode) && MINUTES.includes(m.minutes) && DIFFICULTIES.includes(m.difficulty) ? { t: 'settings', mode: m.mode, minutes: m.minutes, difficulty: m.difficulty, mixed: m.mixed === true } : null;
     case 'start': return typeof m.again === 'boolean' ? { t: 'start', again: m.again } : null;

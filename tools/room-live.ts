@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import WebSocket from 'ws';
-import { SEATS } from '../src/net/talk';
+import { PLAIN, SEATS } from '../src/net/talk';
 import { VERSION } from '../src/net/version';
 import type { World } from '../src/sim/world';
 import { warm } from '../src/server/game';
@@ -122,7 +122,7 @@ async function doors(at: string, files: boolean) {
 /** Too much of anything from one address. (Last: there is no more to be had from here for a while) */
 async function enough(at: string) {
   const { code } = (await (await fetch(`${at}/rooms`, { method: 'POST' })).json()) as { code: string };
-  const says = async (c: string, token = 'somebody-who-has-been-guessing') => { const s = socket(at, c); let said = ''; s.on('open', () => s.send(JSON.stringify({ t: 'join', v: VERSION, token, seat: 3, outfit: '', decal: '' }))); s.on('message', (m, binary) => { if (!binary) said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(1500)]); s.terminate(); return /"why":"(\w+)"/.exec(said)?.[1] ?? 'in'; };
+  const says = async (c: string, token = 'somebody-who-has-been-guessing') => { const s = socket(at, c); let said = ''; s.on('open', () => s.send(JSON.stringify({ t: 'join', v: VERSION, token, seat: 3, ...PLAIN }))); s.on('message', (m, binary) => { if (!binary) said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(1500)]); s.terminate(); return /"why":"(\w+)"/.exec(said)?.[1] ?? 'in'; };
   ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'a room lets in whoever has its code'); let n = 0, last = ''; while (n < 20 && (last = await says(`BBBB${'BCDFGHJKMNPQRTVWXYZ'[n]}`)) === 'none') n++;
   const silent = async (c: string) => { const s = socket(at, c), t = Date.now(); let said = ''; s.on('message', m => { said += m; }); await Promise.race([new Promise(done => s.on('close', done)), wait(9000)]); s.terminate(); return [/"why":"(\w+)"/.exec(said)?.[1], Math.round((Date.now() - t) / 1000)].join(); };
   ok(last === 'tries' && n >= 8 && n <= 13, 'a dozen codes that are nobody\u2019s, and that is all', [n, last]); ok(await says(code) === 'tries', 'and then the right one is no different from the others'); ok(await says(code, 'a-friend-who-has-the-code') === 'in', 'but for somebody who was in there already');

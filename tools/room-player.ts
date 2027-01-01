@@ -9,7 +9,7 @@ import { emptyCmd, type Cmd } from '../src/sim/state';
 import type { World } from '../src/sim/world';
 import { newToken, Online, type Listening, type Me, type Socket } from '../src/client/net/online';
 import type { RemoteSession } from '../src/client/net/remote';
-import { outcome, type RoomView } from '../src/net/talk';
+import { PLAIN, outcome, type RoomView } from '../src/net/talk';
 
 export const dice = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -23,7 +23,7 @@ export class Player {
   /** nobody is looking at the page: it draws nothing, and only the connection is alive */
   hidden = false; idle = false; /** is told of every step that is shown */ watch?: () => void;
   readonly me: Me; private lag = 0; private asked = 0; private readonly hands = new Hands(); private readonly cmd = emptyCmd();
-  constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, outfit: 'outfit-floor', decal: 'decal-plain' }; }
+  constructor(seat: number, private readonly rnd: () => number, token = newToken()) { this.me = { token, seat, ...PLAIN, outfit: 'outfit-floor', decal: 'decal-plain' }; }
 
   come(socket: Socket, open = true): this {
     this.over = ''; this.view = null;

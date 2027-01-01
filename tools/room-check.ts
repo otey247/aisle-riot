@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { TICK, type Mode } from '../src/sim/defs';
 import { Line, type Weather } from '../src/net/wire';
-import { SEATS, ONLOOKERS, newCode, outcome, readCode, wish, type Why } from '../src/net/talk';
+import { PLAIN, SEATS, ONLOOKERS, newCode, outcome, readCode, wish, type Why } from '../src/net/talk';
 import { deserialize, serialize } from 'node:v8';
 import { ALL_READY, ASLEEP, BETWEEN, EMPTY, EMPTY_ANYBODY, ENDING, GONE, LATEST_IN, LINE_UP, LONGEST, Room, type Caller, type KeptRoom } from '../src/server/room';
 import { FORGOTTEN, Lobby, regionOf, type Vacancy } from '../src/server/lobby';
@@ -168,8 +168,8 @@ function lineUp() {
   ok(a.online.host && !b.online.host && a.view!.people.length === 3 && s.players.every(p => JSON.stringify(p.view!.people) === JSON.stringify(a.view!.people)), 'the first is host, and everybody sees the same line-up');
   const secret = s.players.some(p => s.players.some(o => o !== p && JSON.stringify(p.view).includes(o.me.token))); ok(!secret, 'nobody is told what gets somebody else their place back');
   b.online.sit(4); s.run(0.2); ok(b.seat === 0, 'a seat that is taken is taken'); b.online.sit(9); s.run(0.2); ok(b.seat === 9 && a.view!.people[1].seat === 9, 'and one that is not can be had');
-  b.online.ready(true); b.online.wear({ outfit: 'outfit-mint', decal: 'decal-bolt' }); s.run(0.2);
-  ok(a.view!.people[1].ready && a.view!.people[1].outfit === 'outfit-mint', 'who is ready, and what they have on, is everybody\'s to see');
+  b.online.ready(true); b.online.wear({ outfit: 'outfit-mint', decal: 'decal-bolt', hat: 12, back: 2, parts: 9 }); s.run(0.2);
+  ok(a.view!.people[1].ready && a.view!.people[1].outfit === 'outfit-mint' && a.view!.people[1].hat === 12 && a.view!.people[1].back === 2 && a.view!.people[1].parts === 9, 'who is ready, and what they have on, is everybody\'s to see');
   b.online.sit(-1); s.run(0.2); b.online.ready(true); s.run(0.2); ok(b.seat === -1 && !a.view!.people[1].ready, 'somebody who only looks on has nothing to be ready for'); b.online.sit(9);
   b.online.set({ mode: 'lss', minutes: 5, difficulty: 2 }); b.online.start(); s.run(0.2); ok(a.view!.settings.mode === 'toyrun' && !s.room.game, 'what is played, and when, is for the host to say');
   a.online.set({ mode: 'lss', minutes: 5, difficulty: 2 }); s.run(0.2); ok(c.view!.settings.mode === 'lss' && c.view!.settings.difficulty === 2, 'and the host has said');
@@ -235,11 +235,11 @@ function again() {
 function strangers() {
   const s = new Stage(8), a = s.come(0);
   const told = (first: M | null, then: M[] = []) => { const c = s.cable(); let why = ''; c.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'bye') why = m.why; } }; if (first !== null) c.send(first); for (const m of then) c.send(m); s.run(0.3); return { c, get why() { return why; } }; };
-  const join = (o: object = {}) => JSON.stringify({ t: 'join', v: 'dev', token: 'x'.repeat(20), seat: 3, outfit: '', decal: '', ...o });
-  ok(told(join({ v: 'yesterday' })).why === 'old', 'a page from yesterday is told to load again');
-  ok([join({ token: 'short' }), join({ seat: 16 }), join({ seat: 1.5 }), join({ outfit: '<b>' }), '{', 'null', '[]', '{"t":"start","again":true}', '{"t":"__proto__"}', new Uint8Array([3, 1, 2]), 'x'.repeat(LONGEST + 1)].every(m => told(m).why === 'rubbish'), 'whoever does not make sense is shown the door');
+  const join = (o: object = {}) => JSON.stringify({ t: 'join', v: 'dev', token: 'x'.repeat(20), seat: 3, ...PLAIN, ...o });
+  ok(told(join({ v: 'yesterday' })).why === 'old' && told(join({ v: 'yesterday', hat: undefined, back: 99 })).why === 'old', 'a page from yesterday is told to load again, whatever it thinks that there is to wear');
+  ok([join({ token: 'short' }), join({ seat: 16 }), join({ seat: 1.5 }), join({ outfit: '<b>' }), join({ hat: 99 }), join({ parts: '1' }), join({ back: undefined }), '{', 'null', '[]', '{"t":"start","again":true}', '{"t":"__proto__"}', new Uint8Array([3, 1, 2]), 'x'.repeat(LONGEST + 1)].every(m => told(m).why === 'rubbish'), 'whoever does not make sense is shown the door');
   ok(told(join(), [join({ token: 'y'.repeat(20) })]).why === 'rubbish', 'and nobody is two people'); s.run(25);
-  const quiet = told(null); s.run(12); ok(quiet.why === 'silent' && !quiet.c.caller.open, 'nor does anybody stand in the door saying nothing');
+  const quiet = told(null); s.run(14); /* (ten seconds' patience, looked at every four) */ ok(quiet.why === 'silent' && !quiet.c.caller.open, 'nor does anybody stand in the door saying nothing');
   const flood = told(join({ token: 'z'.repeat(20) })); for (let i = 0; i < 400; i++) flood.c.send('{"t":"ready","on":true}'); s.run(0.3); ok(flood.why === 'rubbish', 'somebody who will not stop talking is stopped');
   s.run(25); ok(s.room.people.length === 1 && !a.over, 'and nobody else has noticed', s.room.people.length);
   for (let i = 1; i < SEATS + ONLOOKERS; i++) s.come(-1); const seats = s.room.people.map(p => p.seat);
@@ -289,7 +289,7 @@ function limits() {
   ok(addressOf('::ffff:10.0.0.7') === '10.0.0.7' && addressOf('10.0.0.7') === '10.0.0.7' && addressOf('2001:0db8:0:1::5') === addressOf('2001:db8:0:1:ffff:1:2:3') && addressOf('2001:db8:0:2::5') !== addressOf('2001:db8:0:1::5') && addressOf('::1') === '0:0:0:0::/64' && addressOf('fe80::1%eth0') === 'fe80:0:0:0::/64', 'one address, however it is written', addressOf('2001:0db8:0:1::5'));
   // somebody has been guessing. A room that is there and one that is not are not to be told apart, whatever they try
   const k = new Keeper(new Room('BBBBB', Keeper.now(), dice(1))), sock = () => { const on: Record<string, ((e: any) => void)[]> = {}, said: string[] = [], z = { said, on: (t: string, e: any = {}) => { for (const f of [...(on[t] ?? [])]) f(e); }, send(m: any) { said.push(typeof m === 'string' ? m : 'news'); }, close() { said.push('closed'); }, addEventListener(t: string, f: any) { (on[t] ??= []).push(f); } }; return z; };
-  const join = (token: string, v = VERSION) => JSON.stringify({ t: 'join', v, token, seat: 3, outfit: '', decal: '' }), friend = sock(); k.open(friend); friend.on('message', { data: join('a-friend-who-was-here-first') });
+  const join = (token: string, v = VERSION) => JSON.stringify({ t: 'join', v, token, seat: 3, ...PLAIN }), friend = sock(); k.open(friend); friend.on('message', { data: join('a-friend-who-was-here-first') });
   const heard = [join('somebody-who-is-guessing'), join('somebody-who-is-guessing', 'yesterday'), 'what', '', 'x'.repeat(5000), new ArrayBuffer(8), JSON.stringify({ t: 'pong', n: 1 })].map(data => [k, undefined].map(room => { const z = sock(); barred(z as any, room); z.on('message', { data }); z.on('message', { data }); return z.said.join(); }));
   ok(heard.every(([a, b]) => a === b && /^{"t":"bye","why":"tries"[^{]*},closed$/.test(a)) && k.room.people.length === 1, 'whoever has tried too many hears the same from a room and from none, whatever they say', heard);
   const again = sock(); barred(again as any, k); again.on('message', { data: join('a-friend-who-was-here-first') }); ok(again.said.some(m => m.includes('"t":"room"')) && !again.said.includes('closed') && friend.said.at(-1) === 'closed', 'and whoever has a place in it gets back to it', again.said); k.drop();
@@ -310,7 +310,7 @@ function faults() {
   const say = console.error, heard: string[] = []; let closed = 0, logged = 0; console.error = () => { logged++; };
   const room = new Room('BBBBB', Date.now(), dice(1)), k = new Keeper(room, { closed: () => { closed++; } }), on: Record<string, (e: any) => void> = {};
   k.open({ send: m => { if (typeof m === 'string') heard.push(m); }, close: () => { on.close?.({}); }, addEventListener: (t, f) => { on[t] = f; } });
-  on.message({ data: JSON.stringify({ t: 'join', v: 'dev', token: 'x'.repeat(20), seat: 3, outfit: '', decal: '' }) }); const fine = heard.length;
+  on.message({ data: JSON.stringify({ t: 'join', v: 'dev', token: 'x'.repeat(20), seat: 3, ...PLAIN }) }); const fine = heard.length;
   room.run = () => { throw new Error('nobody thought of this'); }; k.call(); on.message({ data: '{"t":"ready","on":true}' }); k.call(); console.error = say;
   ok(fine > 0 && room.closed && closed === 1 && logged === 1 && heard[heard.length - 1].includes('"broken"'), 'when something goes wrong in a room, that room closes and everybody in it is told', [fine, room.closed, closed, logged, heard[heard.length - 1]]);
 }

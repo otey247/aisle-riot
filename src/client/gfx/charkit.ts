@@ -90,6 +90,8 @@ export const K = {
   toteX: -0.17, toteY: 0.08,
   eyeY: -0.015, eyeZ: 0.1, browY: 0.088, mouthY: -0.125,
 };
+/** the middle of the outside of the basket on their back (addPack) */
+export const BAG = { x: K.toteX - 0.296, y: K.toteY + 0.165 };
 const { HA, HB, HC } = K;
 const surfX = (y: number, z: number, grow = 0) => Math.sqrt(Math.max(0, 1 - (y / (HB + grow)) ** 2 - (z / (HC + grow)) ** 2)) * (HA + grow);
 

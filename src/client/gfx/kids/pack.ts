@@ -101,6 +101,8 @@ class KidLibrary {
   private sources = new Map<string, TexSource>(); // canonical image path -> the one Source every kid uses
   private clipSrc: Promise<ClipSource | null> | null = null;
   meta = new Map<string, ClipMeta>();
+  /** whoever draws them: builds the programs that this needs, and says when they are there (actors.ts) */
+  programs: ((o: THREE.Object3D) => Promise<unknown>) | null = null;
   private analysing: Promise<void> | null = null;
   /** dev stress test: which pack each contestant wears (null = their own) */
   override: ((id: number) => string | null) | null = null;
