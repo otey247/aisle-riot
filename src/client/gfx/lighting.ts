@@ -520,9 +520,9 @@ export class LightRig {
   private pmrem: THREE.PMREMGenerator | null = null;
   private probeRT: THREE.WebGLRenderTarget | null = null;
   /** light-space axes of the key's shadow camera, for texel snapping */
-  private ax = new THREE.Vector3(); private ay = new THREE.Vector3(); private dir = new THREE.Vector3(9, -30, 6.5).normalize();
+  private ax = new THREE.Vector3(); private ay = new THREE.Vector3(); readonly dir = new THREE.Vector3(9, -30, 6.5).normalize();
   private texel = 0.03;
-  private at = { x: 42, z: 42 };
+  readonly at = { x: 42, z: 42 };
   // retakes: what the probe is a picture of, its signature when last taken, when it was found changed
   private watched: THREE.Object3D[] = [];
   private sig = 0; private sigT = -1; private staleT = -1;

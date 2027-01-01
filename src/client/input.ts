@@ -292,6 +292,8 @@ export class Input {
       if (!this.gameplay) this.padMenu(dt);
     } else { this.ax[0] = this.ax[1] = this.ax[2] = this.ax[3] = 0; this.trig[0] = this.trig[1] = false; }
   }
+  /** the right stick, sideways: what it turns when there is no camera to turn (the locker) */
+  get turning() { return this.ax[2]; }
   private padMenu(dt: number) {
     const hit = (b: number) => this.padNow[b] && !this.padPrev[b];
     if (hit(0)) this.onNav('accept');

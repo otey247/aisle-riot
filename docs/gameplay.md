@@ -53,6 +53,14 @@ From the second season on, the first and the last episode stay, and the six betw
 
 Every episode has its own light and its own banners round the walls.
 
+## Hats
+
+- **A rival's hat is won.** Settle it with them in a season (finish above them in an episode in which you put them on the floor) and it is yours. They come to the next episode in a paper crown, and to every one for which you have their hat on.
+- **The paper crown** is for whoever comes last. You wear it in the next episode, unless you take it off in the locker. After that it is yours to put on whenever you like.
+- **The locker** has your contestant on a turntable. Whatever you look at is on them at once, also what you do not have yet, with the name of who has it. Turn them with the right stick, the mouse or a finger.
+- Hats are for looking at. Nobody runs faster in a wizard hat.
+- With other people in the match, everybody is in their own.
+
 ## The store
 
 Nine rooms: eight departments round the Demo Court. The aisles, the doorways and the sixteen contestant doors never move. **The departments can.** Any of the four in the corners can be in any corner, and any of the four between them on any side, which makes 576 stores. Signs, floor lettering, the big toys and the landmarks on the walls go with their department, and the map shows where everything is.

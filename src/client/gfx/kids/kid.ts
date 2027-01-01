@@ -29,6 +29,7 @@ import { copyPatches } from '../patch';
 import { kidLib, type KidPack, type ClipMeta } from './pack';
 import { addGunk, gunkUniforms, partOf, releaseTint, tintAtlas, type GunkUniforms } from './look';
 import { KidDyn } from './dyn';
+import { OWN, PAPER, wear, type Worn } from './wear';
 import { PoseLayer, Spring, armMask, fingerMask, rotateWorld, twoBoneIK } from './pose';
 
 /** The procedural rig's bookkeeping that the skinned kid reads (timers and slapstick state). */
@@ -158,9 +159,9 @@ export class SkinnedKid {
   /** centre of the head (fx: dizzy stars, gunk drips) */
   readonly headC = new THREE.Object3D();
   /** how far the top of the head (hat included) stands over headC, bind pose (m) */
-  crown = 0.12;
+  crown = 0.12; private crown0 = 0.12;
   readonly gunkU: GunkUniforms;
-  readonly tagY: number;
+  tagY: number;
   readonly pack: KidPack;
   compiled = false; // shaders built (the swap waits for it, so nothing hitches)
   /** dev review: hold this clip at this time instead of what the state machine picks */
@@ -293,6 +294,34 @@ export class SkinnedKid {
     this.setLod(0);
   }
 
+  // ---------- what is on their head (wear.ts; looks only) ----------
+  /** their own hat (-1), that of contestant 0 to 15, the paper crown, or nothing */
+  hat = OWN; private worn: THREE.SkinnedMesh[] = []; private wornSwaps: typeof this.swaps = []; private made = new Map<THREE.SkinnedMesh, THREE.BufferGeometry>();
+  wear(hat: number) {
+    const from = hat >= 0 && hat < PAPER ? kidLib.nameFor(hat) : null; if (from === this.pack.name || (hat >= 0 && hat < PAPER && !from)) hat = OWN;
+    if (hat === this.hat) return; this.hat = hat;
+    if (from && hat !== OWN) void kidLib.load(from).then(p => { if (this.hat === hat) this.putOn(p ? wear(this.pack, hat, p) : null); });
+    else this.putOn(hat === OWN ? null : wear(this.pack, hat, null));
+  }
+  private putOn(w: Worn | null) {
+    for (const m of this.worn) { m.removeFromParent(); for (const l of [this.lod0, this.lod1, this.casters]) { const i = l.indexOf(m); if (i >= 0) l.splice(i, 1); } }
+    for (const x of this.wornSwaps) { x.own.dispose(); this.mats.splice(this.mats.indexOf(x.own), 1); }
+    this.swaps = this.swaps.filter(x => !this.wornSwaps.includes(x)); this.worn = []; this.wornSwaps = [];
+    for (const [m, g] of this.made) m.geometry = g; this.made.clear();
+    this.tagY = (w ? Math.max(w.top, this.pack.headTop - 0.12) : this.pack.headTop) + 0.3; this.crown = this.crown0 + this.tagY - 0.3 - this.pack.headTop;
+    if (!w) return;
+    const base = this.lod0[0] ?? this.lod1[0], put = (g: THREE.BufferGeometry | null | undefined, src: THREE.Material | null, near: boolean) => {
+      if (!g || !src) return;
+      const m = new THREE.SkinnedMesh(g, src); m.name = near ? 'worn' : 'worn_LOD1'; m.position.copy(base.position); m.quaternion.copy(base.quaternion); m.scale.copy(base.scale);
+      m.bindMode = base.bindMode; m.bind(base.skeleton, base.bindMatrix); m.boundingSphere = this.sphere; m.castShadow = this.shadowOn; m.receiveShadow = true;
+      // (one material each: it carries this one's gunk, and is the same program as the clothes')
+      const own = addGunk(copyPatches(src, src.clone()), this.gunkU), x = { mesh: m, clean: own, own, cloth: false }; m.material = own; this.mats.push(own); this.swaps.push(x); this.wornSwaps.push(x);
+      m.visible = this.lod === (near ? 0 : 1); (near ? this.lod0 : this.lod1).push(m); this.casters.push(m); this.worn.push(m); base.parent!.add(m);
+    };
+    for (const m of [...this.lod0, ...this.lod1]) { const g = w.swap.get(m.geometry); if (g) { this.made.set(m, m.geometry); m.geometry = g; } }
+    put(w.hat[0], w.mat, true); put(w.hat[1], w.mat, false); put(w.cap?.[0], w.capM, true); put(w.cap?.[1], w.capM, false);
+  }
+
   // Frames for the procedural props, measured on the bind pose: the right fist and the upper back.
   private mountFrames() {
     this.scene.updateMatrixWorld(true);
@@ -355,7 +384,7 @@ export class SkinnedKid {
     }
     if (this.B.head) {
       this.headC.position.set(0, 0.09, 0.02); this.B.head.add(this.headC); this.headC.updateMatrixWorld(true);
-      this.crown = this.pack.headTop - new THREE.Vector3().setFromMatrixPosition(this.headC.matrixWorld).applyMatrix4(inv).y;
+      this.crown = this.crown0 = this.pack.headTop - new THREE.Vector3().setFromMatrixPosition(this.headC.matrixWorld).applyMatrix4(inv).y;
     }
   }
 
@@ -499,6 +528,18 @@ export class SkinnedKid {
     if (c.face && this.lod === 0) this.faceUpdate(c, dt);
     this.posed = true;
     return true;
+  }
+
+  /** On a stand by themselves, with no match going on (turntable.ts): this clip, and this on their face. */
+  stand(dt: number, clip: string, face: string) {
+    this.frame++; this.setLod(0);
+    if (this.cleanOk) for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.fromArray(this.clean, i * 4);
+    this.fade = 7; if (!this.want(clip, 1)) this.want('idle-a', 1);
+    this.blend(dt); this.mixer.update(0);
+    for (let i = 0; i < this.boneArr.length; i++) this.boneArr[i].quaternion.toArray(this.clean, i * 4);
+    this.cleanOk = this.posed = true;
+    if (this.dyn.active) this.dyn.update(dt, 0, 0, true);
+    this.look(face, 0, 0, dt);
   }
 
   /** The culling sphere around the pelvis, in mesh space; call once the root's world matrix is current. */
@@ -1125,9 +1166,12 @@ export class SkinnedKid {
     else if (this.happyT < 1.2) name = 'happy';
     // a clip that names its face is played with it (the sulk on the floor is sad whatever else is going on)
     if (!this.forceFace) for (const sl of this.slots.values()) if (sl.w > 0.5 && sl.meta.face && FACE_PRESETS[sl.meta.face]) name = sl.meta.face;
-    // blinks every 2-6 s; eyes already shut skip them
+    this.look(name, wobL, wobR, dt);
+  }
+  /** towards this expression, with a blink every 2-6 s (eyes already shut skip them) */
+  private look(name: string, wobL: number, wobR: number, dt: number) {
     this.blinkT += dt;
-    if (this.blinkT > this.blinkNext) { this.blinkT = 0; this.blinkNext = 2 + ((this.id * 37 + Math.floor(c.time * 7)) % 41) / 10; }
+    if (this.blinkT > this.blinkNext) { this.blinkT = 0; this.blinkNext = 2 + ((this.id * 37 + this.frame) % 41) / 10; }
     const bl = this.blinkT < 0.14 ? Math.sin((this.blinkT / 0.14) * Math.PI) : 0;
     this.faceTarget(FACE_PRESETS[name] ?? FACE_PRESETS.rest, wobL, wobR, bl);
     const cur = this.faceCur, t = this.faceTgt, kf = 1 - Math.exp(-14 * dt), kb = 1 - Math.exp(-60 * dt);
@@ -1194,7 +1238,7 @@ export class SkinnedKid {
     this.faceCur.fill(0); this.forceFace = null; this.gunkU.kidGunk.value = 0;
     for (const m of this.lod0) m.morphTargetInfluences?.fill(0);
     this.gunkOn = false;
-    this.setHue(null);
+    this.setHue(null); this.wear(OWN);
     for (const x of this.swaps) x.mesh.material = x.clean;
     this.dyn.reset();
     this.lastState = ''; this.stateT = 0; this.endT = -1; this.shotT = 9; this.lastRecoil = 0;

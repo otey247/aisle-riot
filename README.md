@@ -97,6 +97,12 @@ npm run temper
 # The accounts with each contestant, and how much a rival who remembers changes a match
 npm run rivals
 
+# What there is to wear, how it is won and lost, and what an old save becomes
+npm run looks
+
+# All 17 hats on all 16 heads, in a real page: nobody bald, nothing coming through
+npm run hats
+
 # Whole seasons with a strong, a middling and a weak player, put away and taken out again
 npm run season
 

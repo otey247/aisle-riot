@@ -25,6 +25,7 @@ import type { FrameInfo, MatchRequest, RoomHost, SeasonHost, UiHost, Ui, AudioCt
 import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, loadSeason, saveSeason, loadTaping, saveTaping, awardMatch, UNLOCKS, type Rewards, Action, Settings, Profile } from './settings';
 import { Ledger, grudges, lastSeason, remember, say as grievance, type Memory } from './rivals';
 import { EPISODES, LAST, episodeOpts, newSeason, next, over, placesOf, rerun, shown, walkedOut, type Season } from './season';
+import { cameLast, dress } from './looks';
 import { pack, unpack } from './pack';
 import { putAway, type KeptMatch } from '../sim/keep';
 import { Recorder } from './replay';
@@ -56,7 +57,9 @@ function boot(): Booted {
   // contestant 01 may well be somebody else)
   const OWN_HUE = CONTESTANTS[0].hue; let company = false;
   const applyOutfit = () => { const u = company ? undefined : UNLOCKS.find(o => o.id === profile.outfit); CONTESTANTS[0].hue = u?.hue ?? OWN_HUE; };
-  applyOutfit();
+  /** everybody puts on what they come in. (Not while anybody is looking: at the start of a show, or in the locker) */
+  const getDressed = () => dress(profile, memory, season, company);
+  applyOutfit(); getDressed();
 
   let view: View;
   try { view = new View(stage, settings); }
@@ -185,6 +188,7 @@ function boot(): Booted {
 
   const host: UiHost = {
     settings, profile, room, get season() { return seasonHost; },
+    stand: { open: c => view.turntable.open(c), close: () => { if (view.turntable.on) view.turntable.close(); }, show: (what, shot, pleased) => view.turntable.show(what, shot, pleased), turn: by => view.turntable.turn(by) },
     coming: id => (view.actors?.absent(id) ? castPct : -1),
     applySettings() {
       saveSettings(settings);
@@ -193,7 +197,7 @@ function boot(): Booted {
       if (want !== view.quality) { quality = want; view.setQuality(want); }
       applyOutfit();
     },
-    saveProfile() { saveProfile(profile); applyOutfit(); },
+    saveProfile() { saveProfile(profile); applyOutfit(); if (state !== 'play') getDressed(); },
     startMatch(req) { audio.unlock(); startMatch(req); },
     resume() { resume(); },
     restart() { audio.unlock(); startMatch(lastReq); },
@@ -237,7 +241,7 @@ function boot(): Booted {
   // ---------- flow ----------
   function join(s: Session) { session = s; w = s.w; me = s.me; view.live = !s.alone; }
   function attract() {
-    join(demoMatch(view.floor)); watch = 0;
+    join(demoMatch(view.floor)); watch = 0; getDressed();
     view.setWorld(w, -1, profile);
     // start mid-action so the store is already busy behind the menu
     session.run(60 * 14, {});
@@ -261,7 +265,7 @@ function boot(): Booted {
   /** The line at the doors, before the next match in a room. (The store behind it is one that nobody is playing in.) */
   function toLineup() {
     offAir('lineup'); audio.music('menu');
-    join(demoMatch(view.floor)); watch = 0;
+    join(demoMatch(view.floor)); watch = 0; getDressed();
     view.setWorld(w, -1, profile);
     lineup.open(w, Math.max(0, party.seat));
     ui.showRoom('lineup'); lineup.show(ui.room.stands());
@@ -269,7 +273,7 @@ function boot(): Booted {
   /** Looking on at a match that other people are in, the way it is seen behind the title. */
   function startWatch(s: Session) {
     offAir('watch'); audio.music('match');
-    join(s); watch = Math.max(0, party.view?.people.find(p => p.playing >= 0)?.playing ?? 0); attractT = 0; skipAhead.reset(false);
+    join(s); watch = Math.max(0, party.view?.people.find(p => p.playing >= 0)?.playing ?? 0); attractT = 0; skipAhead.reset(false); getDressed();
     view.setWorld(w, -1, profile); commentary.reset(w, -1); tape.reset(-1);
     const t = w.shoppers[watch]; view.orbit.x = t.x; view.orbit.y = t.y; view.orbit.z = 1.1; view.orbit.r = 6.5; view.orbit.h = 2.5; view.orbit.speed = 0.06; view.orbit.fov = 54; view.orbit.collide = true;
     view.setMode('orbit');
@@ -282,7 +286,7 @@ function boot(): Booted {
     watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
-    view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
+    getDressed(); view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
     ledger = new Ledger(me); onAir = false; earned = null; settle = 0; since = 0; foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2; titled = late ? 2 : 0;
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
@@ -338,7 +342,7 @@ function boot(): Booted {
       earned.rival = remember(memory, ledger, s ? `in episode ${s.past.length + 1}` : '', id => place(me) < place(id), !!s);
       if (earned.rival.settled) earn('settled');
       saveMemory(memory);
-      if (s) aired(s, placesOf(w), before);
+      if (s) { aired(s, placesOf(w), before); earned.last = cameLast(s); }
     }
     saveProfile(profile);
   }
@@ -370,6 +374,7 @@ function boot(): Booted {
   }
   function aired(s: Season, places: number[], before: Memory) {
     const done = shown(s, places, before);
+    profile.took = false; if (cameLast(s)) profile.paper = true;
     if (done) { profile.seasons = [...profile.seasons.slice(0, s.n - 1), s.champion]; if (s.champion === 0) earn('champion'); }
     saveSeason(s); saveTaping(null);
   }
@@ -378,7 +383,7 @@ function boot(): Booted {
     get taping() { const t = readTaping(); return t && { time: t.time }; },
     begin(skill, minutes) {
       season = newSeason((season?.n ?? 0) + (season && over(season) ? 1 : season ? 0 : 1), (Math.random() * 1e9) | 0, skill, minutes);
-      lastSeason(memory); saveMemory(memory); saveSeason(season); saveTaping(null);
+      lastSeason(memory); saveMemory(memory); saveSeason(season); saveTaping(null); getDressed();
     },
     roll() {
       if (!season || over(season)) return;
@@ -391,7 +396,7 @@ function boot(): Booted {
       const opts = episodeOpts(season, memory, SKILL[season.skill]);
       ui.finale.pass(() => { startMatch(req, new LocalSession(opts, 0), false, next(season!)!.night); onAir = true; });
     },
-    rerun() { if (!season) return; const m = rerun(season); if (m) { Object.assign(memory, m); saveMemory(memory); } if (profile.seasons.length >= season.n) profile.seasons.length = season.n - 1; saveProfile(profile); saveSeason(season); saveTaping(null); },
+    rerun() { if (!season) return; const m = rerun(season); if (m) { Object.assign(memory, m); saveMemory(memory); } if (profile.seasons.length >= season.n) profile.seasons.length = season.n - 1; saveProfile(profile); saveSeason(season); saveTaping(null); getDressed(); },
     leave() { stow(); toTitle(); },
     giveUp() {
       if (!season || !onAir) return;
@@ -779,6 +784,7 @@ function boot(): Booted {
     // (a frame not drawn leaves the last one on the canvas: the fast-forward's held picture)
     session.follow(watch);
     { const on = Math.max(0, watch), at = (id: number) => (w.shoppers[id]?.x ?? OUTSIDE) > OUTSIDE; if (at(on) || !at(eye)) eye = on; }
+    if (view.turntable.on && input.turning) view.turntable.turn(input.turning * dt * 3.4);
     if (draw) view.render(scene ?? w, eye, me, dt, stopped());
     frameInfo.w = w; frameInfo.me = Math.max(0, me); frameInfo.watch = eye; frameInfo.dt = dt; frameInfo.device = input.device; frameInfo.touch = input.touch; frameInfo.lock = state === 'play' ? lockId : -1; frameInfo.assist = state === 'play' ? view.assistId : -1;
     frameInfo.cinematic = cinematic; frameInfo.paused = paused;

@@ -89,12 +89,22 @@ export interface SeasonHost {
   giveUp(): void; // and this is not: it counts as the last place
 }
 
+/** The turntable in the locker (gfx/turntable.ts): the picture goes onto this canvas for as long as it is open. */
+export interface StandHost {
+  open(on: HTMLCanvasElement): void;
+  close(): void;
+  /** put this on them, and look there. pleased: it is theirs now */
+  show(what: { hat: number; hue: number }, shot: 'head' | 'body' | 'back', pleased?: boolean): void;
+  turn(by: number): void;
+}
+
 // Everything the interface may ask of the shell.
 export interface UiHost {
   settings: Settings;
   profile: Profile;
   readonly room: RoomHost;
   readonly season: SeasonHost;
+  readonly stand: StandHost;
   /** this contestant's model is still on its way, and how much of the models is here, percent; or -1 */
   coming(id: number): number;
   applySettings(): void; // persist settings and push them to renderer / audio / input

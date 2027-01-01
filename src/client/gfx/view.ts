@@ -20,6 +20,7 @@ import { Impacts, TIERS, ATTACKER, HEAVY, NO_CONTACT, type Hit } from './impact'
 import { CamFeel } from './camfeel';
 import { ItemsGfx } from './items';
 import { ActorsGfx } from './actors';
+import { Turntable } from './turntable';
 import { FxGfx } from './fx';
 import { FloorMirror } from './mirror';
 import { PostChain, warmFxaa } from './post';
@@ -1160,6 +1161,11 @@ export class View implements ViewApi {
     for (const c of [(this.scene.fog as THREE.FogExp2).color, this.scene.background as THREE.Color]) { c.r *= this.tint.x; c.g *= this.tint.y; c.b *= this.tint.z; }
   }
 
+  // ---------- the locker ----------
+  private table: Turntable | null = null;
+  /** made when it is first asked for */
+  get turntable(): Turntable { return this.table ??= new Turntable(this.renderer, this.scene, this.rig); }
+
   // ---------- frame ----------
   render(w: World | null, watch: number, me: number, dt: number, paused: boolean) {
     // (before anything looks at where they are: the lens follows them too)
@@ -1224,6 +1230,8 @@ export class View implements ViewApi {
       _v.set(p.x, p.z + 0.95, p.y).applyMatrix4(cam.matrixWorldInverse);
       cutUniforms.uCutView.value.copy(_v); cutUniforms.uCutOn.value = 1;
     } else cutUniforms.uCutOn.value = 0;
+
+    if (this.table?.on) this.table.draw(dt, !!(this.composer && this.fxPass)); // (before anything of this frame is on the canvas)
 
     // key light follows the action; snapped to shadow texels in light space so edges do not crawl
     this.rig.follow(cut ? this.tgt.x : look.x, cut ? this.tgt.z : look.z);

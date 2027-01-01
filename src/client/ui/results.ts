@@ -12,6 +12,7 @@ import { counted } from '../../sim/modes';
 import { castCard } from '../cast';
 import { grandPrize, consolationPrize } from '../sponsors';
 import { nameOf as nameFor, say } from '../rivals';
+import { yours } from '../looks';
 
 const CAUSE: Record<string, string> = {
   jab: 'JABBED OUT', haymaker: 'HAYMAKER', charge: 'SHOULDER CHARGE', tackle: 'FLYING TACKLE', shove: 'SHOVED OUT',
@@ -77,9 +78,11 @@ export class Results {
     const rv = rw.rival;
     if (rv && (rv.settled || rv.next >= 0)) {
       const e = div('res-rv', head), next = rv.next >= 0 && rv.over ? `${nameFor(rv.next)} ${rv.settled ? 'is next' : 'will remember this'}` : '';
-      if (rv.settled) { span('res-rv-t', e, `SETTLED WITH ${nameFor(rv.rival).toUpperCase()}`); if (next) span('res-rv-s', e, `${next.charAt(0)}${next.slice(1)}. ${say(rv.over!)}`); }
+      if (rv.settled) { const hat = yours(rv.rival); span('res-rv-t', e, `SETTLED WITH ${nameFor(rv.rival).toUpperCase()}`); span('res-rv-s', e, `${hat.charAt(0).toUpperCase()}${hat.slice(1)}, and in your locker.${next ? ` ${next.charAt(0)}${next.slice(1)}. ${say(rv.over!)}` : ''}`); }
       else { span('res-rv-t', e, next.toUpperCase()); span('res-rv-s', e, say(rv.over!)); }
     }
+
+    if (rw.last) { const e = div('res-rv', head); span('res-rv-t', e, 'THE PAPER CROWN'); span('res-rv-s', e, 'For whoever came last. It is on you until the next episode, or until you take it off in your locker.'); }
 
     const body = div('res-body', wrap);
 
