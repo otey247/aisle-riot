@@ -100,7 +100,7 @@ export const UNLOCKS: Unlock[] = [
   { id: 'decal-plain', kind: 'decal', name: 'Stock Cart', level: 1, note: 'Bare wire, clean flag.' },
   { id: 'decal-checker', kind: 'decal', name: 'Checker Flag', level: 2, note: 'Race-day chequers on your cart flag.' },
   { id: 'outfit-clearance', kind: 'outfit', name: 'Clearance Red', level: 3, hue: 356, note: 'Seen on every final markdown.' },
-  { id: 'decal-flames', kind: 'decal', name: 'Hot Wheels', level: 4, note: 'Flame licks along the basket.' },
+  { id: 'decal-flames', kind: 'decal', name: 'Flame Job', level: 4, note: 'Flame licks along the basket.' },
   { id: 'outfit-nightshift', kind: 'outfit', name: 'Night Shift', level: 5, hue: 232, note: 'Stockroom blue with reflective tape.' },
   { id: 'decal-stars', kind: 'decal', name: 'Star Shopper', level: 6, note: 'Gold stars on the flag.' },
   { id: 'outfit-mint', kind: 'outfit', name: 'Mint Condition', level: 7, hue: 160, note: 'Still in the box.' },
