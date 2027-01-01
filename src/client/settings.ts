@@ -4,6 +4,7 @@ import type { World } from '../sim/world';
 import { ITEMS, T } from '../sim/defs';
 import { counted } from '../sim/modes';
 import type { QualitySetting } from './gfx/quality';
+import { freshMemory, type Memory, type Settling } from './rivals';
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right'
@@ -120,6 +121,7 @@ export const STAMPS: { id: string; name: string; note: string }[] = [
   { id: 'thirty', name: 'Thirty Club', note: 'Bank 30 boxes in one Toy Run.' },
   { id: 'podium', name: 'Podium', note: 'Finish in the top three.' },
   { id: 'flyer', name: 'Frequent Flyer', note: 'Fill the Frequent Flyer card: jump four ramps in one match.' },
+  { id: 'settled', name: 'Settled', note: 'Put your rival on the floor and finish above them.' },
   { id: 'graduate', name: 'Graduate', note: 'Complete the practice aisle.' },
 ];
 
@@ -147,6 +149,7 @@ export interface Rewards {
   newStamps: string[]; // stamp ids earned this match for the first time
   newUnlocks: string[]; // unlock ids
   place: number; total: number; won: boolean;
+  rival?: Settling; // what it did to the accounts (rivals.ts)
 }
 
 // Apply a finished match to the profile and describe what changed.
@@ -237,4 +240,9 @@ export function loadProfile(): Profile {
   try { const raw = read('aisle-riot.profile'); if (raw) { const p = JSON.parse(raw); if (p && p.version === d.version) return { ...d, ...p }; } } catch { /* defaults */ }
   return d;
 }
+export function loadMemory(): Memory {
+  try { const m = JSON.parse(read('aisle-riot.rivals') ?? ''); if (m && m.version === 1) return { ...freshMemory(), ...m }; } catch { /* nobody remembers a thing */ }
+  return freshMemory();
+}
+export function saveMemory(m: Memory) { write('aisle-riot.rivals', JSON.stringify(m)); }
 export function saveProfile(p: Profile) { write('aisle-riot.profile', JSON.stringify(p)); }

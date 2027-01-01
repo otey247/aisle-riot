@@ -20,7 +20,8 @@ import { assets } from './assets';
 import { createUi } from './ui/index';
 import { skipAhead, SKIP_FRAME } from './ui/skip';
 import type { FrameInfo, MatchRequest, RoomHost, UiHost, Ui, AudioCtl } from './api';
-import { loadSettings, saveSettings, loadProfile, saveProfile, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
+import { loadSettings, saveSettings, loadProfile, saveProfile, loadMemory, saveMemory, awardMatch, UNLOCKS, Action, Settings, Profile } from './settings';
+import { Ledger, grudges, remember, say as grievance } from './rivals';
 import { Recorder } from './replay';
 import { OUTSIDE } from '../net/table';
 import { Finale } from './finale';
@@ -44,7 +45,7 @@ function boot(): Booted {
   app.append(stage, uiRoot);
 
   const settings: Settings = loadSettings();
-  const profile: Profile = loadProfile();
+  const profile: Profile = loadProfile(), memory = loadMemory();
   // (with other people everybody wears their contestant's own colours: it is how sixteen of them are told apart, and
   // contestant 01 may well be somebody else)
   const OWN_HUE = CONTESTANTS[0].hue; let company = false;
@@ -269,13 +270,14 @@ function boot(): Booted {
     ui.showRoom('watch');
   }
   /** late: it is on already, and there is no time for introductions */
-  function startMatch(req: MatchRequest, match = localMatch(req), late = false) {
+  function startMatch(req: MatchRequest, match = localMatch({ ...req, grudges: req.mode === 'practice' ? undefined : grudges(memory, req.seat ?? 0) }), late = false) {
     lastReq = req; finale.stop(); lineup.close(); kept.length = 0;
     join(match);
     watch = me; paused = false; endT = 0; introCut = false; skipAhead.reset(session.alone); ffT = -1;
     holdLatch = false; sprintLatch = false; wheelOpen = false; mapOpen = false;
     padSprint = false; lockId = -1; lockBlind = 0; view.lockId = -1; view.assistId = -1; input.assistSlow = 1;
     view.setWorld(w, me, profile); commentary.reset(w, me); tape.reset(me);
+    ledger = new Ledger(me); foe = session.alone ? w.opts.grudges?.find(g => g.keep && g.b === me)?.a ?? -1 : -1; met = foe >= 0 && !late ? 0 : 2;
     const s = w.shoppers[me];
     view.snapBehind(s.yaw);
     // flyover: start high over the Demo Court, then swoop to the contestant door
@@ -299,12 +301,29 @@ function boot(): Booted {
     paused = false; input.gameplay = true; input.clear(); input.requestLock();
     ui.hidePause();
   }
+  // ---------- whoever remembers the player from last time ----------
+  let ledger = new Ledger(0), foe = -1, met = 0; // met: 0 not introduced yet, 1 on the screen, 2 done
+  /** before the horn: the camera finds them, and a card says what it is about */
+  function introduce(t: number) {
+    if (met === 0 && t > 2.3) {
+      met = 1;
+      const s = w.shoppers[foe], over = memory.all[foe]?.over;
+      view.orbit.x = s.x; view.orbit.y = s.y; view.orbit.z = 1.25; view.orbit.r = 3.7; view.orbit.h = 1.75; view.orbit.speed = 0.16; view.orbit.fov = 46; view.orbit.collide = true; view.orbit.sight = true; view.orbit.a = s.yaw; view.orbit.span = 3;
+      view.setMode('orbit', 0);
+      ui.finale.open(); ui.finale.plate({ kick: 'YOUR RIVAL', title: s.name.toUpperCase(), sub: over ? grievance(over) : undefined });
+    } else if (met === 1 && t > 5.3) { met = 2; ui.finale.close(); introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 0); }
+  }
   function finish() {
     if (me < 0) { toLineup(); return; } // (somebody who only looked on has nothing to pay for)
     state = 'results';
     input.gameplay = false; input.exitLock(); input.clear();
     finale.hold(); // (the winner is called before the receipt says so, however it was got to)
     const rewards = awardMatch(profile, w, me);
+    if (session.alone && w.mode !== 'practice') {
+      const place = (id: number) => w.shoppers[id].place || 99;
+      rewards.rival = remember(memory, ledger, '', id => place(me) < place(id), false);
+      saveMemory(memory);
+    }
     saveProfile(profile);
     audio.music('results');
     ui.showResults(w, me, rewards);
@@ -530,7 +549,7 @@ function boot(): Booted {
     own(events) { for (const ev of events) dispatch(ev); },
     told() { tape.tick(w); },
     after() {
-      for (const ev of w.events) dispatch(ev);
+      for (const ev of w.events) { ledger.note(ev); dispatch(ev); }
       const imp = view.impact;
       if (imp.hitStop <= 0) return false;
       // the impact tick is the frame that holds: stop stepping here, drop the catch-up and show the contact pose
@@ -546,7 +565,7 @@ function boot(): Booted {
   const ahead: Watcher = {
     before: pre,
     after() {
-      tape.tick(w);
+      tape.tick(w); for (const ev of w.events) ledger.note(ev);
       if (w.ms.phase !== 'play') { for (const ev of w.events) dispatch(ev); return true; }
       return performance.now() - aheadAt >= 25;
     },
@@ -655,7 +674,8 @@ function boot(): Booted {
       // camera direction through the match phases
       const ms = w.ms;
       if (state === 'play') {
-        if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
+        if (ms.phase === 'intro' && !introCut && met < 2) introduce(ms.t);
+        else if (ms.phase === 'intro' && !introCut && ms.t > 4.3) { introCut = true; view.snapBehind(w.shoppers[me].yaw); view.setMode('chase', 3.0); }
         else if (ms.phase !== 'intro' && view.mode !== 'chase' && ffT < 0) { introCut = true; view.setMode('chase', 0.8); }
         if (ms.phase === 'ended') { state = 'ending'; endT = 0; ffT = -1; input.gameplay = false; input.exitLock(); if (wheelOpen) { ui.wheelClose(); wheelOpen = false; } if (paused) { paused = false; ui.hidePause(); } if (w.mode !== 'practice') finale.begin(w, me, tape, skipAhead.on); }
       }
@@ -740,7 +760,7 @@ function boot(): Booted {
   const prepared = view.prepare();
 
   if (typeof DEV !== 'undefined' && DEV) Object.assign(window as any, {
-    __game: { get w() { return w; }, finale, lineup, party, tape, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
+    __game: { get w() { return w; }, finale, lineup, party, tape, memory, get ledger() { return ledger; }, view, input, ui, audio, assets, host, settings, localMatch, startMatch, pause, resume, finish, toTitle, dispatch, get state() { return state; }, get paused() { return paused; }, get me() { return me; }, get lockId() { return lockId; }, emptyCmd,
       rampSites,
       // the same match, played through the network format and over a line as bad as asked for (seconds, and the share lost)
       netMatch: async (req: MatchRequest, how = { delay: 0.05, jitter: 0.02, loss: 0 }) => (await import('./net/pretend')).pretend(matchOpts(req), req.seat ?? 0, how),

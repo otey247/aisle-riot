@@ -55,6 +55,9 @@ The simulation treats all sixteen contestants alike. `MatchOpts.humans` lists th
 - **Announcements** about people carry two wordings (`src/sim/announce.ts`): the line by name, and the same line said to each contestant it is about ("You take the Toy Run"). The match shell picks the one its player should hear.
 - **Leaving** is in `src/sim/leaving.ts`. A player whose connection drops lets go of their cart and can be hit for 20 seconds. Back in time, they carry on with what they still have. In Toy Run they then leave the standings, their cart becomes neutral, their boxes drop and their builds come down; in Last Shopper Standing they are knocked out. Only a room calls it (below).
 
+- **Who somebody is** is in `src/sim/temper.ts`: how each contestant shops and fights, what they reach for, and their move. `initBot` reads it, and `src/sim/moves.ts` holds the fifteen moves, each asked before anything a bot would do otherwise. None of it changes what a contestant can do. `npm run temper` plays 64 matches and counts wins, places and moves.
+- **What was not settled last time** comes in with `MatchOpts.grudges`. The accounts themselves are the page's (`src/client/rivals.ts`): a `Ledger` listens to the events of one match, and `remember` puts it on the accounts afterwards.
+
 `npm run players` checks all three, then plays whole matches with sixteen outside players, bad commands and dropped connections.
 
 ### A match over a network

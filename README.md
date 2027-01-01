@@ -92,6 +92,9 @@ npm run soak
 # Fifteen rivals: everybody's own move turns up, and nobody wins more than their share
 npm run temper
 
+# The accounts with each contestant, and how much a rival who remembers changes a match
+npm run rivals
+
 # Matches played from outside: bad commands, lost connections, sixteen players
 npm run players
 

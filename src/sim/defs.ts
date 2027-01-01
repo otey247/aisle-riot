@@ -102,7 +102,7 @@ export const T = {
   floorComp: 8, // and for every shopper put on the floor in it
   warmUp: 60, // Last Shopper Standing: falls but no knockouts until then
   // grudges
-  grudgeAt: 4, grudgeCool: 0.02, paybackComp: 15,
+  grudgeAt: 4, grudgeCool: 0.02, keptHeat: 7, paybackComp: 15,
 
   toteCap: 4,
   cartCap: 16,

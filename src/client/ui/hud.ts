@@ -1739,7 +1739,9 @@ export class Hud {
       }
     }
     this.mShow.vis.set(showOn);
-    const rv = on && me.rival >= 0 && me.state === 'foot' ? w.shoppers[me.rival] : null;
+    // (whoever the player owes one; or else the rival who came in with something against them)
+    const foe = f.me === me.id ? w.opts.grudges?.find(q => q.keep && q.b === me.id)?.a ?? -1 : -1, due = me.rival >= 0 ? me.rival : foe;
+    const rv = on && due >= 0 && me.state === 'foot' ? w.shoppers[due] : null;
     const rvOn = !!rv && rv.state !== 'ko' && rv.state !== 'out' && !(g && g.holder === rv.id && g.phase !== 'done') && Math.hypot(rv.x - me.x, rv.y - me.y) < 24 && w.los(me.x, me.y, rv.x, rv.y);
     let rvIn = false;
     if (rvOn && rv && f.view.project(rv.x, rv.y, rv.z + 2.75, this.prj)) { const W = f.view.width, H = f.view.height; rvIn = this.prj.x > W * 0.07 && this.prj.x < W * 0.93 && this.prj.y > H * 0.13 && this.prj.y < H * 0.87; }
@@ -1749,7 +1751,7 @@ export class Hud {
       if (see && o) { const z = o.z + (rvIn && rv === o ? 3.25 : 2.85), W = f.view.width, H = f.view.height; see = f.view.project(o.x, o.y, z, this.prj) && this.prj.x > W * 0.07 && this.prj.x < W * 0.93 && this.prj.y > H * 0.13 && this.prj.y < H * 0.87 && w.los(me.x, me.y, o.x, o.y); if (see) this.place(q.m, f, o.x, o.y, z); }
       q.m.vis.set(see); if (w.time >= q.till || (q.id >= 0 && !on)) q.id = -1;
     }
-    this.mRival.vis.set(rvIn); if (rvIn && rv) { this.place(this.mRival, f, rv.x, rv.y, rv.z + 2.75); this.mRival.label.set('GRUDGE'); }
+    this.mRival.vis.set(rvIn); if (rvIn && rv) { this.place(this.mRival, f, rv.x, rv.y, rv.z + 2.75); this.mRival.label.set(rv.id === foe ? 'RIVAL' : 'GRUDGE'); }
     const c = me.cartId >= 0 ? w.carts[me.cartId] : null;
     if (on && c && me.state !== 'cart' && me.state !== 'ko') {
       const d = Math.hypot(c.x - me.x, c.y - me.y);
