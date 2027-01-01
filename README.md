@@ -25,6 +25,7 @@ All of these are from the current build at the high quality tier, with the game'
 - **Three modes:** Toy Run (most sealed boxes in your tote, tagged cart and display bin at the buzzer), Last Shopper Standing (one life while departments close around you), and Practice Aisle (a guided run through every move against one rival).
 - **Physical brawling:** jabs, charged haymakers, flying tackles, guards and lock-on, cart rides and rams, and six toy weapons, from foam bats to gunk balloons and marbles, off the shelves or straight from the TRY ME stands around the store.
 - **Fifteen rivals with a way of their own:** each always plays the same way and has one move nobody else does. Bram backs up for a long run at you, Wren comes from behind, Koji keeps score. You learn who to watch, and what to do about them.
+- **A season to win:** eight episodes with the same fifteen rivals, points for places, a table, and a finale that anybody can still take. Whoever you robbed last time opens the next episode by looking for you. Stop in the middle of an episode, and it goes on from there.
 - **Launch ramps:** unfold a track kit into a ramp and drive a cart up it to clear the shelves, throw a trick, land on somebody and stamp a Frequent Flyer card for prize boxes. The landing spot is drawn on the floor before you build. Rivals build and jump them too.
 - **Show segments:** every minute or so the host calls the whole store to one spot: a golden box to carry and defend, a bounty on the leader, a department with its lights out, a cord that dumps the gunk tank, or the Big Jump, where the longest flight off one very large ramp wins. Contestants also hold grudges and come back for whoever hit or robbed them.
 - **A staged ending:** the hit of the night in slow motion from two cameras, a podium called third to first, confetti for the winner and the gunk tank for everybody else.
@@ -94,6 +95,9 @@ npm run temper
 
 # The accounts with each contestant, and how much a rival who remembers changes a match
 npm run rivals
+
+# Whole seasons with a strong, a middling and a weak player, put away and taken out again
+npm run season
 
 # Matches played from outside: bad commands, lost connections, sixteen players
 npm run players

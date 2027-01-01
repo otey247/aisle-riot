@@ -6,11 +6,28 @@ Aisle Riot is one episode of a toy-store game show. You are contestant 01, the y
 
 | Mode | Goal | Notes |
 | --- | --- | --- |
+| Season | Win the finale of a season of eight episodes. | The same fifteen rivals all the way, and a table that decides who starts the finale ahead. About eighty minutes, an episode at a time. See [The season](#the-season). |
 | Toy Run | Hold the most sealed boxes at the buzzer, counting your tote, your tagged cart and your display bin. | Knocked-out shoppers return. The match length is set in Settings (10 minutes by default). |
 | Last Shopper Standing | Be the last contestant with composure left. | One life. The first minute is a warm-up: you can be floored but not knocked out, and everyone starts the real thing with their breath back. Every shopper you floor pays you composure. Departments close in pairs until the final shrinking red carpet. |
 | Practice Aisle | Learn every verb against one rival. | About three minutes, no clock pressure. Recommended first. |
 
 New players see short coaching cards during their first episodes of each show. They stop once the lessons are learned.
+
+## The season
+
+Eight episodes with the same fifteen rivals. The first seven are for points, and whoever wins the eighth, the finale, wins the season.
+
+| Place | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Points | 25 | 20 | 16 | 13 | 11 | 10 | 9 | 8 | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+
+- **The table buys a head start.** The first eight walk into the finale with 5, 4, 3, 2, 2, 1, 1 and 1 boxes. Leading helps, and it settles nothing.
+- **Between episodes** one screen shows the next episode, who has something against you and why, and the table. One press starts the taping.
+- **You can stop at any time,** in the middle of an episode too. It is kept every half minute and when you leave, and goes on from there.
+- **One Rerun a season:** the last episode never happened, whatever was done in it, and is taped again.
+- **Difficulty and length** are picked when a season starts and stay for all of it. Accounts with your rivals go on into the next season.
+
+It is all kept on your device. If the browser's storage is cleared, the season goes with it.
 
 ## Show segments
 

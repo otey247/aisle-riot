@@ -35,6 +35,8 @@ export interface MatchOpts {
   cover?: boolean;
   /** what was not settled last time (client/rivals.ts) */
   grudges?: Grudge[];
+  /** prize boxes each of them starts with (a season's finale: client/season.ts) */
+  start?: number[];
 }
 
 export class World {
@@ -124,6 +126,7 @@ export class World {
       this.shoppers.push(s);
       if (s.bot) initBot(this, s);
     }
+    if (opts.start) for (const s of this.shoppers) s.prize = opts.start[s.id] ?? 0;
     for (const g of opts.grudges ?? []) { const s = this.shoppers[g.a]; s.heat[g.b] = g.heat; if (s.rival < 0 || s.heat[s.rival] < g.heat) s.rival = g.b; }
     initStands(this);
     initMode(this);

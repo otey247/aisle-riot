@@ -57,6 +57,7 @@ The simulation treats all sixteen contestants alike. `MatchOpts.humans` lists th
 
 - **Who somebody is** is in `src/sim/temper.ts`: how each contestant shops and fights, what they reach for, and their move. `initBot` reads it, and `src/sim/moves.ts` holds the fifteen moves, each asked before anything a bot would do otherwise. None of it changes what a contestant can do. `npm run temper` plays 64 matches and counts wins, places and moves.
 - **What was not settled last time** comes in with `MatchOpts.grudges`. The accounts themselves are the page's (`src/client/rivals.ts`): a `Ledger` listens to the events of one match, and `remember` puts it on the accounts afterwards.
+- **A season** is plain logic in `src/client/season.ts`: the episodes, the points, the table, and `episodeOpts`, which gives the same match for the same season however often it is asked. An episode in progress is put away with `src/sim/keep.ts`, as a room does it, packed by `src/client/pack.ts` (about 175 KB) and written to the browser's storage every half minute and whenever the page is hidden. The season itself is saved apart from it, with the one before kept beside it. `npm run season` plays seasons through without a browser.
 
 `npm run players` checks all three, then plays whole matches with sixteen outside players, bad commands and dropped connections.
 
