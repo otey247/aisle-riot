@@ -16,6 +16,8 @@ Sixteen kid contestants are let loose in one oversized toy store, taped before a
 2. With Python 3 installed, open a terminal in the extracted folder. Run `python3 serve-playtest.py` on macOS or Linux, or `py serve-playtest.py` on Windows.
 3. Keep the terminal open. In a desktop browser, go to [http://127.0.0.1:8787/](http://127.0.0.1:8787/), choose **The Season**, and start a season. Use the same browser profile and URL when resuming.
 
+After playing, [share your season playtest feedback](https://github.com/otey247/aisle-riot/issues/new?template=season-playtest.yml).
+
 The build commit and ZIP checksum are listed on the [prerelease page](https://github.com/otey247/aisle-riot/releases/tag/v1.0.0-season-playtest.1).
 
 ## See it in action
