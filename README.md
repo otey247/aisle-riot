@@ -8,6 +8,16 @@ Sixteen kid contestants are let loose in one oversized toy store, taped before a
 
 [Report an issue](https://github.com/otey247/aisle-riot/issues) · [How to play](docs/gameplay.md) · [Architecture](docs/architecture.md)
 
+## Play the season prerelease
+
+[Download the playable ZIP](https://github.com/otey247/aisle-riot/releases/download/v1.0.0-season-playtest.1/Aisle-Riot-Season-Playtest-f88b986.zip). It includes the eight-episode single-player season, the facilitator guide, the player feedback form, and the results tracker.
+
+1. Extract the ZIP.
+2. With Python 3 installed, open a terminal in the extracted folder. Run `python3 serve-playtest.py` on macOS or Linux, or `py serve-playtest.py` on Windows.
+3. Keep the terminal open. In a desktop browser, go to [http://127.0.0.1:8787/](http://127.0.0.1:8787/), choose **The Season**, and start a season. Use the same browser profile and URL when resuming.
+
+The build commit and ZIP checksum are listed on the [prerelease page](https://github.com/otey247/aisle-riot/releases/tag/v1.0.0-season-playtest.1).
+
 ## See it in action
 
 ![A Toy Run in progress: the player, in a yellow jersey numbered 01, leaves the lip of a yellow and black launch ramp with a loaded cart, over the plush bins of Plush Parade. Rivals Mika, Nell and Odette stand where the cart is about to land, Wren runs through a puddle of green gunk, and a giant teddy bear watches from its shelf. The HUD shows the clock at 6:22 and the player in 5th place with 18 boxes.](docs/readme/assets/hero.webp)
@@ -42,7 +52,7 @@ All of these are from the current build at the high quality tier, with the game'
 
 ## Quick start
 
-Build the game and serve it locally. Assets load over HTTP, so serve the folder instead of opening the file directly.
+To build from source, use the commands below. Serve the build over HTTP so it can load its assets.
 
 ```bash
 git clone https://github.com/otey247/aisle-riot.git
