@@ -1,0 +1,75 @@
+name: Season playtest feedback
+description: Tell us how the season played and report any host audio issues.
+title: "[Season playtest] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Get the playable ZIP and launch instructions from the [Aisle Riot Season Playtest 1 prerelease](https://github.com/otey247/aisle-riot/releases/tag/v1.0.0-season-playtest.1).
+
+        Include an episode name or number where you can. Skip any feedback section you didn't reach or have nothing to add to.
+
+  - type: input
+    id: build
+    attributes:
+      label: Build you played
+      description: Enter the release tag, ZIP filename, or commit.
+      placeholder: v1.0.0-season-playtest.1
+    validations:
+      required: true
+
+  - type: input
+    id: setup
+    attributes:
+      label: Play setup
+      description: Include your browser and operating system, controls, difficulty, and Toy Run length if you know them.
+      placeholder: Chrome on Windows, gamepad, Regular, five-minute Toy Runs
+
+  - type: dropdown
+    id: season-progress
+    attributes:
+      label: Furthest point you reached
+      options:
+        - Before Pilot
+        - 1. Pilot
+        - 2. Clearance Night
+        - 3. Lights Out Special
+        - 4. Stunt Night
+        - 5. Holiday Rush
+        - 6. Grudge Match
+        - 7. Under Construction
+        - 8. The Finale (started)
+        - 8. The Finale (finished)
+        - A later season
+    validations:
+      required: true
+
+  - type: textarea
+    id: rival-recognition
+    attributes:
+      label: Rival recognition
+      description: Who did you think your rival was, and why? Describe the cue, move, or behavior that gave it away, or say if you couldn't tell.
+
+  - type: textarea
+    id: rival-aggression
+    attributes:
+      label: Rival aggression
+      description: How often did your rival come after you? Describe a moment when the pressure felt right, was easy to ignore, or left you with little room to escape or respond.
+
+  - type: textarea
+    id: progression-pacing
+    attributes:
+      label: Progression pacing
+      description: How did the time between rewards or unlocks feel? Tell us what you were working toward and where you wanted to keep playing or stop.
+
+  - type: textarea
+    id: finale-fairness
+    attributes:
+      label: Finale fairness
+      description: If you reached the finale, how did the standings and starting boxes affect your chances? Describe what decided the outcome and whether you could still change it during play.
+
+  - type: textarea
+    id: host-audio
+    attributes:
+      label: Host audio issues
+      description: For each issue, give the episode and approximate time, what you heard or expected, and what the caption showed. Note whether the line was missing, cut off, repeated, hard to hear, or out of sync. Add a clip or timestamp if you have one.
